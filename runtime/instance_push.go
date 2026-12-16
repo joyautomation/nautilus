@@ -259,10 +259,14 @@ func (in *instInfo) adoptFrom(l *pushLeaf, readback string) {
 // force, and a write that repeats the command it holds is no new command,
 // nor is one of the value it was refused at, unless it came through the
 // front door (outside: an explicit retry). A new command is held in flight.
-// Caller holds t.mu.
-func (t *Tags) markWrittenLocked(in *instInfo, under func(*pushLeaf) bool, outside bool) {
+// wrote, when not nil, is the instance as the writer left it, where the store
+// holds something else by now (markMaskWrittenLocked). Caller holds t.mu.
+func (t *Tags) markWrittenLocked(in *instInfo, under func(*pushLeaf) bool, outside bool, wrote *ir.Value) {
 	var root ir.Value
 	looked := false
+	if wrote != nil {
+		root, looked = *wrote, true
+	}
 	for i := range in.push {
 		l := &in.push[i]
 		if !under(l) {
@@ -371,11 +375,24 @@ func (t *Tags) markForcedLocked(path string, value any) {
 // markMaskWrittenLocked records a program's commit: every push leaf its
 // write mask covers (a nil mask is the whole tag). Caller holds t.mu, after
 // the commit's write.
-func (t *Tags) markMaskWrittenLocked(in *instInfo, m *writeMask) {
+//
+// outside, when not nil, is what outside writes reached during the scan: the
+// store keeps those parts, and prog is the instance as the program has it
+// (outside.go). The main program's commit (pushed) is followed by its push,
+// which carries the program's command, and the outside one is recorded after
+// that (commandHeldBack). Any other task's assignment there commands nothing:
+// the outside write came after it, and its command is the one recorded.
+func (t *Tags) markMaskWrittenLocked(in *instInfo, m *writeMask, prog ir.Value, outside *writeMask, pushed bool) {
 	if len(in.push) == 0 {
 		return
 	}
-	t.markWrittenLocked(in, func(l *pushLeaf) bool { return m == nil || m.covers(l.idx) }, false)
+	var wrote *ir.Value
+	if outside != nil && pushed {
+		wrote = &prog
+	}
+	t.markWrittenLocked(in, func(l *pushLeaf) bool {
+		return (m == nil || m.covers(l.idx)) && (outside == nil || pushed || !outside.covers(l.idx))
+	}, false, wrote)
 }
 
 // covers reports whether the mask assigned the leaf at idx.
@@ -417,7 +434,7 @@ func (t *Tags) markPathWrittenLocked(path string, value any, outside bool) {
 			}
 		}
 		return false
-	}, outside)
+	}, outside, nil)
 }
 
 // writtenPaths lists the member paths a write sets, relative to where it is
@@ -779,7 +796,9 @@ func (t *Tags) rebaseEvents() {
 // instancePush brings the instance part of out (the push's map, which keeps
 // what the last call put there) up to date and reports whether it changed.
 // An instance is looked at again only when its value or the push state moved.
-func (t *Tags) instancePush(out nio.Values) bool {
+// held is what the program assigned where an outside write stands in the
+// store (outside.go): this push carries it, and the next one looks again.
+func (t *Tags) instancePush(out nio.Values, held map[string]heldBack) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.instPush == 0 {
@@ -792,18 +811,24 @@ func (t *Tags) instancePush(out nio.Values) bool {
 		if len(in.push) == 0 {
 			continue
 		}
-		tv, _, ok := t.lookupLocked(in.name)
+		tv, key, ok := t.lookupLocked(in.name)
 		if !ok {
 			continue
 		}
-		if !all && in.pushLooked && tv.gen == in.pushGen && !in.eventHold {
+		root := tv.v
+		h, kept := held[key]
+		if kept {
+			root = t.underHeldBackLocked(key, tv, h)
+			t.pushRev++
+		}
+		if !all && in.pushLooked && tv.gen == in.pushGen && !in.eventHold && !kept {
 			continue
 		}
 		in.pushLooked, in.pushGen = true, tv.gen
 		in.eventHold = false
 		for i := range in.push {
 			l := &in.push[i]
-			cur, ok := valueAt(tv.v, l.idx)
+			cur, ok := valueAt(root, l.idx)
 			inc := ok && l.written // a both: leaf is written only once delivered
 			if l.both {
 				cur = l.cmd

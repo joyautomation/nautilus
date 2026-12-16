@@ -278,6 +278,34 @@ logix-real-compare). Before its tag:
 
 After that release, remove this paragraph.
 
+#1936: the first release where an outside write that lands during a scan
+stands. Before its tag (v0.23.4 carries the same lines, without the one on
+`to:` and `both:` members, which v0.23 does not have):
+
+- [ ] **The release notes' "Upgrading" section carries these lines:**
+  - **A client's write that lands while a scan runs now stands** (#1936).
+    A write over the API, OPC UA or Sparkplug was answered "done" and then
+    overwritten by the scan it landed in, if the program assigns that tag:
+    a setpoint the program clamps in place, a totalizer's reset. It now
+    stands, as if made just after that scan. A program that assigns the tag
+    on every scan still replaces it on the next one. Between two tasks
+    nothing changes: the last commit wins.
+  - **A word the program and a client both write is shared.** A client
+    sends the whole word, so a bit the program set during that scan is
+    replaced too, as it always was between two scans. Give the client its
+    own BOOL or member.
+  - **An output goes to the field as the program set it.** When a client
+    writes an output during a scan that assigns it, the driver gets the
+    program's value in that scan. The client's goes out on the next scan if
+    the program leaves the output alone then. As before, a write that lands
+    after the logic has ended and before the push goes to the field for that
+    one scan.
+  - **The same for a struct instance's `to:` and `both:` members.**
+  - **Go hosts:** `Tags.Set`, `SetReal`, `SetBool` and `SetPath` follow the
+    same rule. `Tags.WriteGlobal` does not: it is the programs' side.
+
+After that release, remove this paragraph.
+
 #1893: the first release whose Logix download plan compares the modules'
 configuration. Before its tag:
 

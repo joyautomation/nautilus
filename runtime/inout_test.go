@@ -1,6 +1,10 @@
 package runtime
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/joyautomation/nautilus/lang/ir"
+)
 
 // The exact VAR_IN_OUT copy-back for instances (#1458 slice 3b,
 // lang/ir/inout.go, scanView.WriteGlobalInOut): a block that takes an
@@ -145,6 +149,20 @@ func newInOutRuntime(t *testing.T, clk Clock, vars, body string, tags ...TagDef)
 	return r
 }
 
+// programWrite is another program's write of one member, which a scan in
+// progress may overwrite, as an outside write may not be (#1936).
+func programWrite(t *testing.T, r *Runtime, tag, member string, v any) {
+	t.Helper()
+	whole, err := r.Tags().ReadGlobal(tag)
+	if err == nil {
+		whole, err = ir.SetFieldTyped(whole, nil, ir.PathSegments(member), v, tag)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Tags().WriteGlobal(tag, whole)
+}
+
 // A block that only reads the instance commits nothing: an operator's
 // writes to a command and to memory, landed mid-scan, survive.
 func TestInOutReaderCommitsNothing(t *testing.T) {
@@ -174,11 +192,16 @@ func TestInOutConditionalAssignment(t *testing.T) {
 	clk2 := newGateClock()
 	r2 := newInOutRuntime(t, clk2, "S : Starter;", "S(P := P101, Go := TRUE);")
 	parkedScan(t, r2, clk2, func() {
-		write(t, r2, "P101.Cmd.Start", false)
-		write(t, r2, "P101.RunHours", 6.0)
+		programWrite(t, r2, "P101", "Cmd.Start", false)
+		programWrite(t, r2, "P101", "RunHours", 6.0)
 	})
-	wantPath(t, r2, "P101.Cmd.Start", true) // the block assigned it: it wins
+	wantPath(t, r2, "P101.Cmd.Start", true) // the block assigned it: the last commit wins
 	wantPath(t, r2, "P101.RunHours", 6.0)
+
+	clk3 := newGateClock()
+	r3 := newInOutRuntime(t, clk3, "S : Starter;", "S(P := P101, Go := TRUE);")
+	parkedScan(t, r3, clk3, func() { write(t, r3, "P101.Cmd.Start", false) })
+	wantPath(t, r3, "P101.Cmd.Start", false) // a client's write stands (#1936)
 }
 
 // A pin passed on to an inner block: the outer commits only what the inner
@@ -230,7 +253,7 @@ func TestInOutUndescribableStoreTakesThePinWhole(t *testing.T) {
 	clk := newGateClock()
 	r := newInOutRuntime(t, clk, "K : Counter;", "K(N := P101.Note);")
 	parkedScan(t, r, clk, func() {
-		write(t, r, "P101.Note", int64(9))
+		programWrite(t, r, "P101", "Note", int64(9))
 		write(t, r, "P101.RunHours", 6.0)
 	})
 	wantPath(t, r, "P101.Note", int64(4)) // the FOR loop's exit value
@@ -238,12 +261,18 @@ func TestInOutUndescribableStoreTakesThePinWhole(t *testing.T) {
 }
 
 // A plain struct keeps the old rule: the whole pin is the program's, so a
-// member written mid-scan is replaced by the block's copy (design Q7).
+// member another task writes mid-scan is replaced by the block's copy
+// (design Q7). A client's write of it stands (#1936).
 func TestInOutPlainStructKeepsTheOldRule(t *testing.T) {
 	clk := newGateClock()
 	r := newInOutRuntime(t, clk, "R : Reader;", "R(P := Plain);")
-	parkedScan(t, r, clk, func() { write(t, r, "Plain.RunHours", 6.0) })
+	parkedScan(t, r, clk, func() { programWrite(t, r, "Plain", "RunHours", 6.0) })
 	wantPath(t, r, "Plain.RunHours", 0.0)
+
+	clk = newGateClock()
+	r = newInOutRuntime(t, clk, "R : Reader;", "R(P := Plain);")
+	parkedScan(t, r, clk, func() { write(t, r, "Plain.RunHours", 6.0) })
+	wantPath(t, r, "Plain.RunHours", 6.0)
 }
 
 // The record is the call's own: a call that assigns, then one that does
@@ -309,7 +338,7 @@ func TestInOutRepeatedAssignmentIsOneRecord(t *testing.T) {
 func TestInOutPastTheBoundTakesThePinWhole(t *testing.T) {
 	clk := newGateClock()
 	r := newInOutRuntime(t, clk, "F : Filler;", "F(G := G1);")
-	parkedScan(t, r, clk, func() { write(t, r, "G1.Note", int64(9)) })
+	parkedScan(t, r, clk, func() { programWrite(t, r, "G1", "Note", int64(9)) })
 	wantPath(t, r, "G1.A[100]", int64(100))
 	wantPath(t, r, "G1.Note", int64(0))
 }

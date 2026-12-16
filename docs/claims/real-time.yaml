@@ -140,6 +140,7 @@ claims:
     source: "#what-the-runtime-does"
     tests:
       - go ./runtime TestScanViewSnapshotAndCommit
+      - go ./runtime TestTheSameMemberFromBothSides
 
   - id: RT-014
     claim: >-

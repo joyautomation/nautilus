@@ -358,6 +358,7 @@ func (t *Tags) WriteSetGuarded(ops []WriteOp, expect map[string]any, by string, 
 		return out
 	}
 	for i, op := range ops {
+		t.markOutsideLocked(op.Path, op.Value) // unchanged too: a scan in progress may have assigned it
 		if out[i].Unchanged {
 			continue
 		}

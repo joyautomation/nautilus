@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"sync/atomic"
 	"time"
 
 	"github.com/joyautomation/nautilus/lang/ir"
@@ -23,11 +24,14 @@ import (
 //
 // A commit lands what the program ASSIGNED, at member and bit granularity:
 // a tag the program wrote one member (or one bit of a word) of keeps every
-// other member (or bit) as the store holds it at commit, so an operator's or
-// a client's write to a sibling member or another bit, or another task's
-// commit, that lands mid-scan survives (#578; see membermerge.go). Two tasks assigning the same tag or the same member
-// resolve by commit order, last wins — the same rule a scan-serialised
-// runtime had, now at commit instead of scan granularity; and a
+// other member (or bit) as the store holds it at commit, so another task's
+// commit of a sibling member or another bit that lands mid-scan survives
+// (#578; see membermerge.go). Where an outside write (an operator's, a
+// client's) landed mid-scan, the commit leaves what it wrote alone, even
+// where the program assigned it too: the write stands as if made just after
+// the scan (#1936; see outside.go). Two tasks assigning the same tag or the
+// same member resolve by commit order, last wins — the same rule a
+// scan-serialised runtime had, now at commit instead of scan granularity; and a
 // read-modify-write of one member from two tasks can lose an update,
 // exactly as on any PLC where tasks share globals. A program that needs an
 // atomic cross-task counter owns the tag in one task.
@@ -73,11 +77,25 @@ type scanView struct {
 	// insts are the view's copies of the instances it reads but does not
 	// call (instance_store.go), keyed by the store's spelling.
 	insts map[string]*viewInst
+	// scanning is set from the snapshot to the commit; outside is what
+	// outside writes reached meanwhile, keyed by the store's spelling,
+	// which the commit leaves as the store holds it (outside.go). Set, and
+	// outside cleared, under the snapshot's read lock; outside is
+	// otherwise only touched under the store's write lock.
+	scanning atomic.Bool
+	outside  map[string]*writeMask
+	// pushed: this is the main program's view, whose commit the scan's
+	// output push follows (heldBack, outside.go).
+	pushed bool
 }
 
 func newScanView(store *Tags) *scanView {
-	return &scanView{store: store, vals: map[string]ir.Value{}, dirty: map[string]*writeMask{}, masks: map[string]*writeMask{}, alias: map[string]string{},
+	v := &scanView{store: store, vals: map[string]ir.Value{}, dirty: map[string]*writeMask{}, masks: map[string]*writeMask{}, alias: map[string]string{},
 		owned: map[string]*ownedInst{}, insts: map[string]*viewInst{}}
+	store.mu.Lock()
+	store.views = append(store.views, v)
+	store.mu.Unlock()
+	return v
 }
 
 // snapshot copies the named externals in. A name the store does not hold
@@ -89,6 +107,8 @@ func (v *scanView) snapshot(names []string) {
 	}
 	v.store.mu.RLock()
 	v.snapGen = v.store.gen
+	clear(v.outside)
+	v.scanning.Store(true)
 	for _, name := range names {
 		if tv, ok := v.store.vals[name]; ok {
 			if tv.isInst() {
@@ -145,9 +165,10 @@ func (v *scanView) storeKeyLocked(name string) string {
 // force or substitute ends); see membermerge.go and substitute.go.
 func (v *scanView) commit() {
 	if len(v.dirty) == 0 && len(v.owned) == 0 {
-		return
+		return // Run closes the view to outside writes
 	}
 	v.store.mu.Lock()
+	v.scanning.Store(false)
 	if len(v.owned) > 0 {
 		v.commitOwned()
 	}
@@ -164,10 +185,17 @@ func (v *scanView) commit() {
 				}
 				val = in.stripReadOnly(val, base)
 			}
+			prog, outside := val, (*writeMask)(nil)
+			if len(v.outside) > 0 {
+				if _, key, ok := v.store.lookupLocked(name); ok {
+					outside = v.outside[key]
+				}
+				val = v.keepOutsideLocked(name, val)
+			}
 			v.store.writeLocked(name, val)
 			// What the program assigned is written in this leadership,
 			// the value it already held included (instance_push.go).
-			v.store.markMaskWrittenLocked(in, m)
+			v.store.markMaskWrittenLocked(in, m, prog, outside, v.pushed)
 			v.store.keepRefusedLocked(in)
 			if m != nil {
 				m.reset()
@@ -182,6 +210,9 @@ func (v *scanView) commit() {
 				}
 			}
 			m.reset()
+		}
+		if len(v.outside) > 0 {
+			val = v.keepOutsideLocked(name, val)
 		}
 		v.store.writeLocked(name, val)
 		delete(v.dirty, name)
