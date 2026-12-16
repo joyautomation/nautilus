@@ -81,59 +81,16 @@ func path2base(p string) string {
 // file that starts a process fails here until someone reads it and writes the
 // line.
 func TestEveryFileThatStartsAProcessIsListed(t *testing.T) {
-	listed := map[string]string{}
-	raw, err := os.ReadFile("testdata/check-reach.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, l := range strings.Split(string(raw), "\n") {
-		l = strings.TrimSpace(l)
-		if l == "" || strings.HasPrefix(l, "#") {
-			continue
-		}
-		f := strings.Fields(l)
-		if len(f) != 3 {
-			t.Fatalf("check-reach.txt: want \"kind path reason\", got %q", l)
-		}
-		if f[0] == "process" {
-			listed[f[1]] = f[2]
-		}
-	}
-	root := "../.."
+	listed := reachList(t, "process")
 	var found []string
-	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	for _, p := range goFiles(t) {
+		ok, err := startsProcess("../../" + p)
 		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			// dependency and build trees at the module root only: a directory
-			// of the same name deeper down is code of ours
-			if rel, _ := filepath.Rel(root, path); filepath.Dir(rel) == "." {
-				switch d.Name() {
-				case "vendor", "website", "dist":
-					return filepath.SkipDir
-				}
-			}
-			if d.Name() == ".git" || d.Name() == "node_modules" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		ok, perr := startsProcess(path)
-		if perr != nil {
-			return perr
+			t.Fatal(err)
 		}
 		if ok {
-			rel, _ := filepath.Rel(root, path)
-			found = append(found, filepath.ToSlash(rel))
+			found = append(found, p)
 		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 	sort.Strings(found)
 	seen := map[string]bool{}
@@ -148,4 +105,63 @@ func TestEveryFileThatStartsAProcessIsListed(t *testing.T) {
 			t.Errorf("check-reach.txt lists %s, which no longer starts a process (or is gone): delete the line", p)
 		}
 	}
+}
+
+// reachList is the lines of one kind in testdata/check-reach.txt: file → reason.
+func reachList(t *testing.T, kind string) map[string]string {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/check-reach.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]string{}
+	for _, l := range strings.Split(string(raw), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		f := strings.Fields(l)
+		if len(f) != 3 || f[0] != "process" && f[0] != "network" {
+			t.Fatalf("check-reach.txt: want \"process|network path reason\", got %q", l)
+		}
+		if f[0] == kind {
+			listed[f[1]] = f[2]
+		}
+	}
+	return listed
+}
+
+// goFiles is every non-test Go file in the module, as slash paths from its root.
+func goFiles(t *testing.T) []string {
+	t.Helper()
+	root := "../.."
+	var files []string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, path)
+		if d.IsDir() {
+			// dependency and build trees at the module root only: a directory
+			// of the same name deeper down is code of ours
+			if filepath.Dir(rel) == "." {
+				switch d.Name() {
+				case "vendor", "website", "dist":
+					return filepath.SkipDir
+				}
+			}
+			if d.Name() == ".git" || d.Name() == "node_modules" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
+			files = append(files, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
 }

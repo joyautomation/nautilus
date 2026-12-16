@@ -4,10 +4,10 @@
 # (check_reach_test.go) fails when a file starts to start a process (or stops)
 # without a line here, so a new one is looked at by a person.
 #
-# Format: kind path reason. kind is "process" today; a network list for the
-# packages that open sockets can add its own kind and its own scan.
+# Format: kind path reason. kind is "process" or "network"; the network lines
+# are at the end, with reasons of their own.
 #
-# Reasons: render = the browser, only with render on; run, deploy, commit,
+# Process reasons: render = the browser, only with render on; run, deploy, commit,
 # migrate, new, report = that naut command's own code; tool = a program under
 # tools/, not part of naut; test = a test helper package.
 process cmd/naut/configcommit.go commit
@@ -30,3 +30,126 @@ process tools/agents-eval/proc_unix.go tool
 process tools/agents-eval/run.go tool
 process tools/agents-eval/score.go tool
 process tools/quorum-mutants/main.go tool
+#
+# Network lines: every non-test Go file that can open a connection or a
+# listener (check_network_test.go says how it decides), with one word on what
+# sim-only does about it, the mode in which naut touches nothing real. It is
+# the same kind of list: decided by reading, and nothing acts on it yet. The
+# decisions by manifest key and driver kind are in internal/project/simonly.go.
+#
+# Network reasons: driver = only a real driver or a READ/WRITE channel uses it,
+# and none is built; off = belongs to a manifest key that is off; kept = naut's
+# own API listener, and sd_notify to what started naut; render = the browser
+# check, which is off; close = closes a connection, opens none; bundler = the
+# esbuild API, used to build, never to serve; command = another naut command,
+# which run and check do not start; tool, test = not part of naut.
+network alarm/channel/channeltest/http.go test
+network alarm/channel/channeltest/smtp.go test
+network alarm/channel/send/build.go off
+network alarm/channel/send/provider.go off
+network alarm/channel/send/smtp.go off
+network alarm/channel/send/webhook.go off
+network alarm/notify.go off
+network alarm/pgjournal/pgjournal.go off
+network auth/oidc/oidc.go off
+network auth/oidc/oidctest/oidctest.go test
+network camera/cameratest/onvif.go test
+network camera/cameratest/rtsp.go test
+network camera/discover.go off
+network camera/fetch.go off
+network camera/rtsp.go off
+network cmd/naut/alarmsmaster.go command
+network cmd/naut/authlive.go command
+network cmd/naut/camerasnapcmd.go command
+network cmd/naut/checkoutevidence.go off
+network cmd/naut/deploy.go command
+network cmd/naut/histcmd.go command
+network cmd/naut/hmi.go render
+network cmd/naut/iolinkparam.go command
+network cmd/naut/logixserve.go command
+network cmd/naut/ooscmd.go command
+network cmd/naut/pairrun.go off
+network cmd/naut/pairstream.go off
+network cmd/naut/paramscmd.go command
+network cmd/naut/plcnext_bench.go command
+network cmd/naut/prometheus.go command
+network cmd/naut/pull.go command
+network cmd/naut/pullio.go command
+network cmd/naut/push.go command
+network cmd/naut/redundancycmd.go command
+network cmd/naut/runcmd.go kept
+network cmd/naut/sdnotify.go kept
+network cmd/naut/siemens.go command
+network cmd/naut/tlsrun.go kept
+network cmd/naut/witness.go command
+network eip/cip/client.go driver
+network eip/cip/transport.go driver
+network examples/go-sdk/main.go tool
+network hist/hist.go command
+network internal/auditpg/pg.go off
+network internal/fence/socket_linux.go close
+network internal/floatip/system_linux.go off
+network internal/gopcuatest/gopcuatest.go test
+network internal/hmibuild/build.go bundler
+network internal/hmibuild/pack.go bundler
+network internal/hmicheck/browser.go render
+network internal/k8sapi/client.go off
+network internal/peertls/peertls.go off
+network internal/testmqtt/close.go test
+network internal/testmqtt/sameid.go test
+network internal/testmqtt/tcp.go test
+network internal/webpush/send.go off
+network logix/logixd/client.go command
+network modbus/driver.go driver
+network modbus/slave/server.go command
+network modbus/tcp.go driver
+network opcua/browse.go driver
+network opcua/client.go driver
+network opcua/internal/uasc/secure_channel.go off
+network opcua/internal/uaserver/channel_broker.go off
+network opcua/internal/uaserver/server.go off
+network opcua/server/server.go off
+network opcua/server/services.go off
+network opcua/subscribe.go driver
+network oplog/oplog.go off
+network optommp/driver.go driver
+network optommp/optommptest/fake.go test
+network optommp/rt_linux.go driver
+network optommp/stream.go driver
+network optommp/wire.go driver
+network playground/share/main.go tool
+network plcnext/gds.go driver
+network plcnext/gen/plc/gds/IDataAccessService_grpc.pb.go driver
+network plcnext/plcnexttest/fake.go test
+network profinet/device/rpc.go driver
+network profinet/driver_device.go driver
+network profinet/pntest/controller.go test
+network profinet/transport/packet_linux.go driver
+network prom/driver.go driver
+network prom/serve/serve.go command
+network quorum/node/elector.go off
+network quorum/node/transport.go off
+network redfish/client.go driver
+network redfish/mockup/server.go command
+network redfish/serve.go command
+network server/server.go off
+network server/tls_cert.go off
+network siemens/tiad/client.go command
+network siemens/tiad/tiadtest/contract.go test
+network siemens/tiad/tiadtest/contract_adopt_baseline.go test
+network siemens/tiad/tiadtest/fake.go test
+network siemens/tiad/tiadtest/process.go test
+network siemens/webapi/client.go driver
+network siemens/webapi/webapitest/server.go test
+network snmp/agent/agent.go command
+network snmp/agent/plant.go command
+network snmp/client.go driver
+network sparkplug/command.go off
+network sparkplug/host/mqtt.go driver
+network sparkplug/host/observe.go driver
+network sparkplug/internal/linkcut/linkcut.go test
+network sparkplug/node.go off
+network sparkplug/primaryhost.go off
+network sparkplug/redundant.go off
+network tools/jitter/main.go tool
+network tools/jitter/wakeup/main.go tool
