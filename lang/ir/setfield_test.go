@@ -1,9 +1,9 @@
 package ir
 
 import (
+	"runtime"
 	"strings"
 	"testing"
-	"time"
 )
 
 // writeMotorType is a two-level UDT: enough to exercise a leaf, a nested leaf,
@@ -306,11 +306,14 @@ func TestPathSegments(t *testing.T) {
 // Restoring a list onto an array is linear in its length (#710 S1b): a
 // pair's takeover restores every retained array within its first scan,
 // and a copy of the whole array per element made a 2000-element one take
-// 80 ms on a fast desktop (a lease's quarter is the bound). 32 times the
-// elements take about 32 times as long when linear and about 1000 times
-// when quadratic: the bound, 200x, leaves room for a loaded CI runner.
+// 80 ms on a fast desktop (a lease's quarter is the bound). The test
+// counts the bytes the restore allocates, not its time: a wall-clock ratio
+// on a shared CI runner failed twice on PRs that do not touch this (#1569).
+// 32 times the elements allocate about 32 times as many bytes when linear
+// and about 1000 times when quadratic (a copy of the array per element);
+// the bound, 200x, sits well between them and does not move with the load.
 func TestArrayRestoreIsLinear(t *testing.T) {
-	restore := func(n int) time.Duration {
+	restoreBytes := func(n int) uint64 {
 		ty := &Type{Kind: TypeArray, Elem: &Type{Kind: TypeReal}, ArrLen: n, ArrLoBound: 1}
 		cur := Value{Kind: TypeArray, Arr: make([]Value, n)}
 		for i := range cur.Arr {
@@ -320,23 +323,21 @@ func TestArrayRestoreIsLinear(t *testing.T) {
 		for i := range list {
 			list[i] = float64(i)
 		}
-		start := time.Now()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
 		out, err := SetFieldTyped(cur, ty, nil, list, "Table")
-		d := time.Since(start)
+		runtime.ReadMemStats(&after)
 		if err != nil || out.Arr[n-1].F != float64(n-1) {
 			t.Fatalf("restore of %d: %v, last %v", n, err, out.Arr[n-1])
 		}
-		return d
+		return after.TotalAlloc - before.TotalAlloc
 	}
-	small := time.Duration(1<<63 - 1)
-	for range 7 {
-		small = min(small, restore(500))
+	small := restoreBytes(500)
+	big := restoreBytes(16000)
+	if small == 0 {
+		t.Fatal("the restore of 500 elements allocated nothing: the counter is blind")
 	}
-	var big time.Duration
-	for range 3 { // best of three, stopping at the first within the bound
-		if big = restore(16000); big <= 200*small {
-			return
-		}
+	if ratio := float64(big) / float64(small); ratio > 200 {
+		t.Fatalf("500 elements allocate %d bytes, 16000 allocate %d (%.0fx, linear is about 32x): the restore is not linear", small, big, ratio)
 	}
-	t.Fatalf("500 elements in %s, 16000 in %s (%.0fx, linear is about 32x): the restore is not linear", small, big, float64(big)/float64(small))
 }
