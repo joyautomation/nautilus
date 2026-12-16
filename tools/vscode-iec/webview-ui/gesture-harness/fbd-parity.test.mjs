@@ -233,3 +233,22 @@ test('FBD empty networks say so: a routine with nothing drawn, and a lone empty 
 		assert.equal(await note('n:2'), null);
 	});
 });
+
+// A network that HAS content nautilus could not draw is not empty. Both
+// models are the real output for an L5X FBD sheet holding an element with no
+// nautilus form (`<Gizmo/>`): `naut logix graph` (the L5X view) draws it as a
+// block; `naut fbd graph` of the imported .fbd carries it as the
+// "// not imported (…)" comment.
+test('FBD empty text: a sheet with content that was not imported never says empty', async () => {
+	const L5X_VIEW = {"name":"Weird","nodes":[{"id":"s1.3","kind":"block","label":"Gizmo","layer":1,"net":1}],"edges":[],"networks":[{"number":1,"title":"Sheet 1"}],"scope":"Program:MainProgram"};
+	const IMPORTED = {"name":"MainProgram_Weird","nodes":[{"id":"cm:0","kind":"comment","label":"not imported (element Gizmo has no nautilus form)","layer":0,"line":7,"net":1}],"edges":[],"networks":[{"number":1,"line":6}],"vars":[]};
+	await withPage(async (b) => {
+		const note = () => b.eval(`document.querySelector('${band('n:1')} .empty-note')?.textContent ?? null`);
+		for (const model of [L5X_VIEW, IMPORTED]) {
+			await deliver(b, { type: 'model', model, title: 'main.fbd' });
+			await sleep(300);
+			assert.equal(await note(), null);
+			assert.equal(await b.eval(`!!document.querySelector('${band('n:1')}')`), true);
+		}
+	});
+});
