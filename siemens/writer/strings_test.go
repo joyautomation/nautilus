@@ -161,7 +161,6 @@ func TestStringRefusals(t *testing.T) {
 		{"r := REAL_TO_STRING(x);", "the Siemens writer doesn't translate REAL_TO_STRING yet (#1375): TIA writes +2.150000E+1 where nautilus writes 21.5"},
 		{"r := LREAL_TO_STRING(lx);", "LREAL_TO_STRING yet (#1375)"},
 		{"r := TO_STRING(x);", "REAL_TO_STRING yet (#1375)"},
-		{"b := STRING_TO_BOOL(s);", "STRING_TO_BOOL yet (#1375): TIA has no such conversion in SCL"},
 	} {
 		_, diags, _ := writeMain(t, c.st)
 		if len(diags) == 0 || !strings.Contains(fmt.Sprint(diags), c.want) {
@@ -272,14 +271,5 @@ END_PROGRAM
 		if len(diags) == 0 || !strings.Contains(fmt.Sprint(diags), "#1375") {
 			t.Errorf("%s: %v", c, diags)
 		}
-	}
-	// STRING_TO_BOOL stays refused: nautilus also takes any case and BOOL#TRUE.
-	_, diags, _ = Write(stringsInput(`PROGRAM main
-VAR_EXTERNAL Msg : STRING; Go : BOOL; END_VAR
-Go := STRING_TO_BOOL(Msg);
-END_PROGRAM
-`))
-	if len(diags) == 0 {
-		t.Error("STRING_TO_BOOL must stay refused")
 	}
 }

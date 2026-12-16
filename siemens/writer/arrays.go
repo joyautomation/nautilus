@@ -523,6 +523,9 @@ func (pw *progWriter) needsLift(e st.Expression) bool {
 			if p := pw.w.userFC(x.Name); p != nil && x.Callee == nil && pw.w.canFault(p) {
 				found = true
 			}
+			if _, _, ok := pw.parseCall(x); ok {
+				found = true
+			}
 		}
 	})
 	return found || pw.tooDeep(e)
@@ -652,6 +655,9 @@ func (pw *progWriter) liftIndex(b *strings.Builder, x *st.IndexExpr, in string, 
 func (pw *progWriter) liftCall(b *strings.Builder, x *st.CallExpr, in string, at int, sc *liftScope) (st.Expression, bool) {
 	if x.Callee != nil {
 		return x, true // the printer refuses it
+	}
+	if to, arg, ok := pw.parseCall(x); ok {
+		return pw.liftParse(b, x, to, arg, in, at, sc)
 	}
 	out := *x
 	p := pw.w.userFC(x.Name)

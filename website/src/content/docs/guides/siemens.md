@@ -536,7 +536,7 @@ that closes it.
 | Issue | Not translated yet |
 |---|---|
 | #1303 | WSTRING, and a STRING literal with characters outside ASCII |
-| #1375 | the conversions to and from STRING TIA has no match for: REAL and LREAL to STRING (TIA writes `+2.150000E+1` where nautilus writes `21.5`), TIME, BYTE, WORD, DWORD, LWORD, and STRING_TO_BOOL |
+| #1375 | the conversions to and from STRING TIA has no match for: REAL and LREAL to STRING (TIA writes `+2.150000E+1` where nautilus writes `21.5`) and STRING_TO_TIME (nautilus reads the whole IEC duration grammar). The others are written: BYTE to LWORD and TIME to STRING, and STRING_TO_BOOL and STRING_TO_BYTE to STRING_TO_LWORD as helper functions that read the text as nautilus does and stop the scan on text it refuses |
 | #1305 | the rest: an array of function block instances, an array temp (a function's local array included), an index inside a REPEAT's UNTIL, a function writing its own STRUCT or ARRAY input (TIA hands a function such an input by reference, so the write would reach the caller's variable), writing an element of a tag several tasks share, type aliases, converting an enumeration to anything but an integer (such as `TO_STRING`), ULINT and LWORD arithmetic, `VAR RETAIN` inside a block, an instance of your own block in a program's `VAR RETAIN`, reading or writing an instance's in-out from outside it, a manifest tag named inside a block when the project has several tasks, and more |
 
 Real limits keep their own words, such as a task interval over 60 s or a
