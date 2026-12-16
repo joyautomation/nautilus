@@ -19,6 +19,10 @@ type routineImport struct {
 	running int
 	// replaced is what the report counts for a routine import.
 	replaced uint32
+	// refused, when set, is asked about an import the SDK answered it did
+	// not make: nil when the controller holds it all the same, and it is
+	// then verified like any other. Unset, the SDK's word stands.
+	refused func(ctx context.Context, cause error) error
 }
 
 // importOnline is the part every one-shot online edit shares: open the
@@ -77,8 +81,19 @@ func importOnline(ctx context.Context, o Options, rep *Report, im routineImport,
 			return &OutcomeUnknownError{Step: step, Err: err}
 		}
 		// The SDK's word that the import did not take (a rung that does not
-		// verify, say): nothing changed.
-		return err
+		// verify, say): nothing changed, unless the controller says else.
+		if im.refused == nil {
+			return err
+		}
+		if err := im.refused(wctx, err); err != nil {
+			return err
+		}
+		rep.Applied, rep.Replaced = Online, replaced
+		if im.rungs {
+			rep.Replaced = uint32(im.running)
+		}
+		logf("online edit live: %s/%s replaced online, though the import was answered with an error", rep.Program, rep.Routine)
+		return verify(wctx)
 	}
 	if err := checkImport(step, evs); err != nil {
 		// The routine went in; its import log says something did not (a

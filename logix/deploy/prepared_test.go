@@ -72,6 +72,17 @@ func TestPreparedEditSendGates(t *testing.T) {
 	}
 }
 
+// An upload that does not read says nothing about a refused import: in
+// doubt, and not "it did not take", which takes the note out.
+func TestRefusedImportWithAnUploadThatDoesNotRead(t *testing.T) {
+	pe := &preparedEdit{plan: &OntoPlan{}, name: "Line/Calc"}
+	for _, after := range []string{"<RSLogix5000Content>", "", `<RSLogix5000Content><Controller Name="C"/></RSLogix5000Content>`} {
+		if err := pe.refused([]byte(after), errors.New("finalize failed")); !errors.As(err, new(*OutcomeUnknownError)) {
+			t.Errorf("%q: %v", after, err)
+		}
+	}
+}
+
 // The editor holds one session for hours. target.logix.serial is checked
 // when it opens, before the upload, and again right before each edit: a
 // controller swapped behind the comm path gets nothing.

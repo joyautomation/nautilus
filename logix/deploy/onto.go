@@ -134,7 +134,8 @@ type OntoPlan struct {
 	aliases map[string]string                 // a new tag → what it is an alias for, "" for none
 	patches map[string][]byte                 // tagKey → an existing tag's element, its settings changed
 	want    []settingCheck
-	sent    [][2]string // each setting sent: its name and value
+	sent    [][2]string                // each setting sent: its name and value
+	mine    map[string]diff.RoutineSum // what the project holds
 	// What the controller holds, for TakeLoaded.
 	theirs struct {
 		routines map[string]diff.RoutineSum
@@ -208,7 +209,7 @@ func PlanOnto(in OntoInput) (*OntoPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &OntoPlan{in: in, bodies: map[string][]byte{}, sums: map[string]string{}, ours: map[string]string{}, tags: map[string][]byte{}, aliases: map[string]string{}, patches: map[string][]byte{}}
+	p := &OntoPlan{in: in, mine: pr, bodies: map[string][]byte{}, sums: map[string]string{}, ours: map[string]string{}, tags: map[string][]byte{}, aliases: map[string]string{}, patches: map[string][]byte{}}
 	p.theirs.routines, p.theirs.tags, p.theirs.settings = up, map[string]bool{}, map[string]string{}
 	for _, t := range scopedTags(uf) {
 		p.theirs.tags[strings.TrimPrefix(strings.ReplaceAll(t.key, "/", "."), ".")] = true
@@ -411,7 +412,16 @@ func (p *OntoPlan) routine(it diff.Item, up, pr diff.RoutineSum, overwrite bool)
 		p.refuse("routine %s was sent before, by a write or an online edit, and the controller holds the version from before that (%s): it never took, or somebody took it back on the controller. Find out which, then name it to send the project's: --overwrite %s", it.Name, strings.Join(it.Details, "; "), it.Name)
 		return "refused"
 	}
+	// putBack is the mirror of it: the controller holds what was sent, and
+	// the project the version from before that. Its owner took the edit back,
+	// or the edit never took and somebody made the same one on the
+	// controller by hand.
+	putBack := func() string {
+		p.refuse("routine %s is in the project as it was before the last write or online edit of it, and the controller holds what that one sent (%s). Taken back in the project: name it to send that, --overwrite %s. Made on the controller by hand: %s", it.Name, strings.Join(it.Details, "; "), it.Name, again)
+		return "refused"
+	}
 	unasked := p.in.Online && len(sentBefore) > 0 && !overwrite
+	back := p.in.Online && !overwrite && p.putBack(p.in.Base, it.Name)
 	if it.Verdict == diff.EquivalentText {
 		// The same code, spelled or commented differently. An edit of the
 		// project's goes. Anything else stays and is named, but for what the
@@ -419,8 +429,11 @@ func (p *OntoPlan) routine(it diff.Item, up, pr diff.RoutineSum, overwrite bool)
 		// the project changed may go all the same.
 		switch {
 		case overwrite || known && base.Project != "" && projMoved && !ctrlMoved:
-			if unasked {
+			switch {
+			case unasked:
 				return takenBack()
+			case back:
+				return putBack()
 			}
 			return send(&p.Replace, sentBefore...)
 		case !known || base.Project == "" && !ctrlMoved:
@@ -447,8 +460,20 @@ func (p *OntoPlan) routine(it diff.Item, up, pr diff.RoutineSum, overwrite bool)
 		return stay("differs, though neither the project nor the controller changed it since the import (to send the project's: --overwrite " + it.Name + ")")
 	case unasked:
 		return takenBack()
+	case back:
+		return putBack()
 	}
 	return send(&p.Replace, sentBefore...)
+}
+
+// putBack says only the note of an earlier write makes the controller's
+// routine the project's own, while the project holds the version from before
+// that write. Who made the two differ is then not known.
+func (p *OntoPlan) putBack(b *Base, name string) bool {
+	_, e, ok := b.routine(name)
+	k := strings.ToLower(name)
+	return ok && e.Sent != nil && e.Sent.Controller != "" && p.theirs.routines[k].Sum == e.Sent.Controller &&
+		e.Project != "" && e.Project != e.Sent.Project && p.mine[k].Sum == e.Project
 }
 
 // notThisEdit is why a routine's settings stay when the plan is for another.
@@ -459,7 +484,7 @@ const notThisEdit = "not part of this edit"
 // that would do or refuse, here it is only named. Nothing settles it: the
 // next plan finds it as it is.
 func (p *OntoPlan) otherRoutine(it diff.Item, up, pr diff.RoutineSum) string {
-	q := &OntoPlan{in: p.in, sums: map[string]string{}, ours: map[string]string{}, docs: p.docs}
+	q := &OntoPlan{in: p.in, sums: map[string]string{}, ours: map[string]string{}, docs: p.docs, mine: p.mine, theirs: p.theirs}
 	q.in.Only = ""
 	q.routine(it, up, pr, false)
 	list := func(details ...string) {
@@ -1421,11 +1446,12 @@ func (p *OntoPlan) Document() ([]byte, error) {
 // controller holds exactly: that write was loaded, so this is what the two
 // have in common now. Whatever the controller holds otherwise later,
 // the import's version too, is then a change made there. It says whether
-// there was any.
+// there was any. An online edit leaves the note of a routine it would not
+// send by that note alone (putBack): taken in, it would go the next time.
 func (p *OntoPlan) TakeLoaded(b *Base) (took bool) {
 	for _, name := range sortedNames(b.Routines) {
 		e := b.Routines[name]
-		if e.Sent != nil && e.Sent.Controller != "" && p.theirs.routines[strings.ToLower(name)].Sum == e.Sent.Controller {
+		if e.Sent != nil && e.Sent.Controller != "" && p.theirs.routines[strings.ToLower(name)].Sum == e.Sent.Controller && !(p.in.Online && p.putBack(b, name)) {
 			b.SetRoutine(name, BaseRoutine{Controller: e.Sent.Controller, Project: e.Sent.Project})
 			took = true
 		}

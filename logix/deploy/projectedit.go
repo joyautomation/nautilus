@@ -257,7 +257,6 @@ func (up *PreparedEdit) send(ctx context.Context, o Options, e ProjectEdit, rep 
 	}
 	// The note goes into the base before anything can reach the controller:
 	// an edit whose end nobody sees is then still known to be the project's.
-	sent := false
 	takeBack := func() error { return nil }
 	record := o.BeforeEdit
 	o.BeforeEdit = func(rep *Report) (string, error) {
@@ -268,15 +267,25 @@ func (up *PreparedEdit) send(ctx context.Context, o Options, e ProjectEdit, rep 
 			}
 			takeBack = undo
 		}
-		said := ""
-		if record != nil {
-			var err error
-			if said, err = record(rep); err != nil {
-				return "", err
-			}
+		if record == nil {
+			return "", nil
 		}
-		sent = true
-		return said, nil
+		return record(rep)
+	}
+	// An import answered with an error is looked up on the controller: the
+	// note goes only when that holds the old routine, and the same upload
+	// serves the verify when it holds the new one.
+	r.im.refused = func(wctx context.Context, cause error) error {
+		f, raw, err := upload(wctx, "after")
+		if err != nil {
+			return doubtRefused(name, fmt.Errorf("%w. The controller could not be read after it: %v", cause, err))
+		}
+		if err := pe.refused(raw, cause); err != nil {
+			return err
+		}
+		upload = func(context.Context, string) (*l5x.File, []byte, error) { return f, raw, nil }
+		rep.Warnings = append(rep.Warnings, fmt.Sprintf("the import was answered with an error, and the controller holds routine %s as it was sent all the same: %v", name, cause))
+		return nil
 	}
 	err := importOnline(ctx, o, rep, r.im, logf, func(wctx context.Context) error {
 		return pe.verify(wctx, e, rep, upload, commPath, logf)
@@ -289,12 +298,9 @@ func (up *PreparedEdit) send(ctx context.Context, o Options, e ProjectEdit, rep 
 		return err
 	}
 	if err != nil {
-		// Not sent, or the controller's word that it took nothing.
+		// Not sent, or the controller holds what it held.
 		if uerr := takeBack(); uerr != nil {
 			rep.Warnings = append(rep.Warnings, fmt.Sprintf("%s still says that routine %s was sent (%v): the next edit of it has to be named, --overwrite %s", BaseName, name, uerr, name))
-		}
-		if sent {
-			err = &ImportRefusedError{Err: err, Check: checkRoutine(name)}
 		}
 	}
 	return err
@@ -310,14 +316,38 @@ func (e *NoteError) Error() string {
 
 func (e *NoteError) Unwrap() error { return e.Err }
 
-// ImportRefusedError is an online import the SDK answered it did not make.
+// refused judges an import the SDK answered it did not make by after, an
+// upload made since: nil when the controller holds what was sent.
+func (pe *preparedEdit) refused(after []byte, cause error) error {
+	k := strings.ToLower(pe.name)
+	sums, err := diff.Fingerprints(after)
+	if err != nil {
+		return doubtRefused(pe.name, fmt.Errorf("%w. The upload after it does not read: %v", cause, err))
+	}
+	switch now := sums[k].Sum; {
+	case now != "" && now == pe.plan.sums[k]:
+		return nil
+	case now != "" && now == pe.plan.theirs.routines[k].Sum:
+		return &ImportRefusedError{Err: cause, Routine: pe.name}
+	}
+	return doubtRefused(pe.name, fmt.Errorf("%w. The controller now holds the routine neither as it was nor as it was sent", cause))
+}
+
+// doubtRefused is an import answered with an error, of which the controller
+// does not say whether it took. The note in the base stays.
+func doubtRefused(name string, err error) error {
+	return &OutcomeUnknownError{Step: "online import", Err: fmt.Errorf("%w. Unless the controller turns out to hold it, the next edit of it has to be named: --overwrite %s", err, name)}
+}
+
+// ImportRefusedError is an online import the SDK answered it did not make,
+// and the controller, uploaded again, holds the routine it held.
 type ImportRefusedError struct {
-	Err   error
-	Check string // what to look at now
+	Err     error
+	Routine string // "Program/Routine"
 }
 
 func (e *ImportRefusedError) Error() string {
-	return fmt.Sprintf("%v\nThe answer is that the import did not take, so the controller should hold what it held. %s", e.Err, e.Check)
+	return fmt.Sprintf("%v\nThe import did not take: an upload made after it shows routine %s on the controller as it was before", e.Err, e.Routine)
 }
 
 func (e *ImportRefusedError) Unwrap() error { return e.Err }

@@ -44,7 +44,8 @@ type lineController struct {
 	// onImport changes what the controller holds after an import.
 	onImport func(string) string
 	// failImport answers the import with this error, nothing imported.
-	failImport string
+	failImport  string
+	applyAnyway bool // and it goes in all the same
 	// uploads counts; failUpload fails the one of that number.
 	uploads, failUpload int
 	// onUpload runs when an upload is asked for, before it is made.
@@ -134,6 +135,9 @@ func (f *lineController) serve(w http.ResponseWriter, r *http.Request) {
 		ok(map[string]any{"mode": "Run"})
 	case strings.HasSuffix(r.URL.Path, "/import-rungs"), strings.HasSuffix(r.URL.Path, "/partial-import-with-target"):
 		if f.failImport != "" {
+			if f.applyAnyway {
+				f.take(string(f.files[body["file"].(string)]), body)
+			}
 			_, _ = w.Write([]byte(f.failImport))
 			return
 		}
@@ -216,6 +220,16 @@ func (f *lineController) edit(proj string, more ...string) (stdout, stderr strin
 		return code
 	})
 	return stdout, stderr, code
+}
+
+// save is what the controller holds, as an uploaded file.
+func (f *lineController) save(t *testing.T) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "up.L5X")
+	if err := os.WriteFile(p, []byte(f.running), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 func baseOf(t *testing.T, proj string) *deploy.Base {
@@ -801,10 +815,12 @@ func TestLogixOnlineProjectPreview(t *testing.T) {
 		more  []string
 		code  int
 		says  []string
+		not   []string
 	}{
 		{name: "nothing changed", says: []string{"nothing to send: the project changes nothing", "nothing sent, and nothing to send", "online edits: allowed"}},
 		{name: "one changed", setup: []func(*testing.T, string){calc}, says: []string{"routines to replace:\n  Line/Calc\n", "nothing sent; --online would send routine Line/Calc as an online edit"}},
-		{name: "edits refused", setup: []func(*testing.T, string){calc, refuse}, says: []string{"would send routine Line/Calc", "online edits: refused"}},
+		{name: "edits refused", setup: []func(*testing.T, string){calc, refuse}, says: []string{"routines to replace:\n  Line/Calc\n", "--online would be refused: refusing an online edit", "target.logix.writes is not allowed", "nothing sent; the routine it would be about is Line/Calc"}, not: []string{"would send routine", "online edits: allowed"}},
+		{name: "another comm path", setup: []func(*testing.T, string){calc}, more: []string{"--comm-path", `EmulateEthernet\192.0.2.99`}, says: []string{"routines to replace:\n  Line/Calc\n", `--online would be refused: refusing an online edit at --comm-path EmulateEthernet\192.0.2.99`}, not: []string{"would send routine", "online edits: allowed"}},
 		{name: "two changed", setup: []func(*testing.T, string){calc, ladder}, says: []string{"Line/Calc", "Line/Ladder", "--online would send nothing now: the project changed 2 routines"}},
 		{name: "two changed, one named", setup: []func(*testing.T, string){calc, ladder}, more: []string{"--routine", "Line/Ladder"}, says: []string{"would send routine Line/Ladder", "routine Line/Calc\n      changed in the project"}},
 		{name: "a preset", setup: []func(*testing.T, string){func(t *testing.T, proj string) { editProject(t, proj, "Line_Ladder.ld", "PT := T#5S", "PT := T#7S") }}, says: []string{"would send nothing now", "a download is needed", "naut does not download a project that records its Logix programs yet"}},
@@ -826,6 +842,11 @@ func TestLogixOnlineProjectPreview(t *testing.T) {
 				t.Errorf("exit %d, want %d:\n%s%s", code, c.code, out, stderr)
 			}
 			wantAll(t, out+stderr, c.says...)
+			for _, no := range c.not {
+				if strings.Contains(out, no) {
+					t.Errorf("it promises %q:\n%s", no, out)
+				}
+			}
 			if _, err := os.Stat(filepath.Join(proj, "journal")); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("a preview has nothing to journal: %v", err)
 			}
@@ -938,8 +959,8 @@ func TestLogixOnlineProjectAfterAWriteNotHeld(t *testing.T) {
 	}
 }
 
-// An import the SDK says it did not make leaves no note; one whose answer
-// settles nothing does.
+// An import the SDK says it did not make leaves no note once the controller
+// is seen to hold the old routine; one whose answer settles nothing does.
 func TestLogixOnlineProjectAnImportThatFails(t *testing.T) {
 	up := splitUpload(t)
 	const refused = `{"ok":false,"error":{"kind":"operation_failed","message":"the import was cancelled due to errors"},"events":[]}`
@@ -949,8 +970,8 @@ func TestLogixOnlineProjectAnImportThatFails(t *testing.T) {
 		noted        bool
 		says         string
 	}{
-		{"refused", refused, false, false, "\nThe answer is that the import did not take"},
-		{"refused, after a write", refused, true, true, "\nThe answer is that the import did not take"},
+		{"refused", refused, false, false, "\nThe import did not take: an upload made after it shows routine Line/Calc on the controller as it was before"},
+		{"refused, after a write", refused, true, true, "\nThe import did not take: an upload made after it"},
 		{"no word", strings.Replace(refused, `"message"`, `"fatal":true,"message"`, 1), false, true, "OUTCOME UNKNOWN"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -970,13 +991,152 @@ func TestLogixOnlineProjectAnImportThatFails(t *testing.T) {
 			if code != 1 || len(f.imports) != 0 {
 				t.Errorf("exit %d, %d import(s):\n%s%s", code, len(f.imports), out, stderr)
 			}
-			wantAll(t, stderr, c.says, "Routine Line/Calc not listed: the controller holds the edit")
+			wantAll(t, stderr, c.says)
+			if want := map[bool]int{true: 2, false: 1}[c.answer == refused]; f.uploads != want {
+				t.Errorf("%d upload(s), want %d", f.uploads, want)
+			}
 			now := baseOf(t, proj)
 			if (now.Routines["Line/Calc"].Sent != nil) != c.noted || c.answer == refused && !reflect.DeepEqual(was, now) {
 				t.Errorf("the base: %+v, was %+v", now.Routines["Line/Calc"], was.Routines["Line/Calc"])
 			}
 			if es := journalOf(t, filepath.Join(proj, "journal")); len(es) != 2 || es[1].Result != "unknown" {
 				t.Errorf("journal: %+v", es)
+			}
+		})
+	}
+}
+
+// An import answered with an error is the controller's to judge, not the
+// SDK's (#1957's re-check, S1).
+func TestLogixOnlineProjectARefusedImportIsLookedUp(t *testing.T) {
+	up := splitUpload(t)
+	raw := readText(t, up)
+	start := func(t *testing.T, anyway bool) (string, *lineController) {
+		t.Helper()
+		proj := lineProject(t, up)
+		editProject(t, proj, "Line_Calc.st", "1000", "2000")
+		f := newLineController(t, up)
+		f.failImport, f.applyAnyway = `{"ok":false,"error":{"kind":"operation_failed","message":"finalize failed"},"events":[]}`, anyway
+		return proj, f
+	}
+	result := func(t *testing.T, proj, want string) {
+		t.Helper()
+		if es := journalOf(t, filepath.Join(proj, "journal")); len(es) != 2 || string(es[1].Result) != want {
+			t.Errorf("journal: %+v", es)
+		}
+	}
+	t.Run("it went in", func(t *testing.T) {
+		proj, f := start(t, true)
+		out, stderr, code := f.edit(proj)
+		if code != 0 || len(f.imports) != 1 || f.uploads != 2 {
+			t.Fatalf("exit %d, %d import(s), %d upload(s):\n%s%s", code, len(f.imports), f.uploads, out, stderr)
+		}
+		wantAll(t, out, "online edit done and verified")
+		wantAll(t, stderr, "the controller holds routine Line/Calc as it was sent all the same", "finalize failed")
+		result(t, proj, "ok")
+		if e := baseOf(t, proj).Routines["Line/Calc"]; e.Sent != nil {
+			t.Errorf("not settled: %+v", e)
+		}
+		// So what comes next is judged right: the project's next edit goes,
+		// and one taken back in Studio is a change there.
+		f.failImport, f.applyAnyway = "", false
+		sent := f.running
+		f.running = raw
+		if _, stderr, code := f.edit(proj); len(f.imports) != 1 {
+			t.Errorf("taken back in Studio, and sent again: exit %d\n%s", code, stderr)
+		}
+		f.running = sent
+		editProject(t, proj, "Line_Calc.st", "2000", "4000")
+		if _, stderr, code := f.edit(proj); code != 0 || len(f.imports) != 2 {
+			t.Errorf("the next edit: exit %d\n%s", code, stderr)
+		}
+	})
+	t.Run("it went in, and more moved", func(t *testing.T) {
+		proj, f := start(t, true)
+		f.onImport = func(s string) string { return strings.Replace(s, "GT(", "GE(", 1) }
+		_, stderr, code := f.edit(proj)
+		if code != 1 || baseOf(t, proj).Routines["Line/Calc"].Sent == nil {
+			t.Errorf("exit %d, and the note has to stay:\n%s", code, stderr)
+		}
+		wantAll(t, stderr, "OUTCOME UNKNOWN")
+	})
+	for name, set := range map[string]func(*lineController){
+		"no upload after it": func(f *lineController) { f.failUpload = 2 },
+		"an upload that does not read": func(f *lineController) {
+			f.onUpload = func() {
+				if f.uploads == 1 {
+					f.running = "<RSLogix5000Content>"
+				}
+			}
+		},
+		"a third version": func(f *lineController) {
+			f.applyAnyway, f.onImport = true, func(s string) string { return strings.Replace(s, "2000", "3000", 1) }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			proj, f := start(t, false)
+			set(f)
+			_, stderr, code := f.edit(proj)
+			if code != 1 || baseOf(t, proj).Routines["Line/Calc"].Sent == nil {
+				t.Errorf("exit %d, and the note has to stay:\n%s", code, stderr)
+			}
+			wantAll(t, stderr, "OUTCOME UNKNOWN", "finalize failed", "the next edit of it has to be named: --overwrite Line/Calc")
+			result(t, proj, "unknown")
+		})
+	}
+}
+
+// The controller holds what was sent, and only the note of that says so,
+// while the project is back at the version from before: somebody may have
+// made the same change by hand, so it asks (#1957's re-check, S2).
+func TestLogixOnlineProjectPutBackAfterAnEditInDoubt(t *testing.T) {
+	up := splitUpload(t)
+	for name, c := range map[string]struct{ file, from, to, routine string }{
+		"code":      {"Line_Calc.st", "1000", "2000", "Line/Calc"},
+		"a comment": {"Line_Ladder.ld", "RUNG r0", "RUNG r0 (* Lamp on *)", "Line/Ladder"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			proj := lineProject(t, up)
+			editProject(t, proj, c.file, c.from, c.to)
+			f := newLineController(t, up)
+			f.failUpload = 2
+			if _, stderr, code := f.edit(proj); code != 1 || len(f.imports) != 1 {
+				t.Fatalf("exit %d:\n%s", code, stderr)
+			}
+			editProject(t, proj, c.file, c.to, c.from)
+			asks := "routine " + c.routine + " is in the project as it was before the last write or online edit of it, and the controller holds what that one sent"
+			refused := func(n int, more ...string) {
+				t.Helper()
+				out, stderr, code := f.edit(proj, more...)
+				if code != 1 || len(f.imports) != n {
+					t.Errorf("exit %d, %d import(s), want %d:\n%s%s", code, len(f.imports), n, out, stderr)
+				}
+				wantAll(t, stderr, asks, "--overwrite "+c.routine)
+			}
+			refused(1)
+			refused(1, "--routine", c.routine)
+			// An edit of another routine does not take the note in, which
+			// would let this one go the next time.
+			editFile(t, filepath.Join(proj, "Line_Logic.fbd"), func(s string) string { return strings.ReplaceAll(s, "Flag", "Lamp") })
+			if out, stderr, code := f.edit(proj, "--routine", "Line/Logic"); code != 0 || len(f.imports) != 2 {
+				t.Fatalf("another routine: exit %d:\n%s%s", code, out, stderr)
+			} else {
+				wantAll(t, out, "NOT sent", "is in the project as it was before the last write or online edit of it")
+			}
+			refused(2)
+			// Nor does a write --onto of the project as it now is take the
+			// question away: its note is the old version's.
+			if _, stderr, code := ontoRun(t, proj, f.save(t)); code != 0 {
+				t.Fatalf("write --onto: exit %d:\n%s", code, stderr)
+			}
+			if out, stderr, code := f.edit(proj); code != 1 || len(f.imports) != 2 {
+				t.Errorf("after a write: exit %d, %d import(s):\n%s%s", code, len(f.imports), out, stderr)
+			}
+			if out, stderr, code := f.edit(proj, "--overwrite", c.routine); code != 0 || len(f.imports) != 3 {
+				t.Errorf("named: exit %d:\n%s%s", code, out, stderr)
+			}
+			if e := baseOf(t, proj).Routines[c.routine]; e.Sent != nil {
+				t.Errorf("verified, and still %+v", e)
 			}
 		})
 	}

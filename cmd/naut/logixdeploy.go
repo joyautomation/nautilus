@@ -425,13 +425,15 @@ func runLogixDeploy(args []string) (code int) {
 	// An online edit changes the program the controller runs: only one
 	// target.logix.writes allows, at the comm path and through the logixd
 	// the manifest names. Refused before the controller is read.
-	if *online {
+	// The preview asks it too, so that it promises nothing this refuses.
+	var gate *deploy.WritesRefusedError
+	if *online || recorded {
 		eff := *agent
 		if eff == "" && os.Getenv("NAUTILUS_LOGIXD_URL") == "" {
 			eff = p.agent
 		}
 		effective := logixd.New(eff, "").BaseURL
-		if gate := p.writeTarget().gate(*commPath, effective, false, ""); gate != nil {
+		if gate = p.writeTarget().gate(*commPath, effective, false, ""); gate != nil && *online {
 			fmt.Fprintln(os.Stderr, "naut logix deploy: "+gate.Error())
 			journalWriteRefusal(p.writeTarget(), "naut logix deploy --online", actionLogixEdit, "",
 				map[string]any{"commPath": p.target.CommPath, "askedCommPath": *commPath, "agent": agentURL(effective)}, gate.Error(), *token)
@@ -551,7 +553,7 @@ func runLogixDeploy(args []string) (code int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 	defer cancel()
 	if recorded && !*online {
-		return previewProjectEdit(ctx, opts, edit, p.writes)
+		return previewProjectEdit(ctx, opts, edit, gate)
 	}
 	var rep *deploy.Report
 	if recorded {
@@ -641,7 +643,8 @@ const downloadRecorded = "naut does not download a project that records its Logi
 
 // previewProjectEdit is naut logix deploy without a mode, on a project that
 // records its Logix programs: what --online would do now, and nothing sent.
-func previewProjectEdit(ctx context.Context, o deploy.Options, e deploy.ProjectEdit, writes bool) int {
+// gate is what --online would refuse before it reads the controller.
+func previewProjectEdit(ctx context.Context, o deploy.Options, e deploy.ProjectEdit, gate *deploy.WritesRefusedError) int {
 	pv, err := deploy.PreviewProjectEdit(ctx, o, e)
 	if err != nil {
 		return reportErr("deploy", err)
@@ -649,18 +652,25 @@ func previewProjectEdit(ctx context.Context, o deploy.Options, e deploy.ProjectE
 	for _, w := range pv.Warnings {
 		fmt.Fprintln(os.Stderr, "naut logix deploy: warning:", w)
 	}
+	if gate != nil {
+		fmt.Printf("--online would be refused: %v\n", gate)
+	}
 	switch {
 	case pv.Refused != nil:
 		fmt.Printf("nothing sent, and --online would send nothing now: %v\n", pv.Refused)
 		if errors.As(pv.Refused, new(*deploy.NeedsDownloadError)) {
 			fmt.Println(downloadRecorded)
 		}
+	case pv.Routine != "" && gate != nil:
+		fmt.Printf("nothing sent; the routine it would be about is %s\n", pv.Routine)
 	case pv.Routine != "":
 		fmt.Printf("nothing sent; --online would send routine %s as an online edit\n", pv.Routine)
 	default:
 		fmt.Println("nothing sent, and nothing to send")
 	}
-	fmt.Printf("online edits: %s (target.logix.writes)\n", allowedWord(writes))
+	if gate == nil {
+		fmt.Println("online edits: allowed (target.logix.writes)")
+	}
 	return 0
 }
 

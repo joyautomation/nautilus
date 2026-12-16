@@ -618,6 +618,40 @@ func TestNoteSentSettlesWhatWasLoaded(t *testing.T) {
 	}
 }
 
+// An online plan leaves the one note it would not act on by itself: the
+// project is back at the version from before it. A write --onto takes every
+// note in that the controller holds.
+func TestTakeLoadedLeavesANoteTheProjectWentBackOn(t *testing.T) {
+	const name = "P/Main"
+	held := ontoBase(t, ontoUp, ontoUp).Routines[name].Controller
+	older := strings.Replace(ontoUp, "A := 1;", "A := 2;", 1)
+	was := ontoBase(t, older, older).Routines[name].Controller
+	for what, c := range map[string]struct {
+		online  bool
+		project string // what the base had of the project before the note
+		sent    string
+		took    bool
+	}{
+		"back, online":                   {true, was, held, false},
+		"back, write --onto":             {false, was, held, true},
+		"a third version, online":        {true, "third", held, true},
+		"nothing known before, online":   {true, "", held, true},
+		"the note says the same, online": {true, was, was, true},
+	} {
+		b := NewBase()
+		b.Routines[name] = BaseRoutine{Controller: "before", Project: c.project, Sent: &SentRoutine{Controller: held, Project: c.sent}}
+		in := ontoIn(older, b)
+		in.Online = c.online
+		p, err := PlanOnto(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if took := p.TakeLoaded(b); took != c.took || (b.Routines[name].Sent == nil) != c.took {
+			t.Errorf("%s: took %v, %+v", what, took, b.Routines[name])
+		}
+	}
+}
+
 // Two references to one tag are two drawings: each takes its own.
 func TestKeepDrawingOfTwoReferencesToOneTag(t *testing.T) {
 	refs := func(a, b, c string) string {
