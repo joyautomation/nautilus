@@ -54,6 +54,9 @@ func readUpload(path string) ([]byte, *l5x.File, error) {
 func readBase(who, dir string, strict bool) (*deploy.Base, error) {
 	b, err := deploy.ReadBase(dir)
 	var bad *deploy.BaseUnreadableError
+	if errors.As(err, &bad) && strict && bad.OlderWriter {
+		return nil, fmt.Errorf("%s: %s: an online edit needs to know what it says, so nothing is sent (the one way out is the command above, once per structured text routine)", bad.Path, bad.Why)
+	}
 	if errors.As(err, &bad) && strict {
 		return nil, fmt.Errorf("%s: %s: an online edit needs to know what it says, so nothing is sent: repair it, or take it back from version control", bad.Path, bad.Why)
 	}
@@ -505,7 +508,19 @@ func runLogixBase(args []string) int {
 	// A file that does not read is not replaced: it may be a newer naut's,
 	// or hold a merge to finish.
 	b, err := deploy.ReadBase(*dir)
-	if err != nil {
+	var bad *deploy.BaseUnreadableError
+	if errors.As(err, &bad) && bad.OlderWriter {
+		// The one way out the message names: the old file's entries of
+		// structured text routines are of text no longer sent, so they go
+		// (the controller's upload says which routines those are); the
+		// rest of the file stays.
+		var dropped int
+		b, dropped, err = deploy.ReadOlderBase(*dir, func(key string) bool { return uploadRoutineIsST(uf, key) })
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Printf("%s was written by an older naut: its entries for %d structured text routine(s) are dropped, the rest is kept\n", deploy.BaseName, dropped)
+	} else if err != nil {
 		return fail(fmt.Errorf("%w; nothing accepted (put the file right, or delete it)", err))
 	}
 	if b == nil {
@@ -524,4 +539,24 @@ func runLogixBase(args []string) int {
 	}
 	fmt.Println("wrote", filepath.Join(*dir, deploy.BaseName))
 	return 0
+}
+
+// uploadRoutineIsST says whether the upload holds the routine PROGRAM/ROUTINE
+// as structured text.
+func uploadRoutineIsST(uf *l5x.File, key string) bool {
+	prog, routine, ok := strings.Cut(key, "/")
+	if !ok || uf == nil || uf.Controller == nil {
+		return false
+	}
+	for _, pg := range uf.Controller.Programs {
+		if pg.Name != prog {
+			continue
+		}
+		for _, r := range pg.Routines {
+			if r.Name == routine {
+				return strings.EqualFold(r.Type, "ST")
+			}
+		}
+	}
+	return false
 }

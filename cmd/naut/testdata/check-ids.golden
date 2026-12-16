@@ -115,6 +115,7 @@ logix/rail
 logix/reset
 logix/restart
 logix/st
+logix/st-source
 logix/string-unmeasured
 logix/system-tag
 logix/time

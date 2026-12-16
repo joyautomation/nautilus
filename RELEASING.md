@@ -291,10 +291,37 @@ The first release where `EXIT;` outside every loop is a compile error
 (task check-exit-outside-loop). Before its tag:
 
 - [ ] **The release notes' "Upgrading" section carries this line:**
-  - **`EXIT;` outside a FOR, WHILE or REPEAT is now an error.** It used to
-    compile, and at run time it skipped the rest of the statements around
-    it. Logix refused it at import. Remove it or put it inside a loop. No
+  - **`EXIT;` and `CONTINUE;` outside a FOR, WHILE or REPEAT are now
+    errors.** They used to compile, and at run time a stray one ended the
+    block's whole scan (`RETURN` does exactly that, so use it if that is
+    what you meant). Logix refused it at import. Remove it or put it inside a loop. No
     example or doc in the repo has one.
+
+The first release that writes an ST routine as its own text (tasks
+logix-st-comments, logix-diff-st-parens). Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries these lines:**
+  - **A structured text routine goes to the controller with its comments,
+    blank lines and parentheses as written**, not rebuilt from the parse
+    tree. An untouched Studio routine now compares as the same. Comments
+    that start `@allow` or `@logix` are not sent.
+  - **An older `logix-base.json` is read as no base** (its format is
+    `1.1`, now `1.1.st2`): its project fingerprints are of the old text, so
+    it could not tell who changed a routine. `naut logix write --onto`
+    names the reason; import the project again, or run
+    `naut logix base --accept PROGRAM/ROUTINE --from <a fresh upload>` per
+    routine (it drops the old entries of ST routines and keeps the rest of
+    the file; the ladder entries are refused until one accept). That accept
+    takes the project's present text of the routine as unchanged, so a
+    routine nobody edited is left alone and a Studio edit stays; a project
+    edit made before the upgrade is not seen and needs `--overwrite`. A
+    project with no `.st` file keeps its base. Until then a routine that
+    differs is refused, never sent.
+  - **The text of an ST routine is checked before it is written.** A
+    statement whose own text does not read as the tree's tokens (a nested
+    comment is one comment now, with its inner delimiters broken up) goes
+    from the tree; a routine that cannot go as text goes without comments,
+    with the warning `logix/st-source`.
 
 After that release, remove this paragraph.
 

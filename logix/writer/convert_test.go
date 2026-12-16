@@ -99,7 +99,7 @@ func TestConversionsWritten(t *testing.T) {
 		// REAL → integer, TIME: the store rounds
 		"d := r;", "i := r;", "s := r;", "t := r;",
 		// integer division
-		"d := (a / 2);",
+		"d := a / 2;",
 		// a comparison and an index of their own beside a REAL
 		"IF ((((((d MOD 65536) + 98304) MOD 65536) - 32768) > 5) AND (r > 1.5)) THEN",
 		"r := (r + arr[((((d MOD 256) + 384) MOD 256) - 128)]);",
@@ -258,15 +258,15 @@ func TestRealToIntegerStores(t *testing.T) {
 // truncates it as nautilus does (#361).
 func TestIntegerDivisionUnchanged(t *testing.T) {
 	cases := []struct{ body, want string }{
-		{"d := a / 2;", "d := (a / 2);"},
-		{"i := a / d;", "i := (a / d);"},
-		{"b := a / 2 > d;", "b := ((a / 2) > d);"},
-		{"b := a / 2 = 3;", "b := ((a / 2) = 3);"},
-		{"IF a / 2 > 5 AND r > 1.5 THEN b := TRUE; END_IF;", "IF (((a / 2) > 5) AND (r > 1.5)) THEN"},
+		{"d := a / 2;", "d := a / 2;"},
+		{"i := a / d;", "i := a / d;"},
+		{"b := a / 2 > d;", "b := a / 2 > d;"},
+		{"b := a / 2 = 3;", "b := a / 2 = 3;"},
+		{"IF a / 2 > 5 AND r > 1.5 THEN b := TRUE; END_IF;", "IF a / 2 > 5 AND r > 1.5 THEN b := 1; END_IF;"},
 		{"b := DINT_TO_BOOL(a / 2);", "b := ((a / 2) <> 0);"},
 		{"r := DINT_TO_REAL(a) / 2;", "r := ((a * 1.0) / 2);"},
-		{"r := a / 2.0;", "r := (a / 2.0);"},
-		{"r := a / r;", "r := (a / r);"},
+		{"r := a / 2.0;", "r := a / 2.0;"},
+		{"r := a / r;", "r := a / r;"},
 	}
 	for _, c := range cases {
 		t.Run(c.body, func(t *testing.T) {

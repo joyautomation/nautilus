@@ -46,15 +46,15 @@ END_PROGRAM
 	// In order: the loop, its EXIT inside the IF, the REPEAT and its UNTIL.
 	at := 0
 	for _, want := range []string{
-		"WHILE (i < 10) DO",
-		"i := (i + 1);",
-		"IF (i = 5) THEN",
+		"WHILE i < 10 DO",
+		"i := i + 1;",
+		"IF i = 5 THEN",
 		"EXIT;",
 		"END_IF;",
 		"END_WHILE;",
 		"REPEAT",
-		"n := (n + 2);",
-		"UNTIL (n >= 6)",
+		"n := n + 2;",
+		"UNTIL n >= 6",
 		"END_REPEAT;",
 	} {
 		i := strings.Index(r.Text[at:], want)

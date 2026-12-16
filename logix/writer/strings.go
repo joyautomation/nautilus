@@ -387,3 +387,23 @@ func clipText(text string) string {
 	}
 	return strconv.Quote(text)
 }
+
+// warnSTSource warns logix/st-source: the routine named is written from the
+// tree, without its comments (stcheck.go).
+func (lw *lowered) warnSTSource(name string, line int, hadComments bool, src string) {
+	bad := unwritableLine(src)
+	if !hadComments || lw.opts.Quiet[STSourceRule] || allowed(lw.allows, STSourceRule, line) {
+		return
+	}
+	if lw.opts.Program != "" && lw.opts.Routine != "" {
+		name = lw.opts.Program + "/" + lw.opts.Routine
+	}
+	msg := fmt.Sprintf("routine %s: its own text, once the program tags in it are renamed, no longer reads as the statements the tree says (a member written with spaces round the dot, as in `s . Name`, is read as another name), so it is written from the tree, without its comments and layout; write the member without spaces or switch the warning off", name)
+	if bad > 0 {
+		msg = fmt.Sprintf("routine %s: line %d holds a character an L5X file cannot hold (a control character or invalid UTF-8), so the routine is written from the tree, without its comments and layout; take the character out or switch the warning off", name, bad)
+	}
+	lw.warns = append(lw.warns, Diag{Rule: STSourceRule, Line: line, Message: msg})
+	if lw.opts.Warn != nil {
+		lw.opts.Warn(tagged(STSourceRule, msg))
+	}
+}

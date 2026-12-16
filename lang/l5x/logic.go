@@ -106,7 +106,20 @@ func sameShape(a, b string) bool {
 // words an engineer needs: which tag, which rung, what each side has.
 // Empty means the same logic.
 func LogicDiff(a, b *Logic) []string {
-	var out []string
+	d, _ := logicDiff(a, b, false)
+	return d
+}
+
+// LogicDiffRead is LogicDiff for a read-back after a send: an ST body that
+// differs in comments or layout alone, with the same code (STSameCode), is
+// no difference, as `naut logix diff` judges it (EQUIVALENT-TEXT); notes
+// names each such routine. Any difference in the code itself, and text
+// that does not read, stays a difference.
+func LogicDiffRead(a, b *Logic) (diffs, notes []string) {
+	return logicDiff(a, b, true)
+}
+
+func logicDiff(a, b *Logic, readBack bool) (out, notes []string) {
 	for _, k := range sortedTagKeys(a.Tags, b.Tags) {
 		av, aok := a.Tags[k]
 		bv, bok := b.Tags[k]
@@ -135,7 +148,11 @@ func LogicDiff(a, b *Logic) []string {
 			continue
 		}
 		if ar.Text != br.Text {
-			out = append(out, fmt.Sprintf("routine %s: ST body differs", k))
+			if readBack && STSameCode(ar.Text, br.Text) {
+				notes = append(notes, fmt.Sprintf("routine %s: its comments or layout came back changed (the code is the same)", k))
+			} else {
+				out = append(out, fmt.Sprintf("routine %s: ST body differs", k))
+			}
 		}
 		if fbdFold(ar.FBD) != fbdFold(br.FBD) {
 			out = append(out, fbdDiff(k, ar.FBD, br.FBD)...)
@@ -156,7 +173,7 @@ func LogicDiff(a, b *Logic) []string {
 			}
 		}
 	}
-	return out
+	return out, notes
 }
 
 func tagLabel(k string) string {

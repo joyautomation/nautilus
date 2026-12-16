@@ -17,6 +17,7 @@ var warningRules = map[string]bool{
 	PairStateRule:   true,
 	LocalModuleRule: true,
 	RestartRule:     true,
+	STSourceRule:    true,
 	// Project-level, naut check (#1795): check.disable only.
 	DownloadsNoAgentRule:   true,
 	DownloadsNoSerialRule:  true,

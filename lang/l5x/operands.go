@@ -4,6 +4,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	stlang "github.com/joyautomation/nautilus/lang/st"
 )
 
 // RungRefs is what one rung's text names: the tags whose base names its
@@ -227,18 +229,22 @@ func RenameIdents(text string, rename map[string]string, st bool) string {
 				b.WriteString(text[i:j])
 				i = j
 				continue
-			case c == '(' && i+1 < len(text) && text[i+1] == '*':
-				j := strings.Index(text[i+2:], "*)")
-				end := len(text)
-				if j >= 0 {
-					end = i + 2 + j + 2
-				}
+			case stlang.BlockCommentOpens(text, i):
+				// "(* *)" (nested) or "/* */": text may be a whole
+				// routine, so a comment can span lines.
+				end, _ := stlang.BlockCommentEnd(text, i)
 				b.WriteString(text[i:end])
 				i = end
 				continue
 			case c == '/' && i+1 < len(text) && text[i+1] == '/':
-				b.WriteString(text[i:])
-				return b.String()
+				// To the end of the line: text may be a whole routine.
+				end := len(text)
+				if j := strings.IndexByte(text[i:], '\n'); j >= 0 {
+					end = i + j
+				}
+				b.WriteString(text[i:end])
+				i = end
+				continue
 			}
 		}
 		if isIdentStart(c) {

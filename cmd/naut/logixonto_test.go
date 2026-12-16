@@ -173,7 +173,7 @@ func TestLogixWriteOntoUnchangedIsTheUpload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"format": "1.1"`, `"Line/Ladder": { "controller": "`, `"Line/Calc": {`, `"Line/Logic": {`, `"Line/Manual": {`, `"Line/MainRoutine": {`, `"Line.T1.PRE": "5000"`} {
+	for _, want := range []string{`"format": "1.1.st2"`, `"Line/Ladder": { "controller": "`, `"Line/Calc": {`, `"Line/Logic": {`, `"Line/Manual": {`, `"Line/MainRoutine": {`, `"Line.T1.PRE": "5000"`} {
 		if !strings.Contains(string(base), want) {
 			t.Errorf("the base lacks %s:\n%s", want, base)
 		}
@@ -506,7 +506,7 @@ func TestLogixBaseAcceptRefusals(t *testing.T) {
 	}{
 		"no such routine":   {args: []string{"--accept", "Line/Calk", "--from", up}, says: "neither in the upload nor in"},
 		"no such setting":   {args: []string{"--accept", "Line.T9.PRE", "--from", up}, says: "states no block setting"},
-		"a newer format":    {args: []string{"--accept", "Line/Calc", "--from", up}, base: strings.Replace(string(good), `"format": "1.1"`, `"format": "9.1"`, 1), says: "nothing accepted"},
+		"a newer format":    {args: []string{"--accept", "Line/Calc", "--from", up}, base: strings.Replace(string(good), `"format": "1.1.st2"`, `"format": "9.1"`, 1), says: "nothing accepted"},
 		"a merge conflict":  {args: []string{"--accept", "Line/Calc", "--from", up}, base: "<<<<<<< ours\n" + string(good), says: "nothing accepted"},
 		"no upload named":   {args: []string{"--accept", "Line/Calc"}, says: "usage:"},
 		"a partial export":  {args: []string{"--accept", "Line/Calc", "--from", editUpload(t, up, `TargetType="Controller"`, `TargetType="Program"`)}, says: "not of the whole controller"},
@@ -536,8 +536,13 @@ func TestLogixBaseAcceptRefusals(t *testing.T) {
 func TestLogixWriteOntoUnreadableBaseIsNoBase(t *testing.T) {
 	up := splitUpload(t)
 	for name, spoil := range map[string]func(string) string{
-		"another format": func(s string) string { return strings.Replace(s, `"format": "1.1"`, `"format": "2.1"`, 1) },
-		"no format":      func(s string) string { return strings.Replace(s, `  "format": "1.1",`+"\n", "", 1) },
+		"another format": func(s string) string { return strings.Replace(s, `"format": "1.1.st2"`, `"format": "2.1"`, 1) },
+		"no format":      func(s string) string { return strings.Replace(s, `  "format": "1.1.st2",`+"\n", "", 1) },
+		// A base from before structured text went out with its own
+		// comments and parentheses (logix-st-comments): its project
+		// fingerprints are of the old text. It must not read as "the
+		// project changed these routines", nor as nothing; it says so.
+		"an older writer": func(s string) string { return strings.Replace(s, `"format": "1.1.st2"`, `"format": "1.1"`, 1) },
 		"a merge conflict": func(s string) string {
 			return strings.Replace(s, `    "Line/Calc"`, "<<<<<<< ours\n"+`    "Line/Calc"`, 1)
 		},
@@ -556,6 +561,64 @@ func TestLogixWriteOntoUnreadableBaseIsNoBase(t *testing.T) {
 			editProject(t, proj, "Line_Calc.st", "1000", "2000")
 			if _, stderr, code := ontoRun(t, proj, up); code != 1 || !strings.Contains(stderr, "has no record of what the controller held") {
 				t.Errorf("exit %d, want the routine refused without a base:\n%s", code, stderr)
+			}
+		})
+	}
+}
+
+// The way out the older-base message names works: `base --accept` starts
+// from the older file, drops its entries for structured text routines,
+// keeps the rest, and writes the current format; no file is deleted by hand.
+func TestLogixBaseAcceptReadsAnOlderWritersBase(t *testing.T) {
+	up := splitUpload(t)
+	proj := importOf(t, up)
+	path := filepath.Join(proj, deploy.BaseName)
+	editFile(t, path, func(s string) string { return strings.Replace(s, `"format": "1.1.st2"`, `"format": "1.1"`, 1) })
+	if _, stderr, code := ontoRun(t, proj, up); code != 0 || !strings.Contains(stderr, "naut logix base --accept") {
+		t.Fatalf("exit %d, want the way out named:\n%s", code, stderr)
+	}
+	out, stderr, code := baseRun(t, "--accept", "Line/Calc", "--from", up, "--project", proj)
+	if code != 0 || !strings.Contains(out, "older naut") {
+		t.Fatalf("exit %d:\n%s%s", code, out, stderr)
+	}
+	now, _ := os.ReadFile(path)
+	if !strings.Contains(string(now), `"format": "1.1.st2"`) || !strings.Contains(string(now), `"Line/Calc"`) {
+		t.Errorf("the base was not written in the current format with the accepted routine:\n%s", now)
+	}
+	if _, stderr, code := ontoRun(t, proj, up); code != 0 || strings.Contains(stderr, "older naut") {
+		t.Errorf("exit %d: the base should read now:\n%s", code, stderr)
+	}
+}
+
+// After the one accept an older base asks for, a routine nobody edited is
+// left alone: the project's present text is taken as unchanged, so the
+// next write does not send "a change" nobody made, and a Studio edit stays.
+func TestLogixBaseAcceptOfAnOlderBaseLeavesAnUntouchedRoutineAlone(t *testing.T) {
+	up := splitUpload(t)
+	theirs := controllerEdit(t, up, "3000") // Studio changes Calc
+	for name, c := range map[string]struct{ accepted, then string }{
+		"project equals the controller at the accept": {up, theirs},
+		"studio edit made before the accept":          {theirs, theirs},
+	} {
+		t.Run(name, func(t *testing.T) {
+			proj := importOf(t, up)
+			path := filepath.Join(proj, deploy.BaseName)
+			editFile(t, path, func(s string) string { return strings.Replace(s, `"format": "1.1.st2"`, `"format": "1.1"`, 1) })
+			ladder := regexp.MustCompile(`"Line/Ladder": \{[^}]*\}`)
+			raw, _ := os.ReadFile(path)
+			ladderBefore := ladder.FindString(string(raw))
+			out, stderr, code := baseRun(t, "--accept", "Line/Calc", "--from", c.accepted, "--project", proj)
+			if code != 0 || !strings.Contains(out, "taken as unchanged") || !strings.Contains(out, "--overwrite Line/Calc") {
+				t.Fatalf("exit %d, want what the accept does said:\n%s%s", code, out, stderr)
+			}
+			raw, _ = os.ReadFile(path)
+			if got := ladder.FindString(string(raw)); got == "" || got != ladderBefore {
+				t.Errorf("the ladder entry changed: %q, was %q", got, ladderBefore)
+			}
+			want, _ := os.ReadFile(c.then)
+			doc, stderr, code := ontoRun(t, proj, c.then)
+			if code != 0 || !bytes.Equal(doc, want) || strings.Contains(stderr, "routines to replace") {
+				t.Errorf("exit %d: the controller's routine should stay, nothing sent:\n%s", code, stderr)
 			}
 		})
 	}
@@ -756,5 +819,50 @@ func TestLogixWriteOntoUsage(t *testing.T) {
 				t.Error("the upload was written")
 			}
 		})
+	}
+}
+
+// An older base with two ST routines and a ladder one: each ST routine
+// waits for its own accept (the mark is in the file, so it outlives the
+// first accept's write), is refused by name until then, and once accepted
+// is left alone; the ladder entry does not change.
+func TestLogixBaseAcceptOfAnOlderBaseTwoRoutinesInSeparateRuns(t *testing.T) {
+	up := splitUpload(t)
+	raw, _ := os.ReadFile(up)
+	_, calc := routineEl(t, raw, "Calc")
+	calc2 := strings.Replace(calc, `"Calc"`, `"Calc2"`, 1)
+	two := editUpload(t, up, calc, calc+"\n"+calc2)
+	theirs := editUpload(t, two, calc2, strings.Replace(calc2, "1000", "3000", 1)) // Studio changes Calc2 only
+	proj := importOf(t, two)
+	path := filepath.Join(proj, deploy.BaseName)
+	editFile(t, path, func(s string) string { return strings.Replace(s, `"format": "1.1.st2"`, `"format": "1.1"`, 1) })
+	ladder := regexp.MustCompile(`"Line/Ladder": \{[^}]*\}`)
+	was, _ := os.ReadFile(path)
+	ladderBefore := ladder.FindString(string(was))
+
+	if out, stderr, code := baseRun(t, "--accept", "Line/Calc", "--from", two, "--project", proj); code != 0 {
+		t.Fatalf("first accept: exit %d\n%s%s", code, out, stderr)
+	}
+	now, _ := os.ReadFile(path)
+	if !strings.Contains(string(now), `"awaitingAccept"`) || !strings.Contains(string(now), "line/calc2") || strings.Contains(string(now), `"line/calc"`) {
+		t.Errorf("the file should still mark Calc2 and not Calc:\n%s", now)
+	}
+	if _, stderr, code := ontoRun(t, proj, theirs); code != 1 || !strings.Contains(stderr, "Line/Calc2") {
+		t.Errorf("exit %d, want Calc2 refused by name:\n%s", code, stderr)
+	}
+	if out, stderr, code := baseRun(t, "--accept", "Line/Calc2", "--from", theirs, "--project", proj); code != 0 {
+		t.Fatalf("second accept: exit %d\n%s%s", code, out, stderr)
+	}
+	now, _ = os.ReadFile(path)
+	if strings.Contains(string(now), "awaitingAccept") {
+		t.Errorf("both accepted, no mark should be left:\n%s", now)
+	}
+	if got := ladder.FindString(string(now)); got != ladderBefore {
+		t.Errorf("the ladder entry changed: %q, was %q", got, ladderBefore)
+	}
+	want, _ := os.ReadFile(theirs)
+	doc, stderr, code := ontoRun(t, proj, theirs)
+	if code != 0 || !bytes.Equal(doc, want) || strings.Contains(stderr, "routines to replace") {
+		t.Errorf("exit %d: nothing should be sent, Studio's edit stays:\n%s", code, stderr)
 	}
 }

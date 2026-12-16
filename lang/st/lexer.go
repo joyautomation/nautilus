@@ -61,11 +61,22 @@ func LexErrors(input string) ([]Token, []LexError) {
 }
 
 func (l *Lexer) lex() {
+	// A token's Off and End are its byte range in the input. They are
+	// stamped one iteration late, when l.pos has reached the token's end.
+	firstNew, tokStart := 0, 0
+	stamp := func() {
+		for i := firstNew; i < len(l.tokens); i++ {
+			l.tokens[i].Off, l.tokens[i].End = tokStart, l.pos
+		}
+		firstNew = len(l.tokens)
+	}
 	for l.pos < len(l.input) {
+		stamp()
 		l.skipWhitespaceAndComments()
 		if l.pos >= len(l.input) {
 			break
 		}
+		tokStart = l.pos
 		ch := l.input[l.pos]
 
 		switch {
@@ -128,7 +139,8 @@ func (l *Lexer) lex() {
 			l.advance(1)
 		}
 	}
-	l.tokens = append(l.tokens, Token{Type: TokenEOF, Line: l.line, Col: l.col})
+	stamp()
+	l.tokens = append(l.tokens, Token{Type: TokenEOF, Line: l.line, Col: l.col, Off: len(l.input), End: len(l.input)})
 }
 
 func (l *Lexer) skipWhitespaceAndComments() {

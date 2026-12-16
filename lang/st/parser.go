@@ -10,6 +10,7 @@ type Parser struct {
 	tokens  []Token
 	pos     int
 	pending []VarDecl // carryover from multi-name var declarations ("a, b : INT;")
+	spans   map[Statement]Span
 }
 
 // tokPos lifts a token's 1-based line/col into an AST Pos. Used by every
@@ -116,6 +117,7 @@ func (p *Parser) match(tt TokenType) bool {
 
 func (p *Parser) parseProgram() (*Program, error) {
 	prog := &Program{}
+	defer func() { prog.Spans = p.spans }()
 	nameSet := false
 	progLine := 0 // the PROGRAM keyword's line, where a missing END_PROGRAM is reported
 
@@ -178,6 +180,7 @@ func (p *Parser) parseProgram() (*Program, error) {
 			nameTok := p.advance()
 			prog.Name = nameTok.Literal
 			nameSet = true
+			prog.BodyStart = nameTok.End
 		}
 		break
 	}
@@ -227,14 +230,21 @@ func (p *Parser) parseProgram() (*Program, error) {
 				return nil, err
 			}
 			prog.Statements = appendStmt(prog.Statements, stmt)
+			continue
+		}
+		// A declaration among the body's text: the body starts after it.
+		if nameSet && p.pos > 0 {
+			prog.BodyStart = p.tokens[p.pos-1].End
 		}
 	}
 	if nameSet {
+		bodyEnd := p.peek().Off
 		if !p.match(TokenEndProgram) {
 			// The loop above stops at END_PROGRAM or the end of the file:
 			// here it is the end, so the POU never closed (nautilus#609).
 			return nil, fmt.Errorf("line %d: PROGRAM %s has no END_PROGRAM", progLine, prog.Name)
 		}
+		prog.BodyEnd = bodyEnd
 		// One POU per file: FUNCTION_BLOCKs and FUNCTIONs belong before
 		// END_PROGRAM, so anything after it would silently never compile.
 		if t := p.peek(); t.Type != TokenEOF {
@@ -672,7 +682,24 @@ func (p *Parser) parseStructType() (TypeExpr, error) {
 
 // ─── Statements ─────────────────────────────────────────────────────────────
 
+// parseStatement parses one statement and records its byte range in the
+// source (Program.Spans): from its first token to its last, the closing
+// semicolon included.
 func (p *Parser) parseStatement() (Statement, error) {
+	first := p.pos
+	stmt, err := p.parseStatementBody()
+	if _, isRegion := stmt.(*regionBlock); err == nil && stmt != nil && !isRegion && first < p.pos && p.pos <= len(p.tokens) {
+		// A REGION leaves no statement behind (appendStmt splices its
+		// statements in), so it has no span either.
+		if p.spans == nil {
+			p.spans = map[Statement]Span{}
+		}
+		p.spans[stmt] = Span{Start: p.tokens[first].Off, End: p.tokens[p.pos-1].End}
+	}
+	return stmt, err
+}
+
+func (p *Parser) parseStatementBody() (Statement, error) {
 	switch p.peek().Type {
 	case TokenIf:
 		return p.parseIfStmt()
@@ -1334,6 +1361,14 @@ func (p *Parser) parsePrimary() (Expression, error) {
 			return nil, err
 		}
 		p.expect(TokenRParen)
+		// The source wrote this one in parentheses: a consumer that quotes
+		// the source needs to tell it from one the tree implies.
+		switch e := expr.(type) {
+		case *BinaryExpr:
+			e.Paren = true
+		case *UnaryExpr:
+			e.Paren = true
+		}
 		return p.continuePostfix(expr)
 	case TokenIdent:
 		return p.parsePostfixChain()

@@ -72,7 +72,7 @@ func TestLogixWriteOntoDeletedRoutineNeedsItsName(t *testing.T) {
 	for name, spoil := range map[string]func(t *testing.T, proj string){
 		"no base": dropBase,
 		"another format": func(t *testing.T, proj string) {
-			editProject(t, proj, deploy.BaseName, `"format": "1.1"`, `"format": "0.9"`)
+			editProject(t, proj, deploy.BaseName, `"format": "1.1.st2"`, `"format": "0.9"`)
 		},
 		"its line lost in a merge": func(t *testing.T, proj string) {
 			b, err := deploy.ReadBase(proj) // it still reads, and still lists the name
@@ -162,9 +162,13 @@ func TestLogixWriteOntoNamesTheDocumentationItDrops(t *testing.T) {
 		t.Fatalf("exit %d:\n%s", code, stderr)
 	}
 	wantAll(t, stderr, "routines to replace:",
-		`the controller's goes, the project does not have it: ST comment "// bump it"`,
 		`the controller's goes, the project does not have it: text box "fbd note"`,
 		`the controller's goes, the project does not have it: rung comment "jog only"`)
+	// The import kept the routine's comment and the write sends it back:
+	// it is not among what the replaced routine loses.
+	if strings.Contains(stderr, "ST comment") || !strings.Contains(string(doc), "// bump it") {
+		t.Errorf("the ST comment is dropped, or named as lost:\n%s", stderr)
+	}
 	if strings.Contains(stderr, "description differs") || strings.Contains(stderr, `: description "`) {
 		t.Errorf("a description that stays is named as lost:\n%s", stderr)
 	}
@@ -900,4 +904,25 @@ func TestLogixWriteOntoLeavesAnIncompleteImport(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A comment alone is never a change in logic (logix-st-comments): an ST
+// routine whose project differs from the controller's only in a comment is
+// EQUIVALENT-TEXT, as a ladder rung's comment is. The project's edit goes;
+// the controller's own comment, if the project lacks it, is named and not
+// a refusal.
+func TestLogixWriteOntoSTCommentAloneIsNoLogicChange(t *testing.T) {
+	up := splitUpload(t)
+	proj := importOf(t, up)
+	editProject(t, proj, "Line_Calc.st", "Count := Line_Shared;", "Count := Line_Shared; // said in the project")
+	doc, stderr, code := ontoRun(t, proj, up)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, stderr)
+	}
+	wantAll(t, stderr, "routines to replace:", "Line/Calc", "comments differ")
+	if strings.Contains(stderr, "CHANGED") || strings.Contains(stderr, "refused") {
+		t.Errorf("a comment was judged a change in logic:\n%s", stderr)
+	}
+	_, el := routineEl(t, doc, "Calc")
+	wantAll(t, el, "// said in the project")
 }

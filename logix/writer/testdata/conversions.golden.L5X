@@ -105,147 +105,183 @@
 <Routine Name="MainRoutine" Type="ST">
 <STContent>
 <Line Number="0">
-<![CDATA[i := ((((d MOD 65536) + 98304) MOD 65536) - 32768);]]>
+<![CDATA[(* integer narrowing wraps, in integer arithmetic *)]]>
 </Line>
 <Line Number="1">
-<![CDATA[s := ((((d MOD 256) + 384) MOD 256) - 128);]]>
+<![CDATA[i := ((((d MOD 65536) + 98304) MOD 65536) - 32768);]]>
 </Line>
 <Line Number="2">
-<![CDATA[s := ((((i MOD 256) + 384) MOD 256) - 128);]]>
+<![CDATA[s := ((((d MOD 256) + 384) MOD 256) - 128);]]>
 </Line>
 <Line Number="3">
-<![CDATA[i := 4464;]]>
+<![CDATA[s := ((((i MOD 256) + 384) MOD 256) - 128);]]>
 </Line>
 <Line Number="4">
-<![CDATA[d := ((((((a + d) MOD 65536) + 98304) MOD 65536) - 32768) * 2);]]>
+<![CDATA[i := 4464;]]>
 </Line>
 <Line Number="5">
-<![CDATA[d := ((((d MOD 65536) + 98304) MOD 65536) - 32768);]]>
+<![CDATA[d := ((((((a + d) MOD 65536) + 98304) MOD 65536) - 32768) * 2);]]>
 </Line>
 <Line Number="6">
-<![CDATA[d := (((((a + d) MOD 65536) + 98304) MOD 65536) - 32768);]]>
+<![CDATA[(* the argument is read as the source type *)]]>
 </Line>
 <Line Number="7">
-<![CDATA[d := i;]]>
+<![CDATA[d := ((((d MOD 65536) + 98304) MOD 65536) - 32768);]]>
 </Line>
 <Line Number="8">
-<![CDATA[d := (s + 1);]]>
+<![CDATA[d := (((((a + d) MOD 65536) + 98304) MOD 65536) - 32768);]]>
 </Line>
 <Line Number="9">
-<![CDATA[i := s;]]>
+<![CDATA[(* widening is the value itself *)]]>
 </Line>
 <Line Number="10">
 <![CDATA[d := i;]]>
 </Line>
 <Line Number="11">
-<![CDATA[i := ((((d MOD 65536) + 98304) MOD 65536) - 32768);]]>
+<![CDATA[d := (s + 1);]]>
 </Line>
 <Line Number="12">
-<![CDATA[d := t;]]>
+<![CDATA[i := s;]]>
 </Line>
 <Line Number="13">
-<![CDATA[i := ((((t MOD 65536) + 98304) MOD 65536) - 32768);]]>
+<![CDATA[d := i;]]>
 </Line>
 <Line Number="14">
-<![CDATA[t := d;]]>
+<![CDATA[i := ((((d MOD 65536) + 98304) MOD 65536) - 32768);]]>
 </Line>
 <Line Number="15">
-<![CDATA[r := d;]]>
+<![CDATA[(* TIME is a DINT of milliseconds *)]]>
 </Line>
 <Line Number="16">
-<![CDATA[r := (r + i);]]>
+<![CDATA[d := t;]]>
 </Line>
 <Line Number="17">
-<![CDATA[r := ((a * 1.0) / 2);]]>
+<![CDATA[i := ((((t MOD 65536) + 98304) MOD 65536) - 32768);]]>
 </Line>
 <Line Number="18">
-<![CDATA[r := (a / 2.0);]]>
+<![CDATA[t := d;]]>
 </Line>
 <Line Number="19">
-<![CDATA[lr := d;]]>
+<![CDATA[(* integer to REAL *)]]>
 </Line>
 <Line Number="20">
-<![CDATA[lr := r;]]>
+<![CDATA[r := d;]]>
 </Line>
 <Line Number="21">
-<![CDATA[r := lr;]]>
+<![CDATA[r := (r + i);]]>
 </Line>
 <Line Number="22">
-<![CDATA[IF (i > r) THEN]]>
+<![CDATA[r := ((a * 1.0) / 2);]]>
 </Line>
 <Line Number="23">
-<![CDATA[  b := 1;]]>
+<![CDATA[r := (a / 2.0);]]>
 </Line>
 <Line Number="24">
-<![CDATA[END_IF;]]>
+<![CDATA[lr := d;]]>
 </Line>
 <Line Number="25">
-<![CDATA[b := (d <> 0);]]>
+<![CDATA[lr := r;]]>
 </Line>
 <Line Number="26">
-<![CDATA[b := ((d MOD 65536) <> 0);]]>
+<![CDATA[r := lr;]]>
 </Line>
 <Line Number="27">
-<![CDATA[b := (r <> 0.0);]]>
+<![CDATA[IF (i > r) THEN]]>
 </Line>
 <Line Number="28">
-<![CDATA[IF b THEN]]>
+<![CDATA[  b := 1;]]>
 </Line>
 <Line Number="29">
-<![CDATA[  d := 1;]]>
+<![CDATA[END_IF;]]>
 </Line>
 <Line Number="30">
-<![CDATA[ELSE]]>
+<![CDATA[(* to BOOL: nonzero *)]]>
 </Line>
 <Line Number="31">
-<![CDATA[  d := 0;]]>
+<![CDATA[b := (d <> 0);]]>
 </Line>
 <Line Number="32">
-<![CDATA[END_IF;]]>
+<![CDATA[b := ((d MOD 65536) <> 0);]]>
 </Line>
 <Line Number="33">
-<![CDATA[IF b THEN]]>
+<![CDATA[b := (r <> 0.0);]]>
 </Line>
 <Line Number="34">
-<![CDATA[  r := 1.0;]]>
+<![CDATA[(* BOOL to a number: the IF it is *)]]>
 </Line>
 <Line Number="35">
-<![CDATA[ELSE]]>
+<![CDATA[IF b THEN]]>
 </Line>
 <Line Number="36">
-<![CDATA[  r := 0.0;]]>
+<![CDATA[  d := 1;]]>
 </Line>
 <Line Number="37">
-<![CDATA[END_IF;]]>
+<![CDATA[ELSE]]>
 </Line>
 <Line Number="38">
-<![CDATA[d := TRUNC(r);]]>
+<![CDATA[  d := 0;]]>
 </Line>
 <Line Number="39">
-<![CDATA[d := r;]]>
+<![CDATA[END_IF;]]>
 </Line>
 <Line Number="40">
-<![CDATA[i := r;]]>
+<![CDATA[IF b THEN]]>
 </Line>
 <Line Number="41">
-<![CDATA[s := r;]]>
+<![CDATA[  r := 1.0;]]>
 </Line>
 <Line Number="42">
-<![CDATA[d := r;]]>
+<![CDATA[ELSE]]>
 </Line>
 <Line Number="43">
-<![CDATA[t := r;]]>
+<![CDATA[  r := 0.0;]]>
 </Line>
 <Line Number="44">
-<![CDATA[d := (a / 2);]]>
+<![CDATA[END_IF;]]>
 </Line>
 <Line Number="45">
-<![CDATA[IF ((((((d MOD 65536) + 98304) MOD 65536) - 32768) > 5) AND (r > 1.5)) THEN]]>
+<![CDATA[(* truncation stores a whole number *)]]>
 </Line>
 <Line Number="46">
-<![CDATA[  r := (r + arr[((((d MOD 256) + 384) MOD 256) - 128)]);]]>
+<![CDATA[d := TRUNC(r);]]>
 </Line>
 <Line Number="47">
+<![CDATA[(* REAL to an integer of the destination's own type: the store rounds,]]>
+</Line>
+<Line Number="48">
+<![CDATA[   halves to even *)]]>
+</Line>
+<Line Number="49">
+<![CDATA[d := r;]]>
+</Line>
+<Line Number="50">
+<![CDATA[i := r;]]>
+</Line>
+<Line Number="51">
+<![CDATA[s := r;]]>
+</Line>
+<Line Number="52">
+<![CDATA[d := r;]]>
+</Line>
+<Line Number="53">
+<![CDATA[t := r;]]>
+</Line>
+<Line Number="54">
+<![CDATA[(* integer division that never meets a REAL truncates *)]]>
+</Line>
+<Line Number="55">
+<![CDATA[d := a / 2;]]>
+</Line>
+<Line Number="56">
+<![CDATA[(* a comparison and an index are integer computations of their own *)]]>
+</Line>
+<Line Number="57">
+<![CDATA[IF ((((((d MOD 65536) + 98304) MOD 65536) - 32768) > 5) AND (r > 1.5)) THEN]]>
+</Line>
+<Line Number="58">
+<![CDATA[  r := (r + arr[((((d MOD 256) + 384) MOD 256) - 128)]);]]>
+</Line>
+<Line Number="59">
 <![CDATA[END_IF;]]>
 </Line>
 </STContent>

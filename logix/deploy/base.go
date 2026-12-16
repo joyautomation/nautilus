@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,7 +26,21 @@ const BaseName = "logix-base.json"
 
 // baseFormat is the file's format. It changes with the fingerprint's form
 // too: a file of another format says nothing here, and reads as no base.
-var baseFormat = fmt.Sprintf("1.%d", diff.FingerprintVersion)
+//
+// The ".st2" says which writer made the project's side of it. Until
+// logix-st-comments a structured text routine was written from the parse
+// tree (no comments, every operation in parentheses), and the project
+// fingerprints in a base of that time are of that text. Since then the
+// writer sends the routine's own text, so every ST routine's project
+// fingerprint differs from the old base's with nobody having touched it.
+// Read as it stands, an old base would name those routines "changed in the
+// project" and send them; so it is read as no base (olderWriterFormat) and
+// says why.
+var baseFormat = fmt.Sprintf("1.%d.st2", diff.FingerprintVersion)
+
+// olderWriterFormat is the format of a base written before baseFormat's
+// ".st2".
+var olderWriterFormat = fmt.Sprintf("1.%d", diff.FingerprintVersion)
 
 // BaseRoutine is one routine's entry: its fingerprint (logix/diff) as the
 // controller had it and as the project rendered it. Project is "" when the
@@ -50,6 +66,10 @@ type SentRoutine struct {
 // "Program.Tag.PRE".
 type Base struct {
 	Routines map[string]BaseRoutine
+	// older holds the routines ReadOlderBase left out: an Accept of one of
+	// them has no project fingerprint to keep, and takes the project's
+	// present one (the routine nobody has edited since stays untouched).
+	older    map[string]bool // written as awaitingAccept
 	Settings map[string]string
 	// SentSettings is the value of each setting the last write sent
 	// (SentRoutine).
@@ -92,6 +112,7 @@ type baseFile struct {
 	Differing          map[string]BaseItem `json:"differing"`
 	ControllerRoutines *[]string           `json:"controllerRoutines"`
 	ControllerTags     *[]string           `json:"controllerTags"`
+	AwaitingAccept     []string            `json:"awaitingAccept,omitempty"`
 }
 
 const baseAbout = "Written by naut logix import, naut logix base, naut logix write and naut logix deploy --online: what the controller held at the import or at the last write it was seen to hold, and what was sent since. Commit it; do not edit it."
@@ -100,6 +121,9 @@ const baseAbout = "Written by naut logix import, naut logix base, naut logix wri
 // this naut can use.
 type BaseUnreadableError struct {
 	Path, Why string
+	// OlderWriter: the file is of the format before ST routines were
+	// written as their own text; `naut logix base --accept` reads it.
+	OlderWriter bool
 }
 
 func (e *BaseUnreadableError) Error() string {
@@ -120,11 +144,54 @@ func ReadBase(dir string) (*Base, error) {
 	}
 	var f baseFile
 	if err := json.Unmarshal(raw, &f); err != nil {
-		return nil, &BaseUnreadableError{path, "it does not read (" + err.Error() + ")"}
+		return nil, &BaseUnreadableError{Path: path, Why: "it does not read (" + err.Error() + ")"}
+	}
+	if f.Format == olderWriterFormat && !projectHasST(dir) {
+		// Nothing in the project is written from its own text: every
+		// fingerprint in the base is as the writer makes it now.
+		f.Format = baseFormat
+	}
+	if f.Format == olderWriterFormat {
+		return nil, &BaseUnreadableError{Path: path, OlderWriter: true, Why: fmt.Sprintf("it was written by an older naut, before structured text routines were written with their own comments and parentheses; the project fingerprints of those routines in it are of the old text, so it cannot say who changed one since. Run `naut logix base --accept PROGRAM/ROUTINE --from <a fresh upload>` for each (it keeps this file's other entries, and drops only the old ones of structured text routines; one accept brings back the entries of the ladder routines too, which are refused until then), or import the project again, which replaces the file (deleting it by hand also drops the recorded settings and the lists of the controller's routines and tags); until then a routine that differs is refused, never sent (its format is %q, and this naut knows %q)", f.Format, baseFormat)}
 	}
 	if f.Format != baseFormat {
-		return nil, &BaseUnreadableError{path, fmt.Sprintf("its format is %q, and this naut knows %q", f.Format, baseFormat)}
+		return nil, &BaseUnreadableError{Path: path, Why: fmt.Sprintf("its format is %q, and this naut knows %q", f.Format, baseFormat)}
 	}
+	return f.base(), nil
+}
+
+// ReadOlderBase reads a base written before baseFormat's ".st2" for
+// `naut logix base --accept`: every entry of a routine isST names is
+// dropped (its project fingerprint is of text the writer no longer sends),
+// and the rest of the file stays. It is written back in the current format.
+// dropped is the number of entries it left out.
+func ReadOlderBase(dir string, isST func(key string) bool) (b *Base, dropped int, err error) {
+	raw, err := os.ReadFile(filepath.Join(dir, BaseName))
+	if err != nil {
+		return nil, 0, err
+	}
+	var f baseFile
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return nil, 0, err
+	}
+	if f.Format != olderWriterFormat {
+		return nil, 0, fmt.Errorf("%s: its format is %q, not the older %q", BaseName, f.Format, olderWriterFormat)
+	}
+	b = f.base()
+	for k := range b.Routines {
+		if isST(k) {
+			delete(b.Routines, k)
+			if b.older == nil {
+				b.older = map[string]bool{}
+			}
+			b.older[strings.ToLower(k)] = true
+			dropped++
+		}
+	}
+	return b, dropped, nil
+}
+
+func (f *baseFile) base() *Base {
 	b := NewBase()
 	for k, v := range f.Routines {
 		b.Routines[k] = v
@@ -136,11 +203,41 @@ func ReadBase(dir string) (*Base, error) {
 		b.SentSettings[k] = v
 	}
 	b.SentTags = f.SentTags
+	for _, k := range f.AwaitingAccept {
+		if b.older == nil {
+			b.older = map[string]bool{}
+		}
+		b.older[strings.ToLower(k)] = true
+	}
 	b.Differing = f.Differing
 	if f.ControllerRoutines != nil && f.ControllerTags != nil {
 		b.Had = &BaseNames{Routines: *f.ControllerRoutines, Tags: *f.ControllerTags}
 	}
-	return b, nil
+	return b
+}
+
+// projectHasST says whether the project holds a structured text program
+// file: only then does an older base have fingerprints of text the writer
+// now sends differently.
+func projectHasST(dir string) bool {
+	found := false
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if n := d.Name(); path != dir && (strings.HasPrefix(n, ".") || n == "node_modules") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.EqualFold(filepath.Ext(path), ".st") {
+			found = true
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return found
 }
 
 // SetHad records the names of every program routine and tag an upload holds.
@@ -237,21 +334,25 @@ func (b *Base) Write(dir string) error {
 		out.WriteString("]" + last + "\n")
 	}
 	settings, tags := len(b.SentSettings) > 0, len(b.SentTags) > 0
+	await := len(b.older) > 0
 	block("routines", rs, ",")
 	differing := b.Differing != nil
-	block("settings", values(b.Settings), comma(settings || tags || differing || b.Had != nil))
+	block("settings", values(b.Settings), comma(settings || tags || differing || await || b.Had != nil))
 	if settings {
-		block("sentSettings", values(b.SentSettings), comma(tags || differing || b.Had != nil))
+		block("sentSettings", values(b.SentSettings), comma(tags || differing || await || b.Had != nil))
 	}
 	if tags {
-		list("sentTags", b.SentTags, comma(differing || b.Had != nil))
+		list("sentTags", b.SentTags, comma(differing || await || b.Had != nil))
 	}
 	if differing {
 		var ds []string
 		for _, k := range sortedNames(b.Differing) {
 			ds = append(ds, str(k)+": { \"controller\": "+str(b.Differing[k].Controller)+", \"project\": "+str(b.Differing[k].Project)+" }")
 		}
-		block("differing", ds, comma(b.Had != nil))
+		block("differing", ds, comma(await || b.Had != nil))
+	}
+	if await {
+		list("awaitingAccept", slices.Sorted(maps.Keys(b.older)), comma(b.Had != nil))
 	}
 	if b.Had != nil {
 		list("controllerRoutines", b.Had.Routines, ",")
@@ -429,6 +530,7 @@ func (b *Base) Accept(name string, upload []byte, pieces []diff.Piece, opts diff
 			key = name
 		}
 		delete(b.Routines, key)
+		delete(b.older, strings.ToLower(key))
 		next := "The next write adds it again while the project has it."
 		if b.Had != nil {
 			b.Had.Routines = dropName(b.Had.Routines, name)
@@ -443,7 +545,9 @@ func (b *Base) Accept(name string, upload []byte, pieces []diff.Piece, opts diff
 	if !known {
 		key = s.Name
 	}
+	fromOlder := b.older[strings.ToLower(key)] && old.Project == ""
 	b.Routines[key] = BaseRoutine{Controller: s.Sum, Project: old.Project}
+	delete(b.older, strings.ToLower(key))
 	if b.Had != nil && !hasName(b.Had.Routines, key) {
 		b.Had.Routines = append(b.Had.Routines, key)
 	}
@@ -457,6 +561,15 @@ func (b *Base) Accept(name string, upload []byte, pieces []diff.Piece, opts diff
 	ours, ok := pr[fold]
 	if !ok {
 		return append(out, "the project holds no such routine, or it does not render: nothing to compare it with"), nil
+	}
+	if fromOlder {
+		// The older naut's entry is gone, and so is its fingerprint of the
+		// project's routine. Without one the routine would count as changed
+		// in the project and the next write would replace what nobody
+		// edited: the project's present text is taken as it was.
+		old.Project = ours.Sum
+		b.Routines[key] = BaseRoutine{Controller: s.Sum, Project: ours.Sum}
+		out = append(out, "the older naut's record of the project's routine is gone: the project's present text is taken as unchanged, so a write leaves the routine alone unless it is named (--overwrite "+key+"); a project edit made before the upgrade is not seen, and needs --overwrite")
 	}
 	opts.IgnoreValues = true
 	rep, err := diff.CompareRenders(upload, pieces, opts)

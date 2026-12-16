@@ -291,6 +291,7 @@ program but not as nautilus runs it:
 | `logix/downloads-no-serial` | `downloads: allowed` with no `target.logix.serial`: any controller with the right name at that path takes the download (`naut check`) |
 | `logix/definitions-refused` | a write or download of the whole project would be refused, because a [definition no program uses](#definitions-no-program-uses) cannot go back as the controller had it (`naut check`) |
 | `logix/alias-shared-input` | two tags alias one rack input point: Logix allows it, and the program reads one signal under two names (`naut check --target logix`, `naut logix write`, deploy) |
+| `logix/st-source` | the text of an ST routine, read again as Logix reads it, did not hold the tokens the tree renders to (a character an L5X file cannot hold, such as a control character or invalid UTF-8, named with its line; or a member written with spaces round the dot, as in `s . Name`, that the program tag rename would change): the routine goes from the tree, without its comments and layout |
 | `logix/string-unmeasured` | a string instruction's edge behaviour (text that is not a number, a result longer than the destination) is not measured on a controller ([Strings](#strings)) |
 | `logix/verbatim-rung` | a rung kept as Logix text (`@logix verbatim`, from an import that could not carry it) is written back unchanged, and nautilus does not run or simulate it |
 
@@ -892,7 +893,7 @@ the controller's says beside the code. It keeps the controller's description of
 the routine, and for FBD the sheet size and the shown pins. These go, and the
 write names each one first:
 
-- the comments in an ST routine, including those the import put in your file;
+- a comment the controller's ST routine has and your file lacks (the comments in your own file go along);
 - an FBD routine's text boxes and sheet descriptions;
 - a rung comment your file does not have;
 - the place of a block that was moved in Studio 5000. Moving a block is not seen as
@@ -901,6 +902,60 @@ write names each one first:
 `-o` never writes over the upload, or over a file that is not an L5X export.
 When a write is refused, a result from an earlier run stays where it is, and the
 message says so.
+
+### Structured text goes as you wrote it
+
+An ST routine goes out as your own text wherever that says what the writer
+would say: your comments (`//`, `(* *)`, `/* */`), your blank lines and
+indentation, and your parentheses, or none. A routine every statement of which
+the writer would not respell goes back as the import found it, so an untouched
+Studio routine compares as `SAME`. What the writer still spells its own way:
+
+- `TRUE` and `FALSE` as `1` and `0`;
+- a timer or counter call, and a conversion;
+- a literal written in another base or with underscores (`16#FF`, `1_000`), a
+  `T#` or typed literal, and a name written in another case than its
+  declaration;
+- the labels of a `CASE` arm (single values before ranges);
+- a statement that mixes operators in a way Logix may order differently than
+  nautilus (an operand of `MOD`, a `NOT` or a unary `-` next to another
+  operator, one comparison next to another). The operator order is the table
+  of operators in the *Logix 5000 Controllers Structured Text Programming*
+  manual (1756-PM007), read from a copy of it and not measured on a
+  controller.
+
+Such a statement is written from the tree, fully parenthesised, and its
+comments go on the lines before it (a comment after it on its line stays
+there). White space at the end of a line goes as written. Blank lines at the
+start and the end of the routine do not: the file cannot tell them from the
+gap after the declarations, so a routine compares as the same without them.
+
+Before a routine goes into the file, the text is read once more, by a reader
+that follows Logix's rules, not nautilus's: block comments do not nest, `//`
+runs to the end of the line, `&` is AND, and a character Logix has no token
+for (nautilus skips it), a byte an XML file cannot hold, or a `REGION` line
+fails. Its tokens must be the tokens of the tree's own text, apart from parentheses. A
+statement that fails goes from the tree with its comments before it; a routine
+that still fails goes from the tree without comments, and the warning
+`logix/st-source` names it. Switch that warning off with `@allow` (with a
+reason), or fix the text.
+
+- After a download or an online edit the controller's routine is read back,
+  and a difference in comments or layout alone does not fail the check (the
+  same verdict `naut logix diff` gives, EQUIVALENT-TEXT): the log names the
+  routine. A difference in the code does fail it. Measured on one character:
+  Logix gave an emoji back as the text `&#x01F600;`; the code is not affected,
+  and naut does not change the character or decode it.
+
+- A comment that starts `@allow` or `@logix` is ours and is not sent. If it
+  also holds your own words, those do not go either: put them in a comment of
+  their own.
+- A `(* … *)` comment with another `(* … *)` inside is one comment as sent,
+  with the inner delimiters broken up (`(* a ( * b * ) c *)`), as Logix does
+  not nest them. That Logix reads it so has not been measured in Studio 5000.
+- Non-ASCII text in a comment goes as it is in the file, and a `;` on its own
+  is dropped (it is no statement). Neither has been measured in Studio 5000.
+- An Add-On Instruction's ST body is not written this way yet.
 
 ### Who changed it: `logix-base.json`
 
@@ -923,6 +978,22 @@ a riddle:
 "Import it again" writes every source file of the project again. Edits you made
 to other routines are lost, unless they are in version control or on the
 controller by then.
+
+A `logix-base.json` written by a naut from before ST routines went out as you
+wrote them holds project fingerprints of the old text, in which every
+operation had parentheses and comments were gone. Read as it stands it would
+call each ST routine changed in the project. It is read as no base instead, and
+the message says why: import again, or record each routine with
+`naut logix base --accept PROGRAM/ROUTINE --from <a fresh upload>`, which keeps
+the file's other entries, its settings and its lists, and drops only the old
+entries of ST routines. (Deleting the file by hand loses those too.) The
+accept takes the project's present text of that routine as unchanged: a routine
+nobody edited is then left alone, and an edit made in Studio stays. A project
+edit made before the upgrade is not seen; send it with `--overwrite`. Each ST routine waits for its own accept (the file lists them under `awaitingAccept` until then).
+One
+accept also brings back the entries of the ladder routines, which are refused
+until then. A project with no ST file keeps its base as it is. Until then a
+routine that differs is refused, never sent.
 
 A comment or a description counts as a change, so a routine that got one in
 Studio after the import is not overwritten unseen. A block setting follows the

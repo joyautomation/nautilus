@@ -35,6 +35,10 @@ const (
 	// (LocalModuleWarning), or its embedded module is missing from the
 	// hardware configuration (EmbeddedModuleWarning).
 	LocalModuleRule = "logix/local-module"
+	// STSourceRule: a routine's own text could not be proved to say what
+	// the tree says, so it goes from the tree, without its comments and
+	// layout (stcheck.go).
+	STSourceRule = "logix/st-source"
 	// RestartRule: members nautilus starts over on a restart keep their
 	// values on Logix (naut check).
 	RestartRule = "logix/restart"
@@ -93,6 +97,7 @@ var Rules = []struct{ ID, Description string }{
 	{ruleSystemTag, "a program reads a nautilus runtime system tag (__SubstitutesUnacked, __Substitute_Expired, __Substitute_Fault, <input>__Substituted); a controller has none of them yet (#1808)"},
 	{PairStateRule, "a warning: TAKEOVER_SCAN, HOT_TAKEOVER, PEER_READY, TAKEOVERS and TAKEOVER_HOLD read a nautilus pair, and are constants (FALSE, 0) on this target, so logic gated on them never runs there"},
 	{LocalModuleRule, "a warning: the writer does not know the processor's own Local module, so it writes the 1756-L85E's with only the catalog number changed; give target.logix.hardware the processor's. Also when a CompactLogix 5370 L1's target.logix.hardware lacks its embedded Discrete_IO module, which Logix Designer would add at its defaults"},
+	{STSourceRule, "a warning: the text of an ST routine, read once more as Logix reads it, did not hold the tokens the tree renders to (a comment that would switch code off, a character Logix has no token for, a REGION), so the routine is written from the tree, without its comments and layout"},
 	{RestartRule, "a warning: a memory member nautilus starts from its initial value on every restart keeps its value across a power cycle on Logix, as every Logix tag does"},
 	{DownloadsNoAgentRule, "a warning: target.logix.downloads is allowed but target.logix.agent is not set, so a download confirmed by flags goes to whichever logixd --agent or NAUTILUS_LOGIXD_URL names"},
 	{DownloadsNoSerialRule, "a warning: target.logix.downloads is allowed but target.logix.serial is not set, so any controller with the right name at the path takes the download"},
