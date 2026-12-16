@@ -160,7 +160,9 @@ Before its tag:
   - **An output goes to the field as the program set it.** When a client
     writes an output during a scan that assigns it, the driver gets the
     program's value in that scan. The client's goes out on the next scan if
-    the program leaves the output alone then.
+    the program leaves the output alone then. As before, a write that lands
+    after the logic has ended and before the push goes to the field for that
+    one scan.
   - **Go hosts:** `Tags.Set`, `SetReal`, `SetBool` and `SetPath` follow the
     same rule. `Tags.WriteGlobal` does not: it is the programs' side.
 

@@ -341,8 +341,8 @@ claims:
       which is what these tests call.
   - id: TAG-062
     claim: >-
-      A client's write of an output during a scan that assigns it does not
-      reach the driver in that scan: the push carries what the program
+      A client's write of an output while the logic of a scan that assigns it
+      runs does not reach the driver in that scan: the push carries what the program
       assigned, and the client's value goes out on the next scan only if the
       program leaves the output alone then.
     source: "#a-member-write-during-a-scan"
@@ -354,7 +354,9 @@ claims:
     note: >-
       For an output the main program assigns. One a side task assigns is
       pushed by the main scan after that task's commit, so there the client's
-      value goes out (TestOutsideWriteOfASideTasksOutputGoesOut).
+      value goes out (TestOutsideWriteOfASideTasksOutputGoesOut). A write
+      that lands after the main commit and before the push reads the store
+      goes to the field for one scan; no test here pins that window.
   - id: TAG-056
     claim: >-
       Assigning the sign bit of a signed type assigns the sign: the

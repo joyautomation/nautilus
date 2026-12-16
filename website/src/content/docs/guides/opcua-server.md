@@ -571,9 +571,10 @@ YAML anchor.
 - **An output when it is matched.** That is how a project that commands
   another controller passes a value through. A program that assigns the same
   output, or the same member or bit of it, replaces the client's value on
-  the next scan that does so, and the driver is never handed the client's
-  value ahead of that scan. A member or bit the program does not assign
-  keeps the client's value (see [a member write during a scan](/guides/tag-model/#a-member-write-during-a-scan)).
+  the next scan that does so. A write that lands while the logic runs does
+  not reach the driver ahead of that scan; one that lands between the end of
+  the logic and the push to the driver goes to the field for one scan. A
+  member or bit the program does not assign keeps the client's value (see [a member write during a scan](/guides/tag-model/#a-member-write-during-a-scan)).
 - **An array one element at a time.** An element of an array of scalars
   is written by its own node id, `ns=1;s=Levels[2]`, when a pattern opens
   the array (`Levels`), every element (`Levels[*]`) or the element
