@@ -19,7 +19,9 @@ import (
 
 // tracedOpens runs naut under strace. It returns each path it opened, as it
 // asked for it and as the kernel found it, and each file or directory it made
-// or opened to write.
+// or opened to write. Under go test -cover the child is instrumented too and
+// Go writes its counters on exit: they go to a directory of their own, and that
+// one directory is left out.
 func tracedOpens(t *testing.T, dir string, args ...string) (opened, written []string, out string) {
 	t.Helper()
 	trace := filepath.Join(t.TempDir(), "trace")
@@ -27,7 +29,11 @@ func tracedOpens(t *testing.T, dir string, args ...string) (opened, written []st
 	cmd := exec.Command("strace", "-f", "-y", "-qq", "-e", "trace=?open,openat,?openat2,?creat,?mkdir,mkdirat", "-o", trace,
 		os.Args[0], "-test.run=^TestSimOnlyChild$")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), simArgsEnv+"="+string(raw))
+	cover, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Env = append(os.Environ(), simArgsEnv+"="+string(raw), "GOCOVERDIR="+cover)
 	stop := time.AfterFunc(4*time.Minute, func() { _ = cmd.Process.Kill() })
 	defer stop.Stop()
 	b, _ := cmd.CombinedOutput() // the exit code is the check's
@@ -58,6 +64,8 @@ func tracedOpens(t *testing.T, dir string, args ...string) (opened, written []st
 			opened = append(opened, m[1])
 		}
 	}
+	ofCover := func(p string) bool { return p == cover || filepath.Dir(p) == cover }
+	opened, written = slices.DeleteFunc(opened, ofCover), slices.DeleteFunc(written, ofCover)
 	if len(opened) == 0 {
 		t.Fatalf("strace saw nothing\n%s", b)
 	}
