@@ -122,9 +122,9 @@ func TestCheckRenderOffStartsNoProcessAndOpensNoConnection(t *testing.T) {
 	}
 	t.Setenv("NAUT_BROWSER", script)
 
-	// Every example that names an address: Modbus and OPC UA clients, EtherNet/IP,
-	// SNMP, Prometheus, Sparkplug edge and host, an Optomux and a PLCnext target,
-	// and the ones with an HMI app.
+	// Examples that name an address: Modbus and OPC UA clients (bin-fill),
+	// SNMP (it-rack), a PLCnext target, a Sparkplug edge and host
+	// (remote-fleet), and a Go-embedded project (go-sdk).
 	ran := 0
 	for _, ex := range []string{"bin-fill", "it-rack", "plcnext-bench", "remote-fleet/sites/well-1", "remote-fleet/scada", "go-sdk"} {
 		src := filepath.Join("../../examples", ex)
@@ -173,6 +173,7 @@ func TestCheckRenderOnChildGetsNoStdoutAndNoBrowserIsSaid(t *testing.T) {
 	t.Setenv("NAUT_BROWSER", script)
 	dir := filepath.Join(tmp, "p")
 	copyForNoNet(t, "../../examples/lift-station", dir)
+	leaked := leakedDescriptors(t)
 	var code int
 	out := captureStdout(t, func() int { code = runCheck([]string{"--json", dir}); return code })
 	if strings.Contains(out, "forged") || strings.Contains(out, "FORGED") {
@@ -189,11 +190,58 @@ func TestCheckRenderOnChildGetsNoStdoutAndNoBrowserIsSaid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 0, 1 and 2, and the directory handle ls itself holds: nothing inherited.
-	if n := strings.Count(string(got), "\n"); n > 5 {
-		t.Errorf("the browser inherited descriptors:\n%s", got)
+	// Nothing the browser holds above 2 may be naut's doing. A descriptor
+	// this process already held without close-on-exec (a CI runner leaks two
+	// pipes into its test processes) passes through to every child; those are
+	// allowed by number and target, and nothing else is.
+	for _, line := range strings.Split(strings.TrimSpace(string(got)), "\n") {
+		i := strings.Index(line, " -> ")
+		if i < 0 {
+			continue // "total 0"
+		}
+		fdn, target := line[strings.LastIndex(line[:i], " ")+1:i], line[i+4:]
+		if n, err := strconv.Atoi(fdn); err != nil || n <= 2 {
+			continue
+		}
+		if want, ok := leaked[fdn]; ok && want == target {
+			continue
+		}
+		if strings.HasPrefix(target, "/proc/") && strings.HasSuffix(target, "/fd") {
+			continue // the directory handle ls itself holds
+		}
+		t.Errorf("the browser inherited descriptor %s -> %s that this process did not already leak:\n%s", fdn, target, got)
 	}
-	if strings.Contains(string(got), "pipe:") && strings.Count(string(got), "pipe:") > 1 {
-		t.Errorf("the browser holds more than its own stderr pipe:\n%s", got)
+}
+
+// leakedDescriptors are the descriptors above 2 this process holds without
+// close-on-exec: number to target, as /proc shows them.
+func leakedDescriptors(t *testing.T) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	ents, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Fatal(err)
 	}
+	for _, e := range ents {
+		n, err := strconv.Atoi(e.Name())
+		if err != nil || n <= 2 {
+			continue
+		}
+		info, err := os.ReadFile("/proc/self/fdinfo/" + e.Name())
+		if err != nil {
+			continue // closed since (the directory handle of this read)
+		}
+		var flags int64 = -1
+		for _, l := range strings.Split(string(info), "\n") {
+			if v, ok := strings.CutPrefix(l, "flags:"); ok {
+				flags, _ = strconv.ParseInt(strings.TrimSpace(v), 8, 64)
+			}
+		}
+		if flags >= 0 && flags&0o2000000 == 0 { // O_CLOEXEC
+			if tg, err := os.Readlink("/proc/self/fd/" + e.Name()); err == nil {
+				out[e.Name()] = tg
+			}
+		}
+	}
+	return out
 }
