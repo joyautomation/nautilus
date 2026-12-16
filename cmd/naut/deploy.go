@@ -23,6 +23,7 @@ import (
 
 	"github.com/joyautomation/nautilus/internal/lsp"
 	"github.com/joyautomation/nautilus/internal/project"
+	"github.com/joyautomation/nautilus/internal/vcs"
 	"golang.org/x/term"
 )
 
@@ -506,11 +507,15 @@ func cleanID(s string) string {
 }
 
 func gitDescribe(dir string) string {
-	out, err := exec.Command("git", "-C", dir, "describe", "--tags", "--always", "--dirty").Output()
+	g, err := vcs.Open(dir, nil)
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	out, err := g.Describe()
+	if err != nil {
+		return ""
+	}
+	return out
 }
 
 func absOr(dir string) string {

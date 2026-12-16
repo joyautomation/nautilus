@@ -22,7 +22,6 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"os/exec"
 	"os/signal"
 	"os/user"
 	"path"
@@ -1530,8 +1529,10 @@ func captureHistory(dir string) ([]byte, string) {
 // just made is a repository with no commits yet, and calling that "not a
 // repo" sent people to run init in a directory that already has one.
 func noHistoryNote(dir string) string {
-	if err := exec.Command("git", "-C", dir, "rev-parse", "--git-dir").Run(); err == nil {
-		return " — no git history embedded (no commits yet)"
+	if g, err := vcs.Open(dir, nil); err == nil {
+		if _, err := g.Output("rev-parse", "--git-dir"); err == nil {
+			return " — no git history embedded (no commits yet)"
+		}
 	}
 	return " — no git history embedded (not a repo)"
 }

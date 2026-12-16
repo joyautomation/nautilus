@@ -1432,6 +1432,23 @@ needs the config permission and, for a browser sign-in, a fresh password
 the principal, with the commit, branch and files. The journal being down
 refuses it, like an apply.
 
+**The repository's commit hooks run**, as for a commit made by hand: they are
+how a project checks its commits, and a hook that fails refuses this one. Git
+runs `pre-commit`, `prepare-commit-msg`, `commit-msg` and `post-commit`, and
+also `post-index-change` and `reference-transaction`, from the hooks directory
+and, from git 2.54 on, from the configuration (`hook.<name>.command`). The
+repository's own transport commands (`core.sshCommand`, a credential helper)
+stay on during the commit too, because a hook may push. So run a controller
+only from a checkout whose hooks and configuration you trust. The other
+commands the repository's git configuration names are off
+([what git runs](/guides/program-history/#what-git-runs)):
+
+- A commit the configuration asks to have signed is signed with the program
+  in your global git configuration, or git's default one.
+- A file that goes through a content filter only the repository defines is
+  not committed, because it would be stored unfiltered. Define the filter in
+  the global git configuration of the user naut runs as, or commit by hand.
+
 ### A change that needs a restart
 
 A device or driver added or removed, the tag set and a device's struct are

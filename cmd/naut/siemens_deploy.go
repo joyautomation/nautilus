@@ -16,7 +16,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/signal"
 	"os/user"
 	"path"
@@ -29,6 +28,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/nautilus/internal/project"
+	"github.com/joyautomation/nautilus/internal/vcs"
 	"github.com/joyautomation/nautilus/siemens/station"
 	"github.com/joyautomation/nautilus/siemens/tiad"
 	"github.com/joyautomation/nautilus/siemens/webapi"
@@ -284,14 +284,18 @@ func operatorName() string {
 // project has uncommitted changes: the deploy record must never claim a
 // commit the CPU does not run.
 func gitHead(dir string) string {
-	if out, err := exec.Command("git", "-C", dir, "status", "--porcelain", "--", ".").Output(); err != nil || len(out) > 0 {
-		return ""
-	}
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	g, err := vcs.Open(dir, nil)
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	if out, err := g.Status(true, "."); err != nil || out != "" {
+		return ""
+	}
+	out, err := g.Output("rev-parse", "HEAD")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
 }
 
 // siemensDeployFlagsError refuses flag combinations before anything is read.
