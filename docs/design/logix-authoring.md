@@ -2645,6 +2645,12 @@ the online edit, the editor and the download are to use the same plan.
   Measured on a 5580 (38.11, 2026-12-16): a project imported without them comes
   back with exactly these values. The diff calls an item that differs in their
   presence alone EQUIVALENT-TEXT and says so; the plan does not list it.
+- **`<Dependencies>` is derived.** An export lists in each type and Add-On
+  Instruction the ones it uses. Measured on the same controller: a project
+  imported without the lists comes back with them. The diff leaves a list out
+  when each name in it is the type of one of the definition's own members,
+  parameters or local tags, and compares it otherwise, or when the definition
+  has encoded parts.
 - **What a replace drops is said.** The render has no ST comments, text boxes or
   routine description. The description is taken from the upload; each other piece
   the upload's routine has and the render has not is named in the plan

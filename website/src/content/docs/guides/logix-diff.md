@@ -72,6 +72,11 @@ value that means off: `OpcUaAccess="None"` on a tag,
 differs only in having them is `EQUIVALENT-TEXT` with a note. At any other
 value they are `CHANGED`.
 
+An export also lists, in each data type and Add-On Instruction, the ones it
+uses (`<Dependencies>`). Logix makes that list from the definition, and
+nautilus does not write it, so it is not compared. A list that names
+something the definition itself does not use is `CHANGED`.
+
 A routine whose `Type` does not match its body, one with pending online
 edits, and source-protected code are `REFUSED`: the file cannot say what
 is running.
