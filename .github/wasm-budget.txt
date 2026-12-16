@@ -53,7 +53,12 @@
 # per-POU recover, which the playground's diagnostics use; deps = main:
 # naut-wasm 5,024,228 in CI, +530 over the old limit; set to CI + 1% (naut-lead OK,
 # budget-only commit).
+# an outside write that lands during a scan stands (#1936, #1939): the scan
+# view's marks and the held-back push (runtime/outside.go), core the playground
+# runs; deps = main's before it (253 packages): naut-wasm 5,079,076 in CI, +4,606
+# over the old limit (+11,821 for this change, +5,857 for #1933's project and
+# device rules, both measured locally); set to CI + 1%.
 #
 # One line per module: <target under ./cmd> <bytes>.
-naut-wasm 5074470
+naut-wasm 5129866
 naut-wasm-hmi 3863413
