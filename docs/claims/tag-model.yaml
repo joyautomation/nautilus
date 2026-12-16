@@ -290,16 +290,17 @@ claims:
   - id: TAG-051
     claim: >-
       A scan's commit lands only the members, and the bits of an integer,
-      the program assigned in that scan, so a write to another member, or to
-      another bit of a word the program set a bit of, that lands mid-scan
-      survives, whoever made it (POST /api/tags, an OPC UA client, another
-      task), at any depth: a nested member, an array element, a member of an
-      element of an array of structs, or a plain integer tag of any width.
+      the program assigned in that scan, so another task's commit of another
+      member, or of another bit of a word, that lands mid-scan survives, at
+      any depth: a nested member, an array element, a member of an element
+      of an array of structs, or a plain integer tag of any width. A
+      client's write beside what the program assigned survives too (POST
+      /api/tags, an OPC UA client).
     source: "#a-member-write-during-a-scan"
     tests:
       - go ./runtime TestExternalMemberWriteSurvivesProgramMemberWrite
       - go ./runtime TestMemberMergeNestedAndArrays
-      - go ./runtime TestExternalBitWriteSurvivesProgramBitWrite
+      - go ./runtime TestBitWritesFromBothSides
       - go ./runtime TestLadderBitCoilsMergeByBit
       - go ./runtime TestTwoTasksWritingDifferentMembersBothLand
       - go ./runtime TestConcurrentMemberWritesAreNeverLost
@@ -308,31 +309,67 @@ claims:
       - go ./lang/ir TestBitWriteReportsItsBits
   - id: TAG-052
     claim: >-
-      When the program and a writer hit the same member, or the same bit, in
-      one scan, the program's assignment wins, as it does for a whole tag,
-      even when it assigns the value the member or bit already had.
+      When two tasks assign the same member, or the same bit, the one that
+      commits last wins, as it does for a whole tag, even when it assigns
+      the value the member or bit already had.
       Assigning a whole member or the whole tag assigns everything beneath
       it, and assigning a word assigns every bit of it; a bit assigns only
       that bit.
     source: "#a-member-write-during-a-scan"
     tests:
-      - go ./runtime TestProgramAssignmentWinsTheSameMember
-      - go ./runtime TestProgramAssignmentWinsTheSameBit
+      - go ./runtime TestTheSameMemberFromBothSides
+      - go ./runtime TestTheSameBitFromTwoTasks
       - go ./runtime TestWholeAssignmentOwnsEverythingBeneath
       - go ./runtime TestWholeWordAssignmentOwnsEveryBit
-      - go ./server TestHTTPMemberWritesSurviveProgramMemberWrites
+  - id: TAG-061
+    claim: >-
+      A write from outside the programs that lands during a scan leaves the
+      tag exactly as if it had landed just after that scan, even where the
+      program assigned it: a whole tag, a member, an array element, the
+      members an object names, or a whole word without the bits the program
+      set in it. This holds for POST /api/tags, an OPC UA client, a Sparkplug
+      command, a parameter import and a Go host's Set, SetReal, SetBool and
+      SetPath.
+    source: "#a-member-write-during-a-scan"
+    tests:
+      - go ./runtime TestOutsideWriteMidScanEqualsWriteAfterTheScan
+      - go ./runtime TestOutsideWriteThenAnotherTasksCommit
+      - go ./runtime TestConcurrentOutsideWritesStand
+      - go ./runtime TestOutsideWriteOfAnInstanceMidScanEqualsWriteAfterTheScan
+    note: >-
+      Each case runs as "scan, then write" and as "write mid-scan" and
+      compares the whole store, the forces and what the driver was handed.
+      The HTTP, OPC UA and Sparkplug writes all go through Tags.WriteAs,
+      which is what these tests call.
+  - id: TAG-062
+    claim: >-
+      A client's write of an output during a scan that assigns it does not
+      reach the driver in that scan: the push carries what the program
+      assigned, and the client's value goes out on the next scan only if the
+      program leaves the output alone then.
+    source: "#a-member-write-during-a-scan"
+    tests:
+      - go ./runtime TestOutsideWriteOfAnOutputReachesTheDriverAfterTheProgramsValue
+      - go ./runtime TestOutsideWriteOfAStructOutputHoldsBackOnlyItsPart
+      - go ./runtime TestHeldBackOutputIsUnderAForceAndASubstitute
+      - go ./runtime TestHeldBackOutputIsPushedOnceOrNever
+      - go ./runtime TestOutsideCommandAfterAFailedPush
+    note: >-
+      For an output the main program assigns. One a side task assigns is
+      pushed by the main scan after that task's commit, so there the client's
+      value goes out (TestOutsideWriteOfASideTasksOutputGoesOut).
   - id: TAG-056
     claim: >-
       Assigning the sign bit of a signed type assigns the sign: the
-      program's I16.15 := FALSE with a writer's -1 in the same scan commits
-      32767, the writer's other 15 bits with the program's sign, and the
-      result is always in the type's range.
+      program's I16.15 := FALSE with another task's -1 in the same scan
+      commits 32767, the other task's 15 bits with the program's sign, and
+      the result is always in the type's range.
     source: "#a-member-write-during-a-scan"
     tests:
-      - go ./runtime TestSignBitMergesWithAnOutsideBit
+      - go ./runtime TestSignBitMergesWithAnotherTasksBit
       - go ./lang/ir TestBitWriteReportsItsBits
     note: >-
-      Every signed width, set and cleared, against an outside write to
+      Every signed width, set and cleared, against another task's write to
       another bit, on a plain word tag, a structure member, an array element
       and a member of an array-of-structs element, through a bit, a byte
       that holds the sign and a bit of that byte, and with ladder output,

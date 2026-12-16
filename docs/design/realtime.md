@@ -305,7 +305,9 @@ the harness.
    by bit (`runtime/membermerge.go`): two tasks, or a task and an operator,
    writing different members of one struct tag, or different bits of one
    word, no longer undo each other; the same member or bit still resolves
-   by commit order. `OnScan` observers
+   by commit order. Since #1936 that is the rule between tasks only: an
+   outside write that lands mid-scan stands, as if made just after the scan
+   (`runtime/outside.go`). `OnScan` observers
    still run with the main task's lock held, but another task may commit
    between two of their reads; one that wants an instant uses `Snapshot`.
    The main task keeps a lock of its own (`mainMu`) for its I/O buffers and
