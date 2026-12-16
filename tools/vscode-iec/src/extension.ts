@@ -57,6 +57,7 @@ import {
 import { initTestState } from "./testState";
 import { notifyInfo, notifyWarning, openEditors } from "./testHooks";
 import { setLspClient } from "./lspClient";
+import { connectTarget, UNTRUSTED_CONNECT_MESSAGE } from "./connectSave";
 import { registerDiagramDescriptions } from "./diagramXref";
 import { IS_WEB, registerPlatform } from "./platform";
 import { registerAgentsMd } from "./agentsMd";
@@ -244,6 +245,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     // used controllers are offered first — a plant floor is many of them —
     // with free-text entry for a new URL.
     vscode.commands.registerCommand("nautilus.connect", async () => {
+      const where = connectTarget(vscode.workspace.isTrusted, !!vscode.workspace.workspaceFolders);
+      if (where === "refuse") {
+        // Nothing is written: see connectSave.ts.
+        const manage = "Manage Workspace Trust";
+        const pick = await vscode.window.showWarningMessage(UNTRUSTED_CONNECT_MESSAGE, manage);
+        if (pick === manage) await vscode.commands.executeCommand("workbench.trust.manage");
+        return;
+      }
       const cfg = vscode.workspace.getConfiguration("nautilus");
       const current = cfg.get<string>("runtimeUrl", "http://localhost:8080");
       const recent = context.globalState.get<string[]>("nautilus.recentControllers", []);
@@ -284,9 +293,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         qp.show();
       });
       if (!url) return;
-      const target = vscode.workspace.workspaceFolders
-        ? vscode.ConfigurationTarget.Workspace
-        : vscode.ConfigurationTarget.Global;
+      const target =
+        where === "workspace" ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;
       await cfg.update("runtimeUrl", url, target);
       await context.globalState.update(
         "nautilus.recentControllers",
