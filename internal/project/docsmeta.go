@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
+	"unicode/utf8"
 )
 
 // DocsConfig is the manifest's docs: key: the header and introduction
@@ -37,6 +38,23 @@ type DocMeta struct {
 	// IntroFile is the introduction's path in the project, "" for none;
 	// Intro is its text.
 	IntroFile, Intro string
+}
+
+// DocsIntroRule is the check rule that warns of what the printable page
+// cannot render in an introduction; check.disable takes it.
+const DocsIntroRule = "docs/intro-not-rendered"
+
+// DocsIntroDisabled: check.disable lists DocsIntroRule.
+func (c *CheckConfig) DocsIntroDisabled() bool {
+	if c == nil {
+		return false
+	}
+	for _, id := range c.Disable {
+		if strings.TrimSpace(id) == DocsIntroRule {
+			return true
+		}
+	}
+	return false
 }
 
 // maxIntro bounds an introduction file: it is read whole into a document.
@@ -127,6 +145,9 @@ func readIntro(fsys fs.FS, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if !utf8.Valid(raw) {
+		return "", fmt.Errorf("%s: is not UTF-8 text", p)
+	}
 	if strings.TrimSpace(string(raw)) == "" {
 		return "", fmt.Errorf("%s: is empty", p)
 	}
@@ -179,7 +200,7 @@ func (c *DocsConfig) Meta(fsys fs.FS, doc string) (DocMeta, error) {
 		if err != nil {
 			return out, err
 		}
-		out.IntroFile, out.Intro = p, string(raw)
+		out.IntroFile, out.Intro = p, strings.TrimPrefix(string(raw), "\uFEFF")
 	}
 	return out, nil
 }

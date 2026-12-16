@@ -4,6 +4,7 @@ import (
 	"html"
 	"html/template"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -21,11 +22,24 @@ type Meta struct {
 	Title string
 	// Intro is the introduction's Markdown, read from the project.
 	Intro string
+	// IntroFile is where Intro was read from, in the project ("" for none).
+	IntroFile string
 }
 
+// name is the project's name in a title: the manifest's title: when set,
+// on one line.
 func (p Project) name() string {
-	if p.Meta.Title != "" {
-		return p.Meta.Title
+	if t := oneLine(p.Meta.Title); t != "" {
+		return t
+	}
+	return p.Name
+}
+
+// mdName is name for a Markdown heading: a title typed by the user has its
+// Markdown characters escaped, the project's own name stays as it always was.
+func (p Project) mdName() string {
+	if t := oneLine(p.Meta.Title); t != "" {
+		return mdEscape(t)
 	}
 	return p.Name
 }
@@ -67,17 +81,42 @@ func mdEscape(s string) string {
 	return strings.NewReplacer(`\`, `\\`, "`", "\\`", "*", `\*`, "_", `\_`, "|", `\|`, "<", `\<`, "[", `\[`).Replace(s)
 }
 
-func fenceOf(line string) string {
+// fence is an opening code fence: its character and length.
+type fence struct {
+	ch byte
+	n  int
+}
+
+// openFence reads a line as a fence opener: up to three spaces, then three
+// or more backticks or tildes (an info string may follow; a backtick fence's
+// may not hold a backtick).
+func openFence(line string) (fence, bool) {
+	t := strings.TrimLeft(line, " ")
+	if len(line)-len(t) > 3 || len(t) < 3 || (t[0] != '`' && t[0] != '~') {
+		return fence{}, false
+	}
+	n := 0
+	for n < len(t) && t[n] == t[0] {
+		n++
+	}
+	if n < 3 || (t[0] == '`' && strings.Contains(t[n:], "`")) {
+		return fence{}, false
+	}
+	return fence{t[0], n}, true
+}
+
+// closes reports whether line closes f: the same character, at least as
+// many, and nothing after but spaces.
+func (f fence) closes(line string) bool {
 	t := strings.TrimLeft(line, " ")
 	if len(line)-len(t) > 3 {
-		return ""
+		return false
 	}
-	for _, f := range []string{"```", "~~~"} {
-		if strings.HasPrefix(t, f) {
-			return f
-		}
+	n := 0
+	for n < len(t) && t[n] == f.ch {
+		n++
 	}
-	return ""
+	return n >= f.n && strings.TrimSpace(t[n:]) == ""
 }
 
 var headRe = regexp.MustCompile(`^ {0,3}(#{1,6})[ \t]+(.*)$`)
@@ -112,23 +151,27 @@ func demote(text string, to int) string {
 }
 
 // scan calls f for each line with its place relative to fenced code blocks.
+// It is the one place that decides what is inside a fence: the demotion, the
+// HTML and the check all go through it.
 func scan(lines []string, f func(i int, line string, st int)) {
-	open := ""
+	var open fence
+	in := false
 	for i, l := range lines {
-		fe := fenceOf(l)
 		switch {
-		case open != "":
-			if fe == open {
-				open = ""
+		case in:
+			if open.closes(l) {
+				in = false
 				f(i, l, fenceClose)
 			} else {
 				f(i, l, fenceBody)
 			}
-		case fe != "":
-			open = fe
-			f(i, l, fenceOpen)
 		default:
-			f(i, l, fenceNone)
+			if fo, ok := openFence(l); ok {
+				open, in = fo, true
+				f(i, l, fenceOpen)
+			} else {
+				f(i, l, fenceNone)
+			}
 		}
 	}
 }
@@ -149,15 +192,63 @@ type Issue struct {
 var (
 	tableSepRe = regexp.MustCompile(`^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$`)
 	rawHTMLRe  = regexp.MustCompile(`</?[A-Za-z][A-Za-z0-9-]*(\s[^>]*)?/?>|<!--`)
-	imageRe    = regexp.MustCompile(`!\[[^\]]*\]\([^)]*\)`)
-	linkRe     = regexp.MustCompile(`\[([^\]]*)\]\(([^)\s]*)\)`)
 	codeSpanRe = regexp.MustCompile("`[^`]*`")
+	setextRe   = regexp.MustCompile(`^ {0,3}(=+|-+)\s*$`)
+	nestedRe   = regexp.MustCompile(`^ {2,}([-*+]|\d+[.)])\s`)
 )
 
+// Bounds that keep a link match linear on a hostile file: a link's text and
+// target are short, and a longer one is not read as a link.
+const (
+	maxLinkText = 500
+	maxLinkURL  = 1000
+)
+
+// parseLink reads [text](target) at the start of s. The target holds no
+// white space and may hold balanced parentheses.
+func parseLink(s string) (text, target string, end int, ok bool) {
+	if s == "" || s[0] != '[' {
+		return
+	}
+	lim := len(s)
+	if lim > maxLinkText {
+		lim = maxLinkText
+	}
+	j := strings.IndexByte(s[1:lim], ']')
+	if j < 0 {
+		return
+	}
+	j++ // index of the ]
+	if j+1 >= len(s) || s[j+1] != '(' {
+		return
+	}
+	k, depth := j+2, 0
+	stop := k + maxLinkURL
+	if stop > len(s) {
+		stop = len(s)
+	}
+	for ; k < stop; k++ {
+		c := s[k]
+		if c == ' ' || c == '\t' || c == '\n' {
+			return
+		}
+		if c == '(' {
+			depth++
+		} else if c == ')' {
+			if depth == 0 {
+				return s[1:j], s[j+2 : k], k + 1, true
+			}
+			depth--
+		}
+	}
+	return
+}
+
 // IntroIssues lists what the HTML rendering of an introduction leaves out:
-// tables, images and raw HTML (printed as the text they are, escaped), and
-// links to anything but http, https and mailto. The Markdown output keeps
-// them all as written.
+// tables, images, raw HTML, nested lists, headings underlined with = or -,
+// and links to anything but http, https and mailto. The HTML prints them as
+// the text they are; the Markdown output keeps them all as written. What
+// the page cannot show right is warned of, not drawn.
 func IntroIssues(text string) []Issue {
 	var out []Issue
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
@@ -170,22 +261,52 @@ func IntroIssues(text string) []Issue {
 			add("a table is not rendered in the HTML document (it prints as plain text); use a list")
 			return
 		}
+		if i > 0 && setextRe.MatchString(l) && setextText(lines[i-1]) {
+			add("a heading underlined with = or - is not recognised; write it with # (it prints as plain text)")
+			return
+		}
+		if nestedRe.MatchString(l) {
+			add("a nested list is not rendered as nested (it prints as one level); write one level")
+		}
 		s := codeSpanRe.ReplaceAllString(l, "")
-		switch {
-		case imageRe.MatchString(s):
-			add("an image is not rendered in the HTML document")
-		case rawHTMLRe.MatchString(s):
-			add("raw HTML is not rendered in the HTML document (it prints as text)")
-		default:
-			for _, m := range linkRe.FindAllStringSubmatch(s, -1) {
-				if !safeURL(m[2]) {
-					add("a link must start with http://, https:// or mailto: to be rendered; " + m[2] + " is printed as text")
+		if strings.Contains(s, "![") {
+			for at := 0; ; {
+				j := strings.Index(s[at:], "![")
+				if j < 0 {
+					break
 				}
+				at += j + 2
+				if _, _, _, ok := parseLink(s[at-1:]); ok {
+					add("an image is not rendered in the HTML document")
+					return
+				}
+			}
+		}
+		if rawHTMLRe.MatchString(s) {
+			add("raw HTML is not rendered in the HTML document (it prints as text)")
+			return
+		}
+		for at := 0; at < len(s); at++ {
+			j := strings.IndexByte(s[at:], '[')
+			if j < 0 {
+				break
+			}
+			at += j
+			if _, target, _, ok := parseLink(s[at:]); ok && !safeURL(target) {
+				add("a link must start with http://, https:// or mailto: to be rendered; " + target + " is printed as text")
 			}
 		}
 	})
 	return out
 }
+
+// setextText: a line an underline of = or - would make a heading of.
+func setextText(prev string) bool {
+	t := strings.TrimSpace(prev)
+	return t != "" && !strings.Contains(t, "|") && !headRe.MatchString(prev) && !ulRe.MatchString(prev) && !olRe.MatchString(prev) && openFenceNot(prev)
+}
+
+func openFenceNot(l string) bool { _, ok := openFence(l); return !ok }
 
 func safeURL(u string) bool {
 	l := strings.ToLower(u)
@@ -193,7 +314,7 @@ func safeURL(u string) bool {
 }
 
 var (
-	olRe = regexp.MustCompile(`^\s{0,3}\d+[.)]\s+(.*)$`)
+	olRe = regexp.MustCompile(`^\s{0,3}(\d{1,9})[.)]\s+(.*)$`)
 	ulRe = regexp.MustCompile(`^\s{0,3}[-*+]\s+(.*)$`)
 )
 
@@ -256,18 +377,21 @@ func introHTML(text string) template.HTML {
 			b.WriteString("<h" + string(rune('0'+n)) + ">" + inline(strings.TrimSpace(strings.TrimRight(m[2], "# "))) + "</h" + string(rune('0'+n)) + ">\n")
 			return
 		}
-		kind, item := "", ""
+		kind, item, startAt := "", "", ""
 		if m := ulRe.FindStringSubmatch(l); m != nil {
 			kind, item = "ul", m[1]
 		} else if m := olRe.FindStringSubmatch(l); m != nil {
-			kind, item = "ol", m[1]
+			kind, item = "ol", m[2]
+			if n, err := strconv.Atoi(m[1]); err == nil && n != 1 {
+				startAt = ` start="` + strconv.Itoa(n) + `"`
+			}
 		}
 		switch {
 		case kind != "":
 			flushPara()
 			if list != kind {
 				closeList()
-				b.WriteString("<" + kind + ">")
+				b.WriteString("<" + kind + startAt + ">")
 				list = kind
 			}
 			b.WriteString("<li>" + inline(item) + "</li>")
@@ -294,7 +418,7 @@ func introHTML(text string) template.HTML {
 
 // inline renders one run of text: code spans, **bold**, *italic*, links.
 // The input is raw text and the output is HTML with every text character
-// escaped.
+// escaped. A star with no partner stays a star.
 func inline(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); {
@@ -312,20 +436,20 @@ func inline(s string) string {
 				i += j + 4
 				continue
 			}
+			b.WriteString("**") // both stars are text: the second must not open an <em>
+			i += 2
+			continue
 		case rest[0] == '*' && len(rest) > 1 && rest[1] != ' ':
-			if j := strings.IndexByte(rest[1:], '*'); j > 0 {
+			if j := strings.IndexByte(rest[1:], '*'); j > 0 && rest[j] != ' ' {
 				b.WriteString("<em>" + inline(rest[1:1+j]) + "</em>")
 				i += j + 2
 				continue
 			}
 		case rest[0] == '[':
-			if m := linkRe.FindStringSubmatchIndex(rest); m != nil && m[0] == 0 {
-				url := rest[m[4]:m[5]]
-				if safeURL(url) {
-					b.WriteString(`<a href="` + html.EscapeString(url) + `">` + inline(rest[m[2]:m[3]]) + "</a>")
-					i += m[1]
-					continue
-				}
+			if text, target, end, ok := parseLink(rest); ok && safeURL(target) {
+				b.WriteString(`<a href="` + html.EscapeString(target) + `">` + inline(text) + "</a>")
+				i += end
+				continue
 			}
 		}
 		b.WriteString(html.EscapeString(rest[:1]))

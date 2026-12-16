@@ -2426,7 +2426,7 @@ func noteNestedScreen(dir, manifestName string) {
 // not http, https or mailto). Each file is read once however many documents
 // use it. It returns how many warnings it gave.
 func checkDocsIntro(loc manifestLoc, dir string, proj *project.Project) int {
-	if proj.Docs == nil {
+	if proj.Docs == nil || proj.DocsIntroDisabled {
 		return 0
 	}
 	fsys := project.DirFS(dir)
@@ -2440,7 +2440,7 @@ func checkDocsIntro(loc manifestLoc, dir string, proj *project.Project) int {
 		seen[d.IntroFile] = true
 		for _, is := range docs.IntroIssues(d.Intro) {
 			n++
-			emit(Diag{File: filepath.Join(dir, filepath.FromSlash(d.IntroFile)), Line: is.Line, Col: 1, Sev: sevWarning, ID: "docs/intro-not-rendered", Msg: is.Msg})
+			emit(Diag{File: filepath.Join(dir, filepath.FromSlash(d.IntroFile)), Line: is.Line, Col: 1, Sev: sevWarning, ID: "docs/intro-not-rendered", ShowID: true, Msg: is.Msg})
 		}
 	}
 	return n

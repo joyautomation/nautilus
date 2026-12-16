@@ -35,3 +35,22 @@ claims:
       - go ./cmd/naut TestDocsKeyRefusals
       - go ./cmd/naut TestDocsIntroSymlinkOutIsRefused
       - go ./cmd/naut TestCheckWarnsOfUnrenderedIntro
+
+  - id: DOC-004
+    claim: >-
+      A fenced code block closes only on a fence of the same character, at
+      least as long, with nothing after it, in the demotion, the HTML and the
+      check alike; the introduction is read in time linear in its size.
+    source: "#a-header-and-an-introduction"
+    tests:
+      - go ./internal/docs TestFenceRule
+      - go ./internal/docs TestIntroIsLinear
+
+  - id: DOC-005
+    claim: >-
+      naut docs -o refuses, before writing anything, to overwrite an
+      introduction file, and check.disable takes docs/intro-not-rendered.
+    source: "#a-header-and-an-introduction"
+    tests:
+      - go ./cmd/naut TestDocsRefusesToOverwriteTheIntro
+      - go ./cmd/naut TestCheckDocsIntroWarningCanBeSilenced

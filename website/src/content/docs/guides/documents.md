@@ -34,14 +34,25 @@ docs:
 then the generated sections. In the HTML page the running head carries the
 document number and revision.
 
-The introduction is a file in the project: no `..`, no link out of it, not
-empty. Its headings are moved below the generated `##` sections, and a `#`
-line inside a fenced code block is left alone. The HTML page renders
-paragraphs, headings, bullet and numbered lists, fenced code, **bold**,
-*italic*, `code` and links that start with `http://`, `https://` or `mailto:`.
-It does not render tables, images or raw HTML: they print as plain text, and
-`naut check` warns with the file and line so a customer never gets a document
-with pipes in it. Use a list. The Markdown output keeps your file as written.
+The introduction is a file in the project: UTF-8, not empty, under 256 KB, no
+`..`, no link out of it. Its headings are moved below the generated `##`
+sections, and a `#` line inside a fenced code block is left alone. Keep the
+file out of the `-o` output directory: `naut docs -o` refuses to overwrite it.
+
+The HTML page renders:
+
+- paragraphs and `#` headings
+- bullet lists and numbered lists (one level; a numbered list keeps its first number)
+- fenced code
+- **bold**, *italic* and `code`
+- links that start with `http://`, `https://` or `mailto:`
+
+Everything else is printed as the text it is, and `naut check` warns with the
+file and line (`docs/intro-not-rendered`): tables, images, raw HTML, nested
+lists, headings underlined with `===` or `---`, and other links. Write a list
+instead of a table, and `#` instead of an underline; write `2 x 3`, since
+`2*3*4` reads as italic. The Markdown output keeps your file as written. To
+silence the warning, put `docs/intro-not-rendered` in `check: {disable: [...]}`.
 
 An empty value, a misspelt key or a missing file is an error from `naut check`
 and `naut docs`, naming the key.

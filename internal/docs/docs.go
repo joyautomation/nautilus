@@ -82,7 +82,7 @@ const none = "None in this project."
 // IOList renders the I/O list: its modules, then its signals.
 func IOList(p Project) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# I/O list: %s\n\n", p.name())
+	fmt.Fprintf(&b, "# I/O list: %s\n\n", p.mdName())
 	b.WriteString(mdFront(p.Meta))
 	f := p.IOList
 	if f == nil || (len(f.Modules) == 0 && len(f.Signals) == 0) {
@@ -140,7 +140,7 @@ func IOList(p Project) string {
 // the tags and alarms, then the alarm table.
 func Spec(p Project) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Functional specification: %s\n\n", p.name())
+	fmt.Fprintf(&b, "# Functional specification: %s\n\n", p.mdName())
 	b.WriteString(mdFront(p.Meta))
 	b.WriteString("## Plant\n\n")
 	if p.Plant == nil || len(p.Plant.Equipment) == 0 {

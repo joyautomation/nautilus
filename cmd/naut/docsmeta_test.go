@@ -170,3 +170,59 @@ func docsMainStr(args []string, errb *strings.Builder) int {
 	var out strings.Builder
 	return docsMain(args, &out, errb)
 }
+
+func TestDocsIntroLimitsAndEncoding(t *testing.T) {
+	for _, c := range []struct {
+		name, text, want string
+	}{
+		{"too large", strings.Repeat("x", 256<<10+1), "is larger than"},
+		{"not utf-8", "ok \xff\xfe\n", "not UTF-8"},
+	} {
+		dir := docsProject(t, "docs:\n  intro: i.md\n", map[string]string{"i.md": c.text})
+		var errb strings.Builder
+		if code := docsMainStr([]string{"--project", dir, "io"}, &errb); code != 1 || !strings.Contains(errb.String(), c.want) {
+			t.Errorf("%s: exit %d, %q", c.name, code, errb.String())
+		}
+	}
+}
+
+// A byte-order mark and CRLF line endings do not hide a heading.
+func TestDocsIntroBOMAndCRLF(t *testing.T) {
+	dir := docsProject(t, "docs:\n  intro: i.md\n", map[string]string{"i.md": "\uFEFF# Bom\r\n\r\nline\r\n```\r\n# in\r\n```\r\n"})
+	md := renderDocs(t, "--project", dir, "io")
+	if !strings.Contains(md, "### Bom") || strings.Contains(md, "\uFEFF") || strings.Contains(md, "\r") && !strings.Contains(md, "# in") {
+		t.Errorf("md:\n%q", md)
+	}
+	h := renderDocs(t, "--project", dir, "--format", "html", "io")
+	if !strings.Contains(h, "<h3>Bom</h3>") || !strings.Contains(h, "<pre><code># in</code></pre>") {
+		t.Errorf("html lacks the heading or the fence")
+	}
+}
+
+// -o into the folder an introduction lives in must not overwrite it.
+func TestDocsRefusesToOverwriteTheIntro(t *testing.T) {
+	dir := docsProject(t, "docs:\n  intro: o/io-list.md\n", map[string]string{"o/io-list.md": "mine\n"})
+	var errb strings.Builder
+	code := docsMainStr([]string{"--project", dir, "-o", filepath.Join(dir, "o"), "all"}, &errb)
+	raw, _ := os.ReadFile(filepath.Join(dir, "o", "io-list.md"))
+	if code != 1 || !strings.Contains(errb.String(), "would overwrite the introduction o/io-list.md") || string(raw) != "mine\n" {
+		t.Errorf("exit %d, %q, file %q", code, errb.String(), raw)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "o", "functional-spec.md")); err == nil {
+		t.Error("something was written before the refusal")
+	}
+}
+
+// check.disable takes the rule; with it on, check says it with the ID.
+func TestCheckDocsIntroWarningCanBeSilenced(t *testing.T) {
+	task := "tasks:\n  - {name: main, program: main.st, scan: 100ms}\n"
+	files := map[string]string{"intro.md": "| a | b |\n|---|---|\n", "main.st": "PROGRAM main\nEND_PROGRAM\n"}
+	on, _, _ := runCheckCaptured(docsProject(t, task+"docs:\n  intro: intro.md\n", files))
+	if !strings.Contains(on, "[docs/intro-not-rendered]") {
+		t.Fatalf("no warning with its ID:\n%s", on)
+	}
+	off, code, _ := runCheckCaptured(docsProject(t, task+"docs:\n  intro: intro.md\ncheck:\n  disable: [docs/intro-not-rendered]\n", files))
+	if strings.Contains(off, "intro.md") || code != 0 {
+		t.Errorf("still warned, or refused (exit %d):\n%s", code, off)
+	}
+}

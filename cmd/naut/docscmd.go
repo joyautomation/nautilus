@@ -110,6 +110,16 @@ func docsMain(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
+	if *out != "" {
+		if err := refuseIntroOverwrite(*dir, *manifest, *out, func(yield func(string)) {
+			for _, d := range ds {
+				yield(d.file)
+			}
+		}); err != nil {
+			fmt.Fprintf(stderr, "naut docs: %v\n", err)
+			return 1
+		}
+	}
 	for i, d := range ds {
 		if *out == "" {
 			if i > 0 {
@@ -203,5 +213,37 @@ func docsMeta(fsys fs.FS, manifest, kind string) (docs.Meta, error) {
 	if err != nil {
 		return docs.Meta{}, err
 	}
-	return docs.Meta{Company: d.Company, Customer: d.Customer, Number: d.Number, Revision: d.Revision, Date: d.Date, Title: d.Title, Intro: d.Intro}, nil
+	return docs.Meta{Company: d.Company, Customer: d.Customer, Number: d.Number, Revision: d.Revision, Date: d.Date, Title: d.Title, Intro: d.Intro, IntroFile: d.IntroFile}, nil
+}
+
+// refuseIntroOverwrite stops, before anything is written, an output that
+// would replace one of the project's introduction files (-o pointing into the
+// project, an introduction named io-list.md): the next run would read the
+// document as its own introduction.
+func refuseIntroOverwrite(dir, manifest, out string, files func(yield func(string))) error {
+	fsys := os.DirFS(dir)
+	m, err := project.ReadManifest(fsys, manifest)
+	if err != nil {
+		return err
+	}
+	intros := map[string]string{}
+	for _, kind := range []string{"io", "spec", "fat"} {
+		d, err := m.Docs.Meta(fsys, kind)
+		if err != nil {
+			return err
+		}
+		if d.IntroFile != "" {
+			if abs, err := filepath.Abs(filepath.Join(dir, filepath.FromSlash(d.IntroFile))); err == nil {
+				intros[abs] = d.IntroFile
+			}
+		}
+	}
+	var clash error
+	files(func(name string) {
+		abs, err := filepath.Abs(filepath.Join(out, name))
+		if err == nil && intros[abs] != "" && clash == nil {
+			clash = fmt.Errorf("%s would overwrite the introduction %s; keep the introduction out of the output directory (docs.intro)", filepath.Join(out, name), intros[abs])
+		}
+	})
+	return clash
 }
