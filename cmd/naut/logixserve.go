@@ -130,7 +130,13 @@ func runLogixServe(args []string) int {
 	var tlsCfg *project.TLSConfig // the project's server.tls
 	var tlsState, tlsName string
 	if *projectDir != "" {
-		p, err := loadLogixProject(*projectDir)
+		// A project that records its Logix programs has a plane of its own:
+		// several routines, each pushed by a plan (logixserverecord.go).
+		load, planeOf := loadLogixProject, logixProgramPlane
+		if recordsPrograms(*projectDir) {
+			load, planeOf = loadLogixRecord, recordedProgramPlane
+		}
+		p, err := load(*projectDir)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "naut logix serve:", err)
 			return 2
@@ -169,7 +175,7 @@ func runLogixServe(args []string) int {
 		if p.auth != nil {
 			fmt.Fprint(os.Stderr, authFacadeNotice)
 		}
-		plane, release = logixProgramPlane(*projectDir, p, logixd.New(*agent, *token))
+		plane, release = planeOf(*projectDir, p, logixd.New(*agent, *token))
 	}
 	var l5xSrc *facade.L5XSource
 	if *commPath != "" {

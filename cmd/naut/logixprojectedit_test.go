@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -46,6 +47,10 @@ type lineController struct {
 	failImport string
 	// uploads counts; failUpload fails the one of that number.
 	uploads, failUpload int
+	// onUpload runs when an upload is asked for, before it is made.
+	onUpload func()
+	// serial answers ListIdentity in place of the counters' own.
+	serial uint32
 }
 
 const lineCommPath = `EmulateEthernet\192.0.2.1`
@@ -104,6 +109,8 @@ func (f *lineController) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		ok(map[string]any{"connected": "Online"})
 		return
+	case r.URL.Path == "/v1/upload-to-new" && f.onUpload != nil:
+		f.onUpload()
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -122,7 +129,7 @@ func (f *lineController) serve(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/v1/sessions" && r.Method == http.MethodPost:
 		ok(map[string]any{"session": "S1", "project": body["project"]})
 	case r.URL.Path == "/v1/list-identity":
-		ok(map[string]any{"answered": true, "reply": base64.StdEncoding.EncodeToString(listIdentityReply(288, 0x00C0FFEE, "Emulate 5580 Controller"))})
+		ok(map[string]any{"answered": true, "reply": base64.StdEncoding.EncodeToString(listIdentityReply(288, cmp.Or(f.serial, 0x00C0FFEE), "Emulate 5580 Controller"))})
 	case strings.HasSuffix(r.URL.Path, "/mode"):
 		ok(map[string]any{"mode": "Run"})
 	case strings.HasSuffix(r.URL.Path, "/import-rungs"), strings.HasSuffix(r.URL.Path, "/partial-import-with-target"):

@@ -1,0 +1,135 @@
+package deploy
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/joyautomation/nautilus/logix/logixd"
+	"github.com/joyautomation/nautilus/logix/writer"
+)
+
+// Whatever a person saw of a plan, and every byte that goes by it, is in its
+// token.
+func TestPreparedEditTokenNamesAllOfThePlan(t *testing.T) {
+	make := func() (*preparedEdit, Target, []byte) {
+		item := func(n string) []OntoItem { return []OntoItem{{Name: n, Details: []string{"why"}}} }
+		return &preparedEdit{
+			plan: &OntoPlan{Replace: item("P/Main"), NotSent: item("routine P/Other"), Differing: item("aoi A"), Kept: item("tag K")},
+			name: "P/Main", expected: []byte("document"),
+			edit: &routineEdit{partial: []byte("partial"), im: routineImport{rungs: true, running: 3}, warnings: []string{"w"}},
+		}, Target{CommPath: "a", Serial: "1"}, []byte("upload")
+	}
+	pe, tgt, raw := make()
+	was := pe.token(tgt, raw)
+	if pe, tgt, raw := make(); pe.token(tgt, raw) != was {
+		t.Error("one plan, two tokens")
+	}
+	for name, change := range map[string]func(*preparedEdit, *Target, *[]byte){
+		"the routine":      func(p *preparedEdit, _ *Target, _ *[]byte) { p.name = "P/Other" },
+		"the bytes sent":   func(p *preparedEdit, _ *Target, _ *[]byte) { p.edit.partial = []byte("partial ") },
+		"how many rungs":   func(p *preparedEdit, _ *Target, _ *[]byte) { p.edit.im.running = 4 },
+		"the kind":         func(p *preparedEdit, _ *Target, _ *[]byte) { p.edit.im.rungs = false },
+		"what is expected": func(p *preparedEdit, _ *Target, _ *[]byte) { p.expected = []byte("another") },
+		"a warning":        func(p *preparedEdit, _ *Target, _ *[]byte) { p.edit.warnings = nil },
+		"what differs":     func(p *preparedEdit, _ *Target, _ *[]byte) { p.plan.Replace[0].Details[0] = "because" },
+		"what is not sent": func(p *preparedEdit, _ *Target, _ *[]byte) { p.plan.NotSent = nil },
+		"what is known":    func(p *preparedEdit, _ *Target, _ *[]byte) { p.plan.Differing = nil },
+		"what is kept":     func(p *preparedEdit, _ *Target, _ *[]byte) { p.plan.Kept = nil },
+		"one list, another": func(p *preparedEdit, _ *Target, _ *[]byte) {
+			p.plan.Differing, p.plan.Kept = p.plan.Kept, p.plan.Differing
+		},
+		"the comm path": func(_ *preparedEdit, t *Target, _ *[]byte) { t.CommPath = "b" },
+		"the serial":    func(_ *preparedEdit, t *Target, _ *[]byte) { t.Serial = "2" },
+		"the upload":    func(_ *preparedEdit, _ *Target, r *[]byte) { *r = []byte("upload ") },
+	} {
+		pe, tgt, raw := make()
+		if change(pe, &tgt, &raw); pe.token(tgt, raw) == was {
+			t.Errorf("%s changed, and the token did not", name)
+		}
+	}
+}
+
+// Send has gates of its own, whoever calls it.
+func TestPreparedEditSendGates(t *testing.T) {
+	_, client := newFakeAgent(t, nil)
+	refused := &NeedsDownloadError{Reason: "a new tag"}
+	for name, c := range map[string]struct {
+		p    *PreparedEdit
+		w    Writes
+		want func(error) bool
+	}{
+		"writes refused":  {&PreparedEdit{Token: "t"}, WritesRefused, func(err error) bool { return errors.As(err, new(*WritesRefusedError)) }},
+		"writes unset":    {&PreparedEdit{Token: "t"}, WritesUnset, func(err error) bool { return errors.As(err, new(*WritesUnsetError)) }},
+		"a refused plan":  {&PreparedEdit{ProjectPreview: ProjectPreview{Refused: refused}}, WritesAllowed, func(err error) bool { return errors.Is(err, refused) }},
+		"nothing to send": {&PreparedEdit{}, WritesAllowed, func(err error) bool { return err != nil }},
+	} {
+		c.p.rep = &Report{}
+		if _, err := c.p.Send(context.Background(), Options{Client: client, Target: target(), Writes: c.w}, ProjectEdit{}); !c.want(err) {
+			t.Errorf("%s: %T %v", name, err, err)
+		}
+	}
+}
+
+// The editor holds one session for hours. target.logix.serial is checked
+// when it opens, before the upload, and again right before each edit: a
+// controller swapped behind the comm path gets nothing.
+func TestSessionChecksThePinnedSerial(t *testing.T) {
+	ladder := demoSource(t)
+	same, diags, err := writer.Write(ladder, writer.Options{Controller: "DemoLine"})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	for _, c := range []struct {
+		name    string
+		running []byte
+		target  Target
+		edited  string
+	}{
+		{"ladder", same, target(), strings.Replace(ladder, "/StopPB ( RunCmd )", "/StopPB /HiLevelAlm ( RunCmd )", 1)},
+		{"FBD", fbdRunning(t, fbdSrc), fbdTarget(), strings.Replace(fbdSrc, "Dly(IN := Start)", "Dly(IN := Stop)", 1)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, client := newFakeAgent(t, c.running)
+			unit := func(serial uint32) *logixd.Identity {
+				return &logixd.Identity{Vendor: 1, DeviceType: logixd.DeviceTypeController, Serial: serial, ProductName: "Echo"}
+			}
+			// With the change counters, which keep the session across edits.
+			const own = 0xC0FFEE
+			o := f.checked(Options{Client: client, Target: c.target, Writes: WritesAllowed})
+			o.Target.Serial = "16#00C0_FFEE"
+			uploads := func() (n int) {
+				for _, call := range f.calls {
+					if strings.HasSuffix(call, "/upload-to-new") {
+						n++
+					}
+				}
+				return n
+			}
+			sent := func() int { return len(f.imports) + len(f.routineImports) }
+			f.identity = unit(8)
+			if _, err := Connect(context.Background(), o); !errors.As(err, new(*MismatchError)) || uploads() != 0 {
+				t.Fatalf("opened on another controller: %v, %d upload(s)", err, uploads())
+			}
+			f.identity = unit(own)
+			s, err := Connect(context.Background(), o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close(context.Background())
+			f.identity = unit(8)
+			hooked := false
+			if _, err := s.EditBefore(context.Background(), c.edited, func(*Report) (string, error) { hooked = true; return "", nil }); !errors.As(err, new(*MismatchError)) || sent() != 0 || hooked {
+				t.Errorf("sent to another controller: %d import(s), %v, hook %v", sent(), err, hooked)
+			}
+			f.identity = unit(own)
+			if _, err := s.Edit(context.Background(), c.edited); sent() != 1 {
+				t.Errorf("back on its own controller: %d import(s), %v", sent(), err)
+			}
+			if uploads() != 2 {
+				t.Errorf("%d upload(s): the session that met another controller was kept", uploads())
+			}
+		})
+	}
+}

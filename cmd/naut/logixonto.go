@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -215,7 +216,7 @@ func writeLogixOnto(who, dir, onto, out string, overwrite []string) int {
 }
 
 // printOntoPlan lists a plan: what goes, what stays, what refuses it.
-func printOntoPlan(w *os.File, p *deploy.OntoPlan) {
+func printOntoPlan(w io.Writer, p *deploy.OntoPlan) {
 	list := func(head string, items []deploy.OntoItem) {
 		if len(items) == 0 {
 			return
@@ -272,8 +273,9 @@ func loadLogixRecord(dir string) (*logixProject, error) {
 }
 
 // logixProjectEdit is the project in dir as deploy.RunProjectEdit asks for
-// it. routine is "" or a routine the project records, in any case.
-func logixProjectEdit(who, dir, routine string, overwrite []string) (deploy.ProjectEdit, error) {
+// it. routine is "" or a routine the project records, in any case. The plan
+// and what is written into the base are said on say.
+func logixProjectEdit(who, dir, routine string, overwrite []string, say io.Writer) (deploy.ProjectEdit, error) {
 	m, err := recordedProject(dir)
 	if err != nil {
 		return deploy.ProjectEdit{}, err
@@ -334,7 +336,7 @@ func logixProjectEdit(who, dir, routine string, overwrite []string) (deploy.Proj
 			t.AllTags = false
 			return p.source, t, nil
 		},
-		Show: func(p *deploy.OntoPlan) { printOntoPlan(os.Stdout, p) },
+		Show: func(p *deploy.OntoPlan) { printOntoPlan(say, p) },
 		Sending: func(p *deploy.OntoPlan) (func() error, error) {
 			b, err := deploy.ReadBase(dir)
 			if err != nil {
@@ -364,7 +366,7 @@ func logixProjectEdit(who, dir, routine string, overwrite []string) (deploy.Proj
 			if err := b.Write(dir); err != nil {
 				return err
 			}
-			fmt.Printf("wrote %s: the controller holds what was sent before; commit it\n", filepath.Join(dir, deploy.BaseName))
+			fmt.Fprintf(say, "wrote %s: the controller holds what was sent before; commit it\n", filepath.Join(dir, deploy.BaseName))
 			return nil
 		},
 		Settle: func(p *deploy.OntoPlan, n string, r deploy.BaseRoutine) error {
@@ -379,7 +381,7 @@ func logixProjectEdit(who, dir, routine string, overwrite []string) (deploy.Proj
 			if err := b.Write(dir); err != nil {
 				return err
 			}
-			fmt.Println("wrote", filepath.Join(dir, deploy.BaseName)+":", n, "is settled; commit it")
+			fmt.Fprintln(say, "wrote", filepath.Join(dir, deploy.BaseName)+":", n, "is settled; commit it")
 			return nil
 		},
 	}, nil

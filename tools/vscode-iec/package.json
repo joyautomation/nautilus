@@ -679,7 +679,7 @@
         },
         {
           "command": "nautilus.logix.onlineEdit",
-          "when": "nautilus.logixTarget && (resourceLangId =~ /^iec-(ld|st)$/ || activeCustomEditorId == nautilus.ldDiagram)",
+          "when": "nautilus.logixTarget && (resourceLangId =~ /^iec-(ld|st|fbd)$/ || activeCustomEditorId =~ /^nautilus\\.(ld|fbd)Diagram$/)",
           "group": "navigation@3"
         },
         {
@@ -689,7 +689,7 @@
         },
         {
           "command": "nautilus.logix.onlineEdit",
-          "when": "nautilus.logixTarget && (resourceLangId =~ /^iec-(ld|st)$/ || activeCustomEditorId == nautilus.ldDiagram)",
+          "when": "nautilus.logixTarget && (resourceLangId =~ /^iec-(ld|st|fbd)$/ || activeCustomEditorId =~ /^nautilus\\.(ld|fbd)Diagram$/)",
           "group": "2_logix@2"
         },
         {

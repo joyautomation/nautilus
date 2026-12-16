@@ -152,6 +152,10 @@ type ProgramPlane struct {
 	Language string
 	// Timeout bounds one deploy (default 15 minutes).
 	Timeout time.Duration
+	// Recorded, when set, is a project of several routines (recorded.go):
+	// it answers every program request, and Source, Language, Deploy,
+	// Download, Plan, RunAfter and Warm are not used.
+	Recorded *RecordedPlane
 }
 
 type programPlane struct {
@@ -175,6 +179,8 @@ type programPlane struct {
 	// download that ends in doubt never leaves an earlier one's offer.
 	runnable      bool
 	runnableUntil time.Time
+	// rec is a recorded project's state, nil for a project of one routine.
+	rec *recordedState
 }
 
 // runAfterWindow is how long after a verified download POST
@@ -217,24 +223,43 @@ type programInfo struct {
 	// CanPlan says downloads go plan first, with a typed confirmation
 	// (part 4): an extension that does not know it is refused.
 	CanPlan bool `json:"canPlan"`
+	// PlanEdits says an online edit goes plan first (recorded.go), and the
+	// rest is a recorded project's: the routine and its file, how its last
+	// edit ended, and every routine.
+	PlanEdits bool             `json:"planEdits,omitempty"`
+	Routine   string           `json:"routine,omitempty"`
+	File      string           `json:"file,omitempty"`
+	LastEdit  *lastEdit        `json:"lastEdit,omitempty"`
+	Programs  []routineSummary `json:"programs,omitempty"`
 }
 
-func (p *programPlane) get(w http.ResponseWriter, _ *http.Request) {
+func (p *programPlane) get(w http.ResponseWriter, r *http.Request) {
+	if p.rec != nil {
+		p.getRecorded(w, r)
+		return
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	info := programInfo{
-		Task: "main", POU: runtime.POUOf(p.source), Source: p.source, Language: p.language(),
-		Hash: sourceHash(p.source), Editable: true,
-		Target: "logix", Controller: p.cfg.Controller, CommPath: p.cfg.CommPath, CanDownload: p.cfg.Download != nil && p.cfg.Plan != nil,
-		CanPlan: p.cfg.Plan != nil,
-	}
+	info := p.info(p.source, p.language())
 	if !p.lastAt.IsZero() {
 		info.CompiledAt = p.lastAt.UnixMilli()
+	}
+	writeAny(w, http.StatusOK, info)
+}
+
+// info is what GET /api/program says of source and of the target. p.mu is
+// held.
+func (p *programPlane) info(source, language string) programInfo {
+	info := programInfo{
+		Task: "main", POU: runtime.POUOf(source), Source: source, Language: language,
+		Hash: sourceHash(source), Editable: true,
+		Target: "logix", Controller: p.cfg.Controller, CommPath: p.cfg.CommPath, CanDownload: p.cfg.Download != nil && p.cfg.Plan != nil,
+		CanPlan: p.cfg.Plan != nil,
 	}
 	if p.busy {
 		info.Error = "a deploy is in progress"
 	}
-	writeAny(w, http.StatusOK, info)
+	return info
 }
 
 // auditTarget names what a program write acts on for the journal: the
@@ -243,12 +268,19 @@ func (p *programPlane) get(w http.ResponseWriter, _ *http.Request) {
 func (p *programPlane) auditTarget(deploy bool) func(*http.Request, []byte) server.AuditTarget {
 	return func(_ *http.Request, body []byte) server.AuditTarget {
 		var req struct {
-			Mode   string `json:"mode"`
-			Source string `json:"source"`
+			Mode    string `json:"mode"`
+			Source  string `json:"source"`
+			Routine string `json:"routine"`
 		}
 		_ = json.Unmarshal(body, &req)
 		p.mu.Lock()
-		before := sourceHash(p.source)
+		before, routine := sourceHash(p.source), ""
+		if p.rec != nil {
+			before = ""
+			if rt, err := pickRoutine(p.rec.routines, req.Routine, runtime.POUOf(req.Source)); err == nil {
+				before, routine = sourceHash(rt.Source), rt.Name
+			}
+		}
 		p.mu.Unlock()
 		t := server.AuditTarget{Target: "main", Before: before}
 		if p.cfg.Controller != "" {
@@ -264,10 +296,13 @@ func (p *programPlane) auditTarget(deploy bool) func(*http.Request, []byte) serv
 				t.Detail = map[string]any{}
 			}
 			mode := "other" // the client's own words are never journalled
-			if req.Mode == "online" || req.Mode == "plan" || req.Mode == "download" {
+			if req.Mode == "online" || req.Mode == "plan" || req.Mode == "download" || req.Mode == "online-plan" && p.rec != nil {
 				mode = req.Mode
 			}
 			t.Detail["mode"] = mode
+			if routine != "" {
+				t.Detail["routine"] = routine
+			}
 		}
 		return t
 	}
@@ -277,6 +312,10 @@ func (p *programPlane) put(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
 	if code, msg := p.auth(r, server.PermEdit); code != 0 {
 		server.WriteRefusal(w, code, msg)
+		return
+	}
+	if p.rec != nil {
+		writeJSON(w, http.StatusConflict, planFirst)
 		return
 	}
 	var req struct {
@@ -361,8 +400,15 @@ func (p *programPlane) applied(src string, rep *deploy.Report, started time.Time
 	p.runnableUntil = time.Now().Add(runAfterWindow)
 	hash := sourceHash(p.source)
 	p.mu.Unlock()
+	body := reportBody(rep, started)
+	body["hash"] = hash
+	return body
+}
+
+// reportBody is the answer for a deploy that went.
+func reportBody(rep *deploy.Report, started time.Time) map[string]any {
 	body := map[string]any{
-		"hash": hash, "task": "main", "applied": rep.Applied.String(), "same": rep.Same,
+		"task": "main", "applied": rep.Applied.String(), "same": rep.Same,
 		"replaced": rep.Replaced, "verified": rep.Verified, "modeBefore": rep.ModeBefore, "mode": rep.ModeAfter,
 		"elapsedMs": time.Since(started).Milliseconds(), "deployMs": rep.Elapsed.Milliseconds(),
 	}
@@ -370,6 +416,9 @@ func (p *programPlane) applied(src string, rep *deploy.Report, started time.Time
 	// value, so it has nothing to say about them (#391).
 	if rep.ModeWarning != "" {
 		body["modeWarning"] = rep.ModeWarning
+	}
+	if len(rep.Warnings) > 0 {
+		body["warnings"] = rep.Warnings
 	}
 	if rep.Applied == deploy.Download {
 		body["resets"] = resets(rep)
@@ -414,6 +463,13 @@ func deployError(err error) (int, string) {
 			msg += ". The verify found: " + strings.Join(ve.Diffs, "; ")
 		}
 		return http.StatusBadGateway, msg
+	case errors.As(err, new(*deploy.PlanAgainError)):
+		// Before what it wraps: the way on is a new plan, whatever the
+		// plan made again was refused for.
+		return http.StatusConflict, err.Error()
+	case errors.As(err, new(*deploy.NoteError)):
+		// The server could not write the project's logix-base.json.
+		return http.StatusInternalServerError, err.Error()
 	case errors.As(err, &se):
 		return http.StatusConflict, se.Error()
 	case errors.As(err, new(*deploy.KeyswitchError)), errors.As(err, new(*deploy.PlanChangedError)),
@@ -461,6 +517,8 @@ func errorEvent(err error) map[string]any {
 	ev := map[string]any{"event": "error", "status": code, "error": msg}
 	if outcomeUnknown(err) {
 		ev["outcome"] = "unknown"
+	} else if errors.As(err, new(*deploy.PlanAgainError)) || errors.As(err, new(*deploy.ControllerChangedError)) {
+		ev["planAgain"] = true
 	}
 	var se *deploy.StartStateError
 	if errors.As(err, &se) {
@@ -479,6 +537,21 @@ func outcomeUnknown(err error) bool {
 	return errors.As(err, &ou)
 }
 
+// deployRequest is the body of POST /api/logix/deploy.
+type deployRequest struct {
+	Mode          string `json:"mode"`
+	Source        string `json:"source"`
+	BaseHash      string `json:"baseHash"`
+	ProgramMode   bool   `json:"programMode"`
+	ResetValues   bool   `json:"resetValues"`
+	RemoveModules bool   `json:"removeModules"`
+	ChangeModules bool   `json:"changeModules"`
+	Confirm       string `json:"confirm"`
+	Plan          string `json:"plan"`
+	// Routine names a recorded project's routine (recorded.go).
+	Routine string `json:"routine"`
+}
+
 // deployStream is POST /api/logix/deploy: an online edit or a download,
 // its progress streamed as NDJSON.
 func (p *programPlane) deployStream(w http.ResponseWriter, r *http.Request) {
@@ -487,19 +560,13 @@ func (p *programPlane) deployStream(w http.ResponseWriter, r *http.Request) {
 		server.WriteRefusal(w, code, msg)
 		return
 	}
-	var req struct {
-		Mode          string `json:"mode"`
-		Source        string `json:"source"`
-		BaseHash      string `json:"baseHash"`
-		ProgramMode   bool   `json:"programMode"`
-		ResetValues   bool   `json:"resetValues"`
-		RemoveModules bool   `json:"removeModules"`
-		ChangeModules bool   `json:"changeModules"`
-		Confirm       string `json:"confirm"`
-		Plan          string `json:"plan"`
-	}
+	var req deployRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Source == "" {
 		writeJSON(w, http.StatusBadRequest, "body must be {\"mode\": \"online\"|\"plan\"|\"download\", \"source\": \"...\"}")
+		return
+	}
+	if p.rec != nil {
+		p.deployRecorded(w, r, req, started)
 		return
 	}
 	switch req.Mode {
@@ -525,30 +592,9 @@ func (p *programPlane) deployStream(w http.ResponseWriter, r *http.Request) {
 	end := func() { endOnce.Do(p.end) }
 	defer end()
 
-	w.Header().Set("Content-Type", "application/x-ndjson")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	rc := http.NewResponseController(w)
-	// The headers now, not with the first line: a warm edit's first line
-	// can be seconds away, and its report the first thing it says.
-	_ = rc.Flush()
-	var wmu sync.Mutex
-	open := true
-	emit := func(v any) {
-		wmu.Lock()
-		defer wmu.Unlock()
-		if !open {
-			return
-		}
-		_ = json.NewEncoder(w).Encode(v)
-		_ = rc.Flush()
-	}
-	progress := func(msg string) { emit(map[string]string{"event": "progress", "message": msg}) }
-	defer func() {
-		wmu.Lock()
-		open = false
-		wmu.Unlock()
-	}()
+	st := openStream(w)
+	defer st.close()
+	emit, progress := st.emit, st.progress
 
 	ctx, cancel := context.WithTimeout(r.Context(), p.timeout())
 	defer cancel()
@@ -599,6 +645,46 @@ func (p *programPlane) deployStream(w http.ResponseWriter, r *http.Request) {
 	// edit then opens the session itself.
 	end()
 	p.cfg.Warm(ctx, progress)
+}
+
+// stream is an NDJSON answer.
+type stream struct {
+	w    http.ResponseWriter
+	rc   *http.ResponseController
+	mu   sync.Mutex
+	open bool
+}
+
+func openStream(w http.ResponseWriter) *stream {
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	st := &stream{w: w, rc: http.NewResponseController(w), open: true}
+	// The headers now, not with the first line: a warm edit's first line
+	// can be seconds away, and its report the first thing it says.
+	_ = st.rc.Flush()
+	return st
+}
+
+func (st *stream) emit(v any) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if !st.open {
+		return
+	}
+	_ = json.NewEncoder(st.w).Encode(v)
+	_ = st.rc.Flush()
+}
+
+func (st *stream) progress(msg string) {
+	st.emit(map[string]string{"event": "progress", "message": msg})
+}
+
+// close ends what the handler may write: a line that comes later is lost.
+func (st *stream) close() {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.open = false
 }
 
 // runAfter is POST /api/logix/run: the controller back in Run after a

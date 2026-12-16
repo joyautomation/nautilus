@@ -95,36 +95,11 @@ type ProjectPreview struct {
 // upload, the plan (ProjectEdit.Show gets it) and the checks before the
 // import. It writes no record either.
 func PreviewProjectEdit(ctx context.Context, o Options, e ProjectEdit) (*ProjectPreview, error) {
-	o.Mode = Online
-	keep := o.Keep
-	if keep == nil {
-		keep = func(string, []byte) {}
-	}
-	if err := projectEditTo(ctx, o); err != nil {
-		return nil, err
-	}
-	rep := &Report{}
-	why := rep.editSignal(ctx, o)
-	_, rel := newRun()
-	before, raw, err := uploader(o.Client, o.Target.CommPath, rel, keep)(ctx, "before")
+	p, err := PrepareProjectEdit(ctx, o, e)
 	if err != nil {
-		return nil, withoutProject(err)
-	}
-	out := &ProjectPreview{}
-	pe, err := e.prepare(rep, before, raw)
-	switch {
-	case err != nil && !decided(err):
 		return nil, err
-	case err != nil:
-		out.Refused = err
-	case pe.edit == nil:
-	case why != "":
-		out.Refused = &ControllerChangedError{Unchecked: why, Online: true}
 	}
-	if err == nil && pe.edit != nil {
-		out.Routine, out.Warnings = pe.name, pe.edit.warnings
-	}
-	return out, nil
+	return &p.ProjectPreview, nil
 }
 
 // decided says err is the plan's answer, not a failure to make one.
@@ -217,14 +192,6 @@ func RunProjectEdit(ctx context.Context, o Options, e ProjectEdit) (*Report, err
 		rep.Elapsed = time.Since(started)
 		return rep, err
 	}
-	logf := o.Log
-	if logf == nil {
-		logf = func(string, ...any) {}
-	}
-	keep := o.Keep
-	if keep == nil {
-		keep = func(string, []byte) {}
-	}
 	o.Mode = Online
 	if err := o.writesGate(); err != nil {
 		return done(err)
@@ -232,19 +199,14 @@ func RunProjectEdit(ctx context.Context, o Options, e ProjectEdit) (*Report, err
 	if err := projectEditTo(ctx, o); err != nil {
 		return done(err)
 	}
-	c, commPath := o.Client, o.Target.CommPath
 	if why := rep.editSignal(ctx, o); why != "" {
 		return done(&ControllerChangedError{Unchecked: why, Online: true})
 	}
-	_, rel := newRun()
-	upload := uploader(c, commPath, rel, keep)
-	before, raw, err := upload(ctx, "before")
+	up, err := uploadEdit(ctx, o, rep)
 	if err != nil {
-		return done(withoutProject(err))
+		return done(err)
 	}
-	rep.Controller = before.Controller.Name
-
-	pe, err := e.prepare(rep, before, raw)
+	pe, err := e.prepare(rep, up.before, up.raw)
 	if err != nil {
 		if nd := (*NeedsDownloadError)(nil); errors.As(err, &nd) {
 			rep.RoutineMissing, rep.CodeDiffs = nd.RoutineMissing, nd.Values
@@ -252,16 +214,29 @@ func RunProjectEdit(ctx context.Context, o Options, e ProjectEdit) (*Report, err
 		}
 		return done(err)
 	}
-	p, name, r := pe.plan, pe.name, pe.edit
-	if r == nil {
+	if pe.edit == nil {
 		rep.Same = true
 		if e.Loaded != nil {
-			if err := e.Loaded(p); err != nil {
+			if err := e.Loaded(pe.plan); err != nil {
 				rep.Warnings = append(rep.Warnings, fmt.Sprintf("%s was not updated with what the controller is seen to hold: %v", BaseName, err))
 			}
 		}
 		return done(nil)
 	}
+	return done(up.send(ctx, o, e, rep, pe))
+}
+
+// send makes the planned edit pe through the project uploaded for it: the
+// note in the base, the import, the verify. rep holds the change counters
+// read before that upload.
+func (up *PreparedEdit) send(ctx context.Context, o Options, e ProjectEdit, rep *Report, pe *preparedEdit) error {
+	logf, keep := o.Log, o.keep()
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	c, commPath, rel := o.Client, o.Target.CommPath, up.rel
+	upload := uploader(c, commPath, rel, keep)
+	p, name, r := pe.plan, pe.name, pe.edit
 	rep.Program, rep.Routine, rep.Rungs, rep.Diffs = r.program, r.routine, r.rungs, p.Replace[0].Details
 	logf("%s/%s: this goes as an online edit", rep.Program, rep.Routine)
 	if p.overwrites(name) {
@@ -278,7 +253,7 @@ func RunProjectEdit(ctx context.Context, o Options, e ProjectEdit) (*Report, err
 	keep(staged, r.partial)
 	r.im.project, r.im.file = rel("before.ACD"), rel(staged)
 	if err := c.PutFile(ctx, r.im.file, r.partial); err != nil {
-		return done(err)
+		return err
 	}
 	// The note goes into the base before anything can reach the controller:
 	// an edit whose end nobody sees is then still known to be the project's.
@@ -303,15 +278,15 @@ func RunProjectEdit(ctx context.Context, o Options, e ProjectEdit) (*Report, err
 		sent = true
 		return said, nil
 	}
-	err = importOnline(ctx, o, rep, r.im, logf, func(wctx context.Context) error {
+	err := importOnline(ctx, o, rep, r.im, logf, func(wctx context.Context) error {
 		return pe.verify(wctx, e, rep, upload, commPath, logf)
 	})
 	if ne := (*NoteError)(nil); errors.As(err, &ne) {
-		return done(ne)
+		return ne
 	}
 	if ou := (*OutcomeUnknownError)(nil); errors.As(err, &ou) {
 		ou.Check = checkRoutine(name)
-		return done(err)
+		return err
 	}
 	if err != nil {
 		// Not sent, or the controller's word that it took nothing.
@@ -322,7 +297,7 @@ func RunProjectEdit(ctx context.Context, o Options, e ProjectEdit) (*Report, err
 			err = &ImportRefusedError{Err: err, Check: checkRoutine(name)}
 		}
 	}
-	return done(err)
+	return err
 }
 
 // NoteError refuses an online edit whose note could not be written into the

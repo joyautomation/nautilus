@@ -13,7 +13,32 @@ export type LogixInfo = {
   /** Downloads go plan first, with the controller's name typed (Logix part 4). */
   canPlan?: boolean;
   hash: string;
+  /** The project records several routines: an online edit goes plan first,
+   * and the fields below are the routine's (logix/facade recorded.go). */
+  planEdits?: boolean;
+  routine?: string;
+  file?: string;
+  lastEdit?: LastEdit;
+  /** "a deploy is in progress", while one runs. */
+  error?: string;
 };
+
+/** How a routine's last online edit ended, with the token of its plan. */
+export type LastEdit = {
+  routine: string;
+  plan: string;
+  at: number;
+  /** "failed": the controller was not changed; "unknown": it may have been. */
+  result: "ok" | "failed" | "unknown";
+  error?: string;
+  status?: number;
+  mode?: string;
+  warnings?: string[];
+};
+
+/** A push of a recorded routine whose answer has not been seen, kept across
+ * a window that closes: the server finishes it and knows how it ended. */
+export type PendingEdit = { url: string; pou: string; plan: string; routine: string; controller: string };
 
 /** What POST /api/logix/deploy's plan step says a download will do
  * (logix/deploy DownloadPlan). */
@@ -26,6 +51,8 @@ export type DownloadPlan = {
   refused?: string;
   modules?: string[];
   modulesRemoved?: string[];
+  /** An online edit's plan: the routine it sends. */
+  routine?: string;
 };
 
 /** One line of POST /api/logix/deploy's answer. */
@@ -53,6 +80,8 @@ export type DeployEvent =
       plan?: DownloadPlan;
       lines?: string[];
       confirm?: string;
+      /** What the edit could not carry, or the server could not record. */
+      warnings?: string[];
     }
   | {
       event: "error";
@@ -62,9 +91,11 @@ export type DeployEvent =
       needsProgramMode?: boolean;
       /** The SDK's own error behind a reworded one, status lines and all. */
       detail?: string;
+      /** The plan no longer holds: make a new one. */
+      planAgain?: boolean;
     };
 
-export type DeployMode = "online" | "download" | "plan";
+export type DeployMode = "online" | "download" | "plan" | "online-plan";
 
 /** Does this nautilus.yaml declare `target: logix`? A line scan, not a YAML
  * parse: a top-level `target:` whose indented block (or flow mapping) names
@@ -98,6 +129,68 @@ export function onlineEditConfirmMessage(info: LogixInfo, programFile: string): 
     "The routine's rungs are replaced and finalized in the running controller, which stays in its mode " +
     `(it runs ${info.hash} now).`
   );
+}
+
+/** An online edit's plan as a read-only document: the one routine that
+ * goes, and everything else that differs and does not. */
+export function editPlanDocument(info: LogixInfo, routine: string, lines: string[], refused?: string): string {
+  return [
+    `nautilus: an online edit of ${routine} on ${where(info)} (nothing has been sent)`,
+    "",
+    ...lines,
+    "",
+    refused
+      ? `It would not go: ${refused}`
+      : "To push it, choose so in the box nautilus shows. Esc cancels; nothing is sent.",
+  ].join("\n");
+}
+
+/** Asks for the push of a plan: the title, and the two choices, the one
+ * that sends nothing first (Enter picks it). */
+export function editPlanChoice(info: LogixInfo, routine: string): { title: string; no: string; yes: string } {
+  return {
+    title: `Push ${routine} to ${where(info)} as an online edit? It takes a few minutes, and the controller stays in its mode.`,
+    no: "Don't push",
+    yes: `Push ${routine}`,
+  };
+}
+
+/** The unsaved files a recorded project's plan would not see: it reads the
+ * routines, libraries and manifest from disk. */
+export function unsavedInProject(dir: string, docs: { path: string; dirty: boolean }[]): string[] {
+  const root = dir.replace(/\/+$/, "") + "/";
+  return docs
+    .filter((d) => d.dirty && d.path.startsWith(root) && /\.(st|ld|fbd|sfc|ya?ml|json|l5x)$/i.test(d.path))
+    .map((d) => d.path.slice(root.length))
+    .sort();
+}
+
+/** What GET /api/program says of a push whose answer was never seen:
+ * how it ended, that it still runs, or nothing (it never arrived, or the
+ * server was started again since). */
+export function lostEdit(info: LogixInfo, plan: string): LastEdit | "running" | "nothing" {
+  if (info.lastEdit?.plan === plan) return info.lastEdit;
+  return info.error ? "running" : "nothing";
+}
+
+/** The message for a push whose answer arrives late. */
+export function lostEditMessage(p: PendingEdit, end: LastEdit | "nothing"): { ok: boolean; message: string } {
+  const what = `the online edit of ${p.routine} on ${p.controller}`;
+  if (end === "nothing") {
+    return {
+      ok: false,
+      message:
+        `nautilus: nobody can say how ${what} ended: the server at ${p.url} does not know it. ` +
+        "Push it again to see: the plan says whether the controller holds it, and sends nothing",
+    };
+  }
+  if (end.result === "ok") {
+    return {
+      ok: true,
+      message: `nautilus: ${what} went through and is verified${end.mode ? `, controller still in ${end.mode}` : ""} — commit the file and logix-base.json to keep it`,
+    };
+  }
+  return { ok: false, message: `nautilus: ${what} ${end.result === "unknown" ? "is in doubt" : "did not go"} — ${end.error ?? "no reason given"}` };
 }
 
 /** The modal before a download's plan is worked out — always shown,
@@ -168,6 +261,8 @@ export const DOWNLOAD = "Download";
 export const SHOW_PLAN = "Show the Plan…";
 export const PUT_IN_RUN = "Put Controller in Run";
 export const PLAN_AGAIN = "Show a New Plan…";
+export const PLAN_EDIT_AGAIN = "Plan Again…";
+export const SAVE_AND_PLAN = "Save and Plan";
 export const PUSH = "Push Online Edit";
 export const PUSH_ANYWAY = "Push Anyway";
 export const DOWNLOAD_PROJECT = "Download Project…";
@@ -201,7 +296,9 @@ function parseEvent(line: string): DeployEvent {
     const v = JSON.parse(line) as Record<string, unknown>;
     if (v.event === "progress" || v.event === "done" || v.event === "error") return v as DeployEvent;
     // A plain error body ({"error": "..."}) — the answers before the stream.
-    if (typeof v.error === "string") return { event: "error", error: v.error };
+    if (typeof v.error === "string") {
+      return v.planAgain === true ? { event: "error", error: v.error, planAgain: true } : { event: "error", error: v.error };
+    }
   } catch {
     /* not JSON: shown as it is */
   }
@@ -270,7 +367,8 @@ export function doneSummary(mode: DeployMode, info: LogixInfo, ev: Extract<Deplo
   }
   const rungs = ev.replaced ? `, ${ev.replaced} rung${ev.replaced === 1 ? "" : "s"} replaced` : "";
   const mode_ = ev.mode ? `, controller still in ${ev.mode}` : "";
-  return `nautilus: online edit live on ${name}${verified}${rungs}${mode_}${seconds(ev.elapsedMs)} — commit the file to keep it`;
+  const files = info.planEdits ? "the file and logix-base.json" : "the file";
+  return `nautilus: online edit live on ${name}${verified}${rungs}${mode_}${seconds(ev.elapsedMs)} — commit ${files} to keep it`;
 }
 
 /** What a download did with the tag values, for its summary. */
@@ -316,6 +414,7 @@ export function refusalButtons(
   // reviewed and confirmed again; never the old one resent.
   if (mode === "download" && ((needsProgramMode(err) && !programMode) || planMoved(err))) buttons.unshift(PLAN_AGAIN);
   if (mode === "online" && err.status === 409 && /changed since your base/.test(err.error)) buttons.unshift(PUSH_ANYWAY);
+  if (mode === "online" && err.planAgain) buttons.unshift(PLAN_EDIT_AGAIN);
   if (mode === "online" && needsDownload(err)) buttons.unshift(DOWNLOAD_PROJECT);
   return buttons;
 }

@@ -386,7 +386,7 @@ func runLogixDeploy(args []string) (code int) {
 	}
 	p, err := load(dir)
 	if err == nil && recorded {
-		edit, err = logixProjectEdit("naut logix deploy", dir, *routine, overwrite)
+		edit, err = logixProjectEdit("naut logix deploy", dir, *routine, overwrite, os.Stdout)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "naut logix deploy:", err)
