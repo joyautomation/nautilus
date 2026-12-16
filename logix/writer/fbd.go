@@ -245,9 +245,14 @@ func lowerFBD(src string, opts Options) (*fbdWriter, error) {
 		w.names[strings.ToLower(wi.Name)] = true
 	}
 	w.fbTypes = map[string]fbcatalog.Type{}
+	enableOut := enableOutBlocks(opts.Libs)
 	for _, t := range m.FBTypes {
+		if enableOut[strings.ToUpper(t.Name)] {
+			t.Pins = slices.DeleteFunc(slices.Clone(t.Pins), func(p fbcatalog.Pin) bool { return strings.EqualFold(p.Name, "ENO") })
+		}
 		w.fbTypes[strings.ToUpper(t.Name)] = t
 	}
+	w.refuseEnableOut(enableOut)
 	w.refuseMerged(src)
 	for _, is := range m.OwnBoxIssues {
 		w.diag(is.Line, "(* @own-boxes *): %s, so the box it keeps could not be drawn where Studio drew it. Write each entry as r:<place> x,y, once", is.Text)
@@ -1139,6 +1144,34 @@ func (w *fbdWriter) declType(label string) string {
 
 // pinType is the declared type of a block's pin (TON's ET is TIME, an Add-On
 // Instruction's parameter its catalog type), "" when not known here.
+// refuseEnableOut refuses the ENO of an instance whose block's ENO is the
+// Add-On Instruction's EnableOut (enableOutBlocks), as a wire from the call
+// and as a member read or written by name: Logix has no such parameter, and
+// the import reads no wire from EnableOut back.
+func (w *fbdWriter) refuseEnableOut(blocks map[string]bool) {
+	refuse := func(inst string, line int) {
+		t, ok := w.fbTypes[strings.ToUpper(strings.TrimSpace(w.vars[strings.ToLower(inst)].Type))]
+		if !ok || !blocks[strings.ToUpper(t.Name)] {
+			return
+		}
+		var pins []string
+		for _, p := range t.Pins {
+			pins = append(pins, p.Name)
+		}
+		w.diagRule(ruleMember, line, "%s.ENO: %s has no parameter ENO (parameters: %s)", inst, t.Name, strings.Join(pins, ", "))
+	}
+	for _, n := range w.m.Nodes {
+		if i := strings.LastIndex(n.Label, "."); i > 0 && strings.EqualFold(n.Label[i+1:], "ENO") {
+			refuse(n.Label[:i], n.Line)
+		}
+	}
+	for _, e := range w.m.Edges {
+		if from := w.nodes[e.From]; from != nil && from.Kind == "fb" && strings.EqualFold(e.FromPin, "ENO") {
+			refuse(from.Label, from.Line)
+		}
+	}
+}
+
 func (w *fbdWriter) pinType(fbType, pin string) string {
 	t, ok := w.fbTypes[strings.ToUpper(strings.TrimSpace(fbType))]
 	if !ok && strings.EqualFold(strings.TrimSpace(fbType), "TONR") {

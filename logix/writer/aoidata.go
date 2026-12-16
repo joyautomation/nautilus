@@ -3,11 +3,13 @@ package writer
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/fbcatalog"
+	"github.com/joyautomation/nautilus/logix/pragma"
 )
 
 // An Add-On Instruction instance's data (#1661, #1656).
@@ -324,6 +326,35 @@ func catalogAOI(t fbcatalog.Type) (*aoiDef, error) {
 	}
 	return a, nil
 }
+
+// enableOutBlocks names, in upper case, the libraries' blocks whose ENO is
+// the Add-On Instruction's own EnableOut ((* @logix enable-out *)): no
+// parameter of it, as finishEnableOut has it for a ladder or ST caller.
+func enableOutBlocks(libs []string) map[string]bool {
+	out := map[string]bool{}
+	for _, lib := range libs {
+		if !strings.Contains(strings.ToLower(lib), "enable-out") {
+			continue
+		}
+		code := strings.Split(strings.ReplaceAll(fbcatalog.StripComments(lib), "\r\n", "\n"), "\n")
+		fs, _ := pragma.Scan(lib) // what is wrong with one, naut check says
+		for _, f := range fs {
+			if !f.EnableOut || !enoDeclRe.MatchString(code[f.Bind-1]) {
+				continue // anywhere else it marks nothing (aoiParams)
+			}
+			for i := f.Bind - 1; i >= 0; i-- {
+				if m := fbNameRe.FindStringSubmatch(code[i]); m != nil {
+					out[strings.ToUpper(m[1])] = true
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
+// enoDeclRe is the one declaration enable-out marks.
+var enoDeclRe = regexp.MustCompile(`(?i)^\s*ENO\s*:\s*BOOL\b`)
 
 // paramDefault is a parameter's DefaultData value in the Decorated
 // spelling: its declared initial value (aoiParams refused one that is not

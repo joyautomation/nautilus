@@ -276,6 +276,65 @@ func TestLogixSplitProgramKeepsItsAOIInstance(t *testing.T) {
 	}
 }
 
+// splitFBDAOIUpload is splitAOIUpload with the program's instance Beat
+// called from the FBD routine Logic, not from the ladder.
+func splitFBDAOIUpload(t *testing.T) string {
+	t.Helper()
+	up := splitAOIUpload(t)
+	editFile(t, up, func(s string) string {
+		for _, r := range [][2]string{
+			{"Pulse(Beat,Run)XIC(Beat.Q)Pulse(Beat2,Run)OTE(Lamp);", "XIC(Run)OTE(Lamp);"},
+			{`Operand="Flag" HideDesc="false"/>
+<Wire FromID="0" ToID="1"/>`, `Operand="Flag" HideDesc="false"/>
+<AddOnInstruction Name="Pulse" ID="2" X="200" Y="100" Operand="Beat" VisiblePins="Go Q" HideDesc="false"/>
+<Wire FromID="2" FromParam="Q" ToID="1"/>
+<Wire FromID="0" ToID="2" ToParam="Go"/>`},
+		} {
+			if strings.Count(s, r[0]) != 1 {
+				t.Fatalf("the upload does not have %q once:\n%s", r[0], s)
+			}
+			s = strings.Replace(s, r[0], r[1], 1)
+		}
+		return s
+	})
+	return up
+}
+
+// An FBD routine of a split program calls an Add-On Instruction on the
+// program's own instance: the call, its output pin and the declaration
+// all name that instance.
+func TestLogixSplitProgramKeepsItsAOIInstanceInFBD(t *testing.T) {
+	up := splitFBDAOIUpload(t)
+	proj := importOf(t, up)
+	fbd := readText(t, filepath.Join(proj, "Line_Logic.fbd"))
+	for _, want := range []string{"Beat : Pulse(Go := Run)", "Flag := Beat.Q"} {
+		if !strings.Contains(fbd, want) {
+			t.Errorf("the routine lacks %q:\n%s", want, fbd)
+		}
+	}
+	if strings.Contains(fbd, "Line_Beat") {
+		t.Errorf("the routine names another instance:\n%s", fbd)
+	}
+	if out, code := diffAll(t, proj, up); code != 0 {
+		t.Errorf("the import differs from its upload (exit %d):\n%s", code, out)
+	}
+
+	// A connector of the instance's name, written ahead of the call, would
+	// be read as the instance: the sheet is refused by name.
+	editFile(t, up, func(s string) string {
+		const call = `<AddOnInstruction Name="Pulse" ID="2"`
+		return strings.Replace(s, call, `<OCon ID="3" X="200" Y="20" Name="Beat"/>`+"\n"+call, 1)
+	})
+	editFile(t, up, func(s string) string {
+		const wire = `<Wire FromID="0" ToID="2" ToParam="Go"/>`
+		return strings.Replace(s, wire, `<Wire FromID="0" ToID="3"/>`+"\n"+wire, 1)
+	})
+	fbd = readText(t, filepath.Join(importOf(t, up), "Line_Logic.fbd"))
+	if !strings.Contains(fbd, "Beat names both a block or connector and a tag") {
+		t.Errorf("a connector took the instance's name:\n%s", fbd)
+	}
+}
+
 // Moving a task entry reorders the main routine's calls: CHANGED.
 func TestLogixSplitProgramTaskOrderIsCompared(t *testing.T) {
 	up := splitUpload(t)

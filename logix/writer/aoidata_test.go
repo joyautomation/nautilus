@@ -2,6 +2,7 @@ package writer
 
 import (
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -348,5 +349,139 @@ END_FUNCTION_BLOCK
 	if _, err := catalogAOI(fbcatalog.Type{Name: "B", User: true, Pins: []fbcatalog.Pin{{Name: "A", Type: "BOOL", Dir: "in"}, {Name: "Z", Type: "BOOL", Dir: "out"}}}); err == nil ||
 		!strings.Contains(err.Error(), "the declaration order of B's parameters is not known") {
 		t.Errorf("order-less catalog: %v", err)
+	}
+}
+
+// enableOutLib holds the spellings of a block's ENO: the import's, marked as
+// the Add-On Instruction's EnableOut (the block on the file's first line,
+// with a comment that looks like another block before the mark), and a
+// block's own ENO, which is a parameter, between two marked blocks.
+const enableOutLib = `FUNCTION_BLOCK Marked
+VAR_INPUT X : BOOL; END_VAR
+(* like
+FUNCTION_BLOCK Own
+*)
+VAR_OUTPUT
+  Q : BOOL;
+  (* @logix enable-out: true *)
+  ENO : BOOL;
+END_VAR
+ENO := TRUE;
+Q := X;
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK Own
+VAR_INPUT
+  X : BOOL; (* @logix visible: true *)
+END_VAR
+VAR_OUTPUT
+  Q : BOOL;
+  ENO : BOOL; (* @logix visible: true *)
+END_VAR
+Q := X;
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK Late
+VAR_INPUT X : BOOL; END_VAR
+VAR_OUTPUT
+  Q : BOOL;
+  ENO : BOOL; (* @logix enable-out: true *)
+END_VAR
+Q := X;
+END_FUNCTION_BLOCK
+`
+
+func aoiDataMembers(doc string) string {
+	var got []string
+	for _, m := range regexp.MustCompile(`<DataValueMember Name="(\w+)"`).FindAllStringSubmatch(tagXML(doc, "b"), -1) {
+		got = append(got, m[1])
+	}
+	return strings.Join(got, " ")
+}
+
+// The import's ENO of an Add-On Instruction is its EnableOut, so an instance
+// an FBD routine calls has no member of that name, as one an ST program
+// calls; an ENO the block declares for itself is a member in both.
+func TestCatalogAOILeavesOutTheEnableOut(t *testing.T) {
+	for block, members := range map[string]string{"Own": "EnableIn EnableOut X Q ENO", "Marked": "EnableIn EnableOut X Q", "Late": "EnableIn EnableOut X Q"} {
+		head := "PROGRAM P\nVAR_EXTERNAL L : BOOL; Out : BOOL; END_VAR\nVAR b : " + block + "; END_VAR\n"
+		full, diags, err := WriteProgram("p.st", head+"b(X := L);\nOut := b.Q;\nEND_PROGRAM\n", Options{Controller: "C", Libs: []string{enableOutLib}})
+		if err != nil || len(diags) > 0 {
+			t.Fatal(err, diags)
+		}
+		routine, diags, err := WriteRoutine("p.fbd", head+"FBD\n  b(X := L)\n  Out := b.Q\nEND_FBD\nEND_PROGRAM\n", Options{Controller: "C", Program: "P", Routine: "Main", Libs: []string{enableOutLib}})
+		if err != nil || len(diags) > 0 {
+			t.Fatal(err, diags)
+		}
+		for from, doc := range map[string]string{"ST": string(full), "FBD": string(routine)} {
+			if got := aoiDataMembers(doc); got != members {
+				t.Errorf("%s, called from %s: members %v, want %s", block, from, got, members)
+			}
+		}
+	}
+	// A mark that is not on the BOOL output ENO marks nothing, so the ENO
+	// beside it stays a member. The ladder and ST writers refuse the block.
+	for name, outs := range map[string]string{
+		"on another output": "  (* @logix enable-out: true *)\n  Q : BOOL;\n  ENO : BOOL;\n",
+		"on a DINT":         "  Q : BOOL;\n  (* @logix enable-out: true *)\n  ENO : DINT;\n",
+	} {
+		lib := "FUNCTION_BLOCK B\nVAR_INPUT X : BOOL; END_VAR\nVAR_OUTPUT\n" + outs + "END_VAR\nQ := X;\nEND_FUNCTION_BLOCK\n"
+		src := "PROGRAM P\nVAR_EXTERNAL L : BOOL; Out : BOOL; END_VAR\nVAR b : B; END_VAR\nFBD\n  b(X := L)\n  Out := b.Q\nEND_FBD\nEND_PROGRAM\n"
+		doc, diags, err := WriteRoutine("p.fbd", src, Options{Controller: "C", Program: "P", Routine: "Main", Libs: []string{lib}})
+		if err != nil || len(diags) > 0 {
+			t.Fatal(name, err, diags)
+		}
+		if got := aoiDataMembers(string(doc)); got != "EnableIn EnableOut X Q ENO" {
+			t.Errorf("the mark %s: members %s, want ENO kept", name, got)
+		}
+	}
+}
+
+// b.ENO of a block whose ENO is its EnableOut names a parameter Logix does
+// not have: refused in every language, read or written, with the ladder
+// writer's sentence. A block's own ENO is written as any output.
+func TestTheEnableOutOfAnInstanceIsRefused(t *testing.T) {
+	outer := "FUNCTION_BLOCK Outer\nVAR_INPUT X : BOOL; END_VAR\nVAR_OUTPUT Q : BOOL; END_VAR\nVAR b : Marked; END_VAR\nb(X := X);\nQ := b.ENO;\nEND_FUNCTION_BLOCK\n"
+	for _, tc := range []struct{ name, file, block, body string }{
+		{"FBD wire", "p.fbd", "Marked", "FBD\n  b(X := L)\n  Out := b.ENO\nEND_FBD\n"},
+		{"FBD negated wire into a gate", "p.fbd", "Marked", "FBD\n  b(X := L)\n  Out := AND(L, NOT b.eno)\nEND_FBD\n"},
+		{"FBD read without the call", "p.fbd", "Marked", "FBD\n  Out := b.ENO\nEND_FBD\n"},
+		{"FBD read in another case", "p.fbd", "Marked", "FBD\n  Out := b.eno\nEND_FBD\n"},
+		{"FBD wires to two places", "p.fbd", "Marked", "FBD\n  b(X := L)\n  Out := AND(b.ENO, b.ENO)\nEND_FBD\n"},
+		{"FBD write", "p.fbd", "Marked", "FBD\n  b.ENO := L\nEND_FBD\n"},
+		{"ST read", "p.st", "Marked", "b(X := L);\nOut := b.ENO;\n"},
+		{"ST condition", "p.st", "Marked", "IF b.eno THEN Out := L; END_IF\n"},
+		{"ST write", "p.st", "Marked", "b.ENO := L;\n"},
+		{"ST block's body", "p.st", "Outer", "b(X := L);\n"},
+		{"ladder", "p.ld", "Marked", "LD\n  RUNG r\n    b.ENO ( Out )\nEND_LD\n"},
+	} {
+		for _, own := range []bool{false, true} {
+			lib := enableOutLib + outer
+			if own {
+				lib = strings.ReplaceAll(lib, "(* @logix enable-out: true *)", "")
+			}
+			src := "PROGRAM P\nVAR_EXTERNAL L : BOOL; Out : BOOL; END_VAR\nVAR b : " + tc.block + "; END_VAR\n" + tc.body + "END_PROGRAM\n"
+			doc, diags, err := WriteRoutine(tc.file, src, Options{Controller: "C", Program: "P", Routine: "Main", Libs: []string{lib}})
+			if err != nil {
+				t.Fatal(tc.name, err)
+			}
+			if own {
+				// Outer's body is not in a routine's document.
+				if len(diags) > 0 || tc.block != "Outer" && !strings.Contains(strings.ToUpper(string(doc)), "ENO") {
+					t.Errorf("%s, the block's own ENO: %v\n%s", tc.name, diags, doc)
+				}
+				continue
+			}
+			if len(diags) != 1 || diags[0].Rule != ruleMember || !strings.Contains(strings.ToUpper(diags[0].Message), "B.ENO: MARKED HAS NO PARAMETER ENO (PARAMETERS: X, Q)") {
+				t.Errorf("%s: %v, want b.ENO refused once", tc.name, diags)
+			}
+		}
+	}
+	// The other outputs stay readable, with the call and without it.
+	for _, body := range []string{"  b(X := L)\n  Out := b.Q\n", "  Out := b.Q\n"} {
+		src := "PROGRAM P\nVAR_EXTERNAL L : BOOL; Out : BOOL; END_VAR\nVAR b : Marked; END_VAR\nFBD\n" + body + "END_FBD\nEND_PROGRAM\n"
+		if _, diags, err := WriteRoutine("p.fbd", src, Options{Controller: "C", Program: "P", Routine: "Main", Libs: []string{enableOutLib}}); err != nil || len(diags) > 0 {
+			t.Errorf("b.Q: %v %v", err, diags)
+		}
 	}
 }
