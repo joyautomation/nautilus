@@ -2624,6 +2624,22 @@ the online edit, the editor and the download are to use the same plan.
   controller had. A name on the list that the upload lacks was deleted there and
   is not put back unasked; one that is not on it is new. Without the list a
   routine has to be named, and a tag is added with a warning.
+- **What is no routine follows the same rule, and more strictly.** Nothing writes
+  a changed type, Add-On Instruction, task or tag attribute, so one refuses the
+  plan. But the import does not carry everything, and an item that differed from
+  the start would refuse every plan for good (found on a v38 5580, where an
+  untouched import was refused). The import records both fingerprints of each such
+  item (`differing`; `diff.Item`'s two sums, without tag values and edit stamps),
+  and only while **both** sides are as they were is it kept and listed. A change on
+  the controller's side refuses too: a type or a tag that moved may be what a
+  routine that is sent relies on, and importing again records it. This is for a
+  plan that leaves the controller's own bytes in place. A download replaces them
+  all, so there a known difference is a loss.
+- **Off is off.** `OpcUaAccess="None"`, `SynchronizeRedundancyDataDisabled="false"`
+  and an `OpcUaInfo` for no port are what Studio v38 writes into every export.
+  Measured on a 5580 (38.11, 2026-12-16): a project imported without them comes
+  back with exactly these values. The diff calls an item that differs in their
+  presence alone EQUIVALENT-TEXT and says so; the plan does not list it.
 - **What a replace drops is said.** The render has no ST comments, text boxes or
   routine description. The description is taken from the upload; each other piece
   the upload's routine has and the render has not is named in the plan

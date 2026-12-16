@@ -71,6 +71,14 @@ type Item struct {
 	// for a comparison without a project render, for the caller's own Extra
 	// items, or for a udt-member or aoi-param (its type's item says it).
 	InUpload, InProject bool
+	// OnlyOff says the two sides differ in nothing but attributes that are
+	// off without them too and that Logix Designer writes (studioOff).
+	OnlyOff bool
+	// UploadSum and ProjectSum are the fingerprints of the item's two sides,
+	// set by a comparison without values (Options.IgnoreValues) for an item
+	// both sides hold that is no program routine (Fingerprints has those).
+	// "" when nothing can be claimed about a side.
+	UploadSum, ProjectSum string
 }
 
 // Report is every item compared, in a stable order.

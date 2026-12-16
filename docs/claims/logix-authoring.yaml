@@ -1570,9 +1570,11 @@ claims:
       whose Logix program has several routines (target.logix.programs) onto
       the controller's own export: the routines, new tags and block settings
       the project changed, every other byte the upload's, and the upload byte
-      for byte when nothing changed. Any other difference (a data type, an
-      Add-On Instruction, a module, the task, a retyped tag, a routine's
-      language) refuses the write by name; a difference in a tag's or an
+      for byte when nothing changed. Any other change since the import (a data
+      type, an Add-On Instruction, a module, the task, a retyped tag, a
+      routine's language) refuses the write by name; what already differed at
+      the import stays the controller's and is listed, while neither side has
+      changed it; a difference in a tag's or an
       Add-On Instruction's text alone, and a routine that cannot be compared,
       stay the controller's and are listed; nothing is removed, and what only
       the controller has is listed. A replaced routine keeps the controller's
@@ -1588,6 +1590,9 @@ claims:
       - go ./cmd/naut TestLogixWriteOntoKeepsTheRunningValues
       - go ./cmd/naut TestLogixWriteOntoKeepsTheDrawing
       - go ./cmd/naut TestLogixWriteOntoRefusesTheRest
+      - go ./cmd/naut TestLogixWriteOntoKeepsWhatDifferedAtTheImport
+      - go ./cmd/naut TestLogixWriteOntoAStudio38Export
+      - go ./logix/diff TestStudioDefaultsAreNoChange
       - go ./cmd/naut TestLogixWriteOntoOneSidedRoutines
       - go ./cmd/naut TestLogixWriteOntoNamesTheDocumentationItDrops
       - go ./cmd/naut TestLogixWriteOntoNamesADrawingItReplaces
@@ -1597,8 +1602,9 @@ claims:
       - go ./cmd/naut TestLogixWriteOntoTheOutputFile
     partial: true
     note: >-
-      Offline, on L5X files. No result has been imported into Studio 5000
-      yet.
+      Offline, on L5X files. One result (three routines, a new tag and a
+      preset, on a 5580's v38 export) was opened in Studio 5000 v38 through
+      its SDK, 2026-12-16: no error, no warning, the same project back.
   - id: LGA-070
     claim: >-
       `naut logix import` records in logix-base.json what the controller held,
@@ -1625,3 +1631,4 @@ claims:
       - go ./cmd/naut TestLogixWriteOntoTheSecondEdit
       - go ./logix/diff TestFingerprintSeesEveryEdit
       - go ./logix/diff TestFingerprintIgnoresRespelling
+      - go ./logix/diff TestItemSums

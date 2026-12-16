@@ -56,6 +56,10 @@ type Base struct {
 	SentSettings map[string]string
 	// SentTags are the tags writes have added, as BaseNames spells them.
 	SentTags []string
+	// Differing are the items besides routines that already differed at the
+	// import ("tag Line.T1", "task Main"), each with the fingerprints of its
+	// two sides then. nil when the import did not look.
+	Differing map[string]BaseItem
 	// Had names what the controller held at the import, nil when that is not
 	// known. What it names and an upload lacks was deleted on the controller.
 	Had *BaseNames
@@ -64,6 +68,12 @@ type Base struct {
 // BaseNames are routines ("Program/Routine") and tags ("Program.Tag", or
 // "Tag" for a controller tag).
 type BaseNames struct{ Routines, Tags []string }
+
+// BaseItem is one item's fingerprints on the two sides (diff.Item).
+type BaseItem struct {
+	Controller string `json:"controller"`
+	Project    string `json:"project"`
+}
 
 // NewBase is an empty base.
 func NewBase() *Base {
@@ -77,10 +87,11 @@ type baseFile struct {
 	Routines map[string]BaseRoutine `json:"routines"`
 	Settings map[string]string      `json:"settings"`
 
-	SentSettings       map[string]string `json:"sentSettings"`
-	SentTags           []string          `json:"sentTags"`
-	ControllerRoutines *[]string         `json:"controllerRoutines"`
-	ControllerTags     *[]string         `json:"controllerTags"`
+	SentSettings       map[string]string   `json:"sentSettings"`
+	SentTags           []string            `json:"sentTags"`
+	Differing          map[string]BaseItem `json:"differing"`
+	ControllerRoutines *[]string           `json:"controllerRoutines"`
+	ControllerTags     *[]string           `json:"controllerTags"`
 }
 
 const baseAbout = "Written by naut logix import, naut logix base and naut logix write: what the controller held at the import, and what the last write sent. Commit it; do not edit it."
@@ -125,6 +136,7 @@ func ReadBase(dir string) (*Base, error) {
 		b.SentSettings[k] = v
 	}
 	b.SentTags = f.SentTags
+	b.Differing = f.Differing
 	if f.ControllerRoutines != nil && f.ControllerTags != nil {
 		b.Had = &BaseNames{Routines: *f.ControllerRoutines, Tags: *f.ControllerTags}
 	}
@@ -148,6 +160,23 @@ func (b *Base) SetHad(uf *l5x.File) {
 			b.Had.Routines = append(b.Had.Routines, pg.Name+"/"+r.Name)
 		}
 	}
+}
+
+// SetDiffering records which items besides routines a fresh import differs
+// in, for PlanOnto to tell them from a later change.
+func (b *Base) SetDiffering(upload []byte, pieces []diff.Piece, opts diff.Options) error {
+	opts.IgnoreValues = true
+	rep, err := diff.CompareRenders(upload, pieces, opts)
+	if err != nil {
+		return err
+	}
+	b.Differing = map[string]BaseItem{}
+	for _, it := range rep.Items {
+		if it.Verdict != diff.Same && it.Verdict != diff.EquivalentText && it.UploadSum != "" && it.ProjectSum != "" {
+			b.Differing[it.Kind+" "+it.Name] = BaseItem{Controller: it.UploadSum, Project: it.ProjectSum}
+		}
+	}
+	return nil
 }
 
 // Write writes the base to the project: one routine or setting a line, in
@@ -209,12 +238,20 @@ func (b *Base) Write(dir string) error {
 	}
 	settings, tags := len(b.SentSettings) > 0, len(b.SentTags) > 0
 	block("routines", rs, ",")
-	block("settings", values(b.Settings), comma(settings || tags || b.Had != nil))
+	differing := b.Differing != nil
+	block("settings", values(b.Settings), comma(settings || tags || differing || b.Had != nil))
 	if settings {
-		block("sentSettings", values(b.SentSettings), comma(tags || b.Had != nil))
+		block("sentSettings", values(b.SentSettings), comma(tags || differing || b.Had != nil))
 	}
 	if tags {
-		list("sentTags", b.SentTags, comma(b.Had != nil))
+		list("sentTags", b.SentTags, comma(differing || b.Had != nil))
+	}
+	if differing {
+		var ds []string
+		for _, k := range sortedNames(b.Differing) {
+			ds = append(ds, str(k)+": { \"controller\": "+str(b.Differing[k].Controller)+", \"project\": "+str(b.Differing[k].Project)+" }")
+		}
+		block("differing", ds, comma(b.Had != nil))
 	}
 	if b.Had != nil {
 		list("controllerRoutines", b.Had.Routines, ",")

@@ -287,12 +287,18 @@ func subtreeText(n *xnode) string {
 // children named in skip and the cosmetic parts, and the cosmetic parts
 // themselves as a second string. root's own Name is left out (the item is
 // keyed by it).
-func canon(n *xnode, skip map[string]bool) (string, string) {
-	var b, cos strings.Builder
+//
+// off are the attributes and elements of studioOff: in the first string as
+// they stand, left out of bare.
+func canon(n *xnode, skip map[string]bool) (full, bare, cosmetics string, off []string) {
+	var b, bb, cos strings.Builder
+	both := func(s string) {
+		b.WriteString(s)
+		bb.WriteString(s)
+	}
 	var walk func(parent, n *xnode, depth int, root bool)
 	walk = func(parent, n *xnode, depth int, root bool) {
-		b.WriteString(strings.Repeat(" ", depth))
-		b.WriteString("<" + n.name)
+		both(strings.Repeat(" ", depth) + "<" + n.name)
 		for _, a := range n.attrs {
 			if a[0] == "Radix" && (n.name == "Tag" || n.name == "LocalTag" || n.name == "Member") {
 				continue // the structured pass compares it (an unstated radix is the type's default)
@@ -306,18 +312,24 @@ func canon(n *xnode, skip map[string]bool) (string, string) {
 			if root && n.name == "Controller" && a[0] == "DataExchangeId" {
 				continue // judged on its own (ctrlIDKey)
 			}
-			fmt.Fprintf(&b, " %s=%q", a[0], a[1])
+			s := fmt.Sprintf(" %s=%q", a[0], a[1])
+			if v, ok := studioOff[n.name+" "+a[0]]; ok && v == a[1] {
+				b.WriteString(s)
+				off = append(off, strings.TrimSpace(s))
+				continue
+			}
+			both(s)
 		}
-		b.WriteString(">")
+		both(">")
 		t := collapseText(strings.TrimSpace(n.text))
 		if n.name == "Data" && n.attr("Format") == "String" {
 			// The text, not its spelling: $0D and $R are one.
 			t = strconv.Quote(l5x.DecodeASCII(strings.TrimSpace(n.text)))
 		}
 		if t != "" {
-			b.WriteString(" " + t)
+			both(" " + t)
 		}
-		b.WriteString("\n")
+		both("\n")
 		for _, k := range n.kids {
 			if root && skip[k.name] {
 				continue
@@ -334,11 +346,57 @@ func canon(n *xnode, skip map[string]bool) (string, string) {
 				}
 				continue
 			}
+			if n.name == "Controller" && opcUaOff(k) {
+				b.WriteString(strings.Repeat(" ", depth+1) + "<OpcUaInfo>\n")
+				off = append(off, "an empty OpcUaInfo")
+				continue
+			}
 			walk(n, k, depth+1, false)
 		}
 	}
 	walk(nil, n, 0, true)
-	return b.String(), cos.String()
+	return b.String(), bb.String(), cos.String(), off
+}
+
+// studioOff are attributes newer versions of Logix Designer write into every
+// export at the value that means off, whether or not the project it imported
+// had them (measured on a 5580, 38.11, 2026-12-16). The writer sends none,
+// so an item that differs in their presence alone is the same item. Any
+// other value is a difference.
+var studioOff = map[string]string{
+	"Tag OpcUaAccess":                        "None",
+	"Task SynchronizeRedundancyDataDisabled": "false",
+}
+
+// opcUaOff is the controller's OpcUaInfo with OPC UA on for no port: what an
+// export has for a project without the element (studioOff).
+func opcUaOff(n *xnode) bool {
+	if n.name != "OpcUaInfo" || len(n.kids) > 0 || strings.TrimSpace(n.text) != "" {
+		return false
+	}
+	for _, a := range n.attrs {
+		if a[0] != "EnabledPorts" || a[1] != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// radixes are the display radixes under n that canon leaves to the
+// structured comparison, in order.
+func radixes(n *xnode) string {
+	var b strings.Builder
+	var walk func(n *xnode)
+	walk = func(n *xnode) {
+		if n.name == "Tag" || n.name == "LocalTag" || n.name == "Member" {
+			fmt.Fprintf(&b, "%q ", n.attr("Radix"))
+		}
+		for _, k := range n.kids {
+			walk(k)
+		}
+	}
+	walk(n)
+	return b.String()
 }
 
 // systemParam is an Add-On Instruction's EnableIn or EnableOut: the two
@@ -366,9 +424,12 @@ func emptyStringData(n *xnode) bool {
 
 // rawItems is what an export holds, item by item.
 type rawItems struct {
-	canon map[string]string // "kind name" (folded) -> canonical text
-	cos   map[string]string // the same, the documentation text only
-	l5k   map[string]bool   // tags whose canonical form holds L5K data (not covered by atomic Decorated)
+	canon map[string]string   // "kind name" (folded) -> canonical text
+	cos   map[string]string   // the same, the documentation text only
+	bare  map[string]string   // canon without what studioOff leaves out
+	off   map[string][]string // what that is
+	radix map[string]string   // the radixes canon leaves out
+	l5k   map[string]bool     // tags whose canonical form holds L5K data (not covered by atomic Decorated)
 	// refuse lists items the diff cannot judge, with the reason: an
 	// online-edit marker, or source-protected code. Items are
 	// {kind, name, reason}.
@@ -380,7 +441,8 @@ func (r *rawItems) only(part string) *rawItems {
 	if part == PartAll {
 		return r
 	}
-	out := &rawItems{canon: map[string]string{}, cos: map[string]string{}, l5k: r.l5k, refuse: r.refuse}
+	out := newRawItems()
+	out.l5k, out.refuse = r.l5k, r.refuse
 	for k, v := range r.canon {
 		kind, name, _ := strings.Cut(k, " ")
 		keep := inProgramPart(kind, name) == (part == PartProgram)
@@ -392,10 +454,19 @@ func (r *rawItems) only(part string) *rawItems {
 		}
 		if keep {
 			out.canon[k] = v
-			out.cos[k] = r.cos[k]
+			out.take(r, k)
 		}
 	}
 	return out
+}
+
+func newRawItems() *rawItems {
+	return &rawItems{canon: map[string]string{}, cos: map[string]string{}, bare: map[string]string{}, off: map[string][]string{}, radix: map[string]string{}, l5k: map[string]bool{}}
+}
+
+// take copies what stands beside an item's canonical form.
+func (r *rawItems) take(from *rawItems, k string) {
+	r.cos[k], r.bare[k], r.off[k], r.radix[k] = from.cos[k], from.bare[k], from.off[k], from.radix[k]
 }
 
 // inProgramPart: programs, their routines and their tags (scoped
@@ -428,7 +499,7 @@ func rawOf(xmlSrc []byte) (*rawItems, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &rawItems{canon: map[string]string{}, cos: map[string]string{}, l5k: map[string]bool{}}
+	r := newRawItems()
 	handled := map[*xnode]bool{}
 	ctrl := root.child("Controller")
 	if ctrl == nil {
@@ -439,9 +510,13 @@ func rawOf(xmlSrc []byte) (*rawItems, error) {
 		for _, s := range skip {
 			sk[s] = true
 		}
-		r.canon[kind+" "+fold(name)], r.cos[kind+" "+fold(name)] = canon(n, sk)
+		k := kind + " " + fold(name)
+		r.canon[k], r.bare[k], r.cos[k], r.off[k] = canon(n, sk)
+		if kind == "tag" || kind == "udt" {
+			r.radix[k] = radixes(n)
+		}
 		if keptL5K(n) {
-			r.l5k[kind+" "+fold(name)] = true
+			r.l5k[k] = true
 		}
 	}
 	put("controller", ctrl.attr("Name"), ctrl, "Tasks", "Programs", "Tags", "DataTypes", "AddOnInstructionDefinitions", "Modules")
@@ -679,11 +754,24 @@ func (c *cmp) backstop(up, pr *rawItems) {
 				"value only in L5K on one side: the Decorated data does not cover it, so nothing is claimed")
 			continue
 		}
+		if ub, pb := up.bare[key], pr.bare[key]; u != p && ub == pb {
+			if it.Verdict == Same {
+				c.items[i].Verdict, c.items[i].OnlyOff = EquivalentText, true
+			}
+			side, what := "upload", strings.Join(up.off[key], ", ")
+			if len(up.off[key]) < len(pr.off[key]) {
+				side, what = "project", strings.Join(pr.off[key], ", ")
+			}
+			c.items[i].Details = append(c.items[i].Details, fmt.Sprintf("only in the %s: %s, which Logix Designer writes into its exports and which is off without it too", side, what))
+			u = p
+		} else {
+			u, p = ub, pb
+		}
 		if u == p {
 			// Same structure: documentation text the structured pass does not
 			// read (a task's or module's description) is still reported.
 			if uc, pc := up.cos[key], pr.cos[key]; uc != pc && it.Verdict == Same {
-				c.items[i].Verdict = EquivalentText
+				c.items[i].Verdict, c.items[i].OnlyOff = EquivalentText, false
 				c.items[i].Details = append(c.items[i].Details,
 					fmt.Sprintf("documentation text differs: upload %q, project %q", clip(uc), clip(pc)))
 			}

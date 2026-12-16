@@ -65,6 +65,13 @@ else, a GUID on one side only is `CHANGED`. The export dates and the
 project serial number (`ProjectSN`) belong to the export and the
 controller, not the project, and are never compared.
 
+Newer versions of Studio 5000 write a few attributes into every export at the
+value that means off: `OpcUaAccess="None"` on a tag,
+`SynchronizeRedundancyDataDisabled="false"` on a task and an empty
+`OpcUaInfo` on the controller. nautilus does not write them, so an item that
+differs only in having them is `EQUIVALENT-TEXT` with a note. At any other
+value they are `CHANGED`.
+
 A routine whose `Type` does not match its body, one with pending online
 edits, and source-protected code are `REFUSED`: the file cannot say what
 is running.

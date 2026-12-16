@@ -97,6 +97,9 @@ type OntoPlan struct {
 	Settings []OntoItem // block settings, "from → to"
 	// NotSent differ and stay as the controller has them.
 	NotSent []OntoItem
+	// Differing are no routines, differ, and did so at the import: neither
+	// side has changed them since. The controller's stay.
+	Differing []OntoItem
 	// Kept is only in the upload, or could not be compared.
 	Kept []OntoItem
 	// Refusals are why nothing may be sent.
@@ -409,6 +412,7 @@ func (p *OntoPlan) textOnly(items []diff.Item) {
 	for _, it := range items {
 		aoi := strings.HasPrefix(strings.ToLower(it.Name), "aoi:")
 		switch {
+		case it.OnlyOff: // off either way: nothing of the project's is left out
 		case it.Verdict != diff.EquivalentText || !it.InUpload || !it.InProject || it.Kind == "routine" && !aoi:
 		case aoi || it.Kind == "aoi":
 			name := strings.TrimPrefix(it.Name, "AOI:")
@@ -562,7 +566,40 @@ func (p *OntoPlan) other(it diff.Item) {
 		p.Tags = append(p.Tags, t)
 	case it.Verdict == diff.Same || it.Verdict == diff.EquivalentText: // textOnly names the second
 	default:
-		p.refuse("%s %s: %s; only routines, new tags and block settings are written onto a controller's export: change it in Studio and import again, or put the project back", it.Kind, it.Name, strings.Join(it.Details, "; "))
+		p.differs(it)
+	}
+}
+
+// differs decides an item that is no routine and is not the same: nothing
+// writes it, so a change to it since the import stands in the way. The
+// project's would be left out, and the controller's may be what a routine
+// this plan sends does not expect. One that differed at the import, with
+// both sides as they were then, is nobody's change: the import does not
+// carry everything.
+func (p *OntoPlan) differs(it diff.Item) {
+	const only = "only routines, new tags and block settings are written onto a controller's export"
+	name := it.Kind + " " + it.Name
+	what := strings.Join(it.Details, "; ")
+	var was BaseItem
+	known, looked := false, false
+	if b := p.in.Base; b != nil {
+		_, was, known = find(b.Differing, name)
+		looked = b.Differing != nil
+	}
+	ours, theirs := was.Project == it.ProjectSum, was.Controller == it.UploadSum
+	switch {
+	case known && ours && theirs:
+		p.Differing = append(p.Differing, OntoItem{name, it.Details})
+	case known && theirs:
+		p.refuse("%s: %s; the project changed it since the import, and %s: put the project back, or change it in Studio", name, what, only)
+	case known && ours:
+		p.refuse("%s: %s; it was %s: import the controller again", name, what, controllerMoved)
+	case known:
+		p.refuse("%s: %s; both the project and the controller changed it since the import, and %s: change it in Studio and import again", name, what, only)
+	case looked:
+		p.refuse("%s: %s; the project or the controller changed it since the import, and %s: put the project back, or import again if it was the controller", name, what, only)
+	default:
+		p.refuse("%s: %s; this project has no record of whether it differed at the import, and %s: import again, or put the project back", name, what, only)
 	}
 }
 
