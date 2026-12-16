@@ -173,7 +173,7 @@ func TestSimOnlyOpensOnlyTheProject(t *testing.T) {
 		for _, p := range opened {
 			switch {
 			case below(proj, p), below(packs, p):
-			case below(filepath.Dir(p), packs) && filepath.Base(p) == "package.json", below(p, packs): // the docs name these
+			case below(filepath.Dir(p), packs) && slices.Contains([]string{"package.json", ".pnp.cjs", ".pnp.js", ".pnp.data.json"}, filepath.Base(p)), below(p, packs): // the docs name these
 			case regexp.MustCompile(`^/proc/(self|\d+)/(maps|cgroup|mountinfo|cpuset)$`).MatchString(p), below("/sys/fs/cgroup", p), below("/sys/kernel/mm", p),
 				below("/sys/devices/system/cpu", p), p == os.Args[0]: // Go's runtime
 			case p == "/etc/machine-id": // a library of this test binary, and not of naut

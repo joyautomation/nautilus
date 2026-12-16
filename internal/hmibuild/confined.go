@@ -69,20 +69,44 @@ func within(dir, p string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+// Kind is what a message of an Error is about. The build sets it where it
+// makes the message, and only a confined build sets any but Wrong. It is never
+// read out of the text: a message quotes the project, which writes what it likes.
+type Kind int
+
+const (
+	Wrong     Kind = iota // a mistake in the project
+	Outside               // a confined build's refusal of a file outside the project
+	NotJudged             // a confined build leaves it alone, a plain one may well build it: it says nothing about the screen
+)
+
+// kinded is an error that knows its Kind. The bundler hands a plugin's error
+// back as it got it, in Message.Detail.
+type kinded struct {
+	kind Kind
+	msg  string
+}
+
+func (e *kinded) Error() string { return e.msg }
+
+func kindOf(err error) Kind {
+	var k *kinded
+	if errors.As(err, &k) {
+		return k.kind
+	}
+	return Wrong
+}
+
+// outsideText ends every message of Kind Outside.
 const outsideText = "is outside the project or in its .git, and this build reads only files of the project"
 
-func outsideProject(what string) error { return fmt.Errorf("%q %s", what, outsideText) }
-
-// RefusedOutside reports whether a message of an Error is a confined build's
-// refusal of a file outside the project.
-func RefusedOutside(message string) bool { return strings.Contains(message, outsideText) }
+func outsideProject(what string) error {
+	return &kinded{Outside, fmt.Sprintf("%q %s", what, outsideText)}
+}
 
 const notJudgedText = "this build does not judge the screen that needs it"
 
-// NotJudged reports whether a message of an Error is about something a
-// confined build leaves alone and a plain one may well build: it says nothing
-// about the screen.
-func NotJudged(message string) bool { return strings.Contains(message, notJudgedText) }
+func notJudged(format string, a ...any) error { return &kinded{NotJudged, fmt.Sprintf(format, a...)} }
 
 // confine is the first plugin of a confined build. The bundler gets every file
 // of the project from it and opens none itself: it finds them, and reads them.
@@ -112,14 +136,14 @@ func (b *builder) confine() api.Plugin {
 			case packagePath.MatchString(a.Path) && path.Clean(a.Path) == a.Path:
 				return next, nil // a package: one of the closed set, or the second plugin's error
 			default:
-				return next, fmt.Errorf("%q is not a file of the project, $lib or a package by its name, and "+notJudgedText, a.Path)
+				return next, notJudged("%q is not a file of the project, $lib or a package by its name, and "+notJudgedText, a.Path)
 			}
 			if !b.inside(p) {
 				return next, outsideProject(a.Path)
 			}
-			file, suffix, byName := findFile(p)
+			file, suffix, byName := findFile(p, b.inside)
 			if _, err := os.Lstat(filepath.Join(p, "package.json")); err == nil && !byName {
-				return next, fmt.Errorf("%q is a directory whose package.json says what it means, and "+notJudgedText, a.Path)
+				return next, notJudged("%q is a directory whose package.json says what it means, and "+notJudgedText, a.Path)
 			}
 			if file == "" {
 				return next, fmt.Errorf("could not find %q", a.Path)
@@ -189,8 +213,8 @@ func (b *builder) searches(file, text string) error {
 		switch {
 		case i < len(r.Errors):
 			return fmt.Errorf("%s%s", at, m.Text)
-		case strings.Contains(m.Text, "not a string literal"):
-			return fmt.Errorf("%simport() or require() of something that is not a plain string: "+notJudgedText+" (import.meta.glob finds files by a pattern)", at)
+		case (m.ID == "unsupported-dynamic-import" || m.ID == "unsupported-require-call") && strings.Contains(m.Text, "not a string literal"):
+			return notJudged("%simport() or require() of something that is not a plain string: "+notJudgedText+" (import.meta.glob finds files by a pattern)", at)
 		}
 	}
 	return nil
@@ -209,10 +233,15 @@ var svelteFile = regexp.MustCompile(`\.svelte(\.(js|ts))?$`)
 // findFile is the file an import of p means, by its real path, as the bundler
 // finds it: p, p with an extension, a TypeScript source by the name of what it
 // compiles to, the index of a directory. "" is none. A ?query or #fragment
-// that is not part of a name is the suffix. byName is false for an index.
-func findFile(p string) (file, suffix string, byName bool) {
+// that is not part of a name is the suffix. byName is false for an index. The
+// first name that is a link out is the file, by that name: what is behind it,
+// and whether anything is, does not show.
+func findFile(p string, inside func(string) bool) (file, suffix string, byName bool) {
 	find := func(try ...string) string {
 		for _, p := range try {
+			if _, err := os.Lstat(p); err == nil && !inside(p) {
+				return p
+			}
 			if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
 				if real, err := filepath.EvalSymlinks(p); err == nil {
 					return real

@@ -474,7 +474,7 @@ func (a *appSource) copyStatic(files map[string][]byte, inside func(string) bool
 			return nil
 		}
 		if !inside(p) {
-			return &Error{Messages: []string{outsideProject("static/" + rel).Error()}}
+			return &Error{Messages: []string{outsideProject("static/" + rel).Error()}, kinds: map[int]Kind{0: Outside}}
 		}
 		b, err := os.ReadFile(p)
 		if err != nil {

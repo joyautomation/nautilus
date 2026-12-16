@@ -110,9 +110,10 @@ programs wrote. Nothing in the project decides what naut touches:
   `node_modules` are not errors by themselves; a screen that imports through one
   that leads out is. A manifest or a library in a directory above `DIR` is not
   looked for. One exception, which the project has no say in: building a screen
-  looks for a `package.json` in the directories above naut's own package cache
-  (in the user's cache directory, or where `NAUT_HMI_PACKS` says). A broken one is
-  named, not quoted. The first screen naut builds unpacks that cache.
+  looks for a `package.json`, a `.pnp.cjs`, a `.pnp.js` and a `.pnp.data.json` in the
+  directories above naut's own package cache (in the user's cache directory, or where
+  `NAUT_HMI_PACKS` says). A broken one is named, not quoted. The first screen naut
+  builds unpacks that cache.
 - **Nothing real is built.** Each driver that reaches something is a simulated one
   with the same tags (`memory`, `runtime` and `replay` drivers reach nothing and
   run as they are), each channel reaches no peer, and the sections that listen, connect or write
@@ -120,12 +121,15 @@ programs wrote. Nothing in the project decides what naut touches:
 - **A screen is built from its own files.** A `package.json` of the project counts
   for nothing, so what only it can decide is not judged: an import of a directory
   that has one, a `#name` import, and an error inside an npm package in the
-  project's `node_modules`. Neither is an `import()` or a `require()` of anything
-  but a plain string, a script or style sheet in a `data:` URL, or an import that
+  project's `node_modules` (a syntax error there is an `hmi/error` all the same).
+  Neither is an `import()` or a `require()` of anything but a plain string, a script or style sheet in a `data:` URL, or an import that
   is no file, `$lib` or package name. Each is a `sim/screen-not-judged` warning,
   and the screen is then not known to build: run a plain check for that, if you
-  trust the project. `import.meta.glob` works as always, without `.git`. npm
-  packages imported by name are an `hmi/error`, as in every check.
+  trust the project. It is a warning, so the exit code is 0: a tool that needs a
+  verdict on the screens looks for `sim/screen-not-judged`. A `browser` map in the
+  app's own `package.json` is ignored without a word. `import.meta.glob` works as
+  always, without `.git`. npm packages imported by name are an `hmi/error`, as in
+  every check, unless a file in `node_modules` imports them: that is not judged.
 - **No process starts**, git and the browser included, so `render` is never
   `done`. `--render` together with `--sim-only` is refused.
 

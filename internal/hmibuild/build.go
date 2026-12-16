@@ -95,7 +95,13 @@ type Result struct {
 func (r *Result) FS() fs.FS { return mapFS(r.Files) }
 
 // Error is a build that failed: every message, each "file:line:col: text".
-type Error struct{ Messages []string }
+type Error struct {
+	Messages []string
+	kinds    map[int]Kind // by the message's index; none is Wrong
+}
+
+// Kind is what message i is about.
+func (e *Error) Kind(i int) Kind { return e.kinds[i] }
 
 func (e *Error) Error() string {
 	if len(e.Messages) == 1 {
@@ -241,9 +247,9 @@ func (b *builder) svelte(file string, module, ts bool) (string, error) {
 func (b *builder) errorAt(file string, err error) error {
 	msg := oneLine(err.Error())
 	if regexp.MustCompile(`^\d+:\d+: `).MatchString(msg) {
-		return fmt.Errorf("%s%s:%s", located, b.rel(file), msg)
+		return &kinded{kindOf(err), located + b.rel(file) + ":" + msg}
 	}
-	return fmt.Errorf("%s%s: %s", located, b.rel(file), msg)
+	return &kinded{kindOf(err), located + b.rel(file) + ": " + msg}
 }
 
 // located marks an error text that already starts with its file:line:col.
@@ -431,13 +437,17 @@ func (b *builder) bundle() (*Result, error) {
 	}
 	r := api.Build(opts)
 	if len(r.Errors) > 0 {
-		e := &Error{}
-		for _, m := range r.Errors {
-			text := b.message(m)
-			if m.Location != nil && b.ofAPackage(b.abs(m.Location.File)) && !RefusedOutside(text) && !NotJudged(text) {
-				text += " (in a package of the project's own node_modules: " + notJudgedText + ")"
+		e := &Error{kinds: map[int]Kind{}}
+		for i, m := range r.Errors {
+			text, kind := b.message(m), Wrong
+			if err, ok := m.Detail.(error); ok {
+				kind = kindOf(err)
 			}
-			e.Messages = append(e.Messages, text)
+			if kind == Wrong && m.Location != nil && b.ofAPackage(b.abs(m.Location.File)) {
+				text += " (in a package of the project's own node_modules: " + notJudgedText + ")"
+				kind = NotJudged
+			}
+			e.Messages, e.kinds[i] = append(e.Messages, text), kind
 		}
 		return nil, e
 	}
@@ -519,6 +529,14 @@ func (b *builder) message(m api.Message) string {
 	file := b.abs(m.Location.File)
 	if b.notOurs(file) {
 		return fmt.Sprintf("%s: the bundler reads this on its way to naut's packages and cannot use it; it is not the project's, so no more is said here", file)
+	}
+	if at := strings.Index(text, " files: "); b.opts.Confined && at > 0 && strings.HasPrefix(text, "No loader is configured for ") {
+		// the bundler's own name for the file, from its working directory: say
+		// what the project wrote
+		text = text[:at]
+		if l := m.Location; l.Column+l.Length <= len(l.LineText) {
+			text += " files: " + l.LineText[l.Column:l.Column+l.Length]
+		}
 	}
 	// a plugin's error inside a .svelte carries the compiler's own
 	// "line:col: " in front; that is the position to report

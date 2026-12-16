@@ -1595,8 +1595,8 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		switch {
 		case errors.As(err, &be):
 			wrong := false
-			for _, m := range be.Messages {
-				if hmibuild.NotJudged(m) && !hmibuild.RefusedOutside(m) {
+			for i, m := range be.Messages {
+				if be.Kind(i) == hmibuild.NotJudged {
 					warns++
 					emit(hmiDiag(loc.file, "sim/screen-not-judged", sevWarning, m))
 					continue
@@ -1604,7 +1604,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 				wrong = true
 				errs++
 				id := "hmi/error"
-				if hmibuild.RefusedOutside(m) {
+				if be.Kind(i) == hmibuild.Outside {
 					id = project.SimOutsideProject
 				}
 				emit(hmiDiag(loc.file, id, sevError, m))

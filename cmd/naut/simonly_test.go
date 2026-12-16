@@ -510,8 +510,8 @@ func TestSimOnlyReadsNothingBesideAnImport(t *testing.T) {
 	}
 }
 
-// Above naut's own packages the bundler looks for a package.json, as the docs
-// say, and for nothing else.
+// Above naut's own packages the bundler looks for a package.json and a
+// .pnp.cjs, .pnp.js or .pnp.data.json, as the docs say, and for no tsconfig.json.
 func TestSimOnlyReadsNoTsconfigAboveThePackages(t *testing.T) {
 	t.Parallel()
 	box := t.TempDir()
@@ -649,6 +649,56 @@ func TestSimOnlyDoesNotFailAPackage(t *testing.T) {
 			// The plain check fails what is an error here, and nothing else.
 			if r := nautIn(t, proj, nil, "check", "--json", "--render=false", proj); r.ids("error") != c.err {
 				t.Errorf("plain: errors %q, want %q\n%s%s", r.ids("error"), c.err, r.out, r.errOut)
+			}
+		})
+	}
+}
+
+// What a message is about is the build's to say: a project that writes the
+// sentences of the build's own refusals into a name gets an error, as ever,
+// in the plain check and in sim-only.
+func TestSimOnlyAProjectCannotWriteItsOwnVerdict(t *testing.T) {
+	const (
+		unjudged = "this build does not judge the screen that needs it"
+		outside  = "is outside the project or in its .git, and this build reads only files of the project"
+	)
+	for name, c := range map[string]struct {
+		script  string
+		files   map[string]string
+		simOnly string // the IDs of sim-only's errors, when not the plain check's
+	}{
+		"an import that is not there":    {script: `import "./nothere ` + unjudged + `"`},
+		"a file with a syntax error":     {script: `import "./` + unjudged + `.js"`, files: map[string]string{unjudged + ".js": "let = = 1\n"}},
+		"a component with one":           {script: `import "./` + unjudged + `.svelte"`, files: map[string]string{unjudged + ".svelte": "{#if}\n"}},
+		"a word of the bundler's":        {script: `import "./x.js"`, files: map[string]string{"x.js": `import "./nothere.js"; console.log({"not a string literal": 1, "not a string literal": 2})` + "\n"}},
+		"a package by name":              {script: `import "kit/` + unjudged + `"`, simOnly: "sim/screen-not-judged"},
+		"outside, in an import":          {script: `import "./nothere ` + outside + `"`},
+		"outside and not judged at once": {script: `import "../../../../nothere ` + unjudged + `"`, simOnly: "sim/outside-project"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			proj := filepath.Join(t.TempDir(), "proj")
+			simTree(t, proj, map[string]string{"nautilus.yaml": simYAML + "server: {hmi: hmi}\n", "p.st": simST, "hmi/src/routes/+page.svelte": "<script>" + c.script + "</script>\n"})
+			for f, text := range c.files {
+				simTree(t, proj, map[string]string{"hmi/src/routes/" + f: text})
+			}
+			if r := nautIn(t, proj, nil, "check", "--json", "--render=false", "."); r.code != 1 || r.ids("error") != "hmi/error" || r.ids("warning") != "" {
+				t.Errorf("plain: exit %d, errors %q, warnings %q\n%s%s", r.code, r.ids("error"), r.ids("warning"), r.out, r.errOut)
+			}
+			r := nautIn(t, proj, nil, "check", "--json", "--sim-only", ".")
+			switch c.simOnly {
+			case "sim/screen-not-judged": // a name with spaces is no package's: really not judged
+				if r.code != 0 || r.ids("error") != "" || r.ids("warning") != c.simOnly {
+					t.Errorf("sim-only: exit %d, errors %q, warnings %q\n%s%s", r.code, r.ids("error"), r.ids("warning"), r.out, r.errOut)
+				}
+			default:
+				want := "hmi/error"
+				if c.simOnly != "" {
+					want = c.simOnly
+				}
+				if r.code != 1 || r.ids("error") != want || r.ids("warning") != "" {
+					t.Errorf("sim-only: exit %d, errors %q, want %q, warnings %q\n%s%s", r.code, r.ids("error"), want, r.ids("warning"), r.out, r.errOut)
+				}
 			}
 		})
 	}

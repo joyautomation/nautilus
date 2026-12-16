@@ -41,6 +41,8 @@ func TestConfinedBuildStaysInTheProject(t *testing.T) {
 			files: map[string]string{"app/node_modules/l.js": "-> ../../../out/x.js"}, says: `"../../node_modules/l" is outside`},
 		"a linked package": {script: `import x from "../../node_modules/kit/x.js"; console.log(x);`,
 			files: map[string]string{"app/node_modules/kit": "-> ../../../out"}, says: "node_modules/kit/x.js"},
+		"a package that goes out": {script: `import x from "../../node_modules/kit/x.js"; console.log(x);`,
+			files: map[string]string{"app/node_modules/kit/x.js": `import x from "../../../../out/x.js"; export default x`}, says: `"../../../../out/x.js" is outside`},
 		"package.json's browser map": {script: `import x from "./x.js"; console.log(x);`,
 			files: map[string]string{"app/src/routes/x.js": "export default 1", "app/package.json": `{"browser": {"./src/routes/x.js": "../../out/x.js"}}`}, unused: true},
 		"a style sheet": {script: `import "./x.css";`,
@@ -118,6 +120,11 @@ func TestConfinedBuildStaysInTheProject(t *testing.T) {
 			var be *Error
 			if !errors.As(err, &be) {
 				t.Fatalf("confined: built, outside file in it: %v; error %v", err == nil && has(r), err)
+			}
+			for i, m := range be.Messages {
+				if be.Kind(i) != Outside {
+					t.Errorf("message of kind %d, want a refusal of an outside file: %s", be.Kind(i), m)
+				}
 			}
 			all := strings.Join(be.Messages, "\n")
 			if !strings.Contains(all, "outside the project") || !strings.Contains(all, c.says) {
@@ -265,5 +272,55 @@ func TestConfinedBuildDoesNotQuoteTheUsersFiles(t *testing.T) {
 	b.opts.Confined = false
 	if got := msg("../../../package.json"); !strings.Contains(got, "MARKER") {
 		t.Errorf("a plain build says what is wrong: %s", got)
+	}
+}
+
+// A link in node_modules that leads out says the same whether or not there is
+// anything behind it, and a file the bundler has no loader for is named as the
+// project wrote it, not by where naut's packages are.
+func TestConfinedMessagesShowNothingOfTheMachine(t *testing.T) {
+	t.Parallel()
+	build := func(script string, links map[string]string) (string, Kind) {
+		t.Helper()
+		box, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		app := filepath.Join(box, "proj", "app")
+		for f, text := range map[string]string{"proj/app/src/routes/+page.svelte": "<script>" + script + "</script>", "proj/app/src/routes/a.JS": "export default 1\n",
+			"proj/app/node_modules/l.ts": "export default 1\n", "out/there.js": "export default 1\n", "out/dir/x": "x"} {
+			p := filepath.Join(box, filepath.FromSlash(f))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for at, to := range links {
+			if err := os.Symlink(to, filepath.Join(app, "node_modules", at)); err != nil {
+				t.Skip("cannot make a link here:", err)
+			}
+		}
+		_, err = Build(Options{Project: filepath.Join(box, "proj"), App: app, Confined: true})
+		var be *Error
+		if !errors.As(err, &be) || len(be.Messages) != 1 {
+			t.Fatalf("%s: %v", script, err)
+		}
+		return be.Messages[0], be.Kind(0)
+	}
+	want := ""
+	for _, to := range []string{"there.js", "gone.js", "dir"} {
+		msg, kind := build(`import "../../node_modules/l"`, map[string]string{"l.js": "../../../out/" + to})
+		if want == "" {
+			want = msg
+		}
+		if msg != want || kind != Outside || !strings.Contains(msg, "outside the project") {
+			t.Errorf("a link to %s says %q (kind %d), another %q", to, msg, kind, want)
+		}
+	}
+	msg, kind := build(`import "./a.JS"`, nil)
+	if kind != Wrong || !strings.HasSuffix(msg, `No loader is configured for ".JS" files: "./a.JS"`) {
+		t.Errorf("no loader (kind %d): %s", kind, msg)
 	}
 }
