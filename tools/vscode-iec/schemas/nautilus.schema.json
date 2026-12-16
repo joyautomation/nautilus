@@ -841,7 +841,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "enum": ["LD001", "LD002", "LD003", "LD004", "LD005", "LD006", "FBD001", "FBD002", "FBD003", "SFC001", "SFC002", "IO010", "IO012", "REQ006", "logix/alias-shared-input", "logix/downloads-no-agent", "logix/downloads-no-serial", "logix/local-module", "logix/pair-state", "logix/restart", "logix/string-unmeasured", "logix/verbatim-rung"]
+            "enum": ["LD001", "LD002", "LD003", "LD004", "LD005", "LD006", "FBD001", "FBD002", "FBD003", "SFC001", "SFC002", "IO010", "IO012", "REQ006", "logix/alias-shared-input", "logix/definitions-refused", "logix/downloads-no-agent", "logix/downloads-no-serial", "logix/local-module", "logix/pair-state", "logix/restart", "logix/string-unmeasured", "logix/verbatim-rung"]
           },
           "description": "Rule IDs not reported in this project: structure rules, the I/O list's IO010 and IO012, the requirements file's REQ006, and a deploy target's warnings (logix/...). Errors are never switched off; IO020 and REQ005 are silenced on their row (allow:)."
         },
@@ -987,6 +987,27 @@
             "hardware": {
               "type": "string",
               "description": "An L5X, relative to the project, whose <Modules> section is the controller's I/O configuration: the chassis, its modules, and the adapters and modules beyond it that alias: tags name. The writer carries it into every project it writes, unchanged, in place of the controller's generated Local module, and refuses an alias of a rack point whose module it lacks (logix/io-module). `naut logix import --project` writes one, hardware.L5X, from an export with I/O modules; a Logix Designer export of the whole project works as it is. Its Local module must be the target's processor at the target's revision."
+            },
+            "definitions": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["file", "sha256"],
+              "description": "The data types and Add-On Instructions no program uses, kept as the controller has them. `naut logix import` writes this; taking a line out of sources: stops that definition going back.",
+              "properties": {
+                "file": {
+                  "type": "string",
+                  "description": "The L5X that holds them, relative to the project (definitions.L5X). Not for editing: change a definition in Logix Designer and import again."
+                },
+                "sha256": {
+                  "type": "string",
+                  "description": "The file's hash. A file that does not match it is refused (logix/definitions)."
+                },
+                "sources": {
+                  "type": "object",
+                  "additionalProperties": { "type": "string" },
+                  "description": "Each definition that goes back, with the hash of its source in lib/ at the import. Once the source is edited, a write is refused until a program uses the definition or its line is taken out."
+                }
+              }
             },
             "downloads": {
               "type": "string",

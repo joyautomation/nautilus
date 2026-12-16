@@ -1019,7 +1019,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 					de(loc.file, writer.ControllerAttributeRule, p)
 				}
 			}
-			for _, d := range logixAliasDiags(dir, loc, m) {
+			for _, d := range append(logixAliasDiags(dir, loc, m), logixDefinitionDiags(dir, loc, m)...) {
 				if d.Sev == sevWarning {
 					if quiet[d.ID] {
 						continue // check: disable: in nautilus.yaml

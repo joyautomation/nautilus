@@ -151,9 +151,13 @@ type logixProject struct {
 	dir, program string
 	source       string
 	target       deploy.Target
-	host         string
-	slot, port   int
-	agent        string
+	// definitions are the types and Add-On Instructions no program uses, as
+	// a write of the whole project sends them (projectDefinitions); nil for
+	// none, and for a project read one task or one file at a time.
+	definitions *logixDefs
+	host        string
+	slot, port  int
+	agent       string
 	// auth is the manifest's auth: block, compiled; nil without one.
 	auth *auth.Policy
 	// tls is the manifest's server.tls, nil without one; stateDir and name
@@ -219,7 +223,15 @@ func loadLogixProjectTask(dir string, idx int, onlyOne bool) (*logixProject, err
 		return nil, fmt.Errorf("%s declares no task %d", project.ManifestName, idx+1)
 	}
 	task := m.Tasks[idx]
-	return loadLogixProjectFile(dir, m, task.Program, task.Scan)
+	p, err := loadLogixProjectFile(dir, m, task.Program, task.Scan)
+	if err != nil || !onlyOne {
+		return p, err
+	}
+	if p.definitions, err = projectDefinitions(dir, m); err != nil {
+		return nil, err
+	}
+	p.target.Definitions = p.definitions.send()
+	return p, nil
 }
 
 // loadLogixProjectFile is the Logix project for one program file of the

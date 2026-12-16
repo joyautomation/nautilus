@@ -14,6 +14,7 @@ import (
 	"github.com/joyautomation/nautilus/logix/deploy"
 	"github.com/joyautomation/nautilus/logix/diff"
 	"github.com/joyautomation/nautilus/logix/writer"
+	"github.com/joyautomation/nautilus/runtime"
 )
 
 // runLogixDiff is `naut logix diff <upload.L5X> [--project dir]`: does the
@@ -30,6 +31,7 @@ func runLogixDiff(args []string) int {
 	dir := fs.String("project", ".", "the nautilus project whose Logix output is compared")
 	all := fs.Bool("v", false, "also list the items that are the SAME")
 	asJSON := fs.Bool("json", false, "print one JSON object (every item, SAME included) instead of text")
+	noValues := fs.Bool("ignore-values", false, "leave the tags' values out of the comparison (a running controller's have moved) and list the block settings that differ: enough before an online edit, not before a download")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -43,7 +45,7 @@ func runLogixDiff(args []string) int {
 		args = nil
 	}
 	if len(args) != 1 {
-		fmt.Fprintln(os.Stderr, "usage: naut logix diff [--project dir] [-v] [--json] <upload.L5X>")
+		fmt.Fprintln(os.Stderr, "usage: naut logix diff [--project dir] [-v] [--json] [--ignore-values] <upload.L5X>")
 		return 2
 	}
 	upRaw, err := os.ReadFile(args[0])
@@ -55,7 +57,14 @@ func runLogixDiff(args []string) int {
 		fmt.Fprintf(os.Stderr, "naut logix diff: %s has no %s: %v\n", *dir, project.ManifestName, err)
 		return 2
 	}
-	rep, cause, err := logixDiffReport(*dir, upRaw)
+	rep, cause, err := logixDiffReport(*dir, upRaw, false)
+	if err == nil && *noValues {
+		with := rep
+		if rep, cause, err = logixDiffReport(*dir, upRaw, true); err == nil {
+			rep.WithoutValues(with)
+			rep.Settings, rep.SettingsUnread = logixSettingDiffs(*dir, upRaw)
+		}
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "naut logix diff:", err)
 		return 2
@@ -79,7 +88,105 @@ func runLogixDiff(args []string) int {
 // with several is rendered task by task (each task's program file is the
 // routine of the upload it was imported from), and what no render carries
 // is REFUSED with the project-wide cause, named by the caller once.
-func logixDiffReport(dir string, upRaw []byte) (*diff.Report, string, error) {
+// ignoreValues leaves the tags' values out (diff.Options.IgnoreValues).
+func logixDiffReport(dir string, upRaw []byte, ignoreValues bool) (*diff.Report, string, error) {
+	rep, cause, err := logixDiffProject(dir, upRaw, ignoreValues)
+	if err != nil {
+		return rep, cause, err
+	}
+	// How a definition no program uses gets carried: a project imported
+	// before definitions.L5X has none, and a line taken out of
+	// target.logix.definitions.sources leaves one off on purpose.
+	m, merr := project.ReadManifest(os.DirFS(dir), "")
+	if merr != nil {
+		return rep, cause, err
+	}
+	how := "a write of the whole project would leave it off the controller; naut logix import of a fresh upload keeps it as it is (definitions.L5X)"
+	if m.Target != nil && m.Target.Logix != nil && m.Target.Logix.Definitions != nil {
+		how = "a write of the whole project would leave it off the controller: target.logix.definitions.sources does not list it"
+	}
+	uf, perr := l5x.Parse(upRaw)
+	if perr != nil || uf.Controller == nil {
+		return rep, cause, nil
+	}
+	own := map[string]bool{} // not a type a module or Logix itself defines
+	for _, d := range writer.DefinitionsOf(uf.Controller) {
+		own[strings.ToLower(d.Name)] = true
+	}
+	for i, it := range rep.Items {
+		left := it.Verdict == diff.NotCarried || it.Verdict == diff.Changed && it.InUpload && !it.InProject
+		if left && (it.Kind == "aoi" || it.Kind == "udt") && own[strings.ToLower(it.Name)] {
+			rep.Items[i].Details = append(it.Details, how)
+		}
+	}
+	return rep, cause, nil
+}
+
+// logixSettingDiffs are the block settings the project's source states that
+// the upload has at another value, and where they do not read. What else
+// stands in the way of the project is the comparison's to say.
+func logixSettingDiffs(dir string, upRaw []byte) ([]diff.SettingDiff, []string) {
+	uf, err := l5x.Parse(upRaw)
+	if err != nil {
+		return nil, nil
+	}
+	m, err := project.ReadManifest(os.DirFS(dir), "")
+	if err != nil || m.Target == nil || m.Target.Logix == nil {
+		return nil, nil
+	}
+	var settings []deploy.Setting
+	var unread []string
+	read := func(file, program, routine string, scan project.Duration) {
+		p, err := loadLogixProjectFile(dir, m, file, scan)
+		// Names the manifest leaves out are the writer's own choice.
+		prog, rout := program, routine
+		if prog == "" && err == nil {
+			prog = runtime.POUOf(p.source)
+		}
+		if rout == "" {
+			rout = "MainRoutine"
+		}
+		name := prog + "/" + rout
+		if err != nil {
+			unread = append(unread, name+": "+err.Error())
+			return
+		}
+		vals, bad := logixSettings(p, program, routine, uf)
+		if bad != "" {
+			unread = append(unread, name+": "+bad)
+		}
+		for _, v := range vals {
+			settings = append(settings, deploy.Setting{Routine: name, CodeValue: v})
+		}
+	}
+	scan := project.Duration(0)
+	if len(m.Tasks) > 0 {
+		scan = m.Tasks[0].Scan
+	}
+	for _, rp := range m.Target.Logix.Programs {
+		for _, rr := range rp.Routines {
+			read(rr.File, rp.Name, rr.Name, scan)
+		}
+	}
+	if len(m.Target.Logix.Programs) == 0 {
+		for _, t := range m.Tasks {
+			if tgt := m.Target.Logix; len(m.Tasks) == 1 {
+				read(t.Program, tgt.Program, tgt.Routine, t.Scan)
+				continue
+			}
+			prog, rout := uploadRoutineByFile(uf, strings.TrimSuffix(filepath.Base(t.Program), filepath.Ext(t.Program)))
+			if prog == "" {
+				unread = append(unread, t.Program+": the upload has no routine of that name")
+				continue
+			}
+			read(t.Program, prog, rout, t.Scan)
+		}
+	}
+	return deploy.SettingDiffs(uf, settings), unread
+}
+
+// logixDiffProject is logixDiffReport's comparison.
+func logixDiffProject(dir string, upRaw []byte, ignoreValues bool) (*diff.Report, string, error) {
 	uf, err := l5x.Parse(upRaw)
 	if err != nil {
 		return nil, "", fmt.Errorf("upload: %w", err)
@@ -88,7 +195,7 @@ func logixDiffReport(dir string, upRaw []byte) (*diff.Report, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	opts := diff.Options{NotCarried: logixNotCarriedIn(uf), Refuse: map[string]string{}}
+	opts := diff.Options{NotCarried: logixNotCarriedIn(uf), Refuse: map[string]string{}, IgnoreValues: ignoreValues}
 	var renders []diff.Piece
 	cause := ""
 	if m.Target != nil && m.Target.Logix != nil && len(m.Target.Logix.Programs) > 0 {
@@ -106,7 +213,13 @@ func logixDiffReport(dir string, upRaw []byte) (*diff.Report, string, error) {
 		if p.target.Language == "fbd" {
 			opts.Partial = "an FBD program renders as its routine and its own tags offline; the controller-scope declarations are not rendered"
 		}
+		p.definitions.refuseIn(&opts)
 		pieces, why := logixRender(p, p.target.Program, p.target.Routine, uf, &opts)
+		if why == "" && p.target.Language == "fbd" {
+			// An FBD program's download is built on the controller's own
+			// project, which keeps them.
+			pieces = append(pieces, p.definitions.piece(p.target.Controller)...)
+		}
 		if why != "" {
 			cause = why
 			if prog == "" {
@@ -238,6 +351,7 @@ func logixWriterOptions(p *logixProject, program, routine string, up *l5x.File, 
 		AllTags: t.AllTags, ControllerScoped: t.ControllerScoped, Hardware: t.Hardware, ControllerAttrs: t.ControllerAttrs,
 		Channels: t.Channels, Messages: t.Messages, Quiet: t.Quiet,
 	}
+	wopts.Definitions = p.definitions.send().Settled()
 	if t.Language == "fbd" && wopts.ProgramTags == nil {
 		wopts.ProgramTags = map[string]writer.ProgramTag{}
 	}
@@ -418,6 +532,17 @@ func logixDiffRecorded(dir string, m *project.Manifest, uf *l5x.File, upRaw []by
 		return rep, probs[0], err
 	}
 	r := logixRenderRecorded(dir, m, uf, opts)
+	// The definitions no program uses, as the controller had them. No
+	// command writes such a project whole yet (naut logix write --onto
+	// leaves the controller's own in place); the comparison says what one
+	// would send.
+	defs, derr := projectDefinitions(dir, m)
+	if derr != nil {
+		defs = unreadDefinitions(m.Target.Logix.Definitions, derr)
+		r.cause = strings.TrimPrefix(r.cause+"; "+derr.Error(), "; ")
+	}
+	defs.refuseIn(&r.opts)
+	r.pieces = append(r.pieces, defs.piece(m.Target.Logix.Controller)...)
 	rep, err := diff.CompareRenders(upRaw, r.pieces, r.opts)
 	cause := r.cause
 	if err == nil && !anyRefused(rep) {

@@ -32,7 +32,7 @@ left out of the list; they are still counted.
 | `EQUIVALENT-TEXT` | The same behaviour, written differently: a comment or description, whitespace, the letter case of a name, `16#FF` for `255`, a different layout of an FBD diagram. Listed, never hidden. |
 | `CHANGED` | Behaviour differs, or the item is on one side only. The detail says what and where. |
 | `REFUSED` | The comparison cannot judge it, so it claims nothing: nautilus would not write the item (its reason is given), the export is source-protected, a routine carries online-edit markers, a ladder rung's text is not understood, or an FBD holds something this tool does not know. |
-| `NOT-CARRIED` | nautilus has no way to send this kind of item at all (an Add-On Instruction the project never uses, for example). |
+| `NOT-CARRIED` | nautilus has no way to send this kind of item at all (an Add-On Instruction that is on the controller and in no file of the project, for example). |
 
 Two numbers are never treated as the same unless both value and type match:
 `1` is an integer and `1.0` is a real.
@@ -47,6 +47,53 @@ Two numbers are never treated as the same unless both value and type match:
 | 3 | Something is `REFUSED` or `NOT-CARRIED`: the comparison is incomplete, so "nothing changed" is not claimed. Exit 3 wins over 1. |
 
 Only exit 0 means the round trip is clean.
+
+## Leaving tag values out
+
+A running controller moves its tag values, so an export taken an hour after
+the import differs in every total and counter. `--ignore-values` compares
+everything except the values of tags:
+
+```sh
+naut logix diff controller-export.L5X --project ./my-project --ignore-values
+```
+
+The output always says that values were not compared, and how many tags
+differ, or cannot be compared, in their values alone. A tag's type,
+description and other attributes are still compared.
+
+A block setting the source states, such as a timer's preset or a literal on an
+FBD pin, is a tag value too. With the flag, the diff lists each one that
+differs, with both values:
+
+```text
+  Line.T1.PRE: upload 5000, project 7000 (routine Line/Ladder)
+```
+
+These do not change the exit code, because a preset tuned on the controller
+looks the same as one edited in the project. If the settings of a routine
+cannot be read, the output names the routine.
+
+What the comparison is enough for depends on what you run next:
+
+| Next step | Is `--ignore-values` enough? |
+|---|---|
+| An online edit | Yes. It sends no tag values, so a changed preset needs a download. |
+| `naut logix write --onto` | Check the listed settings too. It sends a preset the project changed, and its plan says which. |
+| A download | **No.** A download can write every value, so run the diff without the flag first. |
+
+## Definitions no program uses
+
+The import keeps the data types and Add-On Instructions no program here uses in
+[`definitions.L5X`](/guides/logix-authoring/#definitions-no-program-uses), and
+the diff compares them like any other: `SAME` while the controller still has
+them as they were. One that a write would refuse is `REFUSED`, with the same
+reason. One the project does not keep is `NOT-CARRIED`, or `CHANGED` for a data
+type the project lacks altogether. A project imported before there was a
+`definitions.L5X` gets it from a fresh import, and the diff says so.
+
+A source-protected Add-On Instruction is kept and written back, but the diff
+cannot see what is in it, so it always reads `REFUSED`.
 
 ## It fails closed
 

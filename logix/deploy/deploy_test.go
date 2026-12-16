@@ -36,6 +36,10 @@ type fakeAgent struct {
 	// routineKeeps makes a routine import leave the controller as it was,
 	// so the verify after it finds it different.
 	routineKeeps bool
+	// ownDefinitions is put back into the controller after a rung import:
+	// such an import brings the routine alone, and the controller keeps the
+	// Add-On Instructions only it has.
+	ownDefinitions string
 	// studioShape makes a routine import renumber an FBD routine's
 	// element IDs and reorder its elements, as Studio's import does
 	// (measured on Echo, 2026-12-02): a verify must not care.
@@ -335,6 +339,9 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 		f.running = f.files[file]
 		if full, ok := f.files[strings.TrimSuffix(file, ".rungs.L5X")+".L5X"]; ok {
 			f.running = full
+			if own := f.ownDefinitions; own != "" {
+				f.running = []byte(strings.Replace(string(full), "<AddOnInstructionDefinitions/>", "<AddOnInstructionDefinitions>"+own+"</AddOnInstructionDefinitions>", 1))
+			}
 		}
 		f.tookEdit()
 		ok(map[string]any{"insertPosition": body["insertPosition"], "replaceCount": body["replaceCount"], "onlineOption": body["onlineOption"], "elapsedMs": 3})

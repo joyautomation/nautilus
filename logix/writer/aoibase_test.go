@@ -112,3 +112,18 @@ func TestWriteHasTheTypesOnlyABlockUses(t *testing.T) {
 		}
 	}
 }
+
+// The preset of a timer in a block only another block uses is a code value
+// like any other: an online edit reads the list for the ones the controller
+// must have already.
+func TestCodeValuesHaveANestedBlocksPreset(t *testing.T) {
+	const scaler = "FUNCTION_BLOCK Scaler\nVAR_INPUT Raw : REAL; END_VAR\nVAR_OUTPUT Out : REAL; END_VAR\nVAR t1 : TON; END_VAR\nLD\n  RUNG wait\n    GT(Raw, 1.0) t1:TON(PT := T#3S)\n  RUNG scale\n    { Out := Raw * 2.0 }\nEND_LD\nEND_FUNCTION_BLOCK\n"
+	const src = "PROGRAM P\nVAR_EXTERNAL Lvl : REAL; END_VAR\nVAR a : Alarm; END_VAR\na(Value := Lvl);\nEND_PROGRAM\n"
+	got, err := CodeValues("p.st", src, Options{Controller: "C", Libs: []string{baseAlarm, baseWatch, scaler}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].AOI != "Scaler" || got[0].Tag != "t1" || got[0].Member != "PRE" || got[0].Value != "3000" {
+		t.Errorf("code values %+v, want Scaler's t1.PRE at 3000", got)
+	}
+}

@@ -2031,6 +2031,55 @@ with I/O writes, builds and downloads.
   the export has a module besides `Local`. A `Local`-only export gets
   none: the writer's table (#373) already reproduces that module.
 
+**Definitions no program uses (2026-12-16).** The writer emits a data type
+or an Add-On Instruction only when the program uses it, so a project written
+back whole lost the rest. The import now keeps each unused one byte for byte
+in `definitions.L5X` (`target.logix.definitions`), and the writer puts it
+back.
+
+- **Why not from source.** Their source is in `lib/` too, but it is not
+  always faithful: a lone `CPT` comes back as `ADD`, and a type's hidden
+  `BIT` host member is lost. Nothing would show that on a definition nobody
+  runs, so the bytes go back instead.
+- **One decision.** `cmd/naut` (`decideDefinitions`) compares what the
+  writer makes from source with the file and gives every write and the diff
+  the same answer; the writer only places what it is given
+  (`writer.Carried`), since it may not import `logix/diff`. The rule is
+  `logix/definitions`.
+- **What is kept.** Exactly what a write of the fresh import leaves out: the
+  import asks the writer (`importer.Options.Written`), so the two cannot
+  disagree about what is sent. Only a project that does not render whole
+  falls back to the types of its tags. A fresh import can still be refused in
+  one case: a kept definition is built on a written one that the import could
+  not carry whole, so the two would no longer fit.
+- **No silent loss.** A write that is not the whole project's (one task of
+  several, a file no task names) refuses while there are kept definitions.
+- **Source-protected instructions.** An `EncodedData` element is kept like
+  any other unused definition. Nautilus cannot read it, so the diff says
+  REFUSED. Whether Studio takes it back this way is not measured.
+- **Two hashes.** One of the file, one of each definition's source. An edit
+  on either side is refused by name, never resolved by guessing.
+- **Built on.** A kept definition built on a written one fits only while
+  that one's members, parameters and local tags, and their defaults, are the
+  same; a change of its
+  logic alone does not matter, because the stored default data does not hold
+  it.
+- **Order.** Written ones first, then kept ones in the export's order.
+  Measured on an Echo (5580 V38, 2026-12-16): Logix takes a type that stands
+  before one it is made of, and exports types by name, so that happens. It
+  refuses an Add-On Instruction that stands before one it uses, and exports
+  them in dependency order. A written one brings everything it is built on
+  with it, so it never needs a kept one, and this order always fits.
+- **Deploy.** `deploy.Target.Definitions` carries the same decision, so the
+  plan, its token, the skeleton of a two-step build and the verify all see one
+  document. A refusal stops the build before the agent is asked anything. An
+  online edit and an FBD download send none of them and are not held up; an
+  online edit counts them as the controller's own, the refused ones too
+  (`Carried.Withheld`), so they are no difference that needs a download. After a download each kept definition is
+  looked for by name, since the logic comparison does not see data types.
+- **Incomplete imports.** A library whose import lost a rung refuses every
+  write of the project, as before, also when only the kept copy would go.
+
 **Why not stubs first.** The 2026-10-06 spike found that Logix Designer's
 import takes a module stub — `Name`, `CatalogNumber`, `Vendor`,
 `ProductType`, `ProductCode`, `Major`, `Minor`, `ParentModule`,

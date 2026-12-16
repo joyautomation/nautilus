@@ -1758,3 +1758,85 @@ claims:
     partial: true
     note: >-
       In CI against a stand-in for logixd and the controller.
+  - id: LGA-075
+    claim: >-
+      `naut logix import --project` keeps every data type and Add-On
+      Instruction that a write of the fresh import would leave out, and a
+      write of the whole project puts each back byte for byte, after the ones
+      written from source and in the export's order. An untouched import never
+      refuses a definition for no longer being sent.
+    source: "#definitions-no-program-uses"
+    tests:
+      - go ./cmd/naut TestLogixUnusedDefinitionsImportSaysWhatItKept
+      - go ./cmd/naut TestLogixUnusedDefinitionsGoBackUnchanged
+      - go ./cmd/naut TestLogixFreshImportNeverRefusesItsOwnDefinitions
+      - go ./cmd/naut TestLogixWrittenAndKeptInstructionsAreInAnOrderLogixTakes
+      - go ./cmd/naut TestLogixSourceProtectedInstructionGoesBack
+      - go ./cmd/naut TestLogixSplitProgramCarriesUnusedDefinitions
+    partial: true
+    note: >-
+      Whether Logix Designer takes a source-protected instruction back from
+      such a file is not measured. A fresh import can still refuse a kept
+      definition built on one a program uses, when the import could not carry
+      all of that one (a local tag of a source-protected type, say).
+  - id: LGA-076
+    claim: >-
+      A kept definition that cannot go back as the controller had it refuses
+      the write by name: its source was edited or deleted, a program uses it
+      now and its source comes out different or under another name, or it is
+      built on a definition that changed shape or is no longer sent. Taking
+      its line out of `sources:` settles it.
+    source: "#definitions-no-program-uses"
+    tests:
+      - go ./cmd/naut TestLogixUnusedDefinitionEdited
+      - go ./cmd/naut TestLogixUnusedDefinitionThatBecomesUsed
+      - go ./cmd/naut TestLogixUnusedDefinitionUsedButNotFaithful
+      - go ./cmd/naut TestLogixUsedDefinitionThatIsWrittenUnderAnotherName
+      - go ./cmd/naut TestLogixUnusedDefinitionBuiltOnAnEditedOne
+      - go ./cmd/naut TestLogixUnusedDefinitionBuiltOnAnEditedOneTwoLevelsDown
+      - go ./cmd/naut TestLogixUnusedDefinitionWithoutWhatItIsBuiltOn
+      - go ./cmd/naut TestLogixUnusedDefinitionFromAnIncompleteImport
+  - id: LGA-077
+    claim: >-
+      A `definitions.L5X` that is missing, or is not the file the import
+      wrote, stops the write and is an error in `naut check`. An import never
+      writes over, or removes, a file of that name it did not write.
+    source: "#definitions-no-program-uses"
+    tests:
+      - go ./cmd/naut TestLogixDefinitionsFileIsTheImportsOwn
+      - go ./cmd/naut TestLogixImportRemovesAnOlderDefinitionsFile
+  - id: LGA-078
+    claim: >-
+      A write that is not the whole project's is refused while the project
+      keeps definitions, and says what to do instead.
+    source: "#definitions-no-program-uses"
+    tests:
+      - go ./cmd/naut TestLogixWriteOfOneProgramDoesNotDropTheKeptDefinitions
+  - id: LGA-079
+    claim: >-
+      `naut logix diff --ignore-values` leaves tag values out, says so and how
+      many tags differ in them alone, and lists each block setting the source
+      states that differs, at both values, without changing the exit code.
+    source: "website/src/content/docs/guides/logix-diff.md#leaving-tag-values-out"
+    tests:
+      - go ./cmd/naut TestLogixDiffIgnoreValues
+      - go ./cmd/naut TestLogixDiffIgnoreValuesListsTheSettings
+      - go ./cmd/naut TestLogixDiffIgnoreValuesListsTheSettingsOfOneTask
+  - id: LGA-080
+    claim: >-
+      `naut logix deploy --download` sends the kept definitions as `naut logix
+      write` does, is refused with the same words before anything is sent, and
+      afterwards looks for each on the controller by name. An online edit
+      sends none of them and is not held up by them.
+    source: "#definitions-no-program-uses"
+    tests:
+      - go ./cmd/naut TestLogixDeploySendsTheKeptDefinitions
+      - go ./logix/deploy TestDownloadSendsTheKeptDefinitions
+      - go ./logix/deploy TestDownloadRefusesWhatTheWriteRefuses
+      - go ./logix/deploy TestDownloadVerifyMissesAKeptDefinition
+      - go ./logix/deploy TestOnlineEditLeavesTheKeptDefinitionsAlone
+      - go ./logix/deploy TestFBDIsNotHeldUpByTheKeptDefinitions
+      - go ./cmd/naut TestLogixOnlineEditBesideARefusedDefinition
+    partial: true
+    note: >-
+      In CI against a stand-in for logixd and the controller.

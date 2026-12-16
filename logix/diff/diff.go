@@ -84,6 +84,47 @@ type Item struct {
 // Report is every item compared, in a stable order.
 type Report struct {
 	Items []Item
+	// ValuesIgnored says the tags' values were not compared
+	// (Options.IgnoreValues), and ValuesOnly how many tags read otherwise
+	// only because of that (WithoutValues).
+	ValuesIgnored bool
+	ValuesOnly    int
+	// Settings are the block settings the project's source states that the
+	// upload has at another value, when the values were not compared: a
+	// value too, but one that is the program's (the caller's to fill in).
+	// They change no verdict and no exit code: a preset tuned on the
+	// controller is one. SettingsUnread says, one line each, where they do
+	// not read.
+	Settings       []SettingDiff
+	SettingsUnread []string
+}
+
+// SettingDiff is one block setting (a timer's preset, a literal on an FBD
+// pin) at two values.
+type SettingDiff struct {
+	Name    string // "Program.Tag.PRE"
+	Routine string // the "Program/Routine" whose source states it
+	Upload  string // "" when the upload carries no value for it
+	Project string
+}
+
+// WithoutValues marks r, a comparison made without values, as one, and
+// counts the tags whose difference it leaves out: not the same in with, the
+// comparison of the same two sides with their values, and the same in r.
+func (r *Report) WithoutValues(with *Report) {
+	same := func(v Verdict) bool { return v == Same || v == EquivalentText }
+	here := map[string]bool{}
+	for _, it := range r.Items {
+		if it.Kind == "tag" && same(it.Verdict) {
+			here[it.Name] = true
+		}
+	}
+	r.ValuesIgnored, r.ValuesOnly = true, 0
+	for _, it := range with.Items {
+		if it.Kind == "tag" && !same(it.Verdict) && here[it.Name] {
+			r.ValuesOnly++
+		}
+	}
 }
 
 // Options carry what only the caller knows.
@@ -177,6 +218,33 @@ func (r *Report) Write(w io.Writer, all bool) {
 	c := r.Counts()
 	fmt.Fprintf(w, "%d items: %d SAME, %d EQUIVALENT-TEXT, %d CHANGED, %d REFUSED, %d NOT-CARRIED\n",
 		len(r.Items), c[Same], c[EquivalentText], c[Changed], c[Refused], c[NotCarried])
+	if r.ValuesIgnored {
+		n := fmt.Sprintf("%d tags differ or cannot be compared in their values alone", r.ValuesOnly)
+		if r.ValuesOnly == 1 {
+			n = "1 tag differs or cannot be compared in its values alone"
+		}
+		fmt.Fprintf(w, "tag values were NOT compared (--ignore-values): %s. That fits before an online edit, which sends no value; it is NOT enough before a download\n", n)
+		for _, s := range r.Settings {
+			up := s.Upload
+			if up == "" {
+				up = "(no value)"
+			}
+			fmt.Fprintf(w, "  %s: upload %s, project %s (routine %s)\n", s.Name, up, s.Project, s.Routine)
+		}
+		if n := len(r.Settings); n > 0 {
+			fmt.Fprintf(w, "%s the source states, at another value than the upload's (above): naut logix write --onto may send such a value and its plan says which, and a download sends it. They do not change the exit code, since a value tuned on the controller is one too\n", countSettings(n))
+		}
+		for _, why := range r.SettingsUnread {
+			fmt.Fprintf(w, "block settings not compared: %s\n", why)
+		}
+	}
+}
+
+func countSettings(n int) string {
+	if n == 1 {
+		return "1 block setting"
+	}
+	return fmt.Sprintf("%d block settings", n)
 }
 
 // rank orders the comparable verdicts for combining details.

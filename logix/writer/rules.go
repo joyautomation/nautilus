@@ -42,8 +42,11 @@ const (
 	// no target.logix.agent (--agent or NAUTILUS_LOGIXD_URL then pick the
 	// logixd) or no target.logix.serial (any controller of that name at
 	// that path takes the download), as naut check reports them (#1795).
-	DownloadsNoAgentRule  = "logix/downloads-no-agent"
-	DownloadsNoSerialRule = "logix/downloads-no-serial"
+	DownloadsNoAgentRule = "logix/downloads-no-agent"
+	// DefinitionsRefusedRule is naut check's word ahead of a write that
+	// ruleDefinitions would refuse.
+	DefinitionsRefusedRule = "logix/definitions-refused"
+	DownloadsNoSerialRule  = "logix/downloads-no-serial"
 	// AliasSharedInputRule: two tags alias one rack input point, which
 	// Logix allows and existing controllers have (AliasProblems).
 	AliasSharedInputRule = "logix/alias-shared-input"
@@ -72,6 +75,7 @@ const (
 	ruleIOModule       = "logix/io-module"       // an alias of a rack point whose module the hardware lacks
 	ruleAliasShared    = "logix/alias-shared"    // two tags aliasing one rack output point
 	ruleHardware       = "logix/hardware"        // a hardware configuration for another controller
+	ruleDefinitions    = "logix/definitions"     // a carried definition that cannot go back as the controller had it
 )
 
 // Rules lists every rule with a one-line description, for documentation
@@ -118,5 +122,7 @@ var Rules = []struct{ ID, Description string }{
 	{AliasSharedInputRule, "two tags alias one rack input point: Logix allows it, and the program reads one signal under two names (a warning)"},
 	{ruleConstantWrite, "logic writes a tag marked @logix constant: true (an assignment, a coil, an output binding); Studio refuses that on verify"},
 	{ruleHardware, "the hardware configuration's Local module is the target's processor, at the target's revision"},
+	{ruleDefinitions, "the definitions no program uses go back as the controller had them (target.logix.definitions): the file is the one the import wrote, and none of them was edited or needs a definition that changed"},
+	{DefinitionsRefusedRule, "a warning: a write of the whole project would be refused, because a definition no program uses cannot go back as the controller had it (logix/definitions says which and why when it is written); an online edit and write --onto are not held up"},
 	{ruleConversion, "ST conversions are written so Logix computes nautilus's result: REAL → integer only as the whole right-hand side of an assignment to a tag of that integer type (the store rounds), TRUNC_<int> only as the whole right-hand side of an integer assignment, no integer / whose quotient meets a REAL, in ST or on a rung (DIV, CPT, CMP), since Logix divides it in REAL, no unsigned, bit-string, LINT or LTIME conversions, STRING ones only as DTOS/STOD/STOR, BOOL → number and int → LREAL only as a whole right-hand side, int → REAL of a tag or literal"},
 }

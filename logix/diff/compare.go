@@ -139,8 +139,18 @@ func refuseFBDDecls(rep *Report, files []*l5x.File, pieces []Piece, parts []stri
 	oa, ot, ou := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	sole := true // no other piece declares the controller: the FBD piece is the only source
 	any := false
+	kept := map[string]bool{} // what a PartDefinitions piece holds: its own to say
 	for i, f := range files {
 		if f == nil || f.Controller == nil {
+			continue
+		}
+		if parts[i] == PartDefinitions {
+			for _, x := range f.Controller.AOIs {
+				kept[fold(x.Name)] = true
+			}
+			for _, x := range f.Controller.DataTypes {
+				kept[fold(x.Name)] = true
+			}
 			continue
 		}
 		stub := parts[i] == PartProgram || parts[i] == PartRoutine || parts[i] == PartSchedule
@@ -192,12 +202,12 @@ func refuseFBDDecls(rep *Report, files []*l5x.File, pieces []Piece, parts []stri
 		a := aoiOf(it)
 		switch {
 		case a != "":
-			own = sole || fa[a] && !oa[a]
+			own = !kept[a] && (sole || fa[a] && !oa[a])
 		case it.Kind == "udt":
-			own = sole || fu[n] && !ou[n]
+			own = !kept[n] && (sole || fu[n] && !ou[n])
 		case it.Kind == "udt-member":
 			u, _, _ := strings.Cut(n, ".")
-			own = sole || fu[u] && !ou[u]
+			own = !kept[u] && (sole || fu[u] && !ou[u])
 		case it.Kind == "tag":
 			// a program tag ("Prog.Tag") is the program piece's, not this one's
 			own = ft[n] && !ot[n] || sole && !strings.Contains(n, ".")
@@ -239,6 +249,11 @@ const (
 	// of the programs' own attributes (main routine, disabled); the other
 	// pieces give routines, tags and declarations.
 	PartSchedule = "schedule"
+	// PartDefinitions is the types and Add-On Instructions no routine uses
+	// (writer.WriteDefinitions): nothing else in it counts. It does not
+	// declare the controller, so what only such a piece leaves unsaid is
+	// still unsaid.
+	PartDefinitions = "definitions"
 )
 
 // mergeRenders is the union of the pieces by folded name, first piece
@@ -291,6 +306,8 @@ func mergeRenders(files []*l5x.File, raws []*rawItems, parts []string, partial b
 			cc := *c
 			cc.Modules, cc.DataTypes, cc.Tags, cc.AOIs = nil, nil, nil, nil
 			c = &cc
+		} else if parts[i] == PartDefinitions {
+			c = &l5x.Controller{DataTypes: c.DataTypes, AOIs: c.AOIs}
 		} else if o.Name == "" {
 			cp := *c
 			cp.Modules, cp.DataTypes, cp.Tags, cp.AOIs, cp.Programs, cp.Tasks = nil, nil, nil, nil, nil, nil

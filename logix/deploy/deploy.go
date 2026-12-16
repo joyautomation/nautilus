@@ -99,6 +99,12 @@ type Target struct {
 	// ControllerAttrs are target.logix.controller-attributes
 	// (writer.Options.ControllerAttrs).
 	ControllerAttrs map[string]string
+	// Definitions are the types and Add-On Instructions no program uses,
+	// as the controller had them, with what stands in the way of sending
+	// them (writer.Options.Definitions); nil for none. A download sends them
+	// in the whole project. An online edit and an FBD download of one
+	// routine send none: the controller keeps its own.
+	Definitions *writer.Carried
 	// Quiet is the Logix warning rules the project switches off
 	// (nautilus.yaml check: disable:); writer.Options.Quiet.
 	Quiet map[string]bool
@@ -118,6 +124,47 @@ func (t Target) write(src string, w writer.Options) ([]byte, []writer.Diag, erro
 	return writer.Write(src, w)
 }
 
+// withKept is gen, what the project writes, with the definitions no program
+// uses beside it, the ones a download is refused for too: what an online edit
+// is compared with, since the controller has them and the edit leaves them
+// alone.
+func (t Target) withKept(src string, w writer.Options, gen *l5x.File) *l5x.File {
+	if w.Definitions = t.Definitions.AsTheControllerHas(); w.Definitions == nil {
+		return gen
+	}
+	raw, diags, err := t.write(src, w)
+	if err != nil || len(diags) > 0 {
+		return gen
+	}
+	if f, err := l5x.Parse(raw); err == nil {
+		return f
+	}
+	return gen
+}
+
+// keptMissing names the definitions a download sent as the controller had
+// them that after does not have; nil when none were sent.
+func (t Target) keptMissing() func(after *l5x.File) []string {
+	if t.Definitions == nil || len(t.Definitions.Definitions) == 0 {
+		return nil
+	}
+	return func(after *l5x.File) []string {
+		has := map[string]bool{}
+		if after != nil && after.Controller != nil {
+			for _, d := range writer.DefinitionsOf(after.Controller) {
+				has[strings.ToLower(d.Name)] = true
+			}
+		}
+		var out []string
+		for _, d := range t.Definitions.Definitions {
+			if !has[strings.ToLower(d.Name)] {
+				out = append(out, fmt.Sprintf("%s, kept in %s: not on the controller", d.Name, t.Definitions.File))
+			}
+		}
+		return out
+	}
+}
+
 // writerOptions is the target as the writer takes it; its warnings go to
 // rep, once each (a deploy's partial writes warn again).
 func (t Target) writerOptions(rep *Report) writer.Options {
@@ -127,7 +174,7 @@ func (t Target) writerOptions(rep *Report) writer.Options {
 		PeriodMs: t.PeriodMs, ProcessorType: t.Processor, MajorRev: major, MinorRev: minor, Libs: t.Libs,
 		Inits: t.Inits, Descs: t.Descs, Aliases: t.Aliases, LogixAttrs: t.LogixAttrs, ProgramTags: t.ProgramTags, Tags: t.Tags, Side: t.Side,
 		AllTags: t.AllTags, ControllerScoped: t.ControllerScoped, Hardware: t.Hardware, ControllerAttrs: t.ControllerAttrs,
-		Channels: t.Channels, Messages: t.Messages, Quiet: t.Quiet,
+		Channels: t.Channels, Messages: t.Messages, Quiet: t.Quiet, Definitions: t.Definitions,
 		Warn: func(w string) {
 			if !slices.Contains(rep.Warnings, w) {
 				rep.Warnings = append(rep.Warnings, w)
@@ -576,6 +623,9 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 		}
 		return runFBDOnline(ctx, src, o, wopts, rep, done)
 	}
+	if o.Mode == Online {
+		wopts.Definitions = nil // none are sent, so none can refuse the edit
+	}
 	full, diags, err := t.write(src, wopts)
 	if err != nil {
 		return done(err)
@@ -811,6 +861,9 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 		}
 	}
 	want := l5x.LogicOf(gen)
+	if o.Mode == Online {
+		want = l5x.LogicOf(t.withKept(src, wopts, gen))
+	}
 	have := l5x.LogicOf(before)
 	rep.Diffs = l5x.LogicDiff(have, want)
 	code, err := writer.CodeValues("program."+langOf(t), src, wopts)
@@ -878,7 +931,7 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 			return err
 		}))
 	}
-	return downloadBuilt(ctx, o, rep, rel, acdRel, beforeRaw != nil, want, nil, upload, logf, done)
+	return downloadBuilt(ctx, o, rep, rel, acdRel, beforeRaw != nil, want, t.keptMissing(), upload, logf, done)
 }
 
 // uploader uploads the controller at commPath into a new project and

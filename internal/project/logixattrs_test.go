@@ -118,3 +118,23 @@ func TestLogixControllerAttributes(t *testing.T) {
 		})
 	}
 }
+
+// target.logix.definitions names its file and the file's hash: without one
+// of them a write could not tell the import's file from another.
+func TestLogixDefinitionsNameTheirFileAndHash(t *testing.T) {
+	for defs, want := range map[string]string{
+		"{ file: definitions.L5X, sha256: ab12, sources: { Idle: \"\" } }": "",
+		"{ sha256: ab12 }":          "target.logix.definitions: file: is missing",
+		"{ file: definitions.L5X }": "target.logix.definitions: sha256: is missing",
+	} {
+		m, err := ReadManifest(tagProject(map[string]string{
+			"nautilus.yaml": oneTask + "target:\n  logix:\n    controller: C\n    definitions: " + defs + "\n",
+		}), "")
+		switch {
+		case want != "" && (err == nil || !strings.Contains(err.Error(), want)):
+			t.Errorf("%s: %v, want %q", defs, err, want)
+		case want == "" && (err != nil || m.Target.Logix.Definitions.File != "definitions.L5X" || len(m.Target.Logix.Definitions.Sources) != 1):
+			t.Errorf("%s: %v", defs, err)
+		}
+	}
+}
