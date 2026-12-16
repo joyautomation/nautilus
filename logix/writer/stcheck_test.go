@@ -295,7 +295,7 @@ func TestSTLastFallbackWarnsAndCanBeSilenced(t *testing.T) {
 	if strings.Contains(text, "s . Shared") || strings.Contains(text, "// bump") || !strings.Contains(text, "s.Line_Shared := (Shared + 1);") {
 		t.Errorf("the tree's text, without comments, with the member kept:\n%s", text)
 	}
-	if len(warns) != 1 || !strings.Contains(warns[0], "Line/Calc") || !strings.Contains(warns[0], STSourceRule) {
+	if len(warns) != 1 || !strings.Contains(warns[0], "Line/Calc") || !strings.Contains(warns[0], STSourceRule) || !strings.Contains(warns[0], "round the dot") || strings.Contains(warns[0], "cannot hold") {
 		t.Errorf("want one logix/st-source warning naming Line/Calc, got %q", warns)
 	}
 	if _, warns := run("", true); len(warns) != 0 {
@@ -377,8 +377,8 @@ func TestSTUnwritableByteInAComment(t *testing.T) {
 			if text := routineText(t, raw); strings.Contains(text, "//") || !strings.Contains(text, "a := 1;") {
 				t.Errorf("the tree's text, without the comment:\n%s", text)
 			}
-			if len(warns) != 1 || !strings.Contains(warns[0], STSourceRule) {
-				t.Errorf("want one logix/st-source warning, got %q", warns)
+			if len(warns) != 1 || !strings.Contains(warns[0], STSourceRule) || !strings.Contains(warns[0], "line 5 holds a character an L5X file cannot hold") || strings.Contains(warns[0], "round the dot") {
+				t.Errorf("want one logix/st-source warning naming the character and its line, got %q", warns)
 			}
 		})
 	}

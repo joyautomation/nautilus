@@ -821,3 +821,48 @@ func TestLogixWriteOntoUsage(t *testing.T) {
 		})
 	}
 }
+
+// An older base with two ST routines and a ladder one: each ST routine
+// waits for its own accept (the mark is in the file, so it outlives the
+// first accept's write), is refused by name until then, and once accepted
+// is left alone; the ladder entry does not change.
+func TestLogixBaseAcceptOfAnOlderBaseTwoRoutinesInSeparateRuns(t *testing.T) {
+	up := splitUpload(t)
+	raw, _ := os.ReadFile(up)
+	_, calc := routineEl(t, raw, "Calc")
+	calc2 := strings.Replace(calc, `"Calc"`, `"Calc2"`, 1)
+	two := editUpload(t, up, calc, calc+"\n"+calc2)
+	theirs := editUpload(t, two, calc2, strings.Replace(calc2, "1000", "3000", 1)) // Studio changes Calc2 only
+	proj := importOf(t, two)
+	path := filepath.Join(proj, deploy.BaseName)
+	editFile(t, path, func(s string) string { return strings.Replace(s, `"format": "1.1.st2"`, `"format": "1.1"`, 1) })
+	ladder := regexp.MustCompile(`"Line/Ladder": \{[^}]*\}`)
+	was, _ := os.ReadFile(path)
+	ladderBefore := ladder.FindString(string(was))
+
+	if out, stderr, code := baseRun(t, "--accept", "Line/Calc", "--from", two, "--project", proj); code != 0 {
+		t.Fatalf("first accept: exit %d\n%s%s", code, out, stderr)
+	}
+	now, _ := os.ReadFile(path)
+	if !strings.Contains(string(now), `"awaitingAccept"`) || !strings.Contains(string(now), "line/calc2") || strings.Contains(string(now), `"line/calc"`) {
+		t.Errorf("the file should still mark Calc2 and not Calc:\n%s", now)
+	}
+	if _, stderr, code := ontoRun(t, proj, theirs); code != 1 || !strings.Contains(stderr, "Line/Calc2") {
+		t.Errorf("exit %d, want Calc2 refused by name:\n%s", code, stderr)
+	}
+	if out, stderr, code := baseRun(t, "--accept", "Line/Calc2", "--from", theirs, "--project", proj); code != 0 {
+		t.Fatalf("second accept: exit %d\n%s%s", code, out, stderr)
+	}
+	now, _ = os.ReadFile(path)
+	if strings.Contains(string(now), "awaitingAccept") {
+		t.Errorf("both accepted, no mark should be left:\n%s", now)
+	}
+	if got := ladder.FindString(string(now)); got != ladderBefore {
+		t.Errorf("the ladder entry changed: %q, was %q", got, ladderBefore)
+	}
+	want, _ := os.ReadFile(theirs)
+	doc, stderr, code := ontoRun(t, proj, theirs)
+	if code != 0 || !bytes.Equal(doc, want) || strings.Contains(stderr, "routines to replace") {
+		t.Errorf("exit %d: nothing should be sent, Studio's edit stays:\n%s", code, stderr)
+	}
+}

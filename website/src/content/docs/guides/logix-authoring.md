@@ -291,7 +291,7 @@ program but not as nautilus runs it:
 | `logix/downloads-no-serial` | `downloads: allowed` with no `target.logix.serial`: any controller with the right name at that path takes the download (`naut check`) |
 | `logix/definitions-refused` | a write or download of the whole project would be refused, because a [definition no program uses](#definitions-no-program-uses) cannot go back as the controller had it (`naut check`) |
 | `logix/alias-shared-input` | two tags alias one rack input point: Logix allows it, and the program reads one signal under two names (`naut check --target logix`, `naut logix write`, deploy) |
-| `logix/st-source` | the text of an ST routine, read again as Logix reads it, did not hold the tokens the tree renders to (a member written with spaces round the dot, as in `s . Name`, that the program tag rename would change): the routine goes from the tree, without its comments and layout |
+| `logix/st-source` | the text of an ST routine, read again as Logix reads it, did not hold the tokens the tree renders to (a character an L5X file cannot hold, such as a control character or invalid UTF-8, named with its line; or a member written with spaces round the dot, as in `s . Name`, that the program tag rename would change): the routine goes from the tree, without its comments and layout |
 | `logix/string-unmeasured` | a string instruction's edge behaviour (text that is not a number, a result longer than the destination) is not measured on a controller ([Strings](#strings)) |
 | `logix/verbatim-rung` | a rung kept as Logix text (`@logix verbatim`, from an import that could not carry it) is written back unchanged, and nautilus does not run or simulate it |
 
@@ -982,7 +982,8 @@ the file's other entries, its settings and its lists, and drops only the old
 entries of ST routines. (Deleting the file by hand loses those too.) The
 accept takes the project's present text of that routine as unchanged: a routine
 nobody edited is then left alone, and an edit made in Studio stays. A project
-edit made before the upgrade is not seen; send it with `--overwrite`. One
+edit made before the upgrade is not seen; send it with `--overwrite`. Each ST routine waits for its own accept (the file lists them under `awaitingAccept` until then).
+One
 accept also brings back the entries of the ladder routines, which are refused
 until then. A project with no ST file keeps its base as it is. Until then a
 routine that differs is refused, never sent.

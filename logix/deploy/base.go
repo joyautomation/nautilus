@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -68,7 +69,7 @@ type Base struct {
 	// older holds the routines ReadOlderBase left out: an Accept of one of
 	// them has no project fingerprint to keep, and takes the project's
 	// present one (the routine nobody has edited since stays untouched).
-	older    map[string]bool
+	older    map[string]bool // written as awaitingAccept
 	Settings map[string]string
 	// SentSettings is the value of each setting the last write sent
 	// (SentRoutine).
@@ -111,6 +112,7 @@ type baseFile struct {
 	Differing          map[string]BaseItem `json:"differing"`
 	ControllerRoutines *[]string           `json:"controllerRoutines"`
 	ControllerTags     *[]string           `json:"controllerTags"`
+	AwaitingAccept     []string            `json:"awaitingAccept,omitempty"`
 }
 
 const baseAbout = "Written by naut logix import, naut logix base, naut logix write and naut logix deploy --online: what the controller held at the import or at the last write it was seen to hold, and what was sent since. Commit it; do not edit it."
@@ -201,6 +203,12 @@ func (f *baseFile) base() *Base {
 		b.SentSettings[k] = v
 	}
 	b.SentTags = f.SentTags
+	for _, k := range f.AwaitingAccept {
+		if b.older == nil {
+			b.older = map[string]bool{}
+		}
+		b.older[strings.ToLower(k)] = true
+	}
 	b.Differing = f.Differing
 	if f.ControllerRoutines != nil && f.ControllerTags != nil {
 		b.Had = &BaseNames{Routines: *f.ControllerRoutines, Tags: *f.ControllerTags}
@@ -326,21 +334,25 @@ func (b *Base) Write(dir string) error {
 		out.WriteString("]" + last + "\n")
 	}
 	settings, tags := len(b.SentSettings) > 0, len(b.SentTags) > 0
+	await := len(b.older) > 0
 	block("routines", rs, ",")
 	differing := b.Differing != nil
-	block("settings", values(b.Settings), comma(settings || tags || differing || b.Had != nil))
+	block("settings", values(b.Settings), comma(settings || tags || differing || await || b.Had != nil))
 	if settings {
-		block("sentSettings", values(b.SentSettings), comma(tags || differing || b.Had != nil))
+		block("sentSettings", values(b.SentSettings), comma(tags || differing || await || b.Had != nil))
 	}
 	if tags {
-		list("sentTags", b.SentTags, comma(differing || b.Had != nil))
+		list("sentTags", b.SentTags, comma(differing || await || b.Had != nil))
 	}
 	if differing {
 		var ds []string
 		for _, k := range sortedNames(b.Differing) {
 			ds = append(ds, str(k)+": { \"controller\": "+str(b.Differing[k].Controller)+", \"project\": "+str(b.Differing[k].Project)+" }")
 		}
-		block("differing", ds, comma(b.Had != nil))
+		block("differing", ds, comma(await || b.Had != nil))
+	}
+	if await {
+		list("awaitingAccept", slices.Sorted(maps.Keys(b.older)), comma(b.Had != nil))
 	}
 	if b.Had != nil {
 		list("controllerRoutines", b.Had.Routines, ",")
@@ -518,6 +530,7 @@ func (b *Base) Accept(name string, upload []byte, pieces []diff.Piece, opts diff
 			key = name
 		}
 		delete(b.Routines, key)
+		delete(b.older, strings.ToLower(key))
 		next := "The next write adds it again while the project has it."
 		if b.Had != nil {
 			b.Had.Routines = dropName(b.Had.Routines, name)
@@ -534,6 +547,7 @@ func (b *Base) Accept(name string, upload []byte, pieces []diff.Piece, opts diff
 	}
 	fromOlder := b.older[strings.ToLower(key)] && old.Project == ""
 	b.Routines[key] = BaseRoutine{Controller: s.Sum, Project: old.Project}
+	delete(b.older, strings.ToLower(key))
 	if b.Had != nil && !hasName(b.Had.Routines, key) {
 		b.Had.Routines = append(b.Had.Routines, key)
 	}

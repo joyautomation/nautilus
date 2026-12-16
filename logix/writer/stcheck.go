@@ -29,10 +29,8 @@ func stCheckTokens(text string) (toks []string, ok bool) {
 	if !utf8.ValidString(text) {
 		return nil, false
 	}
-	for _, r := range text {
-		if !(r == '\t' || r == '\n' || r == '\r' || r >= 0x20 && r <= 0xD7FF || r >= 0xE000 && r <= 0xFFFD && r != 0xFFFE || r >= 0x10000) {
-			return nil, false
-		}
+	if unwritableLine(text) > 0 {
+		return nil, false
 	}
 	isAlpha := func(c byte) bool { return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
 	isDigit := func(c byte) bool { return c >= '0' && c <= '9' }
@@ -141,4 +139,24 @@ func stCheckSame(finished, tree []string) bool {
 		}
 	}
 	return true
+}
+
+// unwritableLine is the line of the first byte of text an XML 1.0 file
+// cannot hold (a control character, or invalid UTF-8), 0 if there is none.
+func unwritableLine(text string) int {
+	line := 1
+	for i := 0; i < len(text); {
+		r, n := utf8.DecodeRuneInString(text[i:])
+		if r == utf8.RuneError && n <= 1 {
+			return line
+		}
+		if !(r == '\t' || r == '\n' || r == '\r' || r >= 0x20 && r <= 0xD7FF || r >= 0xE000 && r <= 0xFFFD && r != 0xFFFE || r >= 0x10000) {
+			return line
+		}
+		if r == '\n' {
+			line++
+		}
+		i += n
+	}
+	return 0
 }

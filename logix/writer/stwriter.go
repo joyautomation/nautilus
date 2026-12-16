@@ -202,7 +202,7 @@ func lowerST(src string, opts Options) (*lowered, error) {
 			}
 			if !stCheckSame(lw.stLines, w.tree) {
 				lw.stLines = w.tree
-				w.lw.warnSTSource(prog.Name, 1+strings.Count(src[:x.b0], "\n"), len(x.coms) > 0)
+				w.lw.warnSTSource(prog.Name, 1+strings.Count(src[:x.b0], "\n"), len(x.coms) > 0, src)
 			}
 		}
 	}

@@ -88,7 +88,7 @@ func (lw *lowered) programTagsBack() {
 		lw.stTree = strings.Split(renameIdents(strings.Join(lw.stTree, "\n"), rename, true), "\n")
 		if !stCheckSame(lw.stLines, lw.stTree) {
 			lw.stLines = lw.stTree
-			lw.warnSTSource(lw.opts.Program, 1+strings.Count(lw.stSrc.src[:lw.stSrc.b0], "\n"), len(lw.stSrc.coms) > 0)
+			lw.warnSTSource(lw.opts.Program, 1+strings.Count(lw.stSrc.src[:lw.stSrc.b0], "\n"), len(lw.stSrc.coms) > 0, lw.stSrc.src)
 		}
 	}
 }
