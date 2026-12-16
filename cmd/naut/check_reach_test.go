@@ -107,7 +107,8 @@ func TestEveryFileThatStartsAProcessIsListed(t *testing.T) {
 	}
 }
 
-// reachList is the lines of one kind in testdata/check-reach.txt: file → reason.
+// reachList is the lines of one kind in testdata/check-reach.txt: file →
+// reason, and after it the names a line lists.
 func reachList(t *testing.T, kind string) map[string]string {
 	t.Helper()
 	raw, err := os.ReadFile("testdata/check-reach.txt")
@@ -121,11 +122,11 @@ func reachList(t *testing.T, kind string) map[string]string {
 			continue
 		}
 		f := strings.Fields(l)
-		if len(f) != 3 || f[0] != "process" && f[0] != "network" {
-			t.Fatalf("check-reach.txt: want \"process|network path reason\", got %q", l)
+		if len(f) < 3 || len(f) > 3 && f[0] != "network" || f[0] != "process" && f[0] != "network" {
+			t.Fatalf("check-reach.txt: want \"process|network path reason [names]\", got %q", l)
 		}
 		if f[0] == kind {
-			listed[f[1]] = f[2]
+			listed[f[1]] = strings.Join(f[2:], " ")
 		}
 	}
 	return listed

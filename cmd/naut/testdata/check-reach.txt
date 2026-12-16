@@ -40,6 +40,9 @@ process tools/quorum-mutants/main.go tool
 # vcs.NeverFetch keeps from fetching; bundler = the
 # esbuild API, used to build, never to serve; command = another naut command,
 # which run and check do not start; tool, test = not part of naut.
+#
+# The list is per file, so a kept file, which runs in sim-only, also lists
+# every name by which it can use the network: a new one is looked at too.
 network alarm/channel/channeltest/http.go test
 network alarm/channel/channeltest/smtp.go test
 network alarm/channel/send/build.go off
@@ -74,10 +77,10 @@ network cmd/naut/pull.go command
 network cmd/naut/pullio.go command
 network cmd/naut/push.go command
 network cmd/naut/redundancycmd.go command
-network cmd/naut/runcmd.go kept
-network cmd/naut/sdnotify.go kept
+network cmd/naut/runcmd.go kept crypto/tls.NewListener net.Listen
+network cmd/naut/sdnotify.go kept net.DialUnix
 network cmd/naut/siemens.go command
-network cmd/naut/tlsrun.go kept
+network cmd/naut/tlsrun.go kept crypto/tls.NewListener net/http.Server
 network cmd/naut/witness.go command
 network eip/cip/client.go driver
 network eip/cip/transport.go driver

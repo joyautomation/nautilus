@@ -5,11 +5,15 @@ import (
 	"go/parser"
 	"go/token"
 	"maps"
+	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // manifestKeys is every key of the manifest, by path, at every depth, and
@@ -29,25 +33,15 @@ func manifestKeys(t *testing.T) map[string]bool {
 		found := false
 		for i := range typ.NumField() {
 			f := typ.Field(i)
-			name, opts, _ := strings.Cut(f.Tag.Get("yaml"), ",")
-			if !f.IsExported() || name == "-" {
+			names, inline := simFieldKeys(typ, f)
+			if inline {
+				found = walk(at, f.Type, in) || found
 				continue
 			}
-			found = true
-			if strings.Contains(opts, "inline") {
-				walk(at, f.Type, in)
-				continue
-			}
-			if name == "" {
-				name = strings.ToLower(f.Name) // yaml.v3's own rule
-			}
-			path := name
-			if at != "" {
-				path = at + "." + name
-			}
-			keys[path] = false
-			if walk(path, f.Type, in) {
-				keys[path] = true
+			for _, name := range names {
+				found = true
+				path := strings.TrimPrefix(at+"."+name, ".")
+				keys[path] = walk(path, f.Type, in) || keys[path]
 			}
 		}
 		return found
@@ -92,6 +86,241 @@ func TestSimOnlyDecidesEveryManifestKey(t *testing.T) {
 				t.Errorf("simKeys decides %s twice", path)
 			}
 			seen[path] = true
+		}
+	}
+}
+
+// Every key of the manifest that does not keep its meaning, with what
+// becomes of it: to let one through, or to add one that is let through, is a
+// change here that a person reads. (A key below one of these goes with it.)
+func TestSimOnlyKeysThatAreNotKept(t *testing.T) {
+	const want = `off alarms.channels
+off alarms.escalation
+off alarms.journal.dsn-env
+off alarms.journal.path
+off alarms.journal.sink
+off alarms.notify.header
+off alarms.notify.header-env
+off alarms.notify.webhook
+off alarms.oncall
+off audit.dsn-env
+off audit.sink
+off auth.oidc
+off camera-snapshots
+off camera-streams
+off cameras
+off checkout
+off opcua
+off parameters
+off redundancy
+off server.addr
+off server.historian
+off server.tls
+off server.trusted-proxies
+off sparkplug
+off tasks.cpu
+off tasks.priority
+off tasks.priority-guard
+off tasks.share-cpu
+channel channels
+driver driver
+driver drivers
+state audit.path
+state auth.state-dir
+state retain`
+	names := map[simDecision]string{simDriver: "driver", simChannel: "channel", simState: "state", simOff: "off"}
+	var got []string
+	for _, r := range simKeys {
+		for _, k := range strings.Fields(r.keys) {
+			if r.do != simKeep {
+				got = append(got, names[r.do]+" "+strings.TrimPrefix(r.at+"."+k, "."))
+			}
+		}
+	}
+	slices.Sort(got)
+	lines := strings.Split(want, "\n")
+	slices.Sort(lines)
+	if !slices.Equal(got, lines) {
+		t.Errorf("not kept in sim-only:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(lines, "\n"))
+	}
+}
+
+// handDecoders is every struct of the manifest that reads its own YAML.
+func handDecoders(t *testing.T) []reflect.Type {
+	t.Helper()
+	var out []reflect.Type
+	seen := map[reflect.Type]bool{}
+	var walk func(typ reflect.Type)
+	walk = func(typ reflect.Type) {
+		for typ.Kind() == reflect.Pointer || typ.Kind() == reflect.Slice || typ.Kind() == reflect.Map {
+			typ = typ.Elem()
+		}
+		if typ.Kind() != reflect.Struct || seen[typ] {
+			return
+		}
+		seen[typ] = true
+		if strings.HasPrefix(typ.PkgPath(), modulePath) && reflect.PointerTo(typ).Implements(reflect.TypeFor[yaml.Unmarshaler]()) {
+			out = append(out, typ)
+		}
+		for i := range typ.NumField() {
+			if keys, inline := simFieldKeys(typ, typ.Field(i)); inline || len(keys) > 0 {
+				walk(typ.Field(i).Type)
+			}
+		}
+	}
+	walk(reflect.TypeFor[Manifest]())
+	return out
+}
+
+const modulePath = "github.com/joyautomation/nautilus/"
+
+// decoderKeys is the keys in the source of typ's UnmarshalYAML and what it
+// calls in its package: what it compares with, and the yaml tags of a struct
+// of its own.
+func decoderKeys(t *testing.T, of reflect.Type) []string {
+	t.Helper()
+	dir, typ := filepath.Join("../..", filepath.FromSlash(strings.TrimPrefix(of.PkgPath(), modulePath))), of.Name()
+	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	funcs := map[string]ast.Node{} // "f", or "T.m" for a method
+	types := map[string]ast.Node{} // the package's own unexported structs
+	for _, p := range paths {
+		if strings.HasSuffix(p, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), p, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			switch d := d.(type) {
+			case *ast.FuncDecl:
+				name := d.Name.Name
+				if d.Recv != nil {
+					r := d.Recv.List[0].Type
+					if s, ok := r.(*ast.StarExpr); ok {
+						r = s.X
+					}
+					if id, ok := r.(*ast.Ident); ok {
+						name = id.Name + "." + name
+					}
+				}
+				funcs[name] = d
+			case *ast.GenDecl:
+				for _, sp := range d.Specs {
+					if sp, ok := sp.(*ast.TypeSpec); ok && !sp.Name.IsExported() {
+						types[sp.Name.Name] = sp
+					}
+				}
+			}
+		}
+	}
+	keys := map[string]bool{}
+	key := regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+	add := func(e ast.Expr) {
+		if lit, ok := e.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+			if s, _ := strconv.Unquote(lit.Value); key.MatchString(s) {
+				keys[s] = true
+			}
+		}
+	}
+	done := map[ast.Node]bool{}
+	var read func(n ast.Node)
+	read = func(n ast.Node) {
+		if n == nil || done[n] {
+			return
+		}
+		done[n] = true
+		ast.Inspect(n, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.CaseClause:
+				for _, e := range n.List {
+					add(e)
+				}
+			case *ast.BinaryExpr:
+				add(n.X)
+				add(n.Y)
+			case *ast.Field:
+				if n.Tag != nil {
+					tag, _ := strconv.Unquote(n.Tag.Value)
+					if name, _, _ := strings.Cut(reflect.StructTag(tag).Get("yaml"), ","); key.MatchString(name) {
+						keys[name] = true
+					}
+				}
+			case *ast.Ident:
+				read(funcs[n.Name])
+				read(types[n.Name])
+			case *ast.SelectorExpr:
+				if n.Sel.Name != "UnmarshalYAML" {
+					read(funcs[typ+"."+n.Sel.Name])
+				}
+			}
+			return true
+		})
+	}
+	if funcs[typ+".UnmarshalYAML"] == nil {
+		t.Fatalf("%s: no UnmarshalYAML of %s found", dir, typ)
+	}
+	read(funcs[typ+".UnmarshalYAML"])
+	return slices.Sorted(maps.Keys(keys))
+}
+
+// A type that reads its own YAML can take a key that no field shows. So the
+// keys its code names must be the ones simFieldKeys gives for its fields, and
+// a key its code does not name must be refused by it, or the type is marked
+// free-form ("*"). A new decoder is found by itself.
+func TestSimOnlyKnowsTheHandDecoders(t *testing.T) {
+	types := handDecoders(t)
+	if len(types) < 12 {
+		t.Fatalf("found %d types that read their own YAML: the search is broken", len(types))
+	}
+	for name := range simHandKeys {
+		if !slices.ContainsFunc(types, func(typ reflect.Type) bool { return typ.String() == name }) {
+			t.Errorf("simHandKeys has %s, which does not read its own YAML, or is not in the manifest", name)
+		}
+	}
+	for _, typ := range types {
+		byField := map[string]bool{}
+		inlined := false
+		var fields func(typ reflect.Type)
+		fields = func(typ reflect.Type) {
+			for i := range typ.NumField() {
+				names, inline := simFieldKeys(typ, typ.Field(i))
+				if inline {
+					inlined = true
+					fields(typ.Field(i).Type.Elem())
+				}
+				for _, n := range names {
+					byField[n] = true
+				}
+			}
+			for f := range simHandKeys[typ.String()] {
+				if _, ok := typ.FieldByName(f); !ok {
+					t.Errorf("simHandKeys has %s.%s, which is gone", typ, f)
+				}
+			}
+		}
+		fields(typ)
+		inCode := map[string]bool{}
+		for _, k := range decoderKeys(t, typ) {
+			inCode[k] = true
+			if !byField[k] {
+				t.Errorf("%s reads the key %q, and no field shows it: look at where its value goes, then add it to simHandKeys and simKeys (simonly.go)", typ, k)
+			}
+		}
+		for k := range byField {
+			if !inCode[k] && k != "*" && !inlined {
+				t.Errorf("simonly.go says %s reads the key %q, and its code does not name it", typ, k)
+			}
+		}
+		if byField["*"] || inlined { // inlined: any other key is the name of an entry
+			continue
+		}
+		err := yaml.Unmarshal([]byte("zz-unknown: 1\n"), reflect.New(typ).Interface())
+		if err == nil || !strings.Contains(err.Error(), "zz-unknown") {
+			t.Errorf("%s does not refuse a key its code does not name (error %v): refuse it there, or give simHandKeys a field for \"*\" if it is free-form", typ, err)
 		}
 	}
 }

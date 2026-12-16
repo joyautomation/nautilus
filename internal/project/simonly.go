@@ -2,7 +2,10 @@
 
 package project
 
-import "strings"
+import (
+	"reflect"
+	"strings"
+)
 
 // Sim-only: a mode of naut run and naut check in which nothing real is
 // touched, whatever the project says. These two tables are its decisions;
@@ -38,8 +41,8 @@ const (
 // is inside, so a key added there is undecided too. Any other decision
 // covers all that is under the key.
 //
-// A type that reads its YAML by hand (wirings:, instances:, io-list:) has no
-// key names to reflect on; there the names are the Go fields', in lower case.
+// The key "*" is any key that is not named: the mapping is free-form there, a
+// driver's addresses and settings, which simDrivers decides.
 type simRow struct {
 	at   string
 	do   simDecision
@@ -71,24 +74,22 @@ var simKeys = []simRow{
 	// Wiring names drivers, which simDrivers decides.
 	{"wirings", simKeep, "name type version params sources fill members alarms"},
 	{"wirings.params", simKeep, "default publish"},
-	{"wirings.sources", simKeep, "driver keys offlinealarm"},
-	{"wirings.sources.offlinealarm", simKeep, "off priority ondelay class name notes"},
-	{"wirings.fill", simKeep, "from member keys"},
-	{"wirings.members", simKeep, "kind source memorymode expr readback event read write unit desc addr line"},
+	{"wirings.sources", simKeep, "driver offline-alarm *"},
+	{"wirings.sources.offline-alarm", simKeep, "priority on-delay class name notes"},
+	{"wirings.fill", simKeep, "from member *"},
+	{"wirings.members", simKeep, "from to both memory expr readback event read write unit desc *"},
 	{"wirings.alarms", simKeep, "member name priority on-delay class notes"},
 	{"instances", simKeep, "name type wiring desc params set wire alarms offline-alarm"},
-	{"instances.wire", simKeep, "kind source memorymode expr readback event read write unit desc addr line"},
-	{"instances.alarms", simKeep, "off priority ondelay class name notes"},
-	{"instances.offline-alarm", simKeep, "off all bysource"},
-	{"instances.offline-alarm.all", simKeep, "off priority ondelay class name notes"},
-	{"instances.offline-alarm.bysource", simKeep, "off priority ondelay class name notes"},
+	{"instances.wire", simKeep, "from to both memory expr readback event read write unit desc *"},
+	{"instances.alarms", simKeep, "priority on-delay class name notes"},
+	{"instances.offline-alarm", simKeep, "priority on-delay class name notes"},
 	{"io-list", simKeep, "file bind"},
 
 	// A device row becomes a driver of its profile's kind, which simDrivers
 	// decides; its endpoint goes nowhere else.
 	{"devices", simKeep, "name profile endpoint unit-id points params desc driver validate ports offline-alarm"},
 	{"devices.ports", simKeep, "name iodd"},
-	{"devices.offline-alarm", simKeep, "off priority ondelay"},
+	{"devices.offline-alarm", simKeep, "priority on-delay"},
 
 	{"audit", simKeep, "keep-days anchor-every"},
 	{"audit", simState, "path"},
@@ -117,7 +118,8 @@ var simKeys = []simRow{
 	{"alarms.chatter", simKeep, "window count page"},
 	{"alarms.flood", simKeep, "window threshold group-pages individual"},
 	{"alarms.flood.individual", simKeep, "priorities classes"},
-	{"alarms.defs", simKeep, "id tag name priority class site area display notes enable suppress-when suppress-reason equipment"},
+	{"alarms.defs", simKeep, "id tag name priority class site area display notes on-delay off-delay ack-required auto-clear shelve enable suppress-when suppress-reason equipment consequence response rationalization"},
+	{"alarms.defs.rationalization", simKeep, "state by at"},
 	{"alarms.rules", simKeep, "id name priority class site area display notes on-delay off-delay ack-required auto-clear shelve enable suppress-when suppress-reason equipment consequence response match rationalization"},
 	{"alarms.rules.match", simKeep, "type member tag"},
 	{"alarms.rules.rationalization", simKeep, "state by at"},
@@ -125,8 +127,9 @@ var simKeys = []simRow{
 	{"substitutes.defaults", simKeep, "max role ack-on-start operator-value"},
 	{"substitutes.rules", simKeep, "match substitute max role ack-on-start operator-value"},
 
-	// The real controller a project is written for: naut run and naut check
-	// only validate it. The commands that reach one read it themselves.
+	// The real controller a project is written for. naut run does not read it;
+	// naut check runs the target's rules and reads the files it names. Only
+	// the commands that reach a controller use its address.
 	{"target", simKeep, "logix siemens"},
 	{"target.logix", simKeep, "controller processor revision comm-path serial host slot port agent program routine task programs continuous all-tags controller-scoped messages hardware controller-attributes side downloads writes"},
 	{"target.logix.programs", simKeep, "name main dispatcher routines"},
@@ -151,6 +154,55 @@ var simKeys = []simRow{
 	{"target.siemens.online", simKeep, "user cert-sha256"},
 
 	{"check", simKeep, "disable max-series max-branch-depth max-nesting"},
+}
+
+// simHandKeys is the types of the manifest that read their YAML by hand into
+// fields that do not say which key they came from: for each such field, the
+// keys. "" is a field that is no key's (false for a whole mapping, a line
+// number), and "inline" one whose own fields' keys stand in its place.
+// TestSimOnlyKnowsTheHandDecoders holds it to the decoders' source.
+var simHandKeys = map[string]map[string]string{
+	"alarm.Def": {
+		"OnDelay": "on-delay", "OffDelay": "off-delay", "AckRequired": "ack-required", "AutoClear": "auto-clear", "Shelvable": "shelve",
+		"Consequence": "consequence", "Response": "response", "Rationalization": "rationalization",
+	},
+	"devbind.OfflineAlarm": {"Off": "", "Priority": "priority", "OnDelay": "on-delay"},
+	"project.IOListConfig": {"File": "file", "Bind": "bind"},
+	"project.TLSConfig":    {"SelfSigned": ""},
+	"wiring.Fill":          {"From": "from", "Member": "member", "Keys": "*"},
+	"wiring.Member": {
+		"Kind": "from to both memory expr", "Source": "from to both", "MemoryMode": "memory", "Expr": "expr", "Readback": "readback",
+		"Event": "event", "Read": "read", "Write": "write", "Unit": "unit", "Desc": "desc", "Addr": "*", "Line": "",
+	},
+	"wiring.Offline": {"Off": "", "All": "inline", "BySource": "inline"},
+	"wiring.Param":   {"Default": "default", "Publish": "publish"},
+	"wiring.Source":  {"Driver": "driver", "OfflineAlarm": "offline-alarm", "Keys": "*"},
+	"wiring.Tuning":  {"Off": "", "Name": "name", "Priority": "priority", "OnDelay": "on-delay", "Class": "class", "Notes": "notes"},
+}
+
+// simFieldKeys is the manifest keys that set a field of a manifest type, or
+// inline when the field's own fields stand in its place. Neither: the field
+// is no key's.
+func simFieldKeys(typ reflect.Type, f reflect.StructField) (keys []string, inline bool) {
+	if !f.IsExported() {
+		return nil, false
+	}
+	if k, ok := simHandKeys[typ.String()][f.Name]; ok {
+		if k == "inline" {
+			return nil, true
+		}
+		return strings.Fields(k), false
+	}
+	name, opts, _ := strings.Cut(f.Tag.Get("yaml"), ",")
+	switch {
+	case name == "-":
+		return nil, false
+	case strings.Contains(opts, "inline"):
+		return nil, true
+	case name == "":
+		name = strings.ToLower(f.Name) // yaml.v3's own rule
+	}
+	return []string{name}, false
 }
 
 // simDriverDecision is what sim-only does with a driver kind.

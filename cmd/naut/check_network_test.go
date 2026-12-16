@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,6 +25,8 @@ var harmless = map[string]string{
 		"ServeContent ServeFile ServeFileFS ServeMux SetCookie StatusText StripPrefix TimeFormat TimeoutHandler",
 	"net/http/httptest": "NewRecorder NewRequest ResponseRecorder",
 	"net/http/httputil": "DumpRequest DumpResponse",
+	"database/sql":      "ErrConnDone ErrNoRows ErrTxDone Named NamedArg NullBool NullFloat64 NullInt64 NullString NullTime Out RawBytes Scanner",
+	"plugin":            "",
 	"net/netip":         "*",
 	"net/url":           "*",
 	"net/mail":          "*",
@@ -34,18 +37,19 @@ var harmless = map[string]string{
 
 // sockets is the other way round, for packages that are mostly about other
 // things: the names that open or use a socket.
-const sockets = "Accept Accept4 Bind Connect Listen Recvfrom Recvmsg SYS_CONNECT SYS_SENDMMSG SYS_SENDMSG SYS_SENDTO SYS_SOCKET SYS_SOCKETCALL SYS_SOCKETPAIR Sendmsg SendmsgN Sendto Socket Socketpair"
+const sockets = "Accept Accept4 AcceptEx Bind Connect ConnectEx Listen NetlinkRIB Recvfrom Recvmsg SYS_CONNECT SYS_SENDMMSG SYS_SENDMSG SYS_SENDTO SYS_SOCKET SYS_SOCKETCALL SYS_SOCKETPAIR Sendmsg SendmsgN Sendto Socket Socketpair " +
+	"WSAConnect WSARecv WSARecvFrom WSARecvMsg WSASend WSASendMsg WSASendTo WSASendto WSASocket WSAStartup"
 
 // offline is the packages of other modules that open no connection. One that
 // is not here counts.
 var offline = []string{
 	"github.com/charmbracelet/huh", "github.com/dop251/goja", "github.com/go-jose/go-jose/v4", "github.com/google/uuid",
 	"github.com/gopcua/opcua/debug", "github.com/gopcua/opcua/errors", "github.com/gopcua/opcua/id", "github.com/gopcua/opcua/schema", "github.com/gopcua/opcua/ua", "github.com/gopcua/opcua/uapolicy",
-	"golang.org/x/crypto/", "golang.org/x/sys/windows", "golang.org/x/term", "google.golang.org/protobuf/", "gopkg.in/yaml.v3",
+	"golang.org/x/crypto/argon2", "golang.org/x/crypto/blake2b", "golang.org/x/term", "google.golang.org/protobuf/", "gopkg.in/yaml.v3",
 }
 
-// usesNetwork names what in a Go file can open a connection or a listener,
-// "" for nothing. Like startsProcess it goes by the import path, so an alias
+// usesNetwork names everything in a Go file that can open a connection or a
+// listener, "" for nothing. Like startsProcess it goes by the import path, so an alias
 // or a dot import does not hide anything.
 func usesNetwork(path string, src any) (string, error) {
 	f, err := parser.ParseFile(token.NewFileSet(), path, src, 0)
@@ -61,7 +65,7 @@ func usesNetwork(path string, src any) (string, error) {
 		case ip == "C":
 			return "C code", nil
 		case ip == "os/exec":
-		case ip == "syscall" || ip == "golang.org/x/sys/unix":
+		case isSyscall(ip):
 		case std || ip == "net" || strings.HasPrefix(ip, "net/"):
 		case !strings.Contains(first, "."), strings.HasPrefix(ip, "github.com/joyautomation/nautilus/"), isOffline(ip):
 			continue
@@ -77,25 +81,28 @@ func usesNetwork(path string, src any) (string, error) {
 			names[im.Name.Name] = ip
 		}
 	}
-	found := ""
+	found := map[string]bool{}
 	ast.Inspect(f, func(n ast.Node) bool {
-		if call, ok := n.(*ast.CallExpr); ok && found == "" && startsGit(call, names) {
-			found = "git, which fetches what a partial clone lacks"
+		if call, ok := n.(*ast.CallExpr); ok && startsGit(call, names) {
+			found["git, which fetches what a partial clone lacks"] = true
+		}
+		if call, ok := n.(*ast.CallExpr); ok && blindSyscall(call, names) {
+			found["a system call by number"] = true
 		}
 		v, ok := n.(*ast.SelectorExpr)
 		if !ok {
 			return true
 		}
 		x, ok := v.X.(*ast.Ident)
-		if !ok || found != "" {
+		if !ok {
 			return true
 		}
 		if ip, ok := names[x.Name]; ok && opens(ip, v.Sel.Name) {
-			found = ip + "." + v.Sel.Name
+			found[ip+"."+v.Sel.Name] = true
 		}
 		return true
 	})
-	return found, nil
+	return strings.Join(slices.Sorted(maps.Keys(found)), " "), nil
 }
 
 // startsGit: a process is the process lines' matter, but for git, which goes
@@ -118,6 +125,25 @@ func startsGit(call *ast.CallExpr, names map[string]string) bool {
 	return false
 }
 
+func isSyscall(ip string) bool {
+	return ip == "syscall" || ip == "golang.org/x/sys/unix" || ip == "golang.org/x/sys/windows"
+}
+
+// blindSyscall: a raw system call whose first argument is not one of the
+// package's SYS_ names could be any of them.
+func blindSyscall(call *ast.CallExpr, names map[string]string) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || len(call.Args) == 0 {
+		return false
+	}
+	x, ok := sel.X.(*ast.Ident)
+	if !ok || !isSyscall(names[x.Name]) || !strings.HasPrefix(sel.Sel.Name, "Syscall") && !strings.HasPrefix(sel.Sel.Name, "RawSyscall") {
+		return false
+	}
+	nr, ok := call.Args[0].(*ast.SelectorExpr)
+	return !ok || !strings.HasPrefix(nr.Sel.Name, "SYS_")
+}
+
 func isOffline(ip string) bool {
 	for _, o := range offline {
 		if ip == strings.TrimSuffix(o, "/") || strings.HasPrefix(ip, strings.TrimSuffix(o, "/")+"/") {
@@ -132,7 +158,7 @@ func opens(ip, name string) bool {
 	if ip == "os/exec" {
 		return false
 	}
-	if ip == "syscall" || ip == "golang.org/x/sys/unix" {
+	if isSyscall(ip) {
 		return in(sockets)
 	}
 	if ip == "net/http" && (strings.HasPrefix(name, "Status") || strings.HasPrefix(name, "Method") || strings.HasPrefix(name, "State")) {
@@ -161,11 +187,19 @@ func TestEveryFileThatUsesTheNetworkIsListed(t *testing.T) {
 			continue
 		}
 		found[p] = true
+		why, names, _ := strings.Cut(listed[p], " ")
+		if why == "kept" && names != what {
+			t.Errorf("%s runs in sim-only and uses\n\t%s\nand its line in check-reach.txt lists\n\t%s\nread what is new: may it run when nothing real may be touched?", p, what, names)
+		}
 		if listed[p] == "" {
 			t.Errorf("%s can use the network (%s) and is not in cmd/naut/testdata/check-reach.txt: read it, then add \"network %s <one word: what naut --sim-only does about it>\"; if %s opens nothing, add it to the harmless names in check_network_test.go", p, what, p, what)
 		}
 	}
-	for p, why := range listed {
+	for p, line := range listed {
+		why, names, _ := strings.Cut(line, " ")
+		if why != "kept" && names != "" {
+			t.Errorf("check-reach.txt: %s: only a kept file lists names", p)
+		}
 		if !found[p] {
 			t.Errorf("check-reach.txt lists %s, which no longer uses the network (or is gone): delete the line", p)
 		}
@@ -180,6 +214,7 @@ func TestUsesNetwork(t *testing.T) {
 		{`"net"`, `net.ParseIP("")`, ""},
 		{`"net"`, `net.Dial("", "")`, "net.Dial"},
 		{`"net"`, `net.ParseIP(""); net.Listen("", "")`, "net.Listen"},
+		{`"net"`, `net.Dial("", ""); net.Listen("", ""); net.Dial("", "")`, "net.Dial net.Listen"},
 		{`n "net"`, `n.Dial("", "")`, "net.Dial"},
 		{`. "net"`, `Dial("", "")`, "a dot import of net"},
 		{`"net"`, `net.SomethingNew()`, "net.SomethingNew"},
@@ -192,6 +227,17 @@ func TestUsesNetwork(t *testing.T) {
 		{`"syscall"`, `syscall.Getpid()`, ""},
 		{`"syscall"`, `syscall.Socket(0, 0, 0)`, "syscall.Socket"},
 		{`"golang.org/x/sys/unix"`, `unix.Connect(0, nil)`, "golang.org/x/sys/unix.Connect"},
+		{`"golang.org/x/sys/windows"`, `windows.GetLastError()`, ""},
+		{`"golang.org/x/sys/windows"`, `windows.Connect(0, nil)`, "golang.org/x/sys/windows.Connect"},
+		{`"syscall"`, `syscall.ConnectEx(0, nil)`, "syscall.ConnectEx"},
+		{`"syscall"`, `syscall.NetlinkRIB(0, 0)`, "syscall.NetlinkRIB"},
+		{`"syscall"`, `syscall.RawSyscall(syscall.SYS_GETPID, 0, 0, 0)`, ""},
+		{`"syscall"`, `syscall.RawSyscall(41, 2, 1, 0)`, "a system call by number"},
+		{`"golang.org/x/crypto/argon2"`, `argon2.IDKey()`, ""},
+		{`"golang.org/x/crypto/ssh"`, `ssh.Dial()`, "golang.org/x/crypto/ssh"},
+		{`"database/sql"`, `sql.Open("", "")`, "database/sql.Open"},
+		{`"database/sql"`, `_ = sql.ErrNoRows`, ""},
+		{`"plugin"`, `plugin.Open("")`, "plugin.Open"},
 		{`"gopkg.in/yaml.v3"`, `yaml.Unmarshal(nil, nil)`, ""},
 		{`"github.com/gopcua/opcua/ua"`, `ua.New()`, ""},
 		{`"github.com/gopcua/opcua"`, `opcua.NewClient()`, "github.com/gopcua/opcua"},

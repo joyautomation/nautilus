@@ -41,11 +41,13 @@ var neverFetch atomic.Bool
 // network, whoever's configuration asks for it. Reading the history of an
 // ordinary partial clone otherwise fetches what is missing, from the address
 // the repository names. A commit is refused, because its hooks can do
-// anything. It is for sim-only, and nothing turns it back.
+// anything, and so are add and reset, which only prepare one. Not covered is a
+// content filter of the user's own configuration, if git runs one to read a
+// file. It is for sim-only, and nothing turns it back.
 func NeverFetch() { neverFetch.Store(true) }
 
-// errNeverFetch is what a commit fails with after NeverFetch.
-var errNeverFetch = fmt.Errorf("%w: no commit in sim-only, where its hooks could use the network", ErrRefused)
+// errNeverFetch is what a commit, add and reset fail with after NeverFetch.
+var errNeverFetch = fmt.Errorf("%w: nothing is committed in sim-only, where a hook could use the network", ErrRefused)
 
 // Git runs git in one directory, with the repository's own commands off.
 // It reflects the configuration at Open: open again after it may have changed.
@@ -294,7 +296,7 @@ func (g *Git) Command(ctx context.Context, args ...string) *exec.Cmd {
 	}
 	conf, env := g.read, slices.Clone(g.env)
 	hooks := args[0] == "commit"
-	if hooks && neverFetch.Load() {
+	if neverFetch.Load() && (hooks || args[0] == "add" || args[0] == "reset") {
 		return &exec.Cmd{Err: errNeverFetch}
 	}
 	switch args[0] {

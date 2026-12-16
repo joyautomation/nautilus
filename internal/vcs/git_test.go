@@ -937,8 +937,10 @@ func TestNeverFetch(t *testing.T) {
 		if _, err := Capture(dir, 0); err == nil || !strings.Contains(err.Error(), "sim-only") {
 			t.Errorf("history: error %v does not say why nothing was fetched", err)
 		}
-		if _, err := g.Output("commit", "--allow-empty", "-m", "x"); !errors.Is(err, ErrRefused) {
-			t.Errorf("commit: %v, want it refused", err)
+		for _, args := range [][]string{{"commit", "--allow-empty", "-m", "x"}, {"add", "."}, {"reset", "-q"}} {
+			if _, err := g.Output(args...); !errors.Is(err, ErrRefused) {
+				t.Errorf("%s: %v, want it refused", args[0], err)
+			}
 		}
 		return
 	}
