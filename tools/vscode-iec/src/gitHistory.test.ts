@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import {
   parseGitLog,
   LOG_FORMAT,
@@ -145,4 +147,9 @@ test("a trusted workspace's git runs nothing it does not need", async () => {
     setGitRunner(undefined);
     setGitTrust(() => false);
   }
+});
+
+test("activate sets the git trust from the workspace's own", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "src", "extension.ts"), "utf8");
+  assert.match(src, /setGitTrust\(\(\) => vscode\.workspace\.isTrusted\)/);
 });

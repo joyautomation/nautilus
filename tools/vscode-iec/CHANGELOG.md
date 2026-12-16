@@ -15,8 +15,8 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 - An untrusted workspace's own `nautilus.cliPath`,
   `nautilus.confirmControllerWrites` and `nautilus.logix.resetValuesOnDownload`
   are ignored, as `runtimeUrl` and `token` already were.
-- A naut that is not found is not started by its bare name on Windows, and a
-  relative entry on PATH is no longer searched for it.
+- A naut that was not found is not started by its bare name. A relative
+  entry on PATH is no longer searched for it.
 
 ### Added
 

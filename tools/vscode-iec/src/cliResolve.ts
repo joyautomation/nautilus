@@ -29,11 +29,9 @@ export interface ResolveEnv {
 export interface Resolved {
   /** What to hand execFile / the language client. */
   command: string;
-  /** What to start. Same as `command`, except when a bare name was not found
-   * on Windows: there a bare name is looked up in the process's own working
-   * directory first (the opened folder, for most calls), so a program of that
-   * name in the folder would run. Then this is a full path where nothing was
-   * found, so the start fails as "missing" and runs nothing. */
+  /** What to start. Same as `command`, except that a bare name that was not
+   * found is never started as it is: this is then a full path where nothing
+   * was found, so the start fails as "missing". */
   spawn: string;
   /** False when a bare name was searched for and not found anywhere. */
   found: boolean;
@@ -97,7 +95,7 @@ export function resolveCli(configured: string | undefined, e: ResolveEnv): Resol
       if (e.isExecutable(full)) return { command: full, found: true, spawn: full, searched };
     }
   }
-  const spawn = e.platform === "win32" ? p.join(e.managedDir || e.home, names[0]) : cmd;
+  const spawn = p.join(e.managedDir || e.home, names[0]);
   return { command: cmd, found: false, spawn, searched };
 }
 

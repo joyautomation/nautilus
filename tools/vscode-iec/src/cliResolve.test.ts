@@ -122,18 +122,22 @@ test("resolveCli: the managed install comes after PATH and before the well-known
   assert.equal(explicit.command, "/opt/naut", "an explicit cliPath beats everything");
 });
 
-test("resolveCli: a naut not found is not started by its bare name on Windows (the cwd is searched first there)", () => {
+test("resolveCli: a naut that was not found is not started by its bare name", () => {
   const w = resolveCli("naut", { ...env([], {}), platform: "win32", home: "C:\\Users\\dev", managedDir: "C:\\ext\\bin", env: { PATH: "C:\\Windows" } });
   assert.equal(w.found, false);
   assert.equal(w.command, "naut");
   assert.equal(w.spawn, "C:\\ext\\bin\\naut.exe");
-  const p = resolveCli("naut", env([], {}));
-  assert.equal(p.spawn, "naut");
+  const p = resolveCli("naut", { ...env([], { PATH: "/usr/bin" }), managedDir: "/ext/bin" });
+  assert.equal(p.found, false);
+  assert.equal(p.spawn, "/ext/bin/naut");
+  const h = resolveCli("naut", env([], { PATH: "/usr/bin" }));
+  assert.equal(h.spawn, "/home/dev/naut");
 });
 
-test("resolveCli: a relative PATH entry is not searched", () => {
-  const r = resolveCli("naut", env(["./naut", "bin/naut", "/home/dev/.local/bin/naut"].slice(0, 2), { PATH: ".:bin:/usr/bin" }));
+test("resolveCli: relative and empty PATH entries are not searched", () => {
+  const r = resolveCli("naut", env(["./naut", "bin/naut", "naut"], { PATH: ".::bin:/usr/bin" }));
   assert.equal(r.found, false);
   assert.ok(!r.searched.includes("."));
   assert.ok(!r.searched.includes("bin"));
+  assert.ok(!r.searched.includes(""));
 });

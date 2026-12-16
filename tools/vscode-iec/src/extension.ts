@@ -328,11 +328,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       client = undefined;
       await startLanguageClient(context);
     }),
-    // The workspace's own nautilus.cliPath counts once it is trusted.
-    vscode.workspace.onDidGrantWorkspaceTrust(() => {
-      syncTerminalPath();
-      void vscode.commands.executeCommand("nautilus.restartLanguageServer");
-    }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("nautilus.runtimeUrl") || e.affectsConfiguration("nautilus.liveValues.enabled")) {
         live?.configChanged();
