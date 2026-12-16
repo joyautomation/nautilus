@@ -30,10 +30,16 @@ type block struct {
 	Rows  [][]string
 	// Write is how many trailing columns are left empty for a hand to fill.
 	Write int
+	// HTML is a block built by this package from escaped text.
+	HTML template.HTML
 }
 
 type page struct {
 	Title, Project string
+	// Ref is the document number and revision, for the running head.
+	Ref string
+	// HasMeta: the page carries a header table or an introduction.
+	HasMeta bool
 	// Landscape prints the whole document sideways (the I/O list and a FAT
 	// with an I/O checkout sheet have wide tables).
 	Landscape bool
@@ -49,6 +55,29 @@ func (d *page) p(text, class string) {
 }
 
 func (d *page) ul(items []string) { d.Blocks = append(d.Blocks, block{Kind: "ul", Items: items}) }
+
+// front adds the project's header table and introduction under the title.
+func (d *page) front(m Meta) {
+	d.HasMeta = m.pairs() != nil || strings.TrimSpace(m.Intro) != ""
+	if m.Number != "" || m.Revision != "" {
+		d.Ref = strings.TrimSpace(oneLine(m.Number + " " + m.Revision))
+		if m.Revision != "" && m.Number != "" {
+			d.Ref = oneLine(m.Number) + " rev " + oneLine(m.Revision)
+		} else if m.Revision != "" {
+			d.Ref = "rev " + oneLine(m.Revision)
+		}
+	}
+	if ps := m.pairs(); len(ps) > 0 {
+		var rows [][]string
+		for _, kv := range ps {
+			rows = append(rows, []string{kv[0], kv[1]})
+		}
+		d.Blocks = append(d.Blocks, block{Kind: "kv", Rows: rows})
+	}
+	if h := introHTML(m.Intro); h != "" {
+		d.Blocks = append(d.Blocks, block{Kind: "html", HTML: h})
+	}
+}
 
 func (d *page) none() { d.p(none, "") }
 
@@ -68,7 +97,8 @@ func cells(cs ...string) []string { return cs }
 
 // IOListHTML is IOList as a printable page.
 func IOListHTML(p Project) (string, error) {
-	d := &page{Title: "I/O list", Project: p.Name, Landscape: true}
+	d := &page{Title: "I/O list", Project: p.name(), Landscape: true}
+	d.front(p.Meta)
 	f := p.IOList
 	if f == nil || (len(f.Modules) == 0 && len(f.Signals) == 0) {
 		d.none()
@@ -121,7 +151,8 @@ func IOListHTML(p Project) (string, error) {
 
 // SpecHTML is Spec as a printable page.
 func SpecHTML(p Project) (string, error) {
-	d := &page{Title: "Functional specification", Project: p.Name}
+	d := &page{Title: "Functional specification", Project: p.name()}
+	d.front(p.Meta)
 	d.h(2, "Plant")
 	if p.Plant == nil || len(p.Plant.Equipment) == 0 {
 		d.none()
@@ -242,7 +273,8 @@ func specReqHTML(d *page, f *reqs.File, r *reqs.Req, tags map[string]Tag, alarms
 // FATHTML is FAT as a printable page. The Result, Initials and Date columns
 // are blank and wide, and the sign-off starts a new page.
 func FATHTML(p Project) (string, error) {
-	d := &page{Title: "FAT procedure", Project: p.Name, Landscape: len(p.Checkout) > 0}
+	d := &page{Title: "FAT procedure", Project: p.name(), Landscape: len(p.Checkout) > 0}
+	d.front(p.Meta)
 	d.p("In the test steps, the Do column sets inputs by simulation or by force on the test bench.", "")
 	cites := map[string][]Test{}
 	for _, t := range p.Tests {
@@ -392,11 +424,13 @@ var pageTmpl = template.Must(template.New("doc").Funcs(template.FuncMap{
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}: {{.Project}}</title>
-<style>{{css}}</style>{{if .Landscape}}<style>@page{size:landscape}</style>{{end}}</head><body>
-<table class="frame"><thead><tr><td class="runhead"><span>{{.Title}}</span><span>{{.Project}}</span></td></tr></thead><tbody><tr><td>
+<style>{{css}}</style>{{if .HasMeta}}<style>table.meta{width:auto;margin:0 0 4mm}table.meta th{text-align:left;font-weight:bold;padding-right:6mm}pre{white-space:pre-wrap}</style>{{end}}{{if .Landscape}}<style>@page{size:landscape}</style>{{end}}</head><body>
+<table class="frame"><thead><tr><td class="runhead"><span>{{.Title}}</span><span>{{.Project}}{{if .Ref}} · {{.Ref}}{{end}}</span></td></tr></thead><tbody><tr><td>
 <h1>{{.Title}}: {{.Project}}</h1>
 {{range .Blocks}}{{if eq .Kind "h"}}{{if eq .Level 2}}<h2{{if .Page}} class="page"{{end}}>{{.Text}}</h2>{{else if eq .Level 3}}<h3>{{.Text}}</h3>{{else}}<h4>{{.Text}}</h4>{{end}}
 {{else if eq .Kind "p"}}<p{{if .Class}} class="{{.Class}}"{{end}}>{{.Text}}</p>
+{{else if eq .Kind "html"}}{{.HTML}}
+{{else if eq .Kind "kv"}}<table class="meta">{{range .Rows}}<tr><th>{{index . 0}}</th><td>{{index . 1}}</td></tr>{{end}}</table>
 {{else if eq .Kind "ul"}}<ul>{{range .Items}}<li>{{.}}</li>{{end}}</ul>
 {{else}}{{$w := .Write}}{{$n := len .Head}}<table{{if .Class}} class="{{.Class}}"{{end}}><thead><tr>{{range .Head}}<th>{{.}}</th>{{end}}</tr></thead><tbody>
 {{range .Rows}}<tr>{{range $i, $c := .}}<td{{if ge $i (sub $n $w)}} class="w"{{end}}>{{$c}}</td>{{end}}</tr>

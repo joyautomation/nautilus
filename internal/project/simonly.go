@@ -50,7 +50,7 @@ type simRow struct {
 }
 
 var simKeys = []simRow{
-	{"", simKeep, "name dialect server pwa tasks tag-files tags wirings instances wiring-files tag-meta plant io-list requirements devices device-commands audit auth alarms alarm-files substitutes target check"},
+	{"", simKeep, "name dialect server pwa tasks tag-files tags wirings instances wiring-files tag-meta plant io-list requirements docs devices device-commands audit auth alarms alarm-files substitutes target check"},
 	{"", simDriver, "driver drivers"},
 	{"", simChannel, "channels"},
 	{"", simState, "retain"},
@@ -58,6 +58,11 @@ var simKeys = []simRow{
 	// simulated I/O as the real plant's.
 	{"", simOff, "sparkplug opcua redundancy parameters checkout cameras camera-snapshots camera-streams"},
 
+	// docs: only shapes documents naut docs renders; the runtime never reads it.
+	{"docs", simKeep, "company customer number revision date title intro io spec fat"},
+	{"docs.io", simKeep, "number revision date title intro"},
+	{"docs.spec", simKeep, "number revision date title intro"},
+	{"docs.fat", simKeep, "number revision date title intro"},
 	{"server", simKeep, "online-edits interval hmi"},
 	// Where naut listens, and what stands in front of it, is the starter's.
 	{"server", simOff, "addr tls trusted-proxies historian"},

@@ -52,6 +52,8 @@ type Project struct {
 	// Checkout is the I/O checkout sheet's points, with its title.
 	Checkout      []Point
 	CheckoutTitle string
+	// Meta is the project's own header and introduction for this document.
+	Meta Meta
 }
 
 // Test is an acceptance test as a procedure: its steps are already worded
@@ -80,7 +82,8 @@ const none = "None in this project."
 // IOList renders the I/O list: its modules, then its signals.
 func IOList(p Project) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# I/O list: %s\n\n", p.Name)
+	fmt.Fprintf(&b, "# I/O list: %s\n\n", p.mdName())
+	b.WriteString(mdFront(p.Meta))
 	f := p.IOList
 	if f == nil || (len(f.Modules) == 0 && len(f.Signals) == 0) {
 		b.WriteString(none + "\n")
@@ -137,7 +140,8 @@ func IOList(p Project) string {
 // the tags and alarms, then the alarm table.
 func Spec(p Project) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Functional specification: %s\n\n", p.Name)
+	fmt.Fprintf(&b, "# Functional specification: %s\n\n", p.mdName())
+	b.WriteString(mdFront(p.Meta))
 	b.WriteString("## Plant\n\n")
 	if p.Plant == nil || len(p.Plant.Equipment) == 0 {
 		b.WriteString(none + "\n\n")

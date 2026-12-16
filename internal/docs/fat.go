@@ -14,7 +14,8 @@ import (
 // gap in the customer's document is visible, not hidden.
 func FAT(p Project) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# FAT procedure: %s\n\n", p.Name)
+	fmt.Fprintf(&b, "# FAT procedure: %s\n\n", p.mdName())
+	b.WriteString(mdFront(p.Meta))
 	b.WriteString("In the test steps, the Do column sets inputs by simulation or by force on the test bench.\n\n")
 	cites := map[string][]Test{}
 	for _, t := range p.Tests {

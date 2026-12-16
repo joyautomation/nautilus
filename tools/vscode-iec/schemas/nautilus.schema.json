@@ -38,6 +38,23 @@
       "minLength": 1,
       "description": "The requirements file (requirements.yaml): the numbered statements of what the system must do (R1, R3.2), which acceptance tests cite by starting their names with the IDs. naut check holds every test's citations to it and warns on a requirement no test covers. naut build leaves it out, like the tests. See docs/design/requirements.md."
     },
+    "docs": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What `naut docs` adds of its own to the generated I/O list, functional specification and FAT procedure: a header (company, customer, document number, revision, date) and an introduction written by hand. All optional; without this key the documents are unchanged. number, revision, date, title and intro apply to all three documents, and io:, spec: and fat: set them for one document (which wins; a number set there is printed as written, a shared one gets -IO, -FS or -FAT). The date is what you type, never the clock. See docs/design/docs.md.",
+      "properties": {
+        "company": { "type": "string", "minLength": 1, "description": "Your company, printed in the header." },
+        "customer": { "type": "string", "minLength": 1, "description": "The customer, printed in the header." },
+        "number": { "type": "string", "minLength": 1, "description": "The document number." },
+        "revision": { "type": "string", "minLength": 1, "description": "The revision, e.g. B." },
+        "date": { "type": "string", "minLength": 1, "description": "The date as you want it printed (typed, never the clock)." },
+        "title": { "type": "string", "minLength": 1, "description": "Replaces the project name in the document title." },
+        "intro": { "type": "string", "minLength": 1, "description": "A Markdown file in the project, printed at the top of the document. HTML renders paragraphs, headings, lists, fenced code, bold, italic, code and http/https/mailto links; tables, images and raw HTML are not rendered (naut check warns)." },
+        "io": { "$ref": "#/definitions/docFields" },
+        "spec": { "$ref": "#/definitions/docFields" },
+        "fat": { "$ref": "#/definitions/docFields" }
+      }
+    },
     "dialect": {
       "type": "string",
       "enum": ["nautilus", "logix", "siemens", "codesys"],
@@ -1012,6 +1029,18 @@
     }
   },
   "definitions": {
+    "docFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One document's own values; they win over the shared ones in docs:.",
+      "properties": {
+        "number": { "type": "string", "minLength": 1, "description": "This document's number, printed as written." },
+        "revision": { "type": "string", "minLength": 1, "description": "This document's revision." },
+        "date": { "type": "string", "minLength": 1, "description": "This document's date, as typed." },
+        "title": { "type": "string", "minLength": 1, "description": "Replaces the project name in this document's title." },
+        "intro": { "type": "string", "minLength": 1, "description": "A Markdown file printed at the top of this document." }
+      }
+    },
     "substitutes": {
       "type": [
         "object",

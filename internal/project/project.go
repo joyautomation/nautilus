@@ -129,8 +129,11 @@ type Manifest struct {
 	// docs/design/requirements.md): the numbered statements of what the
 	// system must do, which tests cite by ID. naut check reads it; the
 	// runtime never does, and naut build leaves it out like the tests.
-	Requirements string           `yaml:"requirements"`
-	Devices      []devbind.Device `yaml:"devices"`
+	Requirements string `yaml:"requirements"`
+	// Docs is the header and introduction `naut docs` adds to the generated
+	// documents (docsmeta.go). Absent, the documents are unchanged.
+	Docs    *DocsConfig      `yaml:"docs"`
+	Devices []devbind.Device `yaml:"devices"`
 	// DeviceCommands is how the rows make a writable point's command:
 	// "tags" (the default for now) a command tag beside the device's struct
 	// tag (PUMP_ControlWord), "members" a member of the struct (PUMP.Cmd.
@@ -263,6 +266,10 @@ func (c *CheckConfig) Structure() (lint.Config, error) {
 			if why := reqRuleProblem(id); why != "" {
 				return cfg, errors.New(why)
 			}
+			continue
+		}
+		if strings.TrimSpace(id) == DocsIntroRule {
+			// A docs: introduction warning: naut check reads it (DocsIntroDisabled).
 			continue
 		}
 		if strings.Contains(id, "/") {
@@ -1668,6 +1675,10 @@ type Project struct {
 	// Requirements is the requirements file's path in the project
 	// (requirements:), "" when none. naut check reads it; nothing else does.
 	Requirements string
+	// Docs is the manifest's docs: key (nil when absent).
+	Docs *DocsConfig
+	// DocsIntroDisabled: check.disable switches the introduction warnings off.
+	DocsIntroDisabled bool
 	// ReqDisabled: the requirements warnings check.disable switches off.
 	ReqDisabled map[string]bool
 
@@ -1972,6 +1983,9 @@ func readManifest(fsys fs.FS, name string, noSheet bool) (*Manifest, error) {
 			return nil, fmt.Errorf("%s: requirements: %w", name, err)
 		}
 		m.Requirements = rf
+	}
+	if err := validateDocs(fsys, m.Docs); err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	if err := m.readPWA(fsys); err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
@@ -2526,38 +2540,40 @@ func Load(fsys fs.FS, name string) (*Project, error) {
 
 			TrustedProxies: proxies,
 		},
-		sparkplug:       m.Sparkplug,
-		substitutes:     substitutes,
-		drivers:         drivers,
-		devices:         m.devices,
-		wired:           m.wired,
-		ioList:          m.ioList,
-		ioDisabled:      m.Check.IODisabled(),
-		exprShadows:     m.exprShadows,
-		wiringWarnings:  m.wiringWarnings,
-		wiredAlarms:     m.wiredAlarms,
-		Plant:           m.plant,
-		Requirements:    m.Requirements,
-		ReqDisabled:     m.Check.ReqDisabled(),
-		OPCUA:           m.OPCUA,
-		Retain:          m.Retain,
-		WriteBack:       m.WriteBackMode(),
-		Audit:           m.Audit,
-		Auth:            m.authPolicy,
-		Redundancy:      m.Redundancy,
-		Alarms:          m.Alarms,
-		HMIDir:          hmiDir,
-		HMIMissing:      hmiMissing,
-		HMIApp:          hmiApp,
-		HMIScreens:      screens,
-		HMIPlant:        plantPages,
-		PWA:             m.PWA,
-		PWAIcon:         m.pwaIcon,
-		Checkout:        m.Checkout,
-		Cameras:         m.Cameras,
-		CameraSnapshots: m.CameraSnapshots,
-		CameraStreams:   m.CameraStreams,
-		checkout:        m.checkoutSheet,
+		sparkplug:         m.Sparkplug,
+		substitutes:       substitutes,
+		drivers:           drivers,
+		devices:           m.devices,
+		wired:             m.wired,
+		ioList:            m.ioList,
+		ioDisabled:        m.Check.IODisabled(),
+		exprShadows:       m.exprShadows,
+		wiringWarnings:    m.wiringWarnings,
+		wiredAlarms:       m.wiredAlarms,
+		Plant:             m.plant,
+		Requirements:      m.Requirements,
+		Docs:              m.Docs,
+		DocsIntroDisabled: m.Check.DocsIntroDisabled(),
+		ReqDisabled:       m.Check.ReqDisabled(),
+		OPCUA:             m.OPCUA,
+		Retain:            m.Retain,
+		WriteBack:         m.WriteBackMode(),
+		Audit:             m.Audit,
+		Auth:              m.authPolicy,
+		Redundancy:        m.Redundancy,
+		Alarms:            m.Alarms,
+		HMIDir:            hmiDir,
+		HMIMissing:        hmiMissing,
+		HMIApp:            hmiApp,
+		HMIScreens:        screens,
+		HMIPlant:          plantPages,
+		PWA:               m.PWA,
+		PWAIcon:           m.pwaIcon,
+		Checkout:          m.Checkout,
+		Cameras:           m.Cameras,
+		CameraSnapshots:   m.CameraSnapshots,
+		CameraStreams:     m.CameraStreams,
+		checkout:          m.checkoutSheet,
 
 		AuthStateDir: m.authStateDir(),
 		AuthOIDC:     m.authOIDC(),
