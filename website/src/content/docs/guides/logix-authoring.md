@@ -943,7 +943,9 @@ write it onto an upload and download the result from Studio 5000.
 `target.logix.writes: allowed` is needed, and so is `target.logix.host`. nautilus
 reads the controller's change counters before the upload and again just before
 the import. If they moved, somebody edited the controller in between, and nothing
-is sent. If they cannot be read, nothing is sent either. A change made in the
+is sent. If they cannot be read, nothing is sent either. The controller's serial
+is read at both times too: if the comm path reaches another controller by then,
+nothing is sent, also without `target.logix.serial`. A change made in the
 moment between that second read and the import is not seen.
 
 If Logix answers the import with an error, the controller is uploaded again to see
