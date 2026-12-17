@@ -1886,7 +1886,9 @@ claims:
       back, downloaded and verified, and the base changes only for what was
       sent. Everything else stays as the upload has it, the values too. It
       refuses by name, nothing sent: what the plan refuses, a known
-      difference, a new tag no sent routine names, pending edits, forces, a
+      difference, a new tag no sent routine names, a routine that names an
+      alias, a definition a whole write refuses, no plan token, pending
+      edits, forces, a
       safety controller, counters unreadable or moved, another controller,
       an empty controller, --reset-values, --routine, a refused build or
       read-back, an upload older than 15 minutes, and a plan other than
@@ -1900,6 +1902,12 @@ claims:
       - go ./cmd/naut TestLogixDownloadProjectAPresetAlone
       - go ./cmd/naut TestLogixDownloadProjectAnotherControllerBeforeTheDownload
       - go ./cmd/naut TestLogixDownloadProjectKeptDefinitions
+      - go ./cmd/naut TestLogixDownloadProjectAliasRefused
+      - go ./cmd/naut TestLogixDownloadProjectReadBackRefusesByName
+      - go ./cmd/naut TestLogixDownloadProjectInDoubtLeavesTheBase
+      - go ./cmd/naut TestLogixDownloadProjectUnreadableBase
+      - go ./logix/deploy TestProjectDownloadSaysWhatItCannotCheck
+      - go ./logix/deploy TestDownloadTokenCoversWhatGoes
       - go ./logix/deploy TestDownloadRefusals
       - go ./logix/deploy TestPlanFreshRefusesAnOldUpload
       - go ./logix/deploy TestProjectDownloadRefusesAnOldPlan

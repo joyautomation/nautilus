@@ -127,6 +127,10 @@ func RunProjectDownload(ctx context.Context, o Options, e ProjectDownload) (*Rep
 	if t.CommPath == "" {
 		return refuse("a project that records its Logix programs is downloaded onto the controller's own project, uploaded first: set target.logix.comm-path")
 	}
+	if o.Mode == Download && o.Plan == "" {
+		// Two runs, always: what goes is the plan a person read, by its token.
+		return refuse("plan first: `naut logix deploy --download` without --yes prints the plan and sends nothing, and the command it ends with confirms that plan by its token (--plan)")
+	}
 	if o.ResetValues {
 		return refuse("--reset-values: such a download keeps every value as of the controller's upload, but for the block settings the plan sends; the project holds no values to reset to")
 	}
@@ -216,6 +220,15 @@ func RunProjectDownload(ctx context.Context, o Options, e ProjectDownload) (*Rep
 		dp.Settings = append(dp.Settings, it.String())
 	}
 	dp.Notes = p.downloadNotes()
+	// What the comparison cannot read and finds no bytes of: said before the
+	// typed name, and again by the verify.
+	unread, err := unreadOf(expected)
+	if err != nil {
+		return done(err)
+	}
+	if len(unread) > 0 {
+		dp.Notes = append(dp.Notes, "NOT CHECKED: "+strings.Join(unread, ", ")+": naut cannot read it and finds no bytes of it to compare, so the read-back and the verify leave it out")
+	}
 	if !rep.signalOK {
 		// The comm path's controller could not be bound to the counters.
 		return refuse("the controller's change counters cannot be read for the controller at the comm path (" + rep.signalNote + "), and a download of such a project needs them")
@@ -353,6 +366,9 @@ func RunProjectDownload(ctx context.Context, o Options, e ProjectDownload) (*Rep
 			ou.Check = "the controller may hold the download in full, in part, or what it held: `naut logix deploy --download` without --yes uploads it, plans again and sends nothing; nothing to send means it holds this project"
 		}
 		return rep, err
+	}
+	if rep.Verified && len(unread) > 0 {
+		rep.Warnings = append(rep.Warnings, "verified, but NOT CHECKED: "+strings.Join(unread, ", ")+" (naut cannot read it and finds no bytes of it to compare)")
 	}
 	if rep.Verified && e.Settled != nil {
 		if err := e.Settled(p, after); err != nil {
@@ -615,6 +631,12 @@ func (p *OntoPlan) downloadPartials(uf *l5x.File, expected []byte) ([]projectPar
 	var out []projectPartial
 	for _, j := range jobs {
 		ctlKeys, progKeys := scopeKeys(j.pg, j.body)
+		if aliases := aliasesIn(expected, span, append(slices.Clone(ctlKeys), progKeys...)); len(aliases) > 0 {
+			for _, a := range aliases {
+				why = append(why, fmt.Sprintf("alias tag %s: routine %s names it, and what an overwrite import does to an alias is not measured yet, so such a routine is not downloaded; send it with an online edit, or change it in Studio", a, j.name))
+			}
+			continue
+		}
 		doc, err := routinePartial(ef, j.pg.Name, j.body, ctlKeys, progKeys, expected, span, types, aois)
 		if err != nil {
 			return nil, nil, fmt.Errorf("routine %s: %w", j.name, err)
@@ -638,10 +660,25 @@ func (p *OntoPlan) downloadPartials(uf *l5x.File, expected []byte) ([]projectPar
 	return out, why, nil
 }
 
+// aliasesIn names the alias tags among keys, as the document spells them.
+func aliasesIn(expected []byte, span map[string]tagSpan, keys []string) []string {
+	var out []string
+	for _, k := range keys {
+		s, ok := span[k]
+		if !ok {
+			continue
+		}
+		if st, _, err := openTag(expected[s.start:s.end]); err == nil && attrOf(st, "TagType") == "Alias" {
+			out = append(out, s.label)
+		}
+	}
+	return out
+}
+
 // routinePartial is a Routine-target partial of one routine of program: its
 // element as the plan wrote it, and as context the tags keyed in ctlKeys and
-// progKeys. A data tag stands as its bare element, for withData to fill; an
-// alias, which has no data, goes as expected holds it. Each type a tag names
+// progKeys. Each tag stands as its bare element, for withData to fill (a
+// routine that names an alias is refused before). Each type a tag names
 // is listed as a stub, as Studio's own partial lists it; no definition goes.
 func routinePartial(ef *l5x.File, program string, body []byte, ctlKeys, progKeys []string, expected []byte, span map[string]tagSpan, types map[string]string, aois map[string]bool) ([]byte, error) {
 	open, _, err := openTag(body)
@@ -665,13 +702,9 @@ func routinePartial(ef *l5x.File, program string, body []byte, ctlKeys, progKeys
 			if dt := strings.ToLower(attrOf(st, "DataType")); dt != "" {
 				used[dt] = true
 			}
-			if attrOf(st, "TagType") == "Alias" {
-				b.Write(el)
-			} else {
-				b.WriteString(`<Tag Name="`)
-				_ = xml.EscapeText(&b, []byte(attrOf(st, "Name")))
-				b.WriteString(`"/>`)
-			}
+			b.WriteString(`<Tag Name="`)
+			_ = xml.EscapeText(&b, []byte(attrOf(st, "Name")))
+			b.WriteString(`"/>`)
 			b.WriteByte('\n')
 		}
 		return b.Bytes(), used, nil

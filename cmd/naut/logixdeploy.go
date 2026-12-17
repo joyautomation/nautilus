@@ -568,7 +568,7 @@ func runLogixDeploy(args []string) (code int) {
 			fmt.Fprintf(os.Stderr, "naut logix deploy: %v\n", fr)
 			return 4
 		}
-		refusal := downloadRefusal(p.target.CommPath, plan, *programMode, p.downloads)
+		refusal := downloadRefusal(p.target.CommPath, plan, *programMode, p.downloads, recordedDownload)
 		if recordedDownload {
 			// The routines named are part of the plan: the command repeats them.
 			var named string
@@ -795,19 +795,27 @@ func sameCommPath(a, b string) bool {
 
 // downloadRefusal is the answer to --download without --yes: nothing was
 // sent, and how to go on once the plan is read.
-func downloadRefusal(commPath string, p *deploy.DownloadPlan, programMode, allowed bool) string {
+//
+// recorded is a project that records its Logix programs: its download goes
+// onto the controller's own project, its values as at that upload, and is
+// always confirmed by the plan's token.
+func downloadRefusal(commPath string, p *deploy.DownloadPlan, programMode, allowed, recorded bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "naut logix deploy: refusing a download without --yes; nothing sent.\n\n"+
 		"  A download STOPS the controller at %s and replaces its project:\n"+
 		"  every output goes to its Program-mode state, and the controller stays in\n"+
 		"  Program mode afterwards (--run-after puts it back in Run once verified).\n", commPath)
-	if p != nil && p.Recorded {
+	if recorded {
 		b.WriteString("  Every tag goes back to its value at the upload the confirming command takes\n  first, but for the settings the plan sends.\n")
 	} else {
 		b.WriteString("  Tag values are kept where the tag is unchanged; --reset-values resets them all.\n")
 	}
 	if !allowed {
 		b.WriteString("  --yes is a download confirmed by flags, and this target refuses those: set\n  target.logix.downloads: allowed in the manifest to let one go.\n")
+	}
+	if p == nil && recorded {
+		b.WriteString("  Once what refuses it is resolved, run `naut logix deploy --download` again:\n  it prints the plan and the command that confirms it (--confirm NAME --plan\n  TOKEN).\n")
+		return b.String()
 	}
 	if p == nil {
 		b.WriteString("  Re-run with --yes --confirm <controller name> when you mean it; use\n  --online for a change that keeps it running.\n")

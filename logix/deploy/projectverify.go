@@ -28,6 +28,16 @@ type verified struct {
 	unread []string
 }
 
+// unreadOf is what the comparison of doc cannot read and finds no bytes of:
+// what neither the read-back nor the verify can check. A variable for tests.
+var unreadOf = func(doc []byte) ([]string, error) {
+	v, err := differsFrom(doc, doc)
+	if err != nil {
+		return nil, err
+	}
+	return v.unread, nil
+}
+
 // differsFrom compares the controller's new upload with what it should
 // hold, tag values and the state of its alarms left out.
 func differsFrom(expected, after []byte) (*verified, error) {

@@ -42,6 +42,15 @@ type lineDownloader struct {
 	uploadErr string
 	// From the idFrom-th identity read on, another controller answers.
 	idFrom, ids int
+	// importEvents are the events each partial import answers with.
+	importEvents []map[string]any
+	// downloadFail answers the download call with this error, after the
+	// controller took onDownload's project.
+	downloadFail string
+	// onDownload changes what the controller holds after a download.
+	onDownload func(string) string
+	// failAfterDownload answers every upload after a download with an error.
+	failAfterDownload bool
 }
 
 func newLineDownloader(t *testing.T, up string) *lineDownloader {
@@ -85,7 +94,13 @@ func (d *lineDownloader) serve(w http.ResponseWriter, r *http.Request) {
 			cp = d.onCopy(cp)
 		}
 		d.files[open] = []byte(cp)
+		evs := d.importEvents
 		d.mu.Unlock()
+		if evs != nil {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": map[string]any{}, "events": evs})
+			return
+		}
 		ok(map[string]any{})
 	case p == "/v1/list-identity" && d.idFrom > 0:
 		d.mu.Lock()
@@ -95,6 +110,9 @@ func (d *lineDownloader) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		d.mu.Unlock()
 		d.lineController.serve(w, r)
+	case p == "/v1/upload-to-new" && d.failAfterDownload && d.downloads > 0:
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":false,"error":{"kind":"operation_failed","message":"the connection dropped"},"events":[]}`))
 	case p == "/v1/upload-to-new" && d.uploadErr != "":
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(d.uploadErr))
@@ -118,8 +136,17 @@ func (d *lineDownloader) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(p, "/download"):
 		d.mu.Lock()
 		d.running = string(d.files[open])
+		if d.onDownload != nil {
+			d.running = d.onDownload(d.running)
+		}
 		d.counter, d.downloads, d.mode = 0, d.downloads+1, "Program"
+		fail := d.downloadFail
 		d.mu.Unlock()
+		if fail != "" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(fail))
+			return
+		}
 		ok(map[string]any{})
 	default:
 		d.lineController.serve(w, r)
@@ -326,6 +353,8 @@ func TestLogixDownloadProjectRefusals(t *testing.T) {
 		code  int
 		says  []string
 	}{
+		"no plan token": {setup: ladder, args: []string{"--yes", "--program-mode", "--confirm", "Mini"},
+			code: 1, says: []string{"download refused, nothing sent: plan first", "--plan"}},
 		"counters unreadable": {setup: ladder, f: func(d *lineDownloader) { d.reads, d.signalErr = 0, errors.New("no answer at the host") },
 			code: 2, says: []string{"the controller's change counters cannot be read (", "no answer at the host", "to see a change made on the controller since its upload"}},
 		"another serial": {setup: func(t *testing.T, proj string) {
@@ -373,6 +402,12 @@ func TestLogixDownloadProjectRefusals(t *testing.T) {
 				t.Errorf("exit %d (want %d), %d download(s):\n%s%s", code, c.code, d.downloads, out, stderr)
 			}
 			wantAll(t, out+stderr, c.says...)
+			// The one-file download's advice is not this download's.
+			for _, no := range []string{"Tag values are kept where the tag is unchanged", "--reset-values resets them all", "Re-run with --yes --confirm"} {
+				if strings.Contains(out+stderr, no) {
+					t.Errorf("it says %q:\n%s", no, stderr)
+				}
+			}
 			if now, _ := os.ReadFile(filepath.Join(proj, deploy.BaseName)); !bytes.Equal(now, was) {
 				t.Errorf("the base changed:\n%s", now)
 			}
@@ -464,8 +499,8 @@ func TestLogixDownloadProjectAnotherControllerBeforeTheDownload(t *testing.T) {
 }
 
 // The definitions no program uses (#1962) judge a download: kept and equal
-// they are the same; one whose source was edited while no program uses it
-// is not sent, and the controller's own stays, by name.
+// they are the same, and what a write of the whole project refuses of them
+// refuses the download too, by name.
 func TestLogixDownloadProjectKeptDefinitions(t *testing.T) {
 	up := splitAOIUpload(t)
 	orig := readText(t, defsUpload)
@@ -482,20 +517,168 @@ func TestLogixDownloadProjectKeptDefinitions(t *testing.T) {
 	if strings.Contains(out, "BatchTotal") {
 		t.Errorf("a kept definition equal to the controller's is named:\n%s", out)
 	}
-	// Its source edited while no program uses it: the controller's own stays,
-	// and the plan says so by name.
-	editOnce(t, filepath.Join(proj, "lib", "BatchTotal.ld"), "Total + 1.0", "Total + 2.0")
-	name, token, out := d.plan(proj)
-	wantAll(t, out, "kept, not compared", "aoi BatchTotal", "its source was edited since the import", "only on the controller, and it stays: 0 routine(s), 0 tag(s), 1 definition(s): BatchTotal")
-	if stdout, stderr, code := d.confirm(proj, name, token); code != 0 || d.downloads != 1 {
-		t.Fatalf("exit %d, %d download(s):\n%s%s", code, d.downloads, stdout, stderr)
+	// What a write of the whole project refuses of them refuses the
+	// download, by name (#1962): neither copy is known to be the answer.
+	lib := filepath.Join(proj, "lib", "BatchTotal.ld")
+	keep := readText(t, lib)
+	editOnce(t, lib, "Total + 1.0", "Total + 2.0")
+	d.partials = nil
+	out, stderr, code := d.deploy(proj, "--download")
+	if code == 0 || planTokenRe.MatchString(stderr) || len(d.partials) != 0 {
+		t.Fatalf("edited while unused: exit %d, %d import(s):\n%s%s", code, len(d.partials), out, stderr)
 	}
-	for _, pt := range d.partials {
-		if strings.Contains(pt, "<AddOnInstructionDefinition") {
-			t.Errorf("a definition rode in a partial:\n%s", pt)
+	wantAll(t, out+stderr, "download refused, nothing sent", "aoi BatchTotal: BatchTotal is used by no program and its source was edited since the import")
+	if err := os.WriteFile(lib, []byte(keep), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	editOnce(t, filepath.Join(proj, "definitions.L5X"), "Total + 1.0", "Total + 3.0")
+	d.partials = nil
+	out, stderr, code = d.deploy(proj, "--download")
+	if code == 0 || planTokenRe.MatchString(stderr) || len(d.partials) != 0 {
+		t.Fatalf("its file edited: exit %d, %d import(s):\n%s%s", code, len(d.partials), out, stderr)
+	}
+	wantAll(t, out+stderr, "definitions.L5X is not the file naut logix import wrote") // naut check, before any upload
+}
+
+// A routine that names an alias tag is refused by name, with the true
+// reason: what an overwrite import does to an alias is not measured yet.
+func TestLogixDownloadProjectAliasRefused(t *testing.T) {
+	up := splitUpload(t)
+	editFile(t, up, func(s string) string {
+		run := regexp.MustCompile(`(?s)<Tag Name="Run" [^>]*>.*?</Tag>`).FindString(s)
+		if run == "" {
+			t.Fatal("no tag Run in the fixture")
 		}
+		s = strings.Replace(s, run, run+"\n"+`<Tag Name="RunA" TagType="Alias" AliasFor="Run" Radix="Decimal" ExternalAccess="Read/Write"/>`, 1)
+		return strings.Replace(s, "XIC(Run)OTE(Lamp);", "XIC(RunA)OTE(Lamp);", 1)
+	})
+	proj := downloadProject(t, up)
+	d := newLineDownloader(t, up)
+	editFile(t, filepath.Join(proj, "Line_Manual.ld"), func(s string) string { return strings.Replace(s, "( Lamp )", "( Flag )", 1) })
+	out, stderr, code := d.deploy(proj, "--download")
+	if code != 2 || planTokenRe.MatchString(stderr) || len(d.partials) != 0 {
+		t.Fatalf("exit %d, %d import(s):\n%s%s", code, len(d.partials), out, stderr)
 	}
-	if !strings.Contains(d.running, "Total + 1.0") || strings.Contains(d.running, "Total + 2.0") {
-		t.Errorf("the controller's BatchTotal did not stay")
+	wantAll(t, out+stderr, "download refused, nothing sent", "alias tag RunA: routine Line/Manual names it, and what an overwrite import does to an alias is not measured yet")
+	if strings.Contains(stderr, "carries no data") {
+		t.Errorf("the refusal gives the wrong reason:\n%s", stderr)
+	}
+}
+
+// The read-back compares the whole built copy with the controller's own
+// project: anything the import changed that the plan does not send refuses
+// the download, by name (L1: an import replaces a definition silently).
+func TestLogixDownloadProjectReadBackRefusesByName(t *testing.T) {
+	up := splitAOIUpload(t)
+	orig := readText(t, defsUpload)
+	editFile(t, up, func(s string) string {
+		types := "<DataTypes>\n" + element(t, orig, "BatchPlan") + "\n" + element(t, orig, "StepData") + "\n</DataTypes>\n"
+		return strings.Replace(s, "<DataTypes/>\n", types, 1)
+	})
+	for name, c := range map[string]struct{ old, new, says string }{
+		"a routine not sent":     {"Pulse(Beat2,Run)OTE(Lamp);", "Pulse(Beat2,Run)OTE(Flag);", "routine Line/Manual"},
+		"a definition":           {"XIC(Go)OTE(Q);", "XIO(Go)OTE(Q);", "Pulse"},
+		"a type":                 {`<Member Name="Count" DataType="DINT" Dimension="0" Radix="Decimal"`, `<Member Name="Count" DataType="DINT" Dimension="0" Radix="Hex"`, "BatchPlan.Count"},
+		"a module":               {`ParentModPortId="1" Inhibited="false"`, `ParentModPortId="1" Inhibited="true"`, "module Local"},
+		"a task":                 {`Type="CONTINUOUS" Priority="10"`, `Type="CONTINUOUS" Priority="11"`, "task MainTask"},
+		"a program":              {`MainRoutineName="MainRoutine" Disabled="false"`, `MainRoutineName="MainRoutine" Disabled="true"`, "program Line"},
+		"a tag's data":           {"", "", "Line.Shared"},
+		"a tag's decorated data": {"", "decorated", "Line.Shared"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			proj := downloadProject(t, up)
+			d := newLineDownloader(t, up)
+			editProject(t, proj, "Line_Ladder.ld", "GT(", "GE(")
+			d.onCopy = func(s string) string {
+				// Not t.Fatal: this runs in the stand-in's handler.
+				if c.new == "decorated" {
+					return regexp.MustCompile(`(<Tag Name="Shared"[^>]*>(?s:.*?)<DataValue [^>]*Value=")[^"]*`).ReplaceAllString(s, "${1}99")
+				}
+				if c.old == "" {
+					return regexp.MustCompile(`(<Tag Name="Shared"[^>]*>(?s:.*?)<Data Format="L5K">\s*<!\[CDATA\[)[^\]]*`).ReplaceAllString(s, "${1}99")
+				}
+				if !strings.Contains(s, c.old) {
+					t.Errorf("the copy has no %q", c.old)
+				}
+				return strings.Replace(s, c.old, c.new, 1)
+			}
+			out, stderr, code := d.deploy(proj, "--download")
+			if code != 2 || planTokenRe.MatchString(stderr) {
+				t.Fatalf("exit %d:\n%s%s", code, out, stderr)
+			}
+			wantAll(t, out+stderr, "differs from the controller's outside the plan", c.says)
+		})
+	}
+}
+
+// A download in doubt, or one the controller does not hold as planned,
+// leaves logix-base.json alone and says what to look at; so does a partial
+// import whose log reports a problem, before anything is sent.
+func TestLogixDownloadProjectInDoubtLeavesTheBase(t *testing.T) {
+	up := splitUpload(t)
+	const check = "`naut logix deploy --download` without --yes uploads it, plans again and sends nothing"
+	for name, c := range map[string]struct {
+		f    func(*lineDownloader)
+		says []string
+	}{
+		"the download call fails": {func(d *lineDownloader) {
+			d.downloadFail = `{"ok":false,"error":{"kind":"operation_failed","message":"the connection dropped"},"events":[]}`
+		}, []string{"download: OUTCOME UNKNOWN", "the connection dropped", check}},
+		"the upload after it fails": {func(d *lineDownloader) { d.failAfterDownload = true },
+			[]string{"verify: OUTCOME UNKNOWN", "the connection dropped", check}},
+		"the controller holds something else": {func(d *lineDownloader) {
+			d.onDownload = func(s string) string {
+				return strings.Replace(s, `ParentModPortId="1" Inhibited="false"`, `ParentModPortId="1" Inhibited="true"`, 1)
+			}
+		}, []string{"verify: OUTCOME UNKNOWN", "module Local", check}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			proj := downloadProject(t, up)
+			d := newLineDownloader(t, up)
+			editProject(t, proj, "Line_Ladder.ld", "GT(", "GE(")
+			nm, token, _ := d.plan(proj)
+			was, _ := os.ReadFile(filepath.Join(proj, deploy.BaseName))
+			c.f(d)
+			out, stderr, code := d.confirm(proj, nm, token)
+			if code == 0 || d.downloads != 1 {
+				t.Fatalf("exit %d, %d download(s):\n%s%s", code, d.downloads, out, stderr)
+			}
+			wantAll(t, out+stderr, c.says...)
+			if now, _ := os.ReadFile(filepath.Join(proj, deploy.BaseName)); !bytes.Equal(now, was) {
+				t.Errorf("the base changed:\n%s", now)
+			}
+		})
+	}
+	t.Run("an import whose log reports a problem", func(t *testing.T) {
+		proj := downloadProject(t, up)
+		d := newLineDownloader(t, up)
+		editProject(t, proj, "Line_Ladder.ld", "GT(", "GE(")
+		d.importEvents = []map[string]any{{"severity": "info", "message": "ImportLog <Exception Severity=\"Error\">Data for 'Shared' will not be imported</Exception>"}}
+		out, stderr, code := d.deploy(proj, "--download")
+		if code != 2 || planTokenRe.MatchString(stderr) || d.downloads != 0 {
+			t.Fatalf("exit %d:\n%s%s", code, out, stderr)
+		}
+		wantAll(t, out+stderr, "Studio did not take the data of Shared")
+	})
+}
+
+// An unreadable logix-base.json refuses the download before any upload: a
+// base nobody can read is never written over.
+func TestLogixDownloadProjectUnreadableBase(t *testing.T) {
+	up := splitUpload(t)
+	proj := downloadProject(t, up)
+	d := newLineDownloader(t, up)
+	editProject(t, proj, "Line_Ladder.ld", "GT(", "GE(")
+	base := filepath.Join(proj, deploy.BaseName)
+	if err := os.WriteFile(base, []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, stderr, code := d.deploy(proj, "--download", "--yes", "--program-mode", "--confirm", "Mini", "--plan", "0123456789abcdef")
+	if code == 0 || d.downloads != 0 || len(d.partials) != 0 {
+		t.Fatalf("exit %d, %d download(s):\n%s%s", code, d.downloads, out, stderr)
+	}
+	wantAll(t, out+stderr, deploy.BaseName)
+	if now, _ := os.ReadFile(base); string(now) != "{not json" {
+		t.Errorf("the base was written over:\n%s", now)
 	}
 }

@@ -2832,14 +2832,20 @@ refuses it).
   says which.
 - **It refuses, by name, nothing sent**: what the plan refuses; a known
   difference (`differing`), since a download replaces it; a new tag no sent
-  routine names; pending or test edits, forced values, a safety controller;
+  routine names; a routine that names an alias tag (what an overwrite import
+  does to an alias is not measured yet); what a write of the whole project
+  refuses of the definitions no program uses (#1962); a confirmation without
+  the plan's token ("plan first"); pending or test edits, forced values, a
+  safety controller;
   change counters that cannot be read or that moved; another controller at the
   comm path (its serial read for the plan and again right before the send); a
   controller with no project; `--reset-values`; `--routine` (`--overwrite` names
   what was changed on both sides). The confirming run plans again from its own
   upload, and a token other than the confirmed one says to plan again.
-- Not checked, and the plan says so: whether forces are enabled, and the
-  fault log. A refused import says Logix's own reason (the import log's summary
+- Not checked, and the plan says so: whether forces are enabled, the fault
+  log, and an item the comparison cannot read and finds no bytes of (said
+  again by the verify). The final verify leaves out tag values and the state
+  of alarm tags; the read-back before the download compares both. A refused import says Logix's own reason (the import log's summary
   and its error and warning lines), and a refused build names the routines that
   were imported.
 

@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -130,6 +131,14 @@ func projectDownloadOf(t *testing.T) (*fakeAgent, Options, ProjectDownload) {
 		in.Upload, in.Online = up, true
 		return PlanOnto(in)
 	}}
+	// The plan first, as the command line runs it: its token confirms it.
+	po := o
+	po.Mode = BuildOnly
+	rep, err := RunProjectDownload(context.Background(), po, e)
+	if err != nil || rep.Plan == nil || rep.Plan.Token == "" {
+		t.Fatalf("the plan: %v", err)
+	}
+	o.Plan = rep.Plan.Token
 	return f, o, e
 }
 
@@ -208,4 +217,67 @@ func TestDownloadTokenCoversWhatGoes(t *testing.T) {
 			t.Errorf("%s changed and the token did not", what)
 		}
 	}
+}
+
+// What the comparison cannot read and finds no bytes of is NOT CHECKED: the
+// plan says so before the typed name, and the verify says so again.
+func TestProjectDownloadSaysWhatItCannotCheck(t *testing.T) {
+	was := unreadOf
+	t.Cleanup(func() { unreadOf = was })
+	unreadOf = func([]byte) ([]string, error) { return []string{"routine P/Locked"}, nil }
+	f, o, e := projectDownloadOf(t)
+	var lines []string
+	o.Log = func(format string, a ...any) { lines = append(lines, fmt.Sprintf(format, a...)) }
+	rep, err := RunProjectDownload(context.Background(), o, e)
+	if err != nil || !rep.Verified || called(f, "/download") != 1 {
+		t.Fatalf("err %v", err)
+	}
+	all := strings.Join(lines, "\n")
+	shown, sent := strings.Index(all, "NOT CHECKED: routine P/Locked"), strings.Index(all, "DOWNLOAD CONFIRMED")
+	if shown < 0 || sent >= 0 && shown > sent {
+		t.Errorf("the plan does not say it before the confirmation:\n%s", all)
+	}
+	if !strings.Contains(strings.Join(rep.Warnings, "\n"), "verified, but NOT CHECKED: routine P/Locked") {
+		t.Errorf("the verify does not say it: %v", rep.Warnings)
+	}
+}
+
+// Refused at the confirmation, before the copy is made: a plan too old
+// there, and a controller in Run without --program-mode, import nothing.
+func TestProjectDownloadRefusesBeforeTheCopy(t *testing.T) {
+	was := downloadClock
+	t.Cleanup(func() { downloadClock = was })
+	t.Run("an old plan", func(t *testing.T) {
+		f, o, e := projectDownloadOf(t)
+		imports := called(f, "/partial-import")
+		start, reads := time.Now(), 0
+		downloadClock = func() time.Time { // the upload's time, then later
+			if reads++; reads == 1 {
+				return start
+			}
+			return start.Add(planMaxAge + time.Minute)
+		}
+		_, err := RunProjectDownload(context.Background(), o, e)
+		var re *ProjectDownloadRefusedError
+		if !errors.As(err, &re) || !strings.Contains(err.Error(), "plan again") {
+			t.Fatalf("err %v", err)
+		}
+		if n := called(f, "/partial-import") - imports; n != 0 {
+			t.Errorf("%d import(s) after the confirmation refused", n)
+		}
+	})
+	t.Run("Run without --program-mode", func(t *testing.T) {
+		downloadClock = time.Now
+		f, o, e := projectDownloadOf(t)
+		imports := called(f, "/partial-import")
+		o.ProgramMode = false
+		_, err := RunProjectDownload(context.Background(), o, e)
+		var se *StartStateError
+		if !errors.As(err, &se) {
+			t.Fatalf("err %v", err)
+		}
+		if n := called(f, "/partial-import") - imports; n != 0 {
+			t.Errorf("%d import(s) for a controller in Run", n)
+		}
+	})
 }

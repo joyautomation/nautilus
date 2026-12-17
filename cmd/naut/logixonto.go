@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/joyautomation/nautilus/internal/project"
@@ -98,18 +99,33 @@ func planLogixProject(who, dir string, upload []byte, uf *l5x.File, overwrite []
 	for name := range r.incomplete {
 		delete(r.unrendered, name)
 	}
+	var defs *logixDefs
 	if definitions {
-		defs, err := projectDefinitions(dir, m)
+		defs, err = projectDefinitions(dir, m)
 		if err != nil {
 			defs = unreadDefinitions(m.Target.Logix.Definitions, err)
 		}
 		defs.refuseIn(&r.opts)
 		r.pieces = append(r.pieces, defs.piece(m.Target.Logix.Controller)...)
 	}
-	return deploy.PlanOnto(deploy.OntoInput{
+	p, err := deploy.PlanOnto(deploy.OntoInput{
 		Upload: upload, Pieces: r.pieces, Options: r.opts, Unrendered: r.unrendered, Incomplete: r.incomplete,
 		Settings: r.settings, Base: base, Overwrite: overwrite, Online: online, Only: only,
 	})
+	if err != nil || defs == nil {
+		return p, err
+	}
+	// A download refuses what a write of the whole project refuses of the
+	// definitions no program uses (#1962), by name; an online edit or a
+	// write --onto keeps the controller's own.
+	p.Kept = slices.DeleteFunc(p.Kept, func(it deploy.OntoItem) bool {
+		why := defs.refused[it.Name]
+		if why != "" {
+			p.Refusals = append(p.Refusals, it.Name+": "+why)
+		}
+		return why != ""
+	})
+	return p, nil
 }
 
 // runLogixWriteOnto is `naut logix write --project DIR --onto UPLOAD.L5X`:

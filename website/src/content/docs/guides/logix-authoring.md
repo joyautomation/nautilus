@@ -1785,13 +1785,19 @@ Nothing is sent, and the reason is named, for:
 - anything that refuses `naut logix write --onto`, and an item that differed at the
   import (a download would replace it);
 - a new tag that no routine of the download names;
+- a routine that names an alias tag: what an import does to an alias is not
+  measured yet, so send such a routine with an online edit;
+- a definition no program uses that a write of the whole project refuses (its
+  source edited since the import, say);
+- `--yes` without the plan's `--plan` token: plan first;
 - pending or test edits, forced values, or a safety controller;
 - change counters that cannot be read or that moved, or another controller at the
   comm path (the serial is read for the plan and again just before the send);
 - a controller with no project, `--reset-values` and `--routine`. `--overwrite`
   names a routine changed on both sides, as for an online edit.
 
-Not checked, and the plan says so: whether forces are enabled, and the fault log.
+Not checked, and the plan says so: whether forces are enabled, the fault log, and
+anything naut cannot read and has no bytes of to compare.
 
 ### While a deploy runs
 
