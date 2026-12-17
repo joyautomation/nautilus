@@ -1057,7 +1057,7 @@ func runFBDDownload(ctx context.Context, src string, o Options, wopts writer.Opt
 	evs, err := s.PartialImport(ctx, logixd.ProgramPath(d.program), partialRel, logixd.Overwrite, false)
 	if err != nil {
 		_ = s.Close(context.Background())
-		return done(withEvents(step, err, evs))
+		return done(importFailed(step, err, evs))
 	}
 	if err := checkImport(step, evs); err != nil {
 		_ = s.Close(context.Background())

@@ -89,7 +89,7 @@ func importOnline(ctx context.Context, o Options, rep *Report, im routineImport,
 	}
 	if err != nil {
 		_, _ = s.GoOffline(context.Background())
-		err = withEvents(step, err, evs)
+		err = importFailed(step, err, evs)
 		if unsettled(err) {
 			return &OutcomeUnknownError{Step: step, Err: err}
 		}

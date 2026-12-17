@@ -112,6 +112,83 @@ func importLog(evs []logixd.Event) (dropped, problems []string) {
 	return dropped, problems
 }
 
+// importFailed is an import the SDK answered with an error, carrying
+// Logix's own reason for it: the import log's summary and each error and
+// warning it lists, in its words. Never the log's Collision list, which
+// names every item the partial carried whether it changed or not. The
+// agent's other error and warning events follow, as withEvents gives them.
+func importFailed(step string, err error, evs []logixd.Event) error {
+	var log, other []logixd.Event
+	for _, e := range evs {
+		switch {
+		case strings.HasPrefix(strings.TrimSpace(e.Message), "ImportLog"):
+			log = append(log, e)
+		case e.Kind == "error" || e.Kind == "warning":
+			other = append(other, e)
+		}
+	}
+	if reason := importReason(log); reason != "" {
+		err = fmt.Errorf("%w; Logix's import log: %s", err, reason)
+	}
+	return withEvents(step, err, other)
+}
+
+// importReason is what an import's log says against it: its summary, then
+// each exception, "" when it holds neither.
+func importReason(evs []logixd.Event) string {
+	var b strings.Builder
+	for _, e := range evs {
+		b.WriteString(strings.TrimPrefix(strings.TrimSpace(e.Message), "ImportLog"))
+		b.WriteByte('\n')
+	}
+	log := b.String()
+	var parts []string
+	if m := summaryAttrsRe.FindStringSubmatch(log); m != nil {
+		w, e := attrIn(m[1], "Warnings"), attrIn(m[1], "Errors")
+		parts = append(parts, fmt.Sprintf("%s error(s), %s warning(s)", orQ(e), orQ(w)))
+	}
+	for _, m := range exceptionRe.FindAllStringSubmatch(log, -1) {
+		attrs, body := m[1], m[2]
+		sev := strings.ToLower(attrIn(attrs, "Severity"))
+		if sev == "" {
+			sev = "exception"
+		}
+		code := attrIn(attrs, "Mnemonic")
+		text := ""
+		if c := cdataRe.FindStringSubmatch(body); c != nil {
+			text = strings.Join(strings.Fields(c[1]), " ")
+		}
+		switch {
+		case text != "" && code != "":
+			parts = append(parts, fmt.Sprintf("%s: %s (%s)", sev, text, code))
+		case text != "":
+			parts = append(parts, sev+": "+text)
+		case code != "":
+			parts = append(parts, sev+": "+code)
+		}
+	}
+	return strings.Join(parts, "; ")
+}
+
+var summaryAttrsRe = regexp.MustCompile(`<Summary\b([^>]*?)/?>`)
+
+// attrIn is one attribute's value in an element's attribute text, quoted
+// either way, "" when it is not there.
+func attrIn(attrs, name string) string {
+	m := regexp.MustCompile(`\b` + name + `\s*=\s*(?:"([^"]*)"|'([^']*)')`).FindStringSubmatch(attrs)
+	if m == nil {
+		return ""
+	}
+	return m[1] + m[2]
+}
+
+func orQ(s string) string {
+	if s == "" {
+		return "?"
+	}
+	return s
+}
+
 // CheckImport is checkImport for the commands that import outside a
 // deploy (`naut logix push`): an *ImportLogError when the import's own
 // log says it dropped a tag's data or hit an error, else nil.
