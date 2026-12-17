@@ -532,7 +532,7 @@ func miniL5X(tags []string, rungs ...string) []byte {
 // condition driving one coil (the P coil), CMP with a plain comparison,
 // and the timer's TT bit.
 func TestHumanIdiomsImport(t *testing.T) {
-	tags := []string{"a:BOOL", "b:BOOL", "c:BOOL", "x:BOOL", "y:BOOL", "z:BOOL", "n:DINT", "t:TIMER=1500"}
+	tags := []string{"a:BOOL", "b:BOOL", "c:BOOL", "x:BOOL", "y:BOOL", "z:BOOL", "n:DINT", "t:TIMER=1500", "s1:BOOL", "s2:BOOL"}
 	doc := miniL5X(tags,
 		"[XIC(a)ONS(s1) ,XIC(b) ]OTE(x);",
 		"XIC(a)XIC(b)ONS(s2)OTE(y);",
@@ -549,8 +549,8 @@ func TestHumanIdiomsImport(t *testing.T) {
 	}
 	src := string(p.Files["Main.ld"])
 	for _, want := range []string{
-		"[ +a | b ] ( x )",
-		"a b ( P y )",
+		"RUNG r0 (* @logix ONS a=s1 *)\n    [ +a | b ] ( x )",
+		"RUNG r1 (* @logix ONS y=s2 *)\n    a b ( P y )",
 		"GE(n, 10) ( z )",
 		"c t:TON(PT := T#1500MS)",
 		"t.IN /t.Q ( x )",
@@ -561,8 +561,9 @@ func TestHumanIdiomsImport(t *testing.T) {
 			t.Errorf("missing %q in\n%s", want, src)
 		}
 	}
-	// Written back, the P coil is the ONS idiom again and the CMP is the
-	// compare it meant; TT becomes the two bits it is made of.
+	// Written back, the P coil is the ONS idiom again, on the storage bits
+	// the headers name, and the CMP is the compare it meant; TT becomes the
+	// two bits it is made of.
 	out, diags, err := writer.Write(src, writer.Options{Controller: "Mini"})
 	if err != nil || len(diags) > 0 {
 		t.Fatalf("writer: %v %v\n%s", err, diags, src)
@@ -570,8 +571,8 @@ func TestHumanIdiomsImport(t *testing.T) {
 	back, _ := l5x.Parse(out)
 	got := rungTexts(back, "Main", "MainRoutine")
 	want := []string{
-		"[XIC(a)ONS(<gen>) ,XIC(b) ]OTE(x);",
-		"XIC(a)XIC(b)ONS(<gen>)OTE(y);",
+		"[XIC(a) ONS(s1) ,XIC(b) ]OTE(x);",
+		"XIC(a)XIC(b)ONS(s2)OTE(y);",
 		"GE(n,10)OTE(z);",
 		"XIC(c)TON(t,?,?);",
 		"XIC(t.EN)XIO(t.DN)OTE(x);",
@@ -584,7 +585,7 @@ func TestHumanIdiomsImport(t *testing.T) {
 
 // What is refused is refused with its reason, and the program still parses.
 func TestRefusalsKeepTheProgramValid(t *testing.T) {
-	tags := []string{"a:BOOL", "b:BOOL", "n:DINT", "m:DINT", "t:TIMER=1000", "c:COUNTER=3", "arr:DINT", "bytes:SINT[4]"}
+	tags := []string{"a:BOOL", "b:BOOL", "n:DINT", "m:DINT", "t:TIMER=1000", "c:COUNTER=3", "arr:DINT", "bytes:SINT[4]", "s:BOOL"}
 	doc := miniL5X(tags,
 		"XIC(a)COP(n,bytes[0],4);",
 		"XIC(a)XIC(b)ONS(s)OTL(b);",
@@ -596,21 +597,22 @@ func TestRefusalsKeepTheProgramValid(t *testing.T) {
 		"XIC(a)JSR(Sub,0);",
 	)
 	p := mustImport(t, doc)
-	// COP and JSR are kept as Logix text; RES names a counter, whose
-	// state only a carried rung carries, so it stays a comment.
+	// COP, JSR and the compound one-shot driving a latch are kept as Logix
+	// text (the one-shot would need a pulse tag the controller does not
+	// have); RES names a counter, whose state only a carried rung carries,
+	// so it stays a comment.
 	if got := strings.Join(p.Reasons(), " "); got != "RES 1" {
 		t.Errorf("reasons %v, want RES 1", p.Reasons())
 	}
-	if got := strings.Join(p.KeptReasons(), " "); got != "COP 1 JSR 1" || p.Verbatim != 2 {
-		t.Errorf("kept reasons %v (%d kept), want COP 1 JSR 1", p.KeptReasons(), p.Verbatim)
+	if got := strings.Join(p.KeptReasons(), " "); got != "COP 1 JSR 1 ONS 1" || p.Verbatim != 3 {
+		t.Errorf("kept reasons %v (%d kept), want COP 1 JSR 1 ONS 1", p.KeptReasons(), p.Verbatim)
 	}
 	src := string(p.Files["Main.ld"])
 	if !strings.Contains(src, "NOT deployable") || !refusedAs(src, "COP: a copy from DINT to SINT reinterprets bytes; nautilus copies like for like") ||
 		!strings.Contains(src, "// not imported (RES: a reset away from its counter's rung (nautilus binds R := on the CTU); not kept as Logix text: c is a COUNTER instance): XIC(a)RES(c);") {
 		t.Errorf("source should carry the refusals:\n%s", src)
 	}
-	// The compound one-shot driving a latch: a pulse tag of its own.
-	if !strings.Contains(src, "a b ( P os_r1_1 )") || !strings.Contains(src, "os_r1_1 ( S b )") {
+	if !strings.Contains(src, "RUNG r1 (* @logix verbatim text: 'XIC(a)XIC(b)ONS(s)OTL(b);'") || strings.Contains(src, "os_r1") {
 		t.Errorf("compound one-shot:\n%s", src)
 	}
 	// Bits of integers keep their spelling.
@@ -624,7 +626,7 @@ func TestRefusalsKeepTheProgramValid(t *testing.T) {
 		t.Errorf("the partial program must still check: %v\n%s", err, src)
 	}
 	var inc *writer.IncompleteImportError
-	if _, _, err := writer.Write(src, writer.Options{Controller: "Mini"}); !errors.As(err, &inc) || strings.Join(inc.Omitted, ",") != "rung 7 RES" {
+	if _, _, err := writer.Write(src, writer.Options{Controller: "Mini"}); !errors.As(err, &inc) || strings.Join(inc.Omitted, ",") != "rung 6 RES" {
 		t.Errorf("the partial program must not write: %v", err)
 	}
 	// XIC(a)OTE(b)XIC(b): the trailing contact drives nothing in Logix
@@ -638,7 +640,7 @@ func TestRefusalsKeepTheProgramValid(t *testing.T) {
 // leg, a one-shot inside a leg, parallel timers — come across as the
 // rungs they are, one per output leg, sharing the condition.
 func TestBranchOutputsAndHoistedBlocks(t *testing.T) {
-	tags := []string{"a:BOOL", "b:BOOL", "c:BOOL", "x:BOOL", "y:BOOL", "z:BOOL", "s2:BOOL", "n:DINT", "m:DINT", "t1:TIMER=1000", "t2:TIMER=2000"}
+	tags := []string{"a:BOOL", "b:BOOL", "c:BOOL", "x:BOOL", "y:BOOL", "z:BOOL", "s:BOOL", "s2:BOOL", "n:DINT", "m:DINT", "t1:TIMER=1000", "t2:TIMER=2000"}
 	doc := miniL5X(tags,
 		"XIC(c)[XIC(a)OTE(x) ,XIC(b) ]OTE(y);",
 		"XIC(c)[XIC(a)TON(t1,?,?) ,XIC(b) ]OTE(y);",
@@ -651,7 +653,9 @@ func TestBranchOutputsAndHoistedBlocks(t *testing.T) {
 	)
 	p := mustImport(t, doc)
 	for _, nt := range p.Notes {
-		if nt.Rung >= 0 {
+		// the one-shot inside a leg behind c keeps its Logix text: its
+		// pulse would need a tag the controller does not have
+		if nt.Rung >= 0 && nt.Rung != 3 {
 			t.Errorf("note: %s", nt)
 		}
 	}
@@ -662,8 +666,7 @@ func TestBranchOutputsAndHoistedBlocks(t *testing.T) {
 		"c a t1:TON(PT := T#1S)",
 		"c t1:TON(PT := T#1S)",
 		"c t2:TON(PT := T#2S)",
-		"c a ( P os_r3_1 )",
-		"c [ os_r3_1 | b ] ( z )",
+		"RUNG r3 (* @logix verbatim text: 'XIC(c)[XIC(a)ONS(s) ,XIC(b) ]OTE(z);'",
 		"c ( P x ) ( s2 )",
 		"c ( y )",
 		"c ( x )",
@@ -674,8 +677,8 @@ func TestBranchOutputsAndHoistedBlocks(t *testing.T) {
 			t.Errorf("missing %q in\n%s", want, src)
 		}
 	}
-	if strings.Count(src, "RUNG ") != 12 {
-		t.Errorf("want 12 rungs:\n%s", src)
+	if strings.Count(src, "RUNG ") != 11 || strings.Contains(src, "os_r3") {
+		t.Errorf("want 11 rungs, no pulse tag:\n%s", src)
 	}
 }
 

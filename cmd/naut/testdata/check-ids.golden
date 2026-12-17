@@ -104,6 +104,7 @@ logix/local-module
 logix/member
 logix/message
 logix/name
+logix/ons-storage
 logix/operand
 logix/pair-state
 logix/pragma

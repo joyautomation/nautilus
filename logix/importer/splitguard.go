@@ -154,14 +154,6 @@ func (rt *routine) indexInstrs(terms []l5x.Term) {
 	}
 }
 
-// synthRead is an XIC of a tag the import made (a one-shot's pulse tag),
-// placed where the instruction that made it stands in Logix.
-func (rt *routine) synthRead(tag string, at *l5x.Instr) *l5x.Instr {
-	in := &l5x.Instr{Mnemonic: "XIC", Args: []string{tag}}
-	rt.instrIdx[in] = rt.instrIdx[at]
-	return in
-}
-
 func instrText(in *l5x.Instr) string {
 	return in.Mnemonic + "(" + strings.Join(in.Args, ",") + ")"
 }

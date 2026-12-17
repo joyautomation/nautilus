@@ -7,7 +7,7 @@ import (
 	"github.com/joyautomation/nautilus/logix/writer"
 )
 
-var midrungTags = []string{"a:BOOL", "b:BOOL", "x:BOOL", "y:BOOL", "z:BOOL", "q:BOOL", "f:BOOL", "n:DINT", "m:DINT", "w:DINT", "t:TIMER=1500"}
+var midrungTags = []string{"a:BOOL", "b:BOOL", "x:BOOL", "y:BOOL", "z:BOOL", "q:BOOL", "f:BOOL", "n:DINT", "m:DINT", "w:DINT", "t:TIMER=1500", "keep1:BOOL", "keeps:DINT"}
 
 // ldBody is the LD body of src: its rungs, header to END_LD.
 func ldBody(src string) string {
@@ -23,9 +23,10 @@ func ldBody(src string) string {
 // names, and with no writer diagnostic), and writer.RoundTrip finds no
 // mismatch.
 //
-// The sources are spelled as the writer spells them (EQ, MOVE(0,n), a
-// leg-head one-shot without a space); how the import reads the export's
-// other spellings (EQU, CLR) is pinned elsewhere.
+// The sources are spelled as the writer spells them (EQ, MOVE(0,n), and
+// a carried one-shot at a leg's head with a space, as the export spells
+// it); how the import reads the export's other spellings (EQU, CLR) is
+// pinned elsewhere.
 func TestMidRungCoilImportsInPlace(t *testing.T) {
 	for _, c := range []struct{ rung, want string }{
 		{"XIC(a)OTE(x)XIC(b)OTE(y);", "a ( x ) b ( y )"},
@@ -38,7 +39,7 @@ func TestMidRungCoilImportsInPlace(t *testing.T) {
 		{"XIO(f)OTE(f)MOVE(1,m);", "/f ( f ) { m := 1 }"},
 		{"[XIC(a) ,XIO(x) ]OTE(x)MOVE(1,m);", "[ a | /x ] ( x ) { m := 1 }"},
 		{"ADD(n,1,n)OTL(f)MOVE(66,m);", "{ n := n + 1 } ( S f ) { m := 66 }"},
-		{"XIC(a)ONS(rt_s1)OTE(x)MOVE(1,m);", "+a ( x ) { m := 1 }"},
+		{"XIC(a)ONS(keep1)OTE(x)MOVE(1,m);", "(* @logix ONS a=keep1 *)\n    +a ( x ) { m := 1 }"},
 		{"XIC(a)TON(t,?,?)XIC(t.DN)OTE(x)MOVE(1,m);", "a t:TON(PT := T#1500MS) ( x ) { m := 1 }"},
 		{"XIC(a)OTE(x)TON(t,?,?);", "a ( x ) t:TON(PT := T#1500MS)"},
 		// coils in a branch mid-rung: the branch passes on what its legs do
@@ -52,14 +53,18 @@ func TestMidRungCoilImportsInPlace(t *testing.T) {
 		// in series)
 		{"EQ(n,20)EQ(m,0)[XIC(a) OTL(x) ,XIC(b) OTL(y) ,MOVE(0,n) ];", "EQ(n, 20) EQ(m, 0) [ a ( S x ) | b ( S y ) | { n := 0 } ]"},
 		{"EQ(n,60)[XIC(a) [OTL(x) ,OTU(y) ] ,XIC(b) OTL(z) ,MOVE(0,n) ];", "EQ(n, 60) [ a [ ( S x ) | ( R y ) ] | b ( S z ) | { n := 0 } ]"},
-		{"XIC(a)ONS(rt_s1)MOVE(10,n)[MOVE(1,m) ,OTU(x) OTU(y) ];", "+a { n := 10 } [ { m := 1 } | ( R x ) ( R y ) ]"},
-		{"[XIC(a)ONS(rt_s1) MOVE(10,n) ,XIC(b)ONS(rt_s2) MOVE(50,n) ][MOVE(1,m) ,OTU(x) OTU(y) ];", "[ +a { n := 10 } | +b { n := 50 } ] [ { m := 1 } | ( R x ) ( R y ) ]"},
+		{"XIC(a)ONS(keep1)MOVE(10,n)[MOVE(1,m) ,OTU(x) OTU(y) ];", "(* @logix ONS a=keep1 *)\n    +a { n := 10 } [ { m := 1 } | ( R x ) ( R y ) ]"},
+		{"[XIC(a) ONS(keeps.0) MOVE(10,n) ,XIC(b) ONS(keeps.1) MOVE(50,n) ][MOVE(1,m) ,OTU(x) OTU(y) ];", "(* @logix ONS a=keeps.0 @logix ONS b=keeps.1 *)\n    [ +a { n := 10 } | +b { n := 50 } ] [ { m := 1 } | ( R x ) ( R y ) ]"},
 	} {
 		t.Run(c.rung, func(t *testing.T) {
 			p := identity(t, miniL5X(midrungTags, c.rung), "Main", "Main.ld")
 			src := string(p.Files["Main.ld"])
-			if got := strings.TrimSpace(ldBody(src)); got != "RUNG r0\n    "+c.want {
-				t.Errorf("got\n%s\nwant\n  RUNG r0\n    %s", got, c.want)
+			want := "RUNG r0\n    " + c.want
+			if strings.HasPrefix(c.want, "(*") {
+				want = "RUNG r0 " + c.want // an ONS's storage bit, named in the header
+			}
+			if got := strings.TrimSpace(ldBody(src)); got != want {
+				t.Errorf("got\n%s\nwant\n  %s", got, want)
 			}
 			// and the writer's own comparator reads back what it wrote
 			if _, problems, err := writer.RoundTrip(src, writer.Options{Controller: "Mini", Libs: libsOf(p)}); err != nil || len(problems) > 0 {
@@ -186,19 +191,23 @@ func TestMidRungEdgeCoilLowersAsBefore(t *testing.T) {
 	}
 }
 
-// A coil right ahead of a compound one-shot would sit among the pulse
-// rung's trailing coils with the edge coil (logix/coil-edge), so the rung
-// splits as before; the one-shot tag the tried lowering declared is gone,
-// the one kept numbered as if it never was.
+// A coil right ahead of a compound one-shot: the one-shot drives more
+// than a lone OTE, which nautilus would split into a pulse rung and a pulse
+// tag the controller does not have, so the rung keeps its Logix text and
+// goes back as it came; the tried lowering declares nothing.
 func TestMidRungCoilAheadOfAOneShot(t *testing.T) {
-	p := mustImport(t, miniL5X(midrungTags, "XIC(a)OTE(x)ONS(s1)OTE(y)MOVE(1,m);"))
+	const rung = "XIC(a)OTE(x)ONS(keep1)OTE(y)MOVE(1,m);"
+	p := mustImport(t, miniL5X(midrungTags, rung))
 	src := string(p.Files["Main.ld"])
-	want := "RUNG r0\n    a ( x )\n\n  RUNG r0b\n    a ( P os_r0_1 )\n\n  RUNG r0c\n    os_r0_1 ( y ) { m := 1 }"
-	if got := strings.TrimSpace(ldBody(src)); got != want || strings.Count(src, "one-shot of a rung condition") != 1 {
-		t.Errorf("got\n%s\nwant\n  %s\n%s", got, want, src)
+	if got := strings.TrimSpace(ldBody(src)); !strings.HasPrefix(got, "RUNG r0 (* @logix verbatim") || strings.Contains(src, "one-shot of a rung condition") || strings.Contains(src, "os_r0") {
+		t.Errorf("got\n%s", src)
 	}
-	if _, diags, err := writer.Write(src, writer.Options{Controller: "Mini", Libs: libsOf(p)}); err != nil || len(diags) > 0 {
-		t.Errorf("write-back: %v %v\n%s", err, diags, src)
+	doc, diags, err := writer.Write(src, writer.Options{Controller: "Mini", Libs: libsOf(p)})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("write-back: %v %v\n%s", err, diags, src)
+	}
+	if !strings.Contains(string(doc), "<![CDATA["+rung+"]]>") {
+		t.Errorf("written back without %s:\n%s", rung, writtenRungs(string(doc)))
 	}
 }
 

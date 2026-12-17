@@ -227,7 +227,7 @@ type fbdRefusal struct{ reason, kind string }
 
 func (im *importer) lowerFBD(sc *scope, r *l5x.Routine, p *pou) *fbdLowering {
 	rt := &routine{im: im, sc: sc, p: p, edges: map[string]string{}, presetVar: map[string]string{}, resetCond: map[string]string{},
-		resetRung: map[string]int{}, presetLit: map[string]int64{}, timerReset: map[string]string{}, synth: map[string]bool{},
+		resetRung: map[string]int{}, presetLit: map[string]int64{}, timerReset: map[string]string{},
 		enable: map[int][]string{}, refs: map[string]int{}}
 	fl := &fbdLowering{rt: rt, conn: map[string]fbdValue{}, wires: map[string]bool{}, ran: map[string]bool{}, chips: map[int][]*chipUse{}, own: map[string][2]int{}}
 	body, err := l5x.ParseFBD(r)

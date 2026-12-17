@@ -36,6 +36,16 @@ storage bits to declare: the compiler generates the edge instance and keeps
 its state stable across unrelated edits. `-Tag` is the falling-edge
 contact.
 
+An imported `ONS` keeps its storage bit: `XIC(Run)ONS(Os1)OTE(Out)` comes
+across as `+Run ( Out )` with the rung's header naming the bit,
+`(* @logix ONS Run=Os1 *)`, and the Logix writer sends it back on `Os1`
+rather than on a storage tag of its own, so an online edit needs no new tag.
+You can write the same marker yourself to give an edge a BOOL the
+controller already has. `naut check` refuses a marker that fits no edge
+written as an `ONS` (one at the head of the rung or of a leg, or a lone
+`( P Out )`), and a bit anything else in the program, or in another program file, names. An `ONS` mid-rung
+that drives anything but one output coil keeps its Logix text for now.
+
 ## Timers and counters
 
 A timer or counter is a block instance in the rung. Power from the rung

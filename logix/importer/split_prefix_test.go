@@ -69,17 +69,16 @@ func TestSplitPrefixEvaluatedAgainRefused(t *testing.T) {
 }
 
 // The splits that evaluate the same prefix again to the same value stay:
-// a pure prefix nothing ahead writes, a write that comes after the rung
-// that reads it again, and a one-shot whose pulse tag carries the edge.
+// a pure prefix nothing ahead writes, and a write that comes after the
+// rung that reads it again.
 func TestSplitPrefixPureStillSplits(t *testing.T) {
 	tags := []string{"a:BOOL", "b:BOOL", "x:BOOL", "y:BOOL", "m:DINT", "Start:BOOL", "Run:BOOL", "Stop:BOOL", "t:TIMER=1500", "DN:BOOL", "c:COUNTER=5"}
 	for rung, want := range map[string][]string{
 		// a run of coils in series, the later one writing a tag nothing
 		// after it reads
-		"XIC(a)OTE(y)OTL(b)TON(t,?,?)MOVE(1,m);":        {"RUNG r0\n    a ( y ) ( S b )", "RUNG r0c\n    a { m := 1 }"},
-		"XIC(a)OTE(x)TON(t,?,?)MOVE(1,m);":              {"RUNG r0\n    a ( x )", "RUNG r0c\n    a { m := 1 }"},
-		"XIC(a)OTE(x)TON(t,?,?)XIC(b)OTE(a);":           {"RUNG r0\n    a ( x )", "RUNG r0c\n    a b ( a )"},
-		"XIC(a)XIC(b)ONS(s1)OTE(x)TON(t,?,?)MOVE(1,m);": {"RUNG r0b\n", "RUNG r0d\n"},
+		"XIC(a)OTE(y)OTL(b)TON(t,?,?)MOVE(1,m);": {"RUNG r0\n    a ( y ) ( S b )", "RUNG r0c\n    a { m := 1 }"},
+		"XIC(a)OTE(x)TON(t,?,?)MOVE(1,m);":       {"RUNG r0\n    a ( x )", "RUNG r0c\n    a { m := 1 }"},
+		"XIC(a)OTE(x)TON(t,?,?)XIC(b)OTE(a);":    {"RUNG r0\n    a ( x )", "RUNG r0c\n    a b ( a )"},
 		// a member name is not the tag of that name
 		"XIC(t.DN)OTE(DN)CTU(c,?,?)MOVE(1,m);": {"RUNG r0\n    t.Q ( DN )", "RUNG r0c\n    t.Q { m := 1 }"},
 		// the seal-in: OTE(Run) sets Run to the prefix's own value, and a
@@ -94,11 +93,7 @@ func TestSplitPrefixPureStillSplits(t *testing.T) {
 		// a timer in a leg is a rung of its own, ahead; the leg's
 		// condition is read again, and the leg after it reads Run
 		"XIC(a)[XIC(b)TON(t,?,?) ,XIC(Run) ]OTE(x);": {"t:TON(", "RUNG r0b\n"},
-		// so is a one-shot in a leg: its pulse tag carries the edge
-		"XIC(a)[XIC(b)ONS(s1) ,XIC(Run) ]OTE(x);": {"( P os_r0_1 )", "RUNG r0b\n"},
-		// a timer after the one-shot in that leg reads the pulse tag; a
-		// timer after a branch in a leg, that branch
-		"XIC(a)[XIC(b)ONS(s1)TON(t,?,?) ,XIC(Run) ]OTE(x);":        {"os_r0_1 t:TON(", "RUNG r0c\n"},
+		// a timer after a branch in a leg reads that branch
 		"XIC(a)[[XIC(b) ,XIC(Stop) ]TON(t,?,?) ,XIC(Run) ]OTE(x);": {"[ b | Stop ] t:TON(", "RUNG r0b\n"},
 		// a compare read again after a box ahead of it in Logix wrote
 		// its tag: Logix read it after that write as well
@@ -143,28 +138,24 @@ func TestSplitPrefixContinuationRung(t *testing.T) {
 	}
 }
 
-// A refused split leaves nothing of itself behind: no one-shot tag
-// declared for it, and no output role on a tag only it writes.
+// A refused split leaves nothing of itself behind: no output role on a
+// tag only it writes.
 func TestSplitPrefixRefusedLeavesNothing(t *testing.T) {
 	tags := []string{"a:BOOL", "b:BOOL", "x:BOOL", "y:BOOL", "z:BOOL", "n:DINT", "m:DINT", "t:TIMER=1500", "c:COUNTER=5"}
 	for _, c := range []struct {
 		name  string
 		rungs []string
 		out   []string // tags only the refused rung writes
-		pulse string   // the next one-shot's tag, numbered as if the refused rung were not there
 	}{
-		{"a split", []string{"XIC(a)XIC(b)ONS(s1)ADD(n,1,n)OTE(x)TON(t,?,?)MOVE(1,m);", "XIC(a)XIC(b)ONS(s2)OTE(y)MOVE(2,m);"}, []string{"x", "n"}, "os_r1_1"},
+		{"a split", []string{"XIC(a)ADD(n,1,n)OTE(x)TON(t,?,?)MOVE(1,m);"}, []string{"x", "n"}},
 		// a continuation rung folded onto its TOF's rung, refused
-		{"a continuation", []string{"XIC(a)TOF(t,?,?);", "XIC(t.DN)OTE(y)CTU(c,?,?)XIC(b)ONS(s1)OTE(x)MOVE(1,m);", "XIC(a)XIC(b)ONS(s2)OTE(z)MOVE(2,m);"}, []string{"y", "x"}, "os_r2_1"},
+		{"a continuation", []string{"XIC(a)TOF(t,?,?);", "XIC(t.DN)OTE(y)CTU(c,?,?)XIC(b)OTE(x)OTU(b)MOVE(1,m);"}, []string{"y", "x"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := mustImport(t, miniL5X(tags, c.rungs...))
 			src := string(p.Files["Main.ld"])
 			if !strings.Contains(src, "// not imported (split-prefix") {
 				t.Fatalf("want it refused:\n%s", src)
-			}
-			if !strings.Contains(src, c.pulse+" : BOOL") || strings.Count(src, "one-shot of a rung condition") != 1 {
-				t.Errorf("want one one-shot tag, %s, the refused rung's not declared:\n%s", c.pulse, src)
 			}
 			tf := string(p.Files["tags/logix.yaml"])
 			for _, tag := range c.out {

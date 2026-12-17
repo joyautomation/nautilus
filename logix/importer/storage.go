@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/logix/pragma"
 )
 
 // storage.go: whether a one-shot's storage bit is the one-shot's alone.
@@ -15,9 +15,11 @@ import (
 // nautilus's edges keep their own.
 
 // sharedONS refuses a rung with an ONS whose storage bit anything else
-// names. Every form an ONS lowers to (+x, ( P x ), a pulse tag) drops the
-// bit: whatever reads it would follow a tag nothing writes, and whatever
-// writes it would no longer hold the one-shot off. A contact counts, unlike
+// names. Every form an ONS lowers to (+x, -x, ( P x )) keeps its edge
+// memory in nautilus; the header names the bit for the Logix writer
+// (carryONS), but nautilus never writes it: whatever reads it would follow
+// a tag nothing writes, and whatever writes it would no longer hold the
+// one-shot off. A contact counts, unlike
 // for an OSR, whose bit stays (storageShared). It is asked of the whole
 // rung, ahead of the pre-pass: an ONS is lowered, folded into the next rung
 // or dropped with a leg that drives nothing in several places.
@@ -200,90 +202,6 @@ func (n tagNames) inLower(s string) bool {
 	return slices.ContainsFunc(n.names, func(t string) bool { return strings.Contains(s, t) }) && n.in(s)
 }
 
-// refStep is one step of a reference after its tag: a member or bit, or an
-// element's index.
-type refStep struct {
-	text  string
-	index bool
-}
-
-var refStepRe = regexp.MustCompile(`^\s*(?:\.\s*([A-Za-z0-9_]+)|\[([^\[\]]*)\])\s*`)
-
-// refSteps splits a reference (words[1].0) into its tag, lower-cased, and
-// steps. ok is false for an expression, or for anything it does not read
-// (a nested index, an indirect bit .[i]).
-func refSteps(ref string) (base string, steps []refStep, ok bool) {
-	ref = strings.ToLower(strings.TrimSpace(ref))
-	base = strings.TrimSpace(baseOf(ref))
-	if !identOnly.MatchString(base) {
-		return "", nil, false
-	}
-	for rest := ref[len(baseOf(ref)):]; rest != ""; {
-		m := refStepRe.FindStringSubmatch(rest)
-		if m == nil {
-			return "", nil, false
-		}
-		steps = append(steps, refStep{m[1] + m[2], m[1] == ""})
-		rest = rest[len(m[0]):]
-	}
-	return base, steps, true
-}
-
-var identOnly = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
-
-// apart reports whether references a and st are sure to be different data of
-// one tag: where they part, two members or bits (flags.1 beside flags.0),
-// or two elements whose literal indexes differ (ons[1] beside ons[0]). Not
-// so when one holds the other, or past an index that may be st's.
-func apart(a, st string) bool {
-	ba, sa, oka := refSteps(a)
-	bs, ss, oks := refSteps(st)
-	if !oka || !oks || ba != bs {
-		return false
-	}
-	for k := 0; k < len(sa) && k < len(ss); k++ {
-		if sa[k].index != ss[k].index {
-			return false
-		}
-		if sa[k].index {
-			if literalsDiffer(sa[k].text, ss[k].text) {
-				return true
-			}
-			if sa[k].text != ss[k].text {
-				return false
-			}
-			continue
-		}
-		x, errx := strconv.Atoi(sa[k].text)
-		y, erry := strconv.Atoi(ss[k].text)
-		if errx == nil && erry == nil {
-			if x != y {
-				return true
-			}
-		} else if sa[k].text != ss[k].text {
-			return true
-		}
-	}
-	return false
-}
-
-// literalsDiffer: two index lists of one length with, at one position, two
-// decimal literals of different value.
-func literalsDiffer(a, b string) bool {
-	la, lb := strings.Split(a, ","), strings.Split(b, ",")
-	if len(la) != len(lb) {
-		return false
-	}
-	for k := range la {
-		x, errx := strconv.Atoi(strings.TrimSpace(la[k]))
-		y, erry := strconv.Atoi(strings.TrimSpace(lb[k]))
-		if errx == nil && erry == nil && x != y {
-			return true
-		}
-	}
-	return false
-}
-
 // spansData are instructions that read or write more than the element their
 // operand names (a length, a file, a whole message), and may run on into a
 // structure's next member: no other element or member is sure to be apart.
@@ -326,7 +244,7 @@ func (rt *routine) namedElsewhere(self *l5x.Instr, arg int, readsHere, readsOthe
 			if i := strings.IndexByte(a, '['); i >= 0 && names.in(a[i:]) {
 				return true // an index reads it
 			}
-			if !spansData[strings.ToUpper(in.Mnemonic)] && apart(a, st) {
+			if !spansData[strings.ToUpper(in.Mnemonic)] && pragma.Apart(a, st) {
 				continue
 			}
 			return true
@@ -481,4 +399,76 @@ func (im *importer) holdsMessage(dt string, depth int) bool {
 		}
 	}
 	return false
+}
+
+// splitONS is why a rung whose ONS drives anything but one OTE keeps its
+// Logix text: in nautilus the pulse would need a tag of its own and a rung
+// of its own, and the controller has neither.
+const splitONS = "a one-shot mid-rung that drives anything but one OTE at the end of the rung: nautilus would need a pulse tag and a second rung the controller does not have"
+
+// carryONS names the storage bit of an ONS the rung lowers to an edge (+x
+// for XIC(x)ONS(st), -x for XIO(x)ONS(st)) or to the edge coil ( P y ) for
+// <cond>ONS(st)OTE(y). The edge keeps its own memory in nautilus, so st
+// would be dropped and the writer would name a storage tag of its own;
+// the header names st instead (@logix ONS x=st), and the writer writes
+// the ONS on it again. edge is the edge's tag or the coil's output, as
+// the rung names it. sharedONS has already refused a bit anything else
+// names. A bit with the name the writer gives the storage of an edge on
+// edge or on one of the export's names (rt_<rung>_<x>) is the writer's
+// own: it is dropped as before, and the writer names it again.
+//
+// kind is the edge's: + or - for an edge, P for the edge coil. The writer
+// hands a tag's markers to its edges in order, so a rung with one-shots of
+// two kinds on one tag, one of them carried, keeps its Logix text
+// (onsKinds): a reorder of its legs would move a bit from a rising to a
+// falling edge. The kind of a writer-named bit, which is dropped, counts
+// too: the writer would give a marker to the first edge on the tag,
+// whichever kind it is.
+func (rt *routine) carryONS(ons *l5x.Instr, kind, edge string, names ...string) *refusal {
+	if ons == nil || len(ons.Args) != 1 {
+		return refuse("ONS", "not one operand")
+	}
+	carried := true
+	for _, n := range append(names, edge) {
+		if pragma.EdgeStorage("ONS", ons.Args[0], n) {
+			carried = false
+			break
+		}
+	}
+	for _, e := range rt.onsEdges {
+		if strings.EqualFold(e.edge, edge) && e.kind != kind && (carried || e.carried) {
+			return refuse("ONS", "%s", onsKinds)
+		}
+	}
+	if !carried {
+		rt.onsEdges = append(rt.onsEdges, onsEdge{edge: edge, kind: kind})
+		return nil
+	}
+	st, err := rt.ref(ons.Args[0], "")
+	if err != nil {
+		return err
+	}
+	rt.markWritten(ons.Args[0])
+	rt.onsEdges = append(rt.onsEdges, onsEdge{edge: edge, kind: kind, carried: true})
+	rt.oneShots = append(rt.oneShots, pragma.OneShot{Instr: "ONS", Storage: st, Edge: edge})
+	return nil
+}
+
+// onsEdge is an ONS of the rung being lowered: its edge's tag (or the
+// edge coil's output), its kind, and whether its storage bit is carried
+// (named in the header) or the writer's own (dropped).
+type onsEdge struct {
+	edge, kind string
+	carried    bool
+}
+
+// onsKinds is why a rung with one-shots of two kinds on one tag keeps its
+// Logix text.
+const onsKinds = "one-shots of two kinds on one tag (XIC and XIO, or an edge and an edge coil): their storage bits would be matched to their edges by order alone, and a reorder of the legs would swap them"
+
+// onsIn reports whether a lowered rung body holds the edge an ONS became:
+// +edge, -edge or ( P edge ), alone or in a branch.
+func onsIn(body []string, edge string) bool {
+	re := regexp.MustCompile(`(?:^|[\s\[|])(?:[+-]` + regexp.QuoteMeta(edge) + `|\( P ` + regexp.QuoteMeta(edge) + ` \))(?:$|[\s\]|])`)
+	return slices.ContainsFunc(body, re.MatchString)
 }

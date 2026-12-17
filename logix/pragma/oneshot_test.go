@@ -6,7 +6,7 @@ import (
 )
 
 func TestOneShotMarker(t *testing.T) {
-	shots := []OneShot{{"OSR", "st"}, {"OSF", "flags.3"}}
+	shots := []OneShot{{"OSR", "st", ""}, {"OSF", "flags.3", ""}}
 	m := OneShotMarker(shots)
 	if m != "@logix OSR st @logix OSF flags.3" {
 		t.Fatalf("marker %q", m)
@@ -31,6 +31,37 @@ func TestOneShotMarker(t *testing.T) {
 	// a LIMIT marker beside it: each strips its own, words stay
 	if got := StripOneShots(StripLimit("band @logix LIMIT 1a2b3c4d @logix OSR st pulse")); got != "band pulse" {
 		t.Errorf("both stripped: %q", got)
+	}
+}
+
+// An ONS marker names the edge it belongs to and its storage bit, and
+// reads back in order beside OSR's; one that does not read so is named.
+func TestONSMarker(t *testing.T) {
+	shots := []OneShot{{"ONS", "Os1", "Run"}, {"OSR", "st", ""}, {"ONS", "flags.0", "Line_Out1"}}
+	m := OneShotMarker(shots)
+	if m != "@logix ONS Run=Os1 @logix OSR st @logix ONS Line_Out1=flags.0" {
+		t.Fatalf("marker %q", m)
+	}
+	if got := OneShots("pump " + m + " start"); !reflect.DeepEqual(got, shots) {
+		t.Errorf("read back %v", got)
+	}
+	if got := StripOneShots("pump " + m + " start"); got != "pump start" {
+		t.Errorf("stripped %q", got)
+	}
+	if got := OneShots("@logix ons arr[2].x=Ons.3"); !reflect.DeepEqual(got, []OneShot{{"ONS", "Ons.3", "arr[2].x"}}) {
+		t.Errorf("lower case, a member and a bit: %v", got)
+	}
+	for in, want := range map[string][]string{
+		m:                               nil,
+		"@logix ONS Run":                {"@logix ONS Run"},
+		"@logix ONS Run =Os1":           {"@logix ONS Run"},
+		"@logix ONS":                    {"@logix ONS"},
+		"@logix ONS Run=Os1 @logix ONS": {"@logix ONS"},
+		"@logix ONSET x":                nil,
+	} {
+		if got := BadONSMarkers(in); !reflect.DeepEqual(got, want) {
+			t.Errorf("BadONSMarkers(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

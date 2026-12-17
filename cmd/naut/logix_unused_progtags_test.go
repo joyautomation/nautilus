@@ -201,9 +201,10 @@ func TestLogixImportRecordedProgramsCarryUnusedTagsOnce(t *testing.T) {
 }
 
 // Review of #1880: a tag only a refused rung names is still declared (the
-// rung is refused, not its tags); a one-shot's storage bit, which folds
-// into an edge, is not; and a tag whose nautilus name another tag's
-// spelling took (Exit is Exit_, beside a tag Exit_) is noted by name.
+// rung is refused, not its tags); a one-shot's storage bit, which the
+// rung's header names (@logix ONS), is declared once; and a tag whose
+// nautilus name another tag's spelling took (Exit is Exit_, beside a tag
+// Exit_) is noted by name.
 func TestLogixImportUnusedTagsBesideRefusedAndFoldedRungs(t *testing.T) {
 	up := unusedUpload(t)
 	editFile(t, up, func(s string) string {
@@ -230,8 +231,8 @@ func TestLogixImportUnusedTagsBesideRefusedAndFoldedRungs(t *testing.T) {
 			t.Errorf("a tag only the refused rung names should be declared, %q missing:\n%s", want, ld)
 		}
 	}
-	if regexp.MustCompile(`(?m)^\s*Os\s*:`).Match(ld) {
-		t.Errorf("the one-shot's storage bit should not be a VAR:\n%s", ld)
+	if len(regexp.MustCompile(`(?m)^\s*Os\s*:`).FindAll(ld, -1)) != 1 || !strings.Contains(string(ld), "@logix ONS Run=Os *)") {
+		t.Errorf("the one-shot's storage bit should be declared once and named in its rung's header:\n%s", ld)
 	}
 	if n := strings.Count(out, "no rung names it, and it is not carried: its nautilus name Exit_ is "); n != 1 {
 		t.Errorf("one of Exit and Exit_ should be noted by name, %d notes:\n%s\n%s", n, out, ld)

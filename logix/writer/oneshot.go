@@ -174,3 +174,220 @@ var (
 	// varIdx is an index that is not a literal: [i], [n+1].
 	varIdx = regexp.MustCompile(`\[[^\]]*[^0-9,\]][^\]]*\]`)
 )
+
+// onsMark is one ONS storage bit a rung's header names (@logix ONS x=st),
+// and whether an edge of the rung took it.
+type onsMark struct {
+	pragma.OneShot
+	used bool
+}
+
+// onsMarks are the ONS markers of a rung header, in order.
+func onsMarks(header string) []onsMark {
+	var out []onsMark
+	for _, s := range pragma.OneShots(header) {
+		if s.Instr == "ONS" {
+			out = append(out, onsMark{OneShot: s})
+		}
+	}
+	return out
+}
+
+// takeONS gives the edge on ref the storage bit the header names for it:
+// the first marker keyed by ref no edge of the rung has taken yet, in the
+// order the writer reaches the edges. ok is false when none is left, and
+// the edge gets a storage tag of its own, as an edge with no marker does.
+// Only an edge the writer writes as an ONS asks: +x / -x at the head of
+// the rung or of a leg the rail feeds (kind + or -), and a lone trailing
+// ( P y ) (kind P). Every edge on a tag that has a marker is of one kind,
+// whether a marker is left for it or not: the order alone hands the
+// markers out, so with two kinds a reorder of the legs would move a bit
+// from a rising to a falling edge.
+func (c *rungCtx) takeONS(kind, ref string) (st string, ok bool) {
+	var marks []*onsMark
+	for i := range c.ons {
+		if norm(c.ons[i].Edge) == norm(ref) {
+			marks = append(marks, &c.ons[i])
+		}
+	}
+	if len(marks) == 0 {
+		return "", false
+	}
+	var m *onsMark
+	for _, mk := range marks {
+		if !mk.used {
+			m = mk
+			break
+		}
+	}
+	if c.onsKind == nil {
+		c.onsKind = map[string]string{}
+	}
+	if k, seen := c.onsKind[norm(ref)]; seen && k != kind {
+		e, st := marks[0].Edge, marks[0].Storage
+		if m != nil {
+			m.used = true // refused here, not left over
+			st = m.Storage
+		}
+		c.lw.diag(ruleONSStorage, c.r.Line, c.r.Name, "@logix ONS %s=%s: the edges on %s are of more than one kind on this rung (+%s, -%s or ( P %s )), and a marker names a storage bit for one of them; only their order says which bit is whose, so reordering the legs would give a rising edge's bit to a falling one: keep the edges of one kind on %s, or drop the markers", e, st, e, e, e, e, e)
+		return "", true
+	}
+	c.onsKind[norm(ref)] = kind
+	if m == nil {
+		return "", false
+	}
+	m.used = true
+	if why := c.onsStorageProblem(m.Storage); why != "" {
+		c.lw.diag(ruleONSStorage, c.r.Line, c.r.Name, "@logix ONS %s=%s: %s", m.Edge, m.Storage, why)
+		return "", true
+	}
+	st, ok = c.ref(m.Storage)
+	if !ok {
+		return "", true
+	}
+	return st, true
+}
+
+// checkONS refuses the ONS markers of the rung no edge took, and the ones
+// that do not read as @logix ONS x=st: either would leave an edge with a
+// storage tag the controller does not have, or the header with a note the
+// writer does not follow.
+func (c *rungCtx) checkONS() {
+	for _, bad := range pragma.BadONSMarkers(c.r.Comment) {
+		c.lw.diag(ruleONSStorage, c.r.Line, c.r.Name, "%q does not read as @logix ONS x=st (the edge's tag or the edge coil's output, =, the storage bit)", bad)
+	}
+	for _, m := range c.ons {
+		if !m.used {
+			c.lw.diag(ruleONSStorage, c.r.Line, c.r.Name, "@logix ONS %s=%s fits no edge on this rung: it names the storage bit of an edge +%s or -%s at the head of the rung or of a branch leg the rail feeds, or of a lone edge coil ( P %s ) at the rung's end, which are what the writer writes as an ONS; drop the marker, or put the edge back there",
+				m.Edge, m.Storage, m.Edge, m.Edge, m.Edge)
+		}
+	}
+}
+
+// onsStorageProblem says why st cannot be the storage bit of a carried
+// ONS, "" when it can. Logix's ONS reads and writes st; nautilus's edge
+// keeps a memory of its own and never writes st. The two agree only while
+// nothing else names st: a contact on it would read a bit nautilus never
+// sets, and a write would hold the one-shot off on the controller alone.
+func (c *rungCtx) onsStorageProblem(st string) string {
+	if varIdx.MatchString(st) {
+		return "a variable index picks the storage bit, and nautilus's edge has one memory for every element"
+	}
+	if !c.boolTarget(st) {
+		return st + " is not a BOOL or a bit of an integer"
+	}
+	if why := paramStorage(c.lw.model.Vars, c.r.POU, st); why != "" {
+		return why
+	}
+	if w := onsNamed(c.lw.model, c.r, st); w != "" {
+		return w + " also names " + st + ": nautilus never writes an ONS's storage bit, so the controller and nautilus would part; give the one-shot a bit nothing else names, or drop the marker"
+	}
+	return ""
+}
+
+// paramStorage says why st's tag cannot hold a one-shot's state in pou
+// ("" for a program, a block's own), "" when it can. A caller writes a
+// block's parameters (an input, and an output it reads or wires), so in a
+// block the storage bit is a VAR of the block; in a program, a parameter
+// of the program is refused the same way.
+func paramStorage(vars []ld.VarDecl, pou, st string) string {
+	root := refRoot(norm(st))
+	for _, v := range vars {
+		if v.POU != pou || norm(v.Name) != root {
+			continue
+		}
+		sec := strings.ToUpper(strings.Fields(v.Section + " VAR")[0])
+		switch {
+		case sec == "VAR":
+			return ""
+		case pou == "" && sec == "VAR_EXTERNAL":
+			return ""
+		}
+		return st + " is a " + sec + " of " + map[bool]string{true: "the program", false: pou}[pou == ""] + ": a caller can write it, and nautilus's edge never would; the storage bit of a one-shot is a VAR of its own"
+	}
+	return "" // in a block, a name it does not declare is not a BOOL to it (boolTarget)
+}
+
+// onsNamed says where else in self's POU st is named, "" for nowhere: an
+// operand of any element (a contact counts), a rung kept as Logix text,
+// or another one-shot's marker in a header (two one-shots on one bit).
+// Another bit or literal element of the same tag is other data
+// (pragma.Apart). Only self's own POU is read: the storage bit of a
+// carried ONS is the program's or the block's own.
+func onsNamed(m *ld.Model, self ld.Rung, st string) string {
+	names := namer(st)
+	ownMarkers := 0
+	for _, r := range m.Rungs {
+		if r.POU != self.POU {
+			continue
+		}
+		where := "rung " + r.Name
+		for _, s := range pragma.OneShots(r.Comment) {
+			if names(s.Storage) {
+				if r.Line == self.Line && s.Instr == "ONS" && ownMarkers == 0 && norm(s.Storage) == norm(st) {
+					ownMarkers++ // the marker being asked about
+					continue
+				}
+				return "the one-shot marker @logix " + s.Instr + " on " + where
+			}
+		}
+		if r.Verbatim != nil {
+			if names(r.Verbatim.Text) {
+				return where + " (kept as Logix text)"
+			}
+			continue
+		}
+		found := false
+		var walk func([]ld.Element)
+		walk = func(elems []ld.Element) {
+			for _, e := range elems {
+				found = found || names(e.Ref) || names(e.Args) || names(e.Text) || names(e.Inst)
+				for _, leg := range e.Legs {
+					walk(leg)
+				}
+			}
+		}
+		walk(r.Elements)
+		r.EachCoil(func(e ld.Element) { found = found || names(e.Ref) })
+		if found {
+			return where
+		}
+	}
+	return ""
+}
+
+// namer says whether operand text names st: a reference to st's tag that
+// is not other data (another bit, another literal element).
+func namer(st string) func(string) bool {
+	root := refRoot(norm(st))
+	var names func(text string) bool
+	names = func(text string) bool {
+		for _, ix := range operandRe.FindAllStringIndex(text, -1) {
+			if ix[0] > 0 && strings.ContainsRune(".0123456789_", rune(text[ix[0]-1])) {
+				continue // a member, a bit or part of a longer name
+			}
+			if ix[1] < len(text) && text[ix[1]] == '(' {
+				continue // an instruction or a function
+			}
+			tok := text[ix[0]:ix[1]]
+			if refRoot(norm(tok)) == root && !pragma.Apart(tok, st) {
+				return true
+			}
+			// an index reads the names in it: Arr[Shots] reads Shots
+			for _, in := range indexRe.FindAllStringSubmatch(tok, -1) {
+				if names(in[1]) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return names
+}
+
+// indexRe is one index of a reference, its text inside the brackets.
+var indexRe = regexp.MustCompile(`\[([^\[\]]*)\]`)
+
+// operandRe is a reference in operand text: a name with its members, bits
+// and literal or variable indexes.
+var operandRe = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*[A-Za-z0-9_]+|\s*\[[^\[\]]*\])*`)

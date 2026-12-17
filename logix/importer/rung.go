@@ -42,6 +42,9 @@ type routine struct {
 	// oneShots: the OSRs and OSFs the rung being lowered carried as
 	// ( P q ) ( st ); the rung's header names them (pragma.OneShotMarker).
 	oneShots []pragma.OneShot
+	// onsEdges: the ONSs of the rung being lowered that became edges, in
+	// order, carried or not (carryONS).
+	onsEdges []onsEdge
 	// enableLimits: the LIMITs of an enable helper's condition, by the call rung they land on.
 	enableLimits map[int][][4]string
 	// realExpr: the CPT being lowered computes in REAL (#782).
@@ -75,12 +78,6 @@ type routine struct {
 	enable map[int][]string
 	// refs counts operand bases, for the preset fold.
 	refs map[string]int
-	// pulses counts the one-shot tags made for compound ONS; curName is
-	// the rung being lowered, for their names.
-	pulses  int
-	curName string
-	// synth are the tags this import made (one-shots), resolvable by name.
-	synth map[string]bool
 	// presetCalc maps a timer/counter instance whose PRE the logic writes
 	// (MUL(sp,1000,t.PRE)) to the variable that carries it (#700): every
 	// write and read of t.PRE goes to it, and the call binds it, so the
@@ -121,7 +118,7 @@ var (
 
 // lowerRoutine imports one ladder routine into p.
 func (im *importer) lowerRoutine(sc *scope, r *l5x.Routine, p *pou) {
-	rt := &routine{im: im, sc: sc, p: p, edges: map[string]string{}, presetVar: map[string]string{}, resetCond: map[string]string{}, resetRung: map[string]int{}, presetLit: map[string]int64{}, timerReset: map[string]string{}, synth: map[string]bool{}, enable: map[int][]string{}, refs: map[string]int{}}
+	rt := &routine{im: im, sc: sc, p: p, edges: map[string]string{}, presetVar: map[string]string{}, resetCond: map[string]string{}, resetRung: map[string]int{}, presetLit: map[string]int64{}, timerReset: map[string]string{}, enable: map[int][]string{}, refs: map[string]int{}}
 	for _, rg := range r.Rungs {
 		pr := &parsed{rg: rg}
 		terms, err := l5x.ParseRung(rg.Text)
@@ -691,10 +688,9 @@ func (rt *routine) lower(i int, pr *parsed) {
 		rt.keepCallOrSkip(i, pr, pr.refused.reason, pr.refused.text)
 		return
 	}
-	rt.curName = fmt.Sprintf("r%d", pr.rg.Number)
 	rt.placed = nil
 	rt.limits = rt.enableLimits[i]
-	rt.oneShots = nil
+	rt.oneShots, rt.onsEdges = nil, nil
 	rt.elems, rt.instrIdx = map[string]elemSrc{}, map[*l5x.Instr]int{}
 	// The en_ helper rung's conditions ran ahead of this rung.
 	en := termInstrs(rt.enableTerms[i])
@@ -791,7 +787,7 @@ func (rt *routine) lower(i int, pr *parsed) {
 		}
 		var shots []pragma.OneShot // the one-shots this rung carries
 		for _, sh := range rt.oneShots {
-			if slices.Contains(body, "( "+sh.Storage+" )") {
+			if sh.Instr == "ONS" && onsIn(body, sh.Edge) || sh.Instr != "ONS" && slices.Contains(body, "( "+sh.Storage+" )") {
 				shots = append(shots, sh)
 			}
 		}
@@ -989,7 +985,7 @@ func holdsEdgeCoil(terms []l5x.Term) bool {
 // returns what undoes it, for a lowering tried and then done again.
 func (rt *routine) attempt() (restore func()) {
 	undo := rt.mark()
-	limits, shots := len(rt.limits), len(rt.oneShots)
+	limits, shots, onsEdges := len(rt.limits), len(rt.oneShots), len(rt.onsEdges)
 	elems := make(map[string]elemSrc, len(rt.elems))
 	for t, src := range rt.elems {
 		elems[t] = maps.Clone(src)
@@ -999,6 +995,7 @@ func (rt *routine) attempt() (restore func()) {
 		undo()
 		rt.limits = rt.limits[:limits]
 		rt.oneShots = rt.oneShots[:shots]
+		rt.onsEdges = rt.onsEdges[:onsEdges]
 		rt.elems = elems
 		rt.placed = placed
 	}
@@ -1316,8 +1313,7 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 			// when the boxes come after the blocks. When every box comes
 			// first and the branch ends the rung, the blocks go after it,
 			// so a box reading a block's state reads it before the block
-			// runs, as on the controller (#778); a one-shot's pulse rung
-			// stays ahead, since the legs read it. Boxes on both sides of
+			// runs, as on the controller (#778). Boxes on both sides of
 			// a block fit neither order, so that rung is refused.
 			if len(hoisted) > 0 {
 				switch branchOrder(t.Legs) {
@@ -1371,11 +1367,18 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 					if m == "XIO" {
 						sign = "-"
 					}
+					// the writer's ( P y ) at the end is XIC(x)ONS(rt_<rung>_y)OTE(y)
+					names := []string{in.Args[0]}
+					if i+3 == len(terms) {
+						if ote := instrIs(terms[i+2], "OTE"); ote != nil && len(ote.Args) == 1 {
+							names = append(names, ote.Args[0])
+						}
+					}
+					if err := rt.carryONS(ons, sign, ref, names...); err != nil {
+						return nil, err
+					}
 					cur = termInstrs(terms[i : i+2]) // an edge: the one-shot's state
 					add(sign + ref)
-					if len(ons.Args) == 1 {
-						rt.edges["st:"+strings.ToLower(ons.Args[0])] = ""
-					}
 					i++
 					continue
 				}
@@ -1387,19 +1390,19 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 			add(c...)
 		case m == "ONS":
 			// A one-shot of the condition so far. Driving one OTE, it is
-			// the rising-edge coil ( P x ). Driving anything else, the
-			// pulse gets a tag of its own: <cond> ( P os_rN ), then
-			// os_rN <rest> — exactly what the ONS did, in two rungs.
+			// the rising-edge coil ( P x ), its storage bit named in the
+			// header (carryONS). Driving anything else, the rung keeps
+			// its Logix text (splitONS).
 			if len(parts) == 0 {
 				return nil, refuse("ONS", "a one-shot with nothing ahead of it")
-			}
-			if len(in.Args) == 1 {
-				rt.edges["st:"+strings.ToLower(in.Args[0])] = ""
 			}
 			if i+2 == len(terms) {
 				if ote := instrIs(terms[i+1], "OTE"); ote != nil && len(ote.Args) == 1 {
 					ref, err := rt.ref(ote.Args[0], "")
 					if err != nil {
+						return nil, err
+					}
+					if err := rt.carryONS(in, "P", ref, ote.Args[0]); err != nil {
 						return nil, err
 					}
 					rt.markWritten(ote.Args[0])
@@ -1411,16 +1414,10 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 			if i+1 == len(terms) {
 				return nil, refuse("ONS", "a one-shot at the rung's end drives nothing")
 			}
-			pulse := rt.pulseTag()
-			emit(append(append([]string(nil), parts...), "( P "+pulse+" )"))
-			// The rungs after read the pulse tag, which only the pulse
-			// rung writes: the edge is taken once.
-			rt.noteElems([]string{pulse}, []*l5x.Instr{rt.synthRead(pulse, in)})
-			rest, err := rt.split(terms[i+1:], []string{pulse})
-			if err != nil {
-				return nil, err
-			}
-			return append(out, rest...), nil
+			// The pulse would need a tag of its own, which the controller
+			// does not have: until the writer folds the two rungs back
+			// into one, the rung keeps its Logix text.
+			return nil, refuse("ONS", "%s", splitONS)
 		case m == "OSR" || m == "OSF":
 			// OSR(st,q): q is TRUE one scan when the rung-in rises; the
 			// rung-in passes on, and st holds it. That is the ( P q )
@@ -1881,6 +1878,9 @@ func (rt *routine) seriesOpt(legs [][]l5x.Term, branch, atHead, coils bool) ([]s
 					if m == "XIO" {
 						sign = "-"
 					}
+					if err := rt.carryONS(instrIs(leg[i+1], "ONS"), sign, ref, in.Args[0]); err != nil {
+						return nil, err
+					}
 					parts = append(parts, sign+ref)
 					i++
 					continue
@@ -2110,9 +2110,6 @@ func (rt *routine) ref(a string, blockType string) (string, *refusal) {
 	}
 	base := baseOf(a)
 	rest := a[len(base):]
-	if rt.synth[strings.ToLower(base)] && rest == "" {
-		return base, nil // a one-shot tag this import made
-	}
 	f := rt.sc.lookup(base)
 	if f == nil {
 		return "", refuse("undefined", "tag %s is not in scope", base)
@@ -2497,36 +2494,14 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound boo
 }
 
 // mark notes what lowering a rung changes beyond its own text, and
-// returns what undoes it for a rung that is then refused: the one-shot
-// tags it declared (and their numbering) and the tags it marked written
-// (an output role). A refused rung is a comment, and its lowering leaves
-// neither behind.
+// returns what undoes it for a rung that is then refused: the tags it
+// marked written (an output role). A refused rung is a comment, and its
+// lowering leaves none behind.
 func (rt *routine) mark() (undo func()) {
-	pulses, n := rt.pulses, len(rt.p.decls)
 	written := maps.Clone(rt.im.written)
 	return func() {
-		decls := rt.p.decls[:n]
-		for _, d := range rt.p.decls[n:] {
-			if d.Comment == pulseComment {
-				delete(rt.p.declIdx, strings.ToLower(d.Section+":"+d.Name))
-				continue
-			}
-			decls = append(decls, d)
-		}
-		rt.p.decls = decls
-		rt.pulses, rt.im.written = pulses, written
+		rt.im.written = written
 	}
-}
-
-const pulseComment = "one-shot of a rung condition (Logix ONS)"
-
-// pulseTag names the one-shot tag a compound ONS gets, declared as a
-// program-local BOOL.
-func (rt *routine) pulseTag() string {
-	rt.pulses++
-	name := fmt.Sprintf("os_%s_%d", rt.curName, rt.pulses)
-	rt.p.declare(decl{Name: name, Type: "BOOL", Section: "VAR", Comment: pulseComment})
-	return name
 }
 
 // hoistBlocks moves TON/TOF/CTU instructions out of branch legs onto rungs
@@ -2542,6 +2517,9 @@ func (rt *routine) hoistBlocks(legs [][]l5x.Term, prefix []string) ([][]l5x.Term
 		var condSoFar []string
 		for _, t := range leg {
 			if t.Instr == nil {
+				if legHeadONS(kept) && hasHoistable(t.Legs) {
+					return nil, nil, refuse("ONS", "%s", hoistONS)
+				}
 				inner, h, err := rt.hoistBlocks(t.Legs, append(append([]string(nil), prefix...), condSoFar...))
 				if err != nil {
 					return nil, nil, err
@@ -2559,6 +2537,9 @@ func (rt *routine) hoistBlocks(legs [][]l5x.Term, prefix []string) ([][]l5x.Term
 			}
 			m := strings.ToUpper(t.Instr.Mnemonic)
 			if hoistable[m] {
+				if legHeadONS(kept) {
+					return nil, nil, refuse("ONS", "%s", hoistONS)
+				}
 				var text string
 				var err *refusal
 				if m == "MSG" {
@@ -2577,26 +2558,13 @@ func (rt *routine) hoistBlocks(legs [][]l5x.Term, prefix []string) ([][]l5x.Term
 			if m == "ONS" {
 				// A one-shot of the leg's condition so far (with the
 				// prefix it inherits). At the head of a rail-fed leg
-				// after one contact it stays for series() as +x; else the
-				// pulse gets a tag: prefix cond ( P os ), and the leg
-				// reads os from there.
+				// after one contact it stays for series() as +x; else
+				// the rung keeps its Logix text (splitONS).
 				if len(prefix) == 0 && len(kept) == 1 && kept[0].Instr != nil && instrIs(kept[0], "XIC", "XIO") != nil {
 					kept = append(kept, t)
 					continue
 				}
-				if len(t.Instr.Args) == 1 {
-					rt.edges["st:"+strings.ToLower(t.Instr.Args[0])] = ""
-				}
-				pulse := rt.pulseTag()
-				rt.noteElems([]string{"( P " + pulse + " )"}, []*l5x.Instr{t.Instr})
-				body := append(append(append([]string(nil), prefix...), condSoFar...), "( P "+pulse+" )")
-				hoisted = append(hoisted, body)
-				rt.synth[strings.ToLower(pulse)] = true
-				read := rt.synthRead(pulse, t.Instr)
-				kept = []l5x.Term{{Instr: read}}
-				condSoFar = []string{pulse}
-				rt.noteElems(condSoFar, []*l5x.Instr{read})
-				continue
+				return nil, nil, refuse("ONS", "%s", splitONS)
 			}
 			kept = append(kept, t)
 			switch {
@@ -2622,6 +2590,27 @@ func (rt *routine) hoistBlocks(legs [][]l5x.Term, prefix []string) ([][]l5x.Term
 		outLegs = append(outLegs, kept)
 	}
 	return outLegs, hoisted, nil
+}
+
+// hoistONS is why a leg whose head is a one-shot keeps the rung's Logix
+// text when a block behind it would be hoisted to a rung of its own: the
+// hoisted rung would run the block on the leg's condition, not on its
+// one-scan pulse.
+const hoistONS = "a timer, counter or message behind a one-shot at the head of a branch leg: nautilus would move it to a rung of its own, where it would run on the condition and not on the one-shot's pulse"
+
+// legHeadONS says whether a leg so far holds the one-shot kept at its head.
+func legHeadONS(kept []l5x.Term) bool {
+	return slices.ContainsFunc(kept, func(t l5x.Term) bool { return instrIs(t, "ONS") != nil })
+}
+
+// hasHoistable says whether legs hold, at any depth, a block hoistBlocks
+// moves to a rung of its own.
+func hasHoistable(legs [][]l5x.Term) bool {
+	found := false
+	for _, leg := range legs {
+		walkTerms(leg, func(in *l5x.Instr) { found = found || hoistable[strings.ToUpper(in.Mnemonic)] })
+	}
+	return found
 }
 
 // legPassive reports whether a leg with no coil only tests: contacts,

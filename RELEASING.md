@@ -533,5 +533,13 @@ its tag:
     alias or a COP or MOVE over its word also used its storage bit, and
     the edge no longer held the one-shot off. `naut logix diff` against the
     controller's export shows such a rung as CHANGED.
+  - **Importing again also keeps each ONS's storage bit** (task
+    logix-ons-storage-carry). The rung's header names it,
+    `(* @logix ONS Run=Os1 *)`, and the Logix writer writes the ONS on that
+    bit, so a routine with one-shots no longer needs a new tag, which an
+    online edit refuses. A project imported earlier reads as before, with
+    generated storage tags, until it is imported again. Importing again
+    also turns a mid-rung one-shot that drives anything but one OTE back
+    into Logix text, which nautilus does not simulate.
 
 After that release, remove this paragraph.
