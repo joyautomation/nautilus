@@ -179,7 +179,9 @@ func presetWayOut(v writer.CodeValue, got int64) string {
 // kept tune at the value the base held for it: a kept tune never becomes
 // the base (the next edit would read the unchanged source as changed in
 // it), and an entry for a preset the source no longer states as a literal
-// goes (logic, a MOVE, may set that preset now).
+// goes (logic, a MOVE, may set that preset now). A transfer in doubt
+// clears them (naut's holdPresets): the controller may run such logic
+// now, and an entry left from before would keep its value as a tune.
 
 // presetCode says v is a timer's or counter's preset of a program or
 // controller tag: what the base of a one-routine project records.

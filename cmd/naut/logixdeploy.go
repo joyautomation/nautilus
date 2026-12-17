@@ -67,7 +67,7 @@ through logixd, and then — on request — puts it on the controller:
                without a record any difference is refused. A verified
                download or online edit of a one-routine project records
                there the presets the controller holds at the project's
-               value (commit it).
+               value (commit it); one in doubt clears them.
   --download   DOWNLOAD: stops the controller and replaces its project.
                Without --yes it prints the PLAN and sends nothing: the
                controller's mode and what happens to it (Run → Program,
@@ -628,6 +628,15 @@ func runLogixDeploy(args []string) (code int) {
 		for _, d := range rep.Diffs {
 			fmt.Println("  " + d)
 		}
+		// A verified transfer records its presets; one in doubt clears
+		// them (holdPresets).
+		line, warning := holdPresets(dir, rep, err)
+		if warning != "" {
+			fmt.Fprintln(os.Stderr, "naut logix deploy: warning:", warning)
+		}
+		if line != "" {
+			fmt.Println(line)
+		}
 	}
 	if err != nil {
 		var fr *deploy.FlagDownloadsRefusedError
@@ -674,15 +683,6 @@ func runLogixDeploy(args []string) (code int) {
 			return 1
 		}
 		return reportErr("deploy", err)
-	}
-	if !records {
-		line, warning := holdPresets(dir, rep, nil)
-		if warning != "" {
-			fmt.Fprintln(os.Stderr, "naut logix deploy: warning:", warning)
-		}
-		if line != "" {
-			fmt.Println(line)
-		}
 	}
 	if rep.ModeWarning != "" {
 		fmt.Fprintln(os.Stderr, "naut logix deploy: WARNING: "+rep.ModeWarning)

@@ -1175,7 +1175,14 @@ and build it, and then:
   - no record of it (a project last sent by an older naut, or a record
     that does not read): refused, as above; nobody can tell who changed
     it. A record that does not read is never written over.
-  A transfer that failed, was refused or is in doubt records nothing. A
+  A transfer that failed or was refused records nothing. One in doubt
+  (OUTCOME UNKNOWN) clears the record's presets: the controller may now
+  run logic that set one, and until a verified download or online edit
+  records them again any difference is refused. The record judges the
+  source and controller by what it says, so check it out with the source
+  it was written for: a record and a source taken back together (a git
+  checkout of an older commit) read a value a later download put on the
+  controller as tuned there. A
   message parameter, and a preset in a function block's body, are never
   judged by the record: any difference refuses.
   An FBD program goes as an online import of its routine

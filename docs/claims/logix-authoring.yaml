@@ -1924,7 +1924,8 @@ claims:
       source still holds the value logix-base.json recorded at the last
       verified transfer; changed in the source it needs a download, changed
       on both sides it is refused naming both values, and without a record
-      it is refused. Only a verified transfer records, never a kept tune.
+      it is refused. Only a verified transfer records, never a kept tune,
+      and a transfer in doubt clears the record's presets.
     source: "#the-loop"
     tests:
       - go ./logix/deploy TestOnlineEditJudgesAPresetByTheBase
@@ -1935,6 +1936,8 @@ claims:
       - go ./logix/deploy TestHoldPresets
       - go ./cmd/naut TestLogixDeployOnlineJudgesAPresetByTheBase
       - go ./cmd/naut TestLogixServeOnlineEditJudgesAPresetByTheBase
+      - go ./cmd/naut TestLogixServeOnlineEditInDoubtClearsTheRecord
+      - go ./cmd/naut TestLogixServeDownloadRecordsItsPresets
     partial: true
     note: >-
       In CI against a stand-in for logixd and the controller; the Echo run

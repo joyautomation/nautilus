@@ -18,6 +18,9 @@ import (
 // records the presets the controller holds at the project's value in
 // logix-base.json.
 
+// sdkStopped is an import's answer that the SDK service stopped: in doubt.
+var sdkStopped = map[string]any{"kind": "sdk_service_stopped", "fatal": true, "message": "the Logix Designer SDK service (LdSdkService) is not running"}
+
 // timerFillSrc is the Fill program with a timer whose preset is T#2S.
 var timerFillSrc = strings.Replace(strings.Replace(fillLadder, "    Step : DINT;\n", "    Step : DINT;\n    d : TON;\n    Done : BOOL;\n", 1), "END_LD", "  RUNG wait Start d:TON(PT := T#2S) ( Done )\nEND_LD", 1)
 
@@ -229,6 +232,63 @@ func TestLogixDeployOnlineJudgesAPresetByTheBase(t *testing.T) {
 		}
 	})
 
+	// A transfer in doubt (review of #1973): the controller may now run
+	// logic, a MOVE, that set d's preset. The record is cleared, so the
+	// next online edit refuses the difference instead of keeping the
+	// MOVE's value as "tuned on the controller".
+	for _, c := range []struct {
+		name string
+		args []string
+		src  string // what is sent
+		fail func(f *fakeLogixd)
+		// ctrl is what the controller runs after it: it took the
+		// transfer, and d's preset is not the record's.
+		ctrl func(t *testing.T, built string) string
+		want string // the refusal of the online edit after it
+	}{
+		// Its logic (a MOVE, an HMI) set d to 7000.
+		{name: "an online edit in doubt clears the record", args: []string{"--online"}, src: timerFillEdited,
+			fail: func(f *fakeLogixd) { f.importFails = sdkStopped },
+			ctrl: tuned, want: "d.PRE: 7000 on the controller, 2000 in the project"},
+		// It holds the 9000 the download sent.
+		{name: "a download in doubt clears the record", args: []string{"--download", "--yes", "--program-mode", "--confirm", "Line"},
+			src:  strings.Replace(timerFillEdited, "T#2S", "T#9S", 1),
+			fail: func(f *fakeLogixd) { f.mode, f.downloadFails = "Program", "the controller dropped the connection" },
+			ctrl: func(_ *testing.T, built string) string { return built }, want: "d.PRE: 9000 on the controller, 2000 in the project"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, url, stop := newFakeLogixd(t)
+			defer stop()
+			// A download confirmed by flags needs an audit path.
+			dir := writesFillProject(t, url, "allowed", withDownloads(auditPathLine))
+			writeFiles2(t, dir, map[string]string{"Fill.ld": timerFillSrc})
+			runsFill(t, f, url, dir)
+			withBase(t, dir, "2000")
+			c.fail(f)
+			writeFiles2(t, dir, map[string]string{"Fill.ld": c.src})
+			out, errOut, code := deployOnline(t, url, dir, c.args...)
+			if code != 1 || !strings.Contains(errOut, "OUTCOME UNKNOWN") {
+				t.Fatalf("exit %d; want a transfer in doubt\n%s%s", code, out, errOut)
+			}
+			b, err := deploy.ReadBase(dir)
+			if err != nil || b == nil || len(b.Settings) != 0 {
+				t.Errorf("the base after it: %+v, %v; want it there, with no preset", b, err)
+			}
+			if !strings.Contains(out, "cleared the presets in "+filepath.Join(dir, deploy.BaseName)+": the transfer is in doubt") {
+				t.Errorf("no line says the record was cleared:\n%s", out)
+			}
+			// The controller took it; the source is put back and an
+			// online edit tried.
+			f.importFails, f.downloadFails, f.mode = nil, "", "Run"
+			f.controllerL5X, f.seen = c.ctrl(t, builtTimerFill(t, c.src)), nil
+			writeFiles2(t, dir, map[string]string{"Fill.ld": timerFillSrc})
+			out, errOut, code = deployOnline(t, url, dir, "--online")
+			if code != 1 || imported(f) || !strings.Contains(errOut, c.want) {
+				t.Errorf("after it: exit %d, imported %v; want the difference refused\n%s%s", code, imported(f), out, errOut)
+			}
+		})
+	}
+
 	t.Run("an unreadable base is not written over", func(t *testing.T) {
 		f, url, dir, stop := timerFillProject(t, nil)
 		defer stop()
@@ -291,6 +351,41 @@ func TestLogixServeOnlineEditJudgesAPresetByTheBase(t *testing.T) {
 	}
 }
 
+// The editor's online edit in doubt clears the record (review of #1973).
+func TestLogixServeOnlineEditInDoubtClearsTheRecord(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	f, url, dir, stop := timerFillProject(t, nil)
+	defer stop()
+	b := deploy.NewBase()
+	b.Settings["Fill.d.PRE"] = "2000"
+	if err := b.Write(dir); err != nil {
+		t.Fatal(err)
+	}
+	run := func(src string) (string, error) {
+		var lines []string
+		var err error
+		captureStderr(t, func() int {
+			pl, release := servePlane(t, dir, url)
+			defer release()
+			_, err = pl.Deploy(context.Background(), src, func(l string) { lines = append(lines, l) })
+			return 0
+		})
+		return strings.Join(lines, "\n"), err
+	}
+	f.importFails = sdkStopped
+	if out, err := run(timerFillEdited); err == nil || !strings.Contains(err.Error(), "OUTCOME UNKNOWN") {
+		t.Fatalf("err = %v; want the edit in doubt\n%s", err, out)
+	}
+	if got := presetBaseFile(t, dir); got != "" {
+		t.Errorf("the base holds d at %q after an edit in doubt, want no entry", got)
+	}
+	f.importFails, f.seen = nil, nil
+	f.controllerL5X = tuned(t, builtTimerFill(t, timerFillEdited))
+	if _, err := run(timerFillSrc); err == nil || imported(f) || !strings.Contains(err.Error(), "d.PRE: 7000 on the controller, 2000 in the project") {
+		t.Errorf("after it: %v, imported %v; want the difference refused", err, imported(f))
+	}
+}
+
 // The editor's download records the presets it verified on the
 // controller; one that fails writes nothing.
 func TestLogixServeDownloadRecordsItsPresets(t *testing.T) {
@@ -299,10 +394,12 @@ func TestLogixServeDownloadRecordsItsPresets(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		fails string
+		base  bool // a record of d at 2000 before it
 		want  string
 	}{
 		{name: "verified", want: "2000"},
 		{name: "failed", fails: "the controller refused the download"},
+		{name: "in doubt over a record", fails: "the controller dropped the connection", base: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, url, stop := newFakeLogixd(t)
@@ -311,6 +408,13 @@ func TestLogixServeDownloadRecordsItsPresets(t *testing.T) {
 			writeFiles2(t, dir, map[string]string{"Fill.ld": timerFillSrc})
 			f.controllerL5X, f.mode = tuned(t, built), "Program"
 			f.downloadFails = c.fails
+			if c.base {
+				b := deploy.NewBase()
+				b.Settings["Fill.d.PRE"] = "2000"
+				if err := b.Write(dir); err != nil {
+					t.Fatal(err)
+				}
+			}
 			f.hook = func(r *http.Request) {
 				if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/download") && c.fails == "" {
 					f.controllerL5X = built
@@ -328,6 +432,9 @@ func TestLogixServeDownloadRecordsItsPresets(t *testing.T) {
 			}
 			if got := presetBaseFile(t, dir); got != c.want {
 				t.Errorf("the base holds d at %q, want %q", got, c.want)
+			}
+			if _, err := os.Stat(filepath.Join(dir, deploy.BaseName)); (c.base || c.want != "") == os.IsNotExist(err) {
+				t.Errorf("the base is there: %v, want %v", !os.IsNotExist(err), c.base || c.want != "")
 			}
 		})
 	}
