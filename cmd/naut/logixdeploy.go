@@ -164,9 +164,15 @@ type logixProject struct {
 	// a write of the whole project sends them (projectDefinitions); nil for
 	// none, and for a project read one task or one file at a time.
 	definitions *logixDefs
-	host        string
-	slot, port  int
-	agent       string
+	// prints, when not nil, gets what the writer writes of each tag
+	// (writer.Options.TagPrints).
+	prints map[string]string
+	// tags are the kept tags' data a render of one file of a recorded
+	// project carries (target.logix.definitions.tags), nil for none.
+	tags       *writer.Carried
+	host       string
+	slot, port int
+	agent      string
 	// auth is the manifest's auth: block, compiled; nil without one.
 	auth *auth.Policy
 	// tls is the manifest's server.tls, nil without one; stateDir and name

@@ -233,6 +233,7 @@ func logixDiffProject(dir string, upRaw []byte, ignoreValues bool) (*diff.Report
 			return rep, cause, err
 		}
 		rep, err := diff.CompareRenders(upRaw, pieces, opts)
+		p.definitions.noteTags(rep)
 		return rep, cause, err
 	}
 	cause = fmt.Sprintf("the Logix v1 target takes exactly one task; %s declares %d", project.ManifestName, len(m.Tasks))
@@ -352,6 +353,10 @@ func logixWriterOptions(p *logixProject, program, routine string, up *l5x.File, 
 		Channels: t.Channels, Messages: t.Messages, Quiet: t.Quiet,
 	}
 	wopts.Definitions = p.definitions.send().Settled()
+	if wopts.Definitions == nil {
+		wopts.Definitions = p.tags
+	}
+	wopts.TagPrints = p.prints
 	if t.Language == "fbd" && wopts.ProgramTags == nil {
 		wopts.ProgramTags = map[string]writer.ProgramTag{}
 	}
@@ -531,12 +536,13 @@ func logixDiffRecorded(dir string, m *project.Manifest, uf *l5x.File, upRaw []by
 		rep, err := diff.CompareXML(upRaw, nil, opts)
 		return rep, probs[0], err
 	}
-	r := logixRenderRecorded(dir, m, uf, opts)
 	// The definitions no program uses, as the controller had them. No
 	// command writes such a project whole yet (naut logix write --onto
 	// leaves the controller's own in place); the comparison says what one
-	// would send.
+	// would send, and the tags' data the import kept, as a download that
+	// starts them at the project's value sends it.
 	defs, derr := projectDefinitions(dir, m)
+	r := logixRenderRecordedWith(dir, m, uf, opts, defs.send().TagsOnly())
 	if derr != nil {
 		defs = unreadDefinitions(m.Target.Logix.Definitions, derr)
 		r.cause = strings.TrimPrefix(r.cause+"; "+derr.Error(), "; ")
@@ -544,6 +550,7 @@ func logixDiffRecorded(dir string, m *project.Manifest, uf *l5x.File, upRaw []by
 	defs.refuseIn(&r.opts)
 	r.pieces = append(r.pieces, defs.piece(m.Target.Logix.Controller)...)
 	rep, err := diff.CompareRenders(upRaw, r.pieces, r.opts)
+	defs.noteTags(rep)
 	cause := r.cause
 	if err == nil && !anyRefused(rep) {
 		cause = "" // what was not rendered left nothing out
@@ -572,6 +579,14 @@ type recordedRender struct {
 // logixRenderRecorded renders the project. The caller has checked the
 // record (logixRecordProblems).
 func logixRenderRecorded(dir string, m *project.Manifest, uf *l5x.File, opts diff.Options) recordedRender {
+	return logixRenderRecordedWith(dir, m, uf, opts, nil)
+}
+
+// logixRenderRecordedWith is logixRenderRecorded with the kept tags' data
+// (target.logix.definitions.tags) in each routine's render: what naut
+// logix diff and a download take, and write --onto and an online edit do
+// not.
+func logixRenderRecordedWith(dir string, m *project.Manifest, uf *l5x.File, opts diff.Options, tags *writer.Carried) recordedRender {
 	tgt := m.Target.Logix
 	out := recordedRender{unrendered: map[string]string{}, incomplete: map[string]deploy.Incomplete{}, unsettled: map[string]string{}}
 	if opts.Refuse == nil {
@@ -588,6 +603,9 @@ func logixRenderRecorded(dir string, m *project.Manifest, uf *l5x.File, opts dif
 		for _, rr := range rp.Routines {
 			name := rp.Name + "/" + rr.Name
 			p, err := loadLogixProjectFile(dir, m, rr.File, scan)
+			if p != nil {
+				p.tags = tags
+			}
 			why := ""
 			var pieces []diff.Piece
 			if err != nil {

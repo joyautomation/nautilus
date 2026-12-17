@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -46,6 +47,11 @@ type logixDefs struct {
 	// as logix/diff names its items.
 	refused map[string]string
 	names   []string // the keys of refused, in the file's order
+	// tagNotes says, by folded label, why a tag of
+	// target.logix.definitions.tags starts at the project's value;
+	// tagNames are its keys in order.
+	tagNotes map[string]string
+	tagNames []string
 }
 
 // readDefinitions reads and checks the file the manifest names. An error is
@@ -93,7 +99,12 @@ func projectDefinitions(dir string, m *project.Manifest) (*logixDefs, error) {
 	if err != nil {
 		return nil, err
 	}
-	pieces, libs, why := renderForDefinitions(dir, m)
+	kept, err := readKeptTags(tgt.Definitions.File, raw, tgt.Definitions)
+	if err != nil {
+		return nil, &definitionsError{err}
+	}
+	prints := map[string]string{}
+	pieces, libs, why := renderForDefinitions(dir, m, prints)
 	if why != "" {
 		// Part of the project that does not render leaves what its programs
 		// use unknown: nothing is carried, and a write is refused.
@@ -103,13 +114,17 @@ func projectDefinitions(dir string, m *project.Manifest) (*logixDefs, error) {
 	if err != nil {
 		return nil, &definitionsError{err}
 	}
+	decideTags(tgt.Definitions, kept, pieces, prints, defs, libs, out)
+	if f, err := l5x.Parse(raw); err == nil && len(out.carried.Tags) > 0 {
+		out.carried.TagsFrom = f.ExportDate
+	}
 	return out, nil
 }
 
 // renderForDefinitions is what the writer writes of the whole project from
 // source, and the libraries it read; undecided is why part of it is not
 // known.
-func renderForDefinitions(dir string, m *project.Manifest) (pieces []diff.Piece, libs []string, undecided string) {
+func renderForDefinitions(dir string, m *project.Manifest, prints map[string]string) (pieces []diff.Piece, libs []string, undecided string) {
 	tgt := m.Target.Logix
 	var files []string
 	for _, rp := range tgt.Programs {
@@ -133,6 +148,7 @@ func renderForDefinitions(dir string, m *project.Manifest) (pieces []diff.Piece,
 			return nil, nil, f + ": " + err.Error()
 		}
 		libs = p.target.Libs
+		p.prints = prints
 		got, why := logixRender(p, p.target.Program, p.target.Routine, nil, &diff.Options{Refuse: map[string]string{}})
 		if why == "" && p.target.Language == "fbd" && !hasDecls(got) {
 			why = "its declarations do not render, so the types and Add-On Instructions it uses are not known"
@@ -168,7 +184,7 @@ func writtenByImport(files map[string][]byte) map[string]bool {
 	if err != nil || m.Target == nil || m.Target.Logix == nil {
 		return nil
 	}
-	pieces, _, undecided := renderForDefinitions(dir, m)
+	pieces, _, undecided := renderForDefinitions(dir, m, nil)
 	if undecided != "" {
 		return nil
 	}
@@ -271,6 +287,15 @@ func decideDefinitions(d *project.LogixDefinitions, raw []byte, defs []writer.De
 		now := sources.Sum(def)
 		edited := !strings.EqualFold(now, was)
 		if written[k].Name != "" {
+			if !edited && changed[k] != "" && def.AOI && onlyL5KDefaults(def, written[k]) {
+				if need, why := unfit(def, byName, listed, written, reshaped); need != "" {
+					refuse(def, "is used by a program now, and goes as the controller had it (its source differs only in default data the controller keeps in its packed L5K form), and is built on %s, which %s", need, why)
+					continue
+				}
+				out.carried.Instead = append(out.carried.Instead, def)
+				out.carried.Written = append(out.carried.Written, def.Name)
+				continue
+			}
 			if !edited && changed[k] != "" {
 				refuse(def, "is used by a program now, and its source here does not come out as the controller has it (%s), though nobody edited it. Take its line out of target.logix.definitions.sources to send the project's version all the same", changed[k])
 				continue
@@ -298,6 +323,30 @@ func decideDefinitions(d *project.LogixDefinitions, raw []byte, defs []writer.De
 	}
 	return out, nil
 }
+
+// onlyL5KDefaults says whether a definition as the controller has it and
+// as the project writes it from source differ in nothing but default data
+// in the packed L5K form (an instance default of a local tag that only that
+// form holds): compared again with that data taken out of both sides.
+func onlyL5KDefaults(kept, written writer.Definition) bool {
+	strip := func(d writer.Definition) []byte {
+		d.XML = l5kDefaultRe.ReplaceAllString(d.XML, "")
+		return writer.WriteDefinitions("definitions", &writer.Carried{Definitions: []writer.Definition{d}})
+	}
+	rep, err := diff.CompareXML(strip(kept), strip(written), diff.Options{})
+	if err != nil {
+		return false
+	}
+	for _, it := range rep.Items {
+		if it.Verdict != diff.Same && it.Verdict != diff.EquivalentText {
+			return false
+		}
+	}
+	return true
+}
+
+// l5kDefaultRe is a <DefaultData Format="L5K"> element.
+var l5kDefaultRe = regexp.MustCompile(`(?s)<DefaultData Format="L5K">.*?</DefaultData>\s*`)
 
 // unfit names the first definition def is built on, at any depth, that the
 // write would not send in the shape def was made for, and says why.
@@ -384,6 +433,9 @@ func logixDefinitionDiags(dir string, loc manifestLoc, m *project.Manifest) []Di
 	for _, k := range defs.names {
 		warn(defs.refused[k])
 	}
+	for _, k := range defs.tagNames {
+		out = append(out, Diag{File: loc.file, Sev: sevWarning, Prefix: "logix target: ", ID: writer.TagDataUnkeptRule, Msg: defs.tagNotes[k], ShowID: true})
+	}
 	if c := defs.carried; c != nil && c.Undecided != "" && !strings.HasSuffix(c.Undecided, severalTasks) {
 		warn("which definitions of " + c.File + " go back is not known: " + c.Undecided)
 	}
@@ -423,7 +475,14 @@ func definitionsLeftOut(dir, program string, m *project.Manifest) error {
 	if len(m.Tasks) == 1 {
 		way = "the project's program is " + m.Tasks[0].Program + ", whose write sends them"
 	}
-	return &definitionsError{fmt.Errorf("%s is kept for the controller (%s no program here uses), and a write of %s alone leaves them out; %s", d.File, plural(len(d.Sources), "definition"), program, way)}
+	what := plural(len(d.Sources), "definition") + " no program here uses"
+	switch {
+	case len(d.Tags) > 0 && len(d.Sources) == 0:
+		what = "the data of " + plural(len(d.Tags), "tag") + " as the import's upload had it"
+	case len(d.Tags) > 0:
+		what += ", and the data of " + plural(len(d.Tags), "tag") + " as the import's upload had it"
+	}
+	return &definitionsError{fmt.Errorf("%s is kept for the controller (%s), and a write of %s alone leaves them out; %s", d.File, what, program, way)}
 }
 
 // piece is the carried definitions as one piece of a comparison, none when

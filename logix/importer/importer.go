@@ -53,6 +53,11 @@ type Options struct {
 	// the manifest's part about it. nil, or a nil result (the project does
 	// not render whole), leaves it to what the export's tags are of.
 	Written func(files map[string][]byte) map[string]bool
+	// KeptTags names the tags whose data a write of the project in files
+	// (the definitions file and the manifest included) does not give back
+	// as the export has it, though the tag itself it does: their data goes
+	// to DefinitionsFile, as the export has it. nil keeps none.
+	KeptTags func(files map[string][]byte) []KeptTag
 }
 
 // Note is one thing the import could not carry, or changed.
@@ -105,6 +110,9 @@ type Project struct {
 	// CarriedTypes and CarriedAOIs count the types and Add-On Instructions
 	// no program here uses, kept in DefinitionsFile as the export has them.
 	CarriedTypes, CarriedAOIs int
+	// KeptTags counts the tags whose data the definitions file keeps as
+	// the export has it (Options.KeptTags).
+	KeptTags int
 }
 
 // RoutineResult is one Logix program routine's import. Complete means
@@ -453,6 +461,9 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 	}
 	p.Files["nautilus.yaml"] = im.manifest(tasks)
 	if im.addDefinitions(selected) {
+		p.Files["nautilus.yaml"] = im.manifest(tasks)
+	}
+	if im.addKeptTags() {
 		p.Files["nautilus.yaml"] = im.manifest(tasks)
 	}
 	sort.SliceStable(p.Notes, func(i, j int) bool {
@@ -874,6 +885,8 @@ type importer struct {
 	// definitions is target.logix.definitions, nil when a program uses
 	// every definition of the export (definitions.go).
 	definitions *definitionsRecord
+	// defCarried and defNeeded are what addDefinitions put in the file.
+	defCarried, defNeeded []writer.Definition
 	// usesDialect is set when a routine needed a dialect block (TONR);
 	// the manifest then opts into dialect: logix.
 	usesDialect bool

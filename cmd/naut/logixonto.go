@@ -89,7 +89,17 @@ func planLogixProject(who, dir string, upload []byte, uf *l5x.File, overwrite []
 	if err != nil {
 		return nil, err
 	}
-	r := logixRenderRecorded(dir, m, uf, diff.Options{NotCarried: logixNotCarriedIn(uf)})
+	var defs *logixDefs
+	if definitions {
+		defs, err = projectDefinitions(dir, m)
+		if err != nil {
+			defs = unreadDefinitions(m.Target.Logix.Definitions, err)
+		}
+	}
+	// A download's new tag starts at the value of the import's upload where
+	// the import kept it (target.logix.definitions.tags); write --onto and
+	// an online edit give it the project's.
+	r := logixRenderRecordedWith(dir, m, uf, diff.Options{NotCarried: logixNotCarriedIn(uf)}, defs.send().TagsOnly())
 	// A guard: the settings are read by the lowering the render has passed by
 	// now, so none is here today. If the two ever part, the routine must not be
 	// written with a setting nobody compared.
@@ -99,12 +109,7 @@ func planLogixProject(who, dir string, upload []byte, uf *l5x.File, overwrite []
 	for name := range r.incomplete {
 		delete(r.unrendered, name)
 	}
-	var defs *logixDefs
 	if definitions {
-		defs, err = projectDefinitions(dir, m)
-		if err != nil {
-			defs = unreadDefinitions(m.Target.Logix.Definitions, err)
-		}
 		defs.refuseIn(&r.opts)
 		r.pieces = append(r.pieces, defs.piece(m.Target.Logix.Controller)...)
 	}
@@ -115,6 +120,7 @@ func planLogixProject(who, dir string, upload []byte, uf *l5x.File, overwrite []
 	if err != nil || defs == nil {
 		return p, err
 	}
+	keptNewTags(p, defs, r.pieces)
 	// A download refuses what a write of the whole project refuses of the
 	// definitions no program uses (#1962), by name; an online edit or a
 	// write --onto keeps the controller's own.

@@ -137,6 +137,10 @@ type DownloadPlan struct {
 	// at UploadedAt, like an FBD program's, and its I/O modules never change.
 	// Notes are its plan's own lines (what stays only on the controller, what
 	// is not checked).
+	// FromUpload names each tag the download starts at the value the
+	// import's upload had (target.logix.definitions.tags), or at the
+	// project's value though the import kept the upload's, with why.
+	FromUpload []string  `json:"fromUpload,omitempty"`
 	Recorded   bool      `json:"recorded,omitempty"`
 	UploadedAt time.Time `json:"uploadedAt,omitempty"`
 	Notes      []string  `json:"notes,omitempty"`
@@ -267,6 +271,9 @@ func (p *DownloadPlan) Lines() []string {
 		for _, r := range p.Values.Fresh {
 			add("    %s", r)
 		}
+	}
+	for _, l := range p.FromUpload {
+		add("    %s", l)
 	}
 	if p.Diffs != nil {
 		add("  logic: %d difference(s) from what the controller runs", len(p.Diffs))
@@ -659,6 +666,7 @@ func makePlan(in planInput) *DownloadPlan {
 		ProgramMode: in.o.ProgramMode, ResetValues: in.o.ResetValues, RemoveModules: in.o.RemoveModules, ChangeModules: in.o.ChangeModules, RunAfter: in.o.RunAfter,
 		Values: in.values, ByFlags: in.o.ByFlags, ModuleIOKept: in.moduleIO, ModuleIONotKept: in.moduleIONotKept,
 	}
+	p.FromUpload = keptLines(t.Definitions, in.genRaw, in.values, in.empty || in.o.ResetValues)
 	if g := in.gen.Controller; g != nil {
 		p.ProjectController, p.ProjectProcessor = g.Name, g.ProcessorType
 		p.ProjectRevision = strings.Trim(g.MajorRev+"."+g.MinorRev, ".")

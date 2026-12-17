@@ -438,6 +438,12 @@ type LogixDefinitions struct {
 	// edit of the source the file's copy is no longer what the project
 	// says. A definition whose line is taken out is no longer carried.
 	Sources map[string]string `yaml:"sources"`
+	// Tags names each tag whose data goes back as the import's upload had
+	// it, the <Data> File keeps of it, with the hash of what the project
+	// states of the tag and of its type's sources at the import: after an
+	// edit of either the project's value goes. A tag whose line is taken
+	// out starts at the project's value.
+	Tags map[string]string `yaml:"tags"`
 }
 
 func (d *LogixDefinitions) problem() string {

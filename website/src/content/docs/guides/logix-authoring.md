@@ -289,6 +289,7 @@ program but not as nautilus runs it:
 | `logix/restart` | a memory member nautilus starts over on a restart keeps its value across a power cycle on Logix, as every Logix tag does (`naut check`) |
 | `logix/downloads-no-agent` | `downloads: allowed` with no `target.logix.agent`: a download confirmed by flags goes to whichever logixd `--agent` or `NAUTILUS_LOGIXD_URL` names (`naut check`) |
 | `logix/downloads-no-serial` | `downloads: allowed` with no `target.logix.serial`: any controller with the right name at that path takes the download (`naut check`) |
+| `logix/tag-data-unkept` | a tag whose value the import kept as its upload had it ([values the program files cannot state](#values-the-program-files-cannot-state)) changed in the project or in its type's source, so a download that writes its value starts it at the project's (`naut check`) |
 | `logix/definitions-refused` | a write or download of the whole project would be refused, because a [definition no program uses](#definitions-no-program-uses) cannot go back as the controller had it (`naut check`) |
 | `logix/alias-shared-input` | two tags alias one rack input point: Logix allows it, and the program reads one signal under two names (`naut check --target logix`, `naut logix write`, deploy) |
 | `logix/st-source` | the text of an ST routine, read again as Logix reads it, did not hold the tokens the tree renders to (a character an L5X file cannot hold, such as a control character or invalid UTF-8, named with its line; or a member written with spaces round the dot, as in `s . Name`, that the program tag rename would change): the routine goes from the tree, without its comments and layout |
@@ -845,6 +846,67 @@ In the L5X the definitions written from source come first, then the kept ones
 in the order the export had them. A project imported before nautilus kept
 these definitions works as it did: it has no `definitions:`, and importing a
 fresh export adds it.
+
+A kept Add-On Instruction that a program starts to use goes from its source
+in `lib/`. One exception: when you have not edited that source and it differs
+from the controller's copy only in a default value the controller keeps in
+its packed L5K form (a local tag's default, which the source has no way to
+state), the controller's copy goes instead, and the write says so by name.
+
+### Values the program files cannot state
+
+Some tag values have no place in the project's files: the local tags of an
+Add-On Instruction instance, which the controller exports only in its packed
+L5K form, the outputs of a block the import leaves out because the block
+rewrites them every scan, or an FBD timer's hidden words. The import keeps the
+data of each such tag as the export has it, in `definitions.L5X`, and says how
+many:
+
+```text
+2 tags hold values the program files cannot state; definitions.L5X keeps their data as the export has it, and a download that starts such a tag at the project's value starts it there instead
+```
+
+The manifest lists them under `tags:`, each with a hash of what the project
+said about the tag and its type's source at the import:
+
+```yaml
+    definitions:
+      file: definitions.L5X
+      sha256: cf86…352a
+      tags:
+        Spare: "6e68…ce44"
+        "Line.s1": "be31…a99"
+```
+
+A download keeps the controller's own value for a tag it already has as it
+is; nothing changes there. The kept data goes only where a download would
+start the tag at the project's value: a controller with no project,
+`--reset-values`, a tag the controller lacks, or one whose type or shape
+changed. The plan names each such tag, with the date of the upload:
+
+```text
+    Spare starts at the value of the import's upload (Tue Dec 01 08:30:00 2026)
+```
+
+For a tag that holds a timer or a counter, the plan adds that its timers' and
+counters' state is from then too. An online edit and `naut logix write
+--onto` never send it. Nor does a download of one FBD routine, which has no
+place for it: its plan says, on the new tag's line, that the tag starts at the
+project's value. An FBD routine's own program-scope block instance is not
+kept at all, and the diff stays REFUSED for it.
+
+A literal on an FBD block's pin (`TON(IN := Go, PT := T#2S)`) is not the
+tag's data: the routine writes it into the block before the block runs, every
+scan. Editing it changes the routine, which the diff names, and leaves the
+kept data alone. A value the source states in the instance's declaration
+(`Dly : TON := (PT := T#2S)`) is the tag's data, and editing it ends the kept
+data, by name.
+
+Once you edit the tag or its type's source, the kept data no longer fits the
+project, so the project's value goes. The plan, `naut logix diff` and `naut
+check` name the tag (the warning `logix/tag-data-unkept`, which `check:
+disable:` can silence). Taking the tag's line out of `tags:` starts it at the
+project's value without a word.
 
 ## Writing a project back onto the controller's export
 

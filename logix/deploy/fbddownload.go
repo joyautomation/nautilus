@@ -209,7 +209,7 @@ func planFBDDownload(src string, wopts writer.Options, upload *l5x.File, uploadR
 				k = d.program + "/" + name
 			}
 			d.newTags[k] = shape
-			d.diffs = append(d.diffs, fmt.Sprintf("tag %s (%s): new", label, shape))
+			d.diffs = append(d.diffs, fmt.Sprintf("tag %s (%s): new", label, shape)+keptUnsentFBD(wopts.Definitions, label))
 		case strings.HasPrefix(got, "alias of "):
 			refused = append(refused, fmt.Sprintf("tag %s is an alias (%s) on the controller; an FBD routine names only base tags", label, got))
 		case !strings.EqualFold(got, shape):

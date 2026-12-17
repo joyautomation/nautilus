@@ -103,10 +103,10 @@ func emit(lw *lowered, o Options) []byte {
 		b.WriteString(generatedModules(o, lm, true))
 	}
 	emitAOIs(&b, lw, o)
-	emitTags(&b, lw.ctrlTags)
+	emitTags(&b, lw.ctrlTags, lw.keeper())
 	w(`<Programs>`)
 	w(`<Program Name="%s" TestEdits="false" MainRoutineName="%s" Disabled="false" UseAsFolder="false">`, attr(o.Program), attr(o.Routine))
-	emitTags(&b, lw.progTags)
+	emitTags(&b, lw.progTags, lw.keeper())
 	w(`<Routines>`)
 	if lw.st {
 		w(`<Routine Name="%s" Type="ST">`, attr(o.Routine))
@@ -201,184 +201,189 @@ func emit(lw *lowered, o Options) []byte {
 	return []byte(b.String())
 }
 
-func emitTags(b *strings.Builder, tags []tagDef) {
+func emitTags(b *strings.Builder, tags []tagDef, k *keeper) {
 	if len(tags) == 0 {
 		b.WriteString("<Tags/>\n")
 		return
 	}
+	b.WriteString("<Tags>\n")
+	for _, t := range tags {
+		k.emit(b, t)
+	}
+	b.WriteString("</Tags>\n")
+}
+
+// emitTag writes one tag element as the project states it.
+func emitTag(b *strings.Builder, t tagDef) {
 	w := func(format string, a ...any) {
 		fmt.Fprintf(b, format, a...)
 		b.WriteByte('\n')
 	}
-	w(`<Tags>`)
-	for _, t := range tags {
-		if t.Alias != "" {
-			// A Logix alias tag: the manifest's hardware binding. No data of
-			// its own; its value is the aliased operand's.
-			w(`<Tag Name="%s" TagType="Alias" Radix="%s" AliasFor="%s" ExternalAccess="%s"%s>`, attr(t.Name), orRadix(t, radixOrDecimal(t.DataType)), attr(t.Alias), extOf(t), dxidOf(t))
-			if t.Desc != "" {
-				w(`<Description>`)
-				w(`%s`, cdata(t.Desc))
-				w(`</Description>`)
-			}
-			w(`</Tag>`)
-			continue
-		}
-		if t.DataType == "MESSAGE" {
-			// A READ or WRITE instance (msg.go): its parameters, no value.
-			w(`<Tag Name="%s" TagType="Base" DataType="MESSAGE" ExternalAccess="%s">`, attr(t.Name), extOf(t))
-			if t.Desc != "" {
-				w(`<Description>`)
-				w(`%s`, cdata(t.Desc))
-				w(`</Description>`)
-			}
-			if m := t.Message; m != nil && !t.noData {
-				w(`<Data Format="Message">`)
-				if m.Raw != "" {
-					w(`%s`, m.Raw)
-					w(`</Data>`)
-					w(`</Tag>`)
-					continue
-				}
-				cache := ""
-				if m.Cache != "" {
-					cache = fmt.Sprintf(` CacheConnections="%s"`, attr(m.Cache))
-				}
-				w(`<MessageParameters MessageType="%s" RemoteElement="%s" RequestedLength="%s" ConnectedFlag="%s" ConnectionPath="%s" CommTypeCode="0" LocalIndex="0" LocalElement="%s"%s/>`,
-					attr(m.Type), attr(m.Remote), m.Length, attr(m.Connected), attr(m.Path), attr(m.Local), cache)
-				w(`</Data>`)
-			}
-			w(`</Tag>`)
-			continue
-		}
-		radix := radixOf(t.DataType)
-		if t.AOI || t.Str {
-			// An Add-On Instruction instance is a structure: a Radix on
-			// it makes the importer drop the tag (with a warning, not an
-			// error), and the build then fails on the undefined tag.
-			radix = ""
-		}
-		// dv is the tag as its Decorated data shows it: in the carried radix
-		// (a Hex DINT reads 16#0000_00ff, as Studio exports it). The L5K data
-		// beside it stays decimal, as Studio writes it.
-		dv := t
-		if radix != "" && t.radixOv != "" {
-			radix = t.radixOv
-			dv.Value = spellInRadix(t.DataType, radix, decoratedValue(t))
-			if t.Dim > 0 {
-				el := make([]string, t.Dim)
-				for i := range el {
-					el[i] = spellInRadix(t.DataType, radix, t.elem(i))
-				}
-				dv.Elems = el
-			}
-		}
-		dims := ""
-		if t.Dim > 0 {
-			dims = fmt.Sprintf(` Dimensions="%d"`, t.Dim)
-		}
-		if t.Struct != nil {
-			w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Constant="%t" ExternalAccess="%s">`, attr(t.Name), t.DataType, dims, t.Constant, extOf(t))
-			if t.Desc != "" {
-				w(`<Description>`)
-				w(`%s`, cdata(t.Desc))
-				w(`</Description>`)
-			}
-			if t.noData {
-				w(`</Tag>`)
-				continue
-			}
-			// Decorated only: the L5K spelling of a structure packs its
-			// BOOLs into hidden host bytes in layout order, and the
-			// Decorated form is the one the importer reads.
-			w(`<Data Format="Decorated">`)
-			if t.Dim > 0 {
-				w(`<Array DataType="%s" Dimensions="%d">`, t.DataType, t.Dim)
-				for i := 0; i < t.Dim; i++ {
-					w(`<Element Index="[%d]">`, i)
-					w(`<Structure DataType="%s">`, t.DataType)
-					structValue(t.Struct, listAt(initList(t.Init), i), t.Struct.Start, w)
-					w(`</Structure>`)
-					w(`</Element>`)
-				}
-				w(`</Array>`)
-			} else {
-				w(`<Structure DataType="%s">`, t.DataType)
-				structValue(t.Struct, t.Init, t.Struct.Start, w)
-				w(`</Structure>`)
-			}
-			w(`</Data>`)
-			w(`</Tag>`)
-			continue
-		}
-		if radix != "" {
-			w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Radix="%s" Constant="%t" ExternalAccess="%s">`, attr(t.Name), t.DataType, dims, orRadix(t, radix), t.Constant, extOf(t))
-		} else {
-			w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Constant="%t" ExternalAccess="%s">`, attr(t.Name), t.DataType, dims, t.Constant, extOf(t))
-		}
+	if t.Alias != "" {
+		// A Logix alias tag: the manifest's hardware binding. No data of
+		// its own; its value is the aliased operand's.
+		w(`<Tag Name="%s" TagType="Alias" Radix="%s" AliasFor="%s" ExternalAccess="%s"%s>`, attr(t.Name), orRadix(t, radixOrDecimal(t.DataType)), attr(t.Alias), extOf(t), dxidOf(t))
 		if t.Desc != "" {
 			w(`<Description>`)
 			w(`%s`, cdata(t.Desc))
 			w(`</Description>`)
 		}
-		if t.AOI && t.AOIData != nil {
-			// Decorated only, as for a structure: the L5K form packs the
-			// block's locals too, in the SDK's layout.
-			w(`<Data Format="Decorated">`)
-			writeAOIStructure(w, t.DataType, t.AOIData)
-			w(`</Data>`)
-			w(`</Tag>`)
-			continue
+		w(`</Tag>`)
+		return
+	}
+	if t.DataType == "MESSAGE" {
+		// A READ or WRITE instance (msg.go): its parameters, no value.
+		w(`<Tag Name="%s" TagType="Base" DataType="MESSAGE" ExternalAccess="%s">`, attr(t.Name), extOf(t))
+		if t.Desc != "" {
+			w(`<Description>`)
+			w(`%s`, cdata(t.Desc))
+			w(`</Description>`)
 		}
-		if t.Str && t.StrText != "" && !t.noData {
-			// The String form alone: on a full download and both partial
-			// imports Studio keeps it, and it wins over the L5K form when
-			// both are given (measured on an emulator, #1842).
-			w(`<Data Format="String" Length="%d">`, len(t.StrText))
-			w(`%s`, cdata(logixStringLit(t.StrText)))
-			w(`</Data>`)
-			w(`</Tag>`)
-			continue
-		}
-		if strings.HasPrefix(t.DataType, "FBD_") || t.AOI || t.noData || t.Str {
-			// No initial data: the structure's layout is the SDK's (or,
-			// online, the controller's value stands).
-			w(`</Tag>`)
-			continue
-		}
-		w(`<Data Format="L5K">`)
-		w(`%s`, cdata(l5kValue(t)))
-		w(`</Data>`)
-		w(`<Data Format="Decorated">`)
-		switch {
-		case (t.DataType == "TIMER" || t.DataType == "COUNTER") && t.Dim > 0:
-			blockArray(t, w)
-		case t.DataType == "TIMER":
-			w(`<Structure DataType="TIMER">`)
-			w(`<DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="%d"/>`, t.Preset)
-			timerMembers(t, w)
-			w(`</Structure>`)
-		case t.DataType == "COUNTER":
-			w(`<Structure DataType="COUNTER">`)
-			w(`<DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="%d"/>`, t.Preset)
-			w(`<DataValueMember Name="ACC" DataType="DINT" Radix="Decimal" Value="0"/>`)
-			for _, m := range []string{"CU", "CD", "DN", "OV", "UN"} {
-				w(`<DataValueMember Name="%s" DataType="BOOL" Value="0"/>`, m)
+		if m := t.Message; m != nil && !t.noData {
+			w(`<Data Format="Message">`)
+			if m.Raw != "" {
+				w(`%s`, m.Raw)
+				w(`</Data>`)
+				w(`</Tag>`)
+				return
 			}
-			w(`</Structure>`)
-		case t.Dim > 0:
-			w(`<Array DataType="%s" Dimensions="%d" Radix="%s">`, t.DataType, t.Dim, radix)
+			cache := ""
+			if m.Cache != "" {
+				cache = fmt.Sprintf(` CacheConnections="%s"`, attr(m.Cache))
+			}
+			w(`<MessageParameters MessageType="%s" RemoteElement="%s" RequestedLength="%s" ConnectedFlag="%s" ConnectionPath="%s" CommTypeCode="0" LocalIndex="0" LocalElement="%s"%s/>`,
+				attr(m.Type), attr(m.Remote), m.Length, attr(m.Connected), attr(m.Path), attr(m.Local), cache)
+			w(`</Data>`)
+		}
+		w(`</Tag>`)
+		return
+	}
+	radix := radixOf(t.DataType)
+	if t.AOI || t.Str {
+		// An Add-On Instruction instance is a structure: a Radix on
+		// it makes the importer drop the tag (with a warning, not an
+		// error), and the build then fails on the undefined tag.
+		radix = ""
+	}
+	// dv is the tag as its Decorated data shows it: in the carried radix
+	// (a Hex DINT reads 16#0000_00ff, as Studio exports it). The L5K data
+	// beside it stays decimal, as Studio writes it.
+	dv := t
+	if radix != "" && t.radixOv != "" {
+		radix = t.radixOv
+		dv.Value = spellInRadix(t.DataType, radix, decoratedValue(t))
+		if t.Dim > 0 {
+			el := make([]string, t.Dim)
+			for i := range el {
+				el[i] = spellInRadix(t.DataType, radix, t.elem(i))
+			}
+			dv.Elems = el
+		}
+	}
+	dims := ""
+	if t.Dim > 0 {
+		dims = fmt.Sprintf(` Dimensions="%d"`, t.Dim)
+	}
+	if t.Struct != nil {
+		w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Constant="%t" ExternalAccess="%s">`, attr(t.Name), t.DataType, dims, t.Constant, extOf(t))
+		if t.Desc != "" {
+			w(`<Description>`)
+			w(`%s`, cdata(t.Desc))
+			w(`</Description>`)
+		}
+		if t.noData {
+			w(`</Tag>`)
+			return
+		}
+		// Decorated only: the L5K spelling of a structure packs its
+		// BOOLs into hidden host bytes in layout order, and the
+		// Decorated form is the one the importer reads.
+		w(`<Data Format="Decorated">`)
+		if t.Dim > 0 {
+			w(`<Array DataType="%s" Dimensions="%d">`, t.DataType, t.Dim)
 			for i := 0; i < t.Dim; i++ {
-				w(`<Element Index="[%d]" Value="%s"/>`, i, dv.elem(i))
+				w(`<Element Index="[%d]">`, i)
+				w(`<Structure DataType="%s">`, t.DataType)
+				structValue(t.Struct, listAt(initList(t.Init), i), t.Struct.Start, w)
+				w(`</Structure>`)
+				w(`</Element>`)
 			}
 			w(`</Array>`)
-		default:
-			w(`<DataValue DataType="%s" Radix="%s" Value="%s"/>`, t.DataType, radix, decoratedValue(dv))
+		} else {
+			w(`<Structure DataType="%s">`, t.DataType)
+			structValue(t.Struct, t.Init, t.Struct.Start, w)
+			w(`</Structure>`)
 		}
 		w(`</Data>`)
 		w(`</Tag>`)
+		return
 	}
-	w(`</Tags>`)
+	if radix != "" {
+		w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Radix="%s" Constant="%t" ExternalAccess="%s">`, attr(t.Name), t.DataType, dims, orRadix(t, radix), t.Constant, extOf(t))
+	} else {
+		w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Constant="%t" ExternalAccess="%s">`, attr(t.Name), t.DataType, dims, t.Constant, extOf(t))
+	}
+	if t.Desc != "" {
+		w(`<Description>`)
+		w(`%s`, cdata(t.Desc))
+		w(`</Description>`)
+	}
+	if t.AOI && t.AOIData != nil {
+		// Decorated only, as for a structure: the L5K form packs the
+		// block's locals too, in the SDK's layout.
+		w(`<Data Format="Decorated">`)
+		writeAOIStructure(w, t.DataType, t.AOIData)
+		w(`</Data>`)
+		w(`</Tag>`)
+		return
+	}
+	if t.Str && t.StrText != "" && !t.noData {
+		// The String form alone: on a full download and both partial
+		// imports Studio keeps it, and it wins over the L5K form when
+		// both are given (measured on an emulator, #1842).
+		w(`<Data Format="String" Length="%d">`, len(t.StrText))
+		w(`%s`, cdata(logixStringLit(t.StrText)))
+		w(`</Data>`)
+		w(`</Tag>`)
+		return
+	}
+	if strings.HasPrefix(t.DataType, "FBD_") || t.AOI || t.noData || t.Str {
+		// No initial data: the structure's layout is the SDK's (or,
+		// online, the controller's value stands).
+		w(`</Tag>`)
+		return
+	}
+	w(`<Data Format="L5K">`)
+	w(`%s`, cdata(l5kValue(t)))
+	w(`</Data>`)
+	w(`<Data Format="Decorated">`)
+	switch {
+	case (t.DataType == "TIMER" || t.DataType == "COUNTER") && t.Dim > 0:
+		blockArray(t, w)
+	case t.DataType == "TIMER":
+		w(`<Structure DataType="TIMER">`)
+		w(`<DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="%d"/>`, t.Preset)
+		timerMembers(t, w)
+		w(`</Structure>`)
+	case t.DataType == "COUNTER":
+		w(`<Structure DataType="COUNTER">`)
+		w(`<DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="%d"/>`, t.Preset)
+		w(`<DataValueMember Name="ACC" DataType="DINT" Radix="Decimal" Value="0"/>`)
+		for _, m := range []string{"CU", "CD", "DN", "OV", "UN"} {
+			w(`<DataValueMember Name="%s" DataType="BOOL" Value="0"/>`, m)
+		}
+		w(`</Structure>`)
+	case t.Dim > 0:
+		w(`<Array DataType="%s" Dimensions="%d" Radix="%s">`, t.DataType, t.Dim, radix)
+		for i := 0; i < t.Dim; i++ {
+			w(`<Element Index="[%d]" Value="%s"/>`, i, dv.elem(i))
+		}
+		w(`</Array>`)
+	default:
+		w(`<DataValue DataType="%s" Radix="%s" Value="%s"/>`, t.DataType, radix, decoratedValue(dv))
+	}
+	w(`</Data>`)
+	w(`</Tag>`)
 }
 
 func radixOf(dt string) string {
@@ -615,7 +620,7 @@ func onlineTags(tags []tagDef) []tagDef {
 // form for tags a partial export references but does not carry.
 func emitContextTags(b *strings.Builder, tags []tagDef) {
 	var inner strings.Builder
-	emitTags(&inner, tags)
+	emitTags(&inner, tags, nil)
 	s := strings.Replace(inner.String(), "<Tags>", `<Tags Use="Context">`, 1)
 	b.WriteString(s)
 }
@@ -778,6 +783,15 @@ func emitAOIs(b *strings.Builder, lw *lowered, o Options) {
 	}
 	w(`<AddOnInstructionDefinitions>`)
 	for _, a := range lw.aoiOrder {
+		if d, ok := o.Definitions.insteadOf(a.Name); ok {
+			// The controller's own element in the place of this one: the two
+			// differ only in default data its packed L5K form alone holds.
+			w(`%s`, strings.ReplaceAll(strings.TrimSpace(d.XML), "\r\n", "\n"))
+			if o.Warn != nil {
+				o.Warn(d.Name + " goes back as the controller had it, not from its source: the two differ only in default data the controller keeps in its packed L5K form, which the source cannot state (" + o.Definitions.File + ")")
+			}
+			continue
+		}
 		class, rev, vendor := orDefault(a.class, "Standard"), orDefault(a.revision, "1.0"), a.vendor
 		vendorAttr := fmt.Sprintf(` Vendor="%s"`, attr(vendor))
 		if !a.vendorSet && a.vendor == "" { // no @logix vendor: the attribute is not written
@@ -1100,7 +1114,7 @@ func WriteProgramPartial(path, src string, opts Options) ([]byte, []Diag, error)
 	}
 	w(`<Programs Use="Context">`)
 	w(`<Program Use="Target" Name="%s" TestEdits="false" MainRoutineName="%s" Disabled="false" UseAsFolder="false">`, attr(o.Program), attr(o.Routine))
-	emitTags(&b, lw.progTags)
+	emitTags(&b, lw.progTags, lw.keeper())
 	w(`<Routines>`)
 	if lw.st {
 		w(`<Routine Name="%s" Type="ST">`, attr(o.Routine))
