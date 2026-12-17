@@ -26,14 +26,16 @@ func TestKeptLines(t *testing.T) {
 	c := &writer.Carried{
 		Tags: []writer.KeptTag{
 			{Label: "Spare", Data: kept},
-			{Label: "Slow", Data: kept},
+			{Label: "Slow", Data: kept, LogicPresets: []string{"t", "u"}},
 		},
 		TagsFrom: "Tue Dec 01 08:30:00 2026",
 		Unsent:   []writer.UnsentTag{{Label: "Other", Why: "tag Other starts at the project's value: why"}},
 	}
 	one := func(d []byte) [][]byte { return [][]byte{d} }
 	upload := "Spare starts at the value of the import's upload (Tue Dec 01 08:30:00 2026)"
-	timers := "Slow starts at the value of the import's upload (Tue Dec 01 08:30:00 2026)"
+	// Slow's presets of t and u are the logic's (logix-kept-packed-presets):
+	// no literal states them, and the line says they start there too.
+	timers := "Slow starts at the value of the import's upload (Tue Dec 01 08:30:00 2026), the presets of t, u included: its logic sets them, and no literal states them"
 	own := "Slow starts at the project's value, not at the value of the import's upload"
 	for _, tc := range []struct {
 		name   string

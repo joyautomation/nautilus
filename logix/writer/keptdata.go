@@ -36,6 +36,21 @@ type KeptTag struct {
 	// Print is TagPrint of the writer's own element of the tag at the
 	// import: the data goes only while the writer would write the same.
 	Print string
+	// LogicPresets are the timers and counters of its data whose preset
+	// the logic sets (an Add-On Instruction local's pre-of variable or
+	// MOVE): no literal states them, so they start at the upload's value
+	// too, and a plan says so.
+	LogicPresets []string
+}
+
+// StartsLine is the plan's line for a kept tag that starts at the upload's
+// value; when is " (date)" or "".
+func (t KeptTag) StartsLine(when string) string {
+	s := "starts at the value of the import's upload" + when
+	if len(t.LogicPresets) > 0 {
+		s += ", the presets of " + strings.Join(t.LogicPresets, ", ") + " included: its logic sets them, and no literal states them"
+	}
+	return s
 }
 
 // keeper places the kept data of one write, and records the print of each

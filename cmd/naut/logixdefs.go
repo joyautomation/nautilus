@@ -114,7 +114,11 @@ func projectDefinitions(dir string, m *project.Manifest) (*logixDefs, error) {
 	if err != nil {
 		return nil, &definitionsError{err}
 	}
-	decideTags(tgt.Definitions, kept, pieces, prints, defs, libs, out)
+	var words *presetWords
+	if len(kept) > 0 {
+		words, _ = projectPresets(dir, m, pieces)
+	}
+	decideTags(tgt.Definitions, kept, pieces, prints, defs, libs, words, out)
 	if f, err := l5x.Parse(raw); err == nil && len(out.carried.Tags) > 0 {
 		out.carried.TagsFrom = f.ExportDate
 	}
@@ -125,22 +129,9 @@ func projectDefinitions(dir string, m *project.Manifest) (*logixDefs, error) {
 // source, and the libraries it read; undecided is why part of it is not
 // known.
 func renderForDefinitions(dir string, m *project.Manifest, prints map[string]string) (pieces []diff.Piece, libs []string, undecided string) {
-	tgt := m.Target.Logix
-	var files []string
-	for _, rp := range tgt.Programs {
-		for _, rr := range rp.Routines {
-			files = append(files, rr.File)
-		}
-	}
-	if len(tgt.Programs) == 0 && len(m.Tasks) == 1 {
-		files = []string{m.Tasks[0].Program}
-	}
-	if len(files) == 0 {
-		return nil, nil, project.ManifestName + ": " + severalTasks
-	}
-	scan := project.Duration(0)
-	if len(m.Tasks) > 0 {
-		scan = m.Tasks[0].Scan
+	files, scan, why := logixWriteFiles(m)
+	if why != "" {
+		return nil, nil, why
 	}
 	for _, f := range files {
 		p, err := loadLogixProjectFile(dir, m, f, scan)

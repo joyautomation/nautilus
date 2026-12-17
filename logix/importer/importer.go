@@ -113,6 +113,9 @@ type Project struct {
 	// KeptTags counts the tags whose data the definitions file keeps as
 	// the export has it (Options.KeptTags).
 	KeptTags int
+	// UnkeptTags are the tags whose data would be kept but for a preset
+	// in it, "Label: why" (KeptTag.Unkept).
+	UnkeptTags []string
 }
 
 // RoutineResult is one Logix program routine's import. Complete means

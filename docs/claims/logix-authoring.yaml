@@ -1849,11 +1849,13 @@ claims:
       of the fresh import reads REFUSED for its value alone, verbatim, in
       `definitions.L5X` (`target.logix.definitions.tags`), with the upload's
       date; the diff of the untouched import then reads it SAME. Never kept,
-      so still REFUSED: a value the diff reads as CHANGED, a tag whose type
-      holds a timer, counter or control, every tag of a project whose only
-      Logix write is one FBD routine, and an FBD routine's own program-scope
-      block instance. A kept tag whose project value the diff can read says
-      that value on its SAME line.
+      so still REFUSED: a value the diff reads as CHANGED, a tag whose data
+      holds a timer's or counter's preset that is not the project's (LGA-088),
+      an Add-On Instruction instance whose data the project's definition would
+      read into other members, every tag of a project whose only Logix write
+      is one FBD routine, and an FBD routine's own program-scope block
+      instance. A kept tag whose project value the diff can read says that
+      value on its SAME line.
     source: "#values-the-program-files-cannot-state"
     tests:
       - go ./cmd/naut TestLogixKeptTagDataGoesBackAsUploaded
@@ -1863,6 +1865,11 @@ claims:
       - go ./cmd/naut TestLogixKeptTagDataNotForATypeWithATimer
       - go ./cmd/naut TestLogixKeptTagDataNotInAOneFBDRoutineProject
       - go ./cmd/naut TestLogixKeptTagDataSaysTheProjectsOwnValue
+      - go ./cmd/naut TestLogixKeptTagDataNeedsTheUploadsPlaces
+      - go ./logix/diff TestPositionsAndReadsAlike
+      - go ./cmd/naut TestLogixKeptTagDataOfAnImportBeforeTheOrderCheck
+      - go ./cmd/naut TestLogixKeptTagDataOfABlockWithManyBOOLs
+      - go ./cmd/naut TestSamePositionsOfABlockInside
   - id: LGA-085
     claim: >-
       A kept tag's data goes whole or not at all: only while the project
@@ -1914,6 +1921,36 @@ claims:
     tests:
       - go ./cmd/naut TestLogixUnusedDefinitionThatBecomesUsed
       - go ./cmd/naut TestLogixOnlyL5KDefaults
+  - id: LGA-088
+    claim: >-
+      A tag whose type holds a timer or a counter keeps its data only when
+      every preset in it is the project's, read from the packed L5K form and
+      checked at the import and at every write: a literal preset (an Add-On
+      Instruction body's PT, an FBD timer's wired or stored PRE) must equal
+      the data's, and a preset the logic sets (a pre-of variable, a MOVE into
+      .PRE) goes with the data, the plan naming it. The layout is proved on
+      each tag (element count, every Decorated parameter at its packed
+      place); one it cannot prove, a mismatch, a CONTROL or a reference on an
+      FBD timer's PT keeps the tag REFUSED, by name. #1973's preset record
+      never covers an Add-On Instruction's own preset.
+    source: "#values-the-program-files-cannot-state"
+    tests:
+      - go ./cmd/naut TestLogixKeptPackedPresetsLiteral
+      - go ./cmd/naut TestLogixKeptPackedPresetsTheLogicSets
+      - go ./cmd/naut TestLogixKeptPackedPresetsLiteralEditedAfterTheImport
+      - go ./cmd/naut TestLogixKeptPackedPresetsLayoutProved
+      - go ./cmd/naut TestLogixKeptPackedPresetsFBDTimer
+      - go ./logix/diff TestAOITimersReadsThePackedPresets
+      - go ./logix/diff TestAOITimersRefusesWhatItCannotProve
+      - go ./logix/diff TestLayoutOfRefusesWhatIsNotMeasured
+      - go ./logix/diff TestFBDTimerPreset
+      - go ./logix/deploy TestTheBaseNeverSpeaksForABlockBodyPreset
+      - go ./logix/deploy TestKeptLines
+    partial: true
+    note: >-
+      The layout (one BOOL host first, bits in declaration order; then each
+      other member, in order) is measured on Echo 2026-12-17 and on a real
+      controller's upload; more than 32 BOOLs is not, and is refused.
 
   - id: LGA-081
     claim: >-

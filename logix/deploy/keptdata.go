@@ -57,7 +57,7 @@ func keptLines(c *writer.Carried, sent [][]byte, values *ValuePlan, reset bool) 
 			continue // not sent, or at the controller's value
 		}
 		if !differs[k] && strings.TrimSpace(got) == strings.TrimSpace(t.Data) {
-			out = append(out, fmt.Sprintf("%s starts at the value of the import's upload%s", t.Label, when))
+			out = append(out, t.Label+" "+t.StartsLine(when))
 			continue
 		}
 		out = append(out, fmt.Sprintf("%s starts at the project's value, not at the value of the import's upload: what the project states of it is not what it stated at the import", t.Label))

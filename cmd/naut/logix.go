@@ -406,6 +406,9 @@ func runLogixImportProject(f *l5x.File, dir string, opts importer.Options) int {
 		}
 		fmt.Printf("%s %s values the program files cannot state; %s keeps their data as the export has it, and a download that starts such a tag at the project's value starts it there instead\n", plural(p.KeptTags, "tag"), verb, importer.DefinitionsFile)
 	}
+	for _, u := range p.UnkeptTags {
+		fmt.Printf("%s does not keep the data of tag %s, so naut logix diff reads it REFUSED as before\n", importer.DefinitionsFile, u)
+	}
 	if rs := p.KeptReasons(); len(rs) > 0 {
 		fmt.Printf("%s of them kept as Logix text (@logix verbatim: written back unchanged, never run by nautilus), by reason: %s\n", plural(p.Verbatim, "rung"), strings.Join(rs, ", "))
 	}

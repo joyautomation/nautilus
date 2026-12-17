@@ -132,7 +132,14 @@ func (im *importer) addKeptTags() bool {
 	if im.opts.KeptTags == nil || im.file.Partial() {
 		return false
 	}
-	kept := im.opts.KeptTags(im.proj.Files)
+	var kept []KeptTag
+	for _, t := range im.opts.KeptTags(im.proj.Files) {
+		if t.Unkept != "" {
+			im.proj.UnkeptTags = append(im.proj.UnkeptTags, t.Label+": "+t.Unkept)
+			continue
+		}
+		kept = append(kept, t)
+	}
 	if len(kept) == 0 {
 		return false
 	}
@@ -160,6 +167,10 @@ type KeptTag struct {
 	// Sum is what the project states of it and of its type's sources, as
 	// target.logix.definitions.tags records it.
 	Sum string
+	// Unkept, when set, says why its data is not kept after all (a preset
+	// in it is not the project's): the import names it, and the diff
+	// judges it as before.
+	Unkept string
 }
 
 // definitionsRecord is target.logix.definitions as the manifest gets it.

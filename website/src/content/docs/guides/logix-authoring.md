@@ -894,11 +894,28 @@ new tag's line, that the tag starts at the project's value.
 Some tags are not kept, and the diff stays REFUSED for them, as it would
 without the import keeping anything:
 
-- A tag whose type holds a timer, a counter or a control anywhere inside it,
-  such as an Add-On Instruction with a local timer, or an FBD timer. Its data
-  holds the preset, and a preset you write in the source is code: nautilus
-  cannot yet read a preset in packed data to check that it is the one your
-  source states, so it never lets the controller's run against yours.
+- A tag whose data holds a timer's or a counter's preset that is not your
+  project's. A preset you write in the source is code, so the kept data may
+  go only when it holds that very preset: nautilus reads each preset in the
+  packed data (an Add-On Instruction's local timers, an FBD timer) and
+  compares it with your source's, at the import and again at every write.
+  A preset your logic sets (`t_PRE := DelaySec * 1000`, which the import
+  writes for a block's preset that the logic computes) has no literal, so
+  it goes with the data, and the plan says so:
+
+  ```text
+      Line.s1 starts at the value of the import's upload (Tue Dec 01 08:30:00 2026), the presets of Dly included: its logic sets them, and no literal states them
+  ```
+
+  A layout nautilus cannot read with certainty (a CONTROL, more than 32
+  BOOLs, a timer inside an array or a structure) keeps the tag REFUSED, and
+  so does an FBD timer whose PT a tag drives. The import names each one and
+  says why.
+- An Add-On Instruction instance whose data your project's block would read
+  into other members. The import declares a block's locals in the order its
+  rungs first use them, so they can be in another order than the
+  controller's. The data is kept only when every member reads the same
+  value either way.
 - Every tag of a project whose only Logix program is one FBD routine. Its
   download keeps the controller's values and refuses an empty controller, so
   no command of that project would send the kept data.
