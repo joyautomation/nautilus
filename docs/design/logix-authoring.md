@@ -2093,15 +2093,54 @@ tag's `<Data>`, verbatim, in `definitions.L5X` (`target.logix.definitions.tags`)
   holds, and an FBD routine's tags, whose data an FBD routine write never
   states (the diff's "a whole-project write WOULD differ"). A value the
   diff reads as CHANGED is the import's to carry and is not kept, so it
-  stays in sight. Not kept, so REFUSED as before (ruling on #1974's
-  review): a tag whose type holds a TIMER, COUNTER or CONTROL at any depth
-  (`timing`), because its packed data holds the preset, a literal preset
-  is code (#273), and nautilus cannot yet read the packed preset against
-  the source's (task logix-kept-packed-presets); every tag of a project
+  stays in sight. Not kept, so REFUSED as before: every tag of a project
   whose only Logix write is one FBD routine (`oneFBDRoutine`: no command
   of it sends a tag's data); and an FBD routine's own program-scope
-  instance, which the FBD writer has no place for. So #1973's recorded
-  presets and kept data never speak for the same value.
+  instance, which the FBD writer has no place for.
+- **Presets in kept data** (logix-kept-packed-presets,
+  `cmd/naut/logixkeptpresets.go`, `logix/diff/packedpresets.go`). A
+  literal preset is code (#273), so a tag whose type holds a timer or a
+  counter (`timing`) keeps its data only when every preset in it is the
+  project's. The packed layout of an Add-On Instruction instance: one
+  hidden DINT first holds every BOOL, parameters then locals, bit i the
+  i-th in declaration order; then every other Input and Output parameter,
+  then every other local, one element each (an array or structure a
+  nested list); a TIMER or COUNTER is [control, PRE, ACC]. Measured on a
+  real controller's upload and on Echo (2026-12-17: a latched BOOL local
+  at the bit its declaration order gives). Each tag proves it before a
+  preset is read: the element count, and every Decorated parameter (BOOL
+  bits too) at its packed place. Refused by name: more than 32 BOOLs, an
+  alias or array parameter, an array, UDT, nested or CONTROL local around
+  a timer. Each preset is compared with the writer's own words
+  (`writer.AOIPresetsOf`, `writer.FBDTimerPresets`): a literal must equal
+  the data's; a preset the logic sets (pre-of, a MOVE) has no literal and
+  goes with the data, the plan naming it (ruling 2026-12-17: the pre-of
+  seed is the importer's placeholder; once the user edits it, the type's
+  source hash ends the kept data). An FBD timer's PRE is its Decorated
+  member, which must equal the packed form's third word (measured
+  2026-12-06) and the literal the routine wires to its pin. The check runs
+  at the import and at every write (a literal in a routine is not in the
+  tag's hash). #1973's record holds only top-level ladder presets
+  (`presetCode`), for an online edit; kept data never goes online and only
+  ever carries the literal, so the literal wins over both, and the two never
+  speak for the same preset (`TestTheBaseNeverSpeaksForABlockBodyPreset`).
+- **The definition the write sends reads the data alike.** The import
+  declares a block's locals in the order its rungs first use them, so the
+  project's Add-On Instruction may declare them in another order than the
+  controller's, and the kept packed data is read by the definition the
+  write sends. At the import, every Add-On Instruction a kept tag's type
+  reaches that the project writes declares its members as the upload's
+  does, or (by the layout above) the tag's own type reads its data alike:
+  each member the same value where the project's definition puts it as
+  where the upload's does (`samePositions`). Otherwise the tag is not
+  kept, by name. This holds for every kept instance, a timer or not. The
+  same member order needs no layout model, so a block of more than 32
+  BOOLs keeps its instances when the order matches. The member order the
+  write declares goes into the tag's sum (`tagSums`), so a write after the
+  import holds to it, and a record from before the check (#1974, in no
+  release) no longer matches: that tag starts at the project's value, by
+  name. A BOOL host with a bit set above the definition's BOOLs is not
+  the layout of the instance, and is refused.
 - **The project's own value stays in sight.** For a kept tag of the FBD
   class the diff renders the project again without the kept data, and
   adds the readable difference to the tag's SAME line (`noteReadable`); a

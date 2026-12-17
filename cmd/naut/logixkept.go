@@ -35,8 +35,9 @@ import (
 // download's plan, naut check and naut logix diff name the tag.
 
 // tagSums is, by folded label, the hash target.logix.definitions.tags
-// records of each tag pieces write: prints (writer.Options.TagPrints) and
-// the source of every definition its type reaches.
+// records of each tag pieces write: prints (writer.Options.TagPrints), the
+// source of every definition its type reaches, and the order each such
+// Add-On Instruction declares its members in as written.
 func tagSums(pieces []diff.Piece, prints map[string]string, fileDefs []writer.Definition, libs []string) map[string]string {
 	byName := map[string]writer.Definition{}
 	_, all, err := writtenDefinitions(pieces)
@@ -50,6 +51,7 @@ func tagSums(pieces []diff.Piece, prints map[string]string, fileDefs []writer.De
 	}
 	types := renderedTagTypes(pieces)
 	sources := writer.NewDefinitionSources(libs)
+	order := aoiShapesOf(pieces).order
 	out := map[string]string{}
 	for label, print := range prints {
 		k := strings.ToLower(label)
@@ -57,6 +59,12 @@ func tagSums(pieces []diff.Piece, prints map[string]string, fileDefs []writer.De
 		b.WriteString("tag " + print + "\n")
 		for _, d := range reach(types[k], byName) {
 			fmt.Fprintf(&b, "%s %s\n", strings.ToLower(d.Name), sources.Sum(d))
+			// The order the write declares an Add-On Instruction's members
+			// in: an instance's packed data is read by it, and the import
+			// checked it against the upload's (samePositions).
+			if o := order[strings.ToLower(d.Name)]; d.AOI && o != "" {
+				b.WriteString("members\n" + o)
+			}
 		}
 		h := sha256.Sum256([]byte(b.String()))
 		out[k] = hex.EncodeToString(h[:])
@@ -87,8 +95,9 @@ func reach(typ string, byName map[string]writer.Definition) []writer.Definition 
 	return out
 }
 
-// timing says whether a type holds a timer or a counter at any depth: its
-// data then holds their state too.
+// timing says whether a type holds a timer, a counter or a control at any
+// depth: its data then holds their presets and state too, and is kept only
+// when the presets are the project's (checkPresets).
 func timing(typ string, byName map[string]writer.Definition) bool {
 	is := func(t string) bool {
 		switch strings.ToUpper(t) {
@@ -177,13 +186,25 @@ func keptTagsOf(dir string, upRaw []byte) []importer.KeptTag {
 	if err != nil {
 		return nil
 	}
+	words, _ := projectPresets(dir, m, pieces)
+	renderShapes, upShapes := aoiShapesOf(pieces), aoiShapesOf([]diff.Piece{{XML: upRaw}})
 	var out []importer.KeptTag
 	for _, el := range els {
 		k := strings.ToLower(el.Label)
-		if !want[k] || sums[k] == "" || el.Data == "" || timing(types[k], byName) {
-			// timing: a preset in packed data cannot be read against the
-			// project's literal yet (logix-kept-packed-presets), and a
-			// literal preset is code, so such a tag is not kept.
+		if !want[k] || sums[k] == "" || el.Data == "" {
+			continue
+		}
+		// A preset in the data must be the project's (logixkeptpresets.go);
+		// and every Add-On Instruction the write sends for the tag's type
+		// must hold its members where the upload's does, or the packed data
+		// would land in other members (and the presets read would not be
+		// the ones it holds).
+		_, why := checkPresets(el.Label, types[k], el.Data, words, byName)
+		if why == "" {
+			why = samePositions(types[k], el.Data, byName, renderShapes, upShapes)
+		}
+		if why != "" {
+			out = append(out, importer.KeptTag{Label: el.Label, Unkept: why})
 			continue
 		}
 		out = append(out, importer.KeptTag{Label: el.Label, XML: el.XML, Sum: sums[k]})
@@ -228,11 +249,12 @@ func readKeptTags(file string, raw []byte, d *project.LogixDefinitions) ([]keptT
 // decideTags is which kept tags a write sends: the ones whose sum is the
 // manifest's. The others are named in out.tagNotes, and start at the
 // project's value.
-func decideTags(d *project.LogixDefinitions, kept []keptTag, pieces []diff.Piece, prints map[string]string, fileDefs []writer.Definition, libs []string, out *logixDefs) {
+func decideTags(d *project.LogixDefinitions, kept []keptTag, pieces []diff.Piece, prints map[string]string, fileDefs []writer.Definition, libs []string, words *presetWords, out *logixDefs) {
 	if len(kept) == 0 {
 		return
 	}
 	sums := tagSums(pieces, prints, fileDefs, libs)
+	types, byName := renderedTagTypes(pieces), definitionsByName(pieces, fileDefs)
 	folded := map[string]string{}
 	for l, p := range prints {
 		folded[strings.ToLower(l)] = p
@@ -252,7 +274,12 @@ func decideTags(d *project.LogixDefinitions, kept []keptTag, pieces []diff.Piece
 		case !strings.EqualFold(now, strings.TrimSpace(listed[k])):
 			out.tagNotes[k] = fmt.Sprintf("tag %s starts at the project's value, not at the value of the import's upload kept in %s: what the project states of it or of its type changed since the import", t.label, d.File)
 		default:
-			out.carried.Tags = append(out.carried.Tags, writer.KeptTag{Label: t.label, Data: t.data, Print: folded[k]})
+			logic, why := checkPresets(t.label, types[k], t.data, words, byName)
+			if why != "" {
+				out.tagNotes[k] = fmt.Sprintf("tag %s starts at the project's value, not at the value of the import's upload kept in %s: %s", t.label, d.File, why)
+				break
+			}
+			out.carried.Tags = append(out.carried.Tags, writer.KeptTag{Label: t.label, Data: t.data, Print: folded[k], LogicPresets: logic})
 		}
 		if why := out.tagNotes[k]; why != "" {
 			out.tagNames = append(out.tagNames, k)
@@ -387,7 +414,7 @@ func keptNewTags(p *deploy.OntoPlan, defs *logixDefs, pieces []diff.Piece) {
 				p.Tags[i].Details = append(p.Tags[i].Details, "starts at the project's value, not at the value of the import's upload: what the project states of it is not what it stated at the import")
 				continue
 			}
-			p.Tags[i].Details = append(p.Tags[i].Details, "starts at the value of the import's upload"+when)
+			p.Tags[i].Details = append(p.Tags[i].Details, t.StartsLine(when))
 		}
 		if why := defs.tagNotes[k]; why != "" {
 			p.Tags[i].Details = append(p.Tags[i].Details, why)

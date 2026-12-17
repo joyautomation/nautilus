@@ -124,3 +124,44 @@ func codeValuesOf(tags []tagDef, aoi string, movedPre map[string]bool) []CodeVal
 	}
 	return out
 }
+
+// AOIPresets is what a program's Add-On Instructions, lowered from source,
+// say of each local timer's and counter's preset: the words a kept
+// instance's data is read against (logix-kept-packed-presets).
+type AOIPresets struct {
+	// AOIs are the Add-On Instructions lowered from source, by their own
+	// spelling.
+	AOIs []string
+	// Literal are the literal presets, as CodeValues lists them.
+	Literal []CodeValue
+	// Logic are the presets the logic sets (a pre-of variable, a MOVE into
+	// .PRE): Member is "PRE", Value "". Such a preset has no literal; the
+	// instance's data holds what the logic last wrote.
+	Logic []CodeValue
+}
+
+// AOIPresetsOf is AOIPresets of the program at path.
+func AOIPresetsOf(path, src string, opts Options) (*AOIPresets, error) {
+	lw, err := lowerAny(path, src, opts)
+	if err != nil {
+		return nil, err
+	}
+	if len(lw.diags) > 0 {
+		return nil, fmt.Errorf("%s", lw.diags[0].String())
+	}
+	out := &AOIPresets{}
+	for _, a := range lw.aoiOrder {
+		out.AOIs = append(out.AOIs, a.Name)
+		for _, v := range codeValuesOf(a.Locals, a.Name, a.movedPre) {
+			if v.Kind == "TIMER" || v.Kind == "COUNTER" {
+				out.Literal = append(out.Literal, v)
+			}
+		}
+		for _, t := range a.Locals {
+			if (t.DataType == "TIMER" || t.DataType == "COUNTER") && t.Dim == 0 && a.movedPre[strings.ToLower(t.Name)] {
+				out.Logic = append(out.Logic, CodeValue{Tag: t.Name, AOI: a.Name, Member: "PRE", Kind: t.DataType})
+			}
+		}
+	}
+	return out, nil
+}

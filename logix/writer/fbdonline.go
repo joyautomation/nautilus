@@ -1,7 +1,9 @@
 package writer
 
 import (
+	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/ir"
@@ -88,4 +90,60 @@ func aoiSettings(data []aoiMember, init string, external bool, name string, init
 		}
 	}
 	return out
+}
+
+// FBDTimerPresets is what an FBD program's source says of each FBD_TIMER
+// backing tag's PRE (logix-kept-packed-presets), as CodeValues of Kind
+// TIMER and Member PRE: the literal a line wires to the pin (a literal
+// IRef, written every scan), else the tag's own data (a stored setting,
+// else the default). Value is "" when a reference drives the pin: the
+// logic's, no literal.
+func FBDTimerPresets(src string, opts Options) ([]CodeValue, error) {
+	w, err := lowerFBD(src, opts)
+	if err != nil {
+		return nil, err
+	}
+	if len(w.diags) > 0 {
+		return nil, fmt.Errorf("%s", w.diags[0].String())
+	}
+	wired := map[string][]*fbdEl{}
+	for _, p := range w.pages {
+		for _, l := range p.lines {
+			if l.to != nil && l.to.kind == "Block" && strings.EqualFold(l.toParam, "PRE") {
+				k := strings.ToLower(l.to.operand)
+				wired[k] = append(wired[k], l.from)
+			}
+		}
+	}
+	var out []CodeValue
+	for _, k := range w.tagOrder {
+		t := w.tags[k]
+		if t.dataType != "FBD_TIMER" {
+			continue
+		}
+		v := CodeValue{Scope: t.scope, Tag: t.name, Member: "PRE", Kind: "TIMER"}
+		switch from := wired[strings.ToLower(t.name)]; {
+		case len(from) == 1 && from[0].kind == "IRef" && isInt(from[0].operand):
+			v.Value = from[0].operand
+		case len(from) > 0:
+			// A reference drives it: no literal.
+		default:
+			for _, m := range t.data {
+				if m.name == "PRE" {
+					v.Value = m.value
+				}
+			}
+			if v.Value == "" {
+				v.Value = "0"
+			}
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+// isInt says s is a decimal integer literal.
+func isInt(s string) bool {
+	_, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	return err == nil
 }

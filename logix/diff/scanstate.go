@@ -89,7 +89,8 @@ func dimensions(s string) ([]int, bool) {
 	return out, true
 }
 
-// l5kNode is one value of L5K data: a list, or a scalar at text[start:end].
+// l5kNode is one value of L5K data, at text[start:end]: a list (its
+// brackets included), or a scalar.
 type l5kNode struct {
 	list       bool
 	kids       []*l5kNode
@@ -203,11 +204,12 @@ func parseL5K(s string) (*l5kNode, bool) {
 			return nil, false
 		}
 		if s[i] == '[' {
+			n := &l5kNode{list: true, start: i}
 			i++
-			n := &l5kNode{list: true}
 			skipSpace()
 			if i < len(s) && s[i] == ']' {
 				i++
+				n.end = i
 				return n, true
 			}
 			for {
@@ -226,6 +228,7 @@ func parseL5K(s string) (*l5kNode, bool) {
 				}
 				if s[i] == ']' {
 					i++
+					n.end = i
 					return n, true
 				}
 				return nil, false

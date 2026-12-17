@@ -338,3 +338,46 @@ func TestHoldPresets(t *testing.T) {
 		t.Errorf("an empty set leaves %v", b.Settings)
 	}
 }
+
+// A preset in an Add-On Instruction's body is the definition's literal,
+// and the base of a one-routine project never speaks for it: a verified
+// transfer records none, and an entry under its name, as if the
+// controller's value were a tune, still leaves an online edit refused.
+// The literal wins, as it does over a kept instance's data, which goes
+// only when its packed PRE is that literal (cmd/naut
+// logixkeptpresets.go). So the two never speak for the same preset.
+func TestTheBaseNeverSpeaksForABlockBodyPreset(t *testing.T) {
+	src := strings.Replace(blockLD, "%s", "T#5S", 1)
+	code, err := writer.CodeValues("program.ld", src, writer.Options{Controller: "DemoLine"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var local *writer.CodeValue
+	for i, v := range code {
+		if v.AOI == "Delay" && v.Tag == "t1" && v.Member == "PRE" {
+			local = &code[i]
+		}
+	}
+	if local == nil || local.Value != "5000" {
+		t.Fatalf("no literal preset of Delay's t1 among %+v", code)
+	}
+	if presetCode(*local) || len(presetsOf(code)) != 0 {
+		t.Errorf("the base would record %+v", presetsOf(code))
+	}
+
+	running, diags, err := writer.Write(strings.Replace(blockLD, "%s", "T#2S", 1), writer.Options{Controller: "DemoLine"})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	base := func() (*Base, error) {
+		b := NewBase()
+		b.Settings[SettingName(*local)] = "5000"
+		return b, nil
+	}
+	f, c := newFakeAgent(t, running)
+	_, err = Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Online, Writes: WritesAllowed, PresetBase: base})
+	var nd *NeedsDownloadError
+	if !errors.As(err, &nd) || !strings.Contains(err.Error(), "Delay's local t1.PRE: 2000 in the controller's definition, 5000 in the project") || len(f.imports)+len(f.routineImports) > 0 {
+		t.Errorf("Run online with a base entry for it: err = %v, imports %d", err, len(f.imports))
+	}
+}

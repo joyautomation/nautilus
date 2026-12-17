@@ -480,7 +480,8 @@ func TestLogixKeptTagDataGivesWayToAnFBDSetting(t *testing.T) {
 }
 
 // A tag holds a timer, counter or control when its type is one, or a type
-// it is built on, at any depth, uses one: such a tag's data is not kept.
+// it is built on, at any depth, uses one: such a tag's data is kept only
+// when its presets are the project's (logixkeptpresets.go).
 func TestLogixKeptTagTiming(t *testing.T) {
 	byName := map[string]writer.Definition{
 		"pump":   {Name: "Pump", Uses: []string{"REAL", "Delay"}},
@@ -495,10 +496,11 @@ func TestLogixKeptTagTiming(t *testing.T) {
 	}
 }
 
-// A tag whose type holds a timer, counter or control anywhere inside it:
-// the kept data would carry its preset, which nautilus cannot yet read
-// against the project's literal (a literal preset is code). Such a tag is
-// not kept, and stays REFUSED by name, as without the kept data.
+// A tag whose type holds a timer: the kept data would carry its preset,
+// and a literal preset is code (logixkeptpresets.go). Scaler's local Dly
+// is a TIMER no rung runs: the project states no literal preset for it,
+// and no logic sets one, so neither instance is kept, and both stay
+// REFUSED by name, as without the kept data; the import says why.
 func TestLogixKeptTagDataNotForATypeWithATimer(t *testing.T) {
 	up := filepath.Join(t.TempDir(), "up.L5X")
 	s := readText(t, keptUpload)
@@ -529,9 +531,12 @@ func TestLogixKeptTagDataNotForATypeWithATimer(t *testing.T) {
 	if err := os.WriteFile(up, []byte(s), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	proj := importOf(t, up)
-	if d := keptManifest(t, proj); d != nil && len(d.Tags) > 0 {
-		t.Errorf("tags %v kept, want none", d.Tags)
+	proj, said := importSays(t, up)
+	if m, err := project.ReadManifest(os.DirFS(proj), ""); err != nil || m.Target.Logix.Definitions != nil && len(m.Target.Logix.Definitions.Tags) > 0 {
+		t.Errorf("tags kept, want none (%v)", err)
+	}
+	if want := "does not keep the data of tag Spare: Scaler's timer Dly has no literal preset in the project, and its logic does not set one"; !strings.Contains(said, want) {
+		t.Errorf("the import does not say %q:\n%s", want, said)
 	}
 	out, _ := diffAll(t, proj, up)
 	for _, tag := range []string{"Spare", "Line.s1"} {
