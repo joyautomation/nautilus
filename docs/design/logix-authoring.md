@@ -2093,17 +2093,24 @@ tag's `<Data>`, verbatim, in `definitions.L5X` (`target.logix.definitions.tags`)
   holds, and an FBD routine's tags, whose data an FBD routine write never
   states (the diff's "a whole-project write WOULD differ"). A value the
   diff reads as CHANGED is the import's to carry and is not kept, so it
-  stays in sight. A ladder TIMER's or COUNTER's data is always readable, so
-  it is never kept; #1973 records only those presets, and only for an
-  online edit, so a recorded preset and a kept value never speak for the
-  same tag. An FBD routine's own program-scope block instance is written by
-  the FBD writer, which has no place for kept data: it is not kept, and
-  stays REFUSED.
-- **A pin's literal is logic.** `TON(IN := Go, PT := T#2S)` in FBD is an
-  input reference wired to PRE: the routine writes it before the block
-  runs, each scan, so the kept PRE never takes effect against it, and an
-  edit of it reads as a CHANGED routine. A stored setting (the instance's
-  initializer) is in the tag's own element, so the print holds it.
+  stays in sight. Not kept, so REFUSED as before (ruling on #1974's
+  review): a tag whose type holds a TIMER, COUNTER or CONTROL at any depth
+  (`timing`), because its packed data holds the preset, a literal preset
+  is code (#273), and nautilus cannot yet read the packed preset against
+  the source's (task logix-kept-packed-presets); every tag of a project
+  whose only Logix write is one FBD routine (`oneFBDRoutine`: no command
+  of it sends a tag's data); and an FBD routine's own program-scope
+  instance, which the FBD writer has no place for. So #1973's recorded
+  presets and kept data never speak for the same value.
+- **The project's own value stays in sight.** For a kept tag of the FBD
+  class the diff renders the project again without the kept data, and
+  adds the readable difference to the tag's SAME line (`noteReadable`); a
+  SAME with a detail is printed without `-v` too.
+- **A pin's literal is logic.** `Beat(Go := TRUE)` in FBD is an input
+  reference wired to the pin: the routine writes it before the block runs,
+  each scan, and an edit of it reads as a CHANGED routine. A stored setting
+  (the instance's initializer) is in the tag's own element, so the print
+  holds it.
 - **Whole or nothing.** The kept `<Data>` goes in place of the writer's own,
   whole. It goes while the hash holds: the writer's own element of the tag
   (its description aside) and the source of its type and of every definition
@@ -2118,7 +2125,10 @@ tag's `<Data>`, verbatim, in `definitions.L5X` (`target.logix.definitions.tags`)
   (`PlanValues`) keeps it, as before. Never an online edit (its tags carry no
   data) or `write --onto` (rendered without them); a recorded project's
   download takes it for a new tag. A download of one FBD routine sends
-  none, and says so on the new tag's line. The plan names each such tag with the
+  none, and says so on the new tag's line. A download in two steps (a
+  program that calls Add-On Instructions) sends the kept data in the
+  skeleton and in the program partial, a controller tag's in its context
+  too, so the two never disagree; the plan reads both documents. The plan names each such tag with the
   upload's date, and says when its timers' and counters' state is from then
   too.
 - **No longer as imported.** The project's value goes; the plan, `naut check`

@@ -642,6 +642,9 @@ type planInput struct {
 	// genRaw and beforeRaw are gen's and before's L5X, for the modules'
 	// configuration; nil for an FBD download, which changes no module.
 	genRaw, beforeRaw []byte
+	// sent are the documents the download sends when they are not genRaw
+	// alone: the skeleton and the program of a download in two steps.
+	sent [][]byte
 	// moduleIO are the module I/O tags whose data is kept (Report.ModuleIO).
 	moduleIO, moduleIONotKept []string
 	empty                     bool // the controller holds no project
@@ -666,7 +669,11 @@ func makePlan(in planInput) *DownloadPlan {
 		ProgramMode: in.o.ProgramMode, ResetValues: in.o.ResetValues, RemoveModules: in.o.RemoveModules, ChangeModules: in.o.ChangeModules, RunAfter: in.o.RunAfter,
 		Values: in.values, ByFlags: in.o.ByFlags, ModuleIOKept: in.moduleIO, ModuleIONotKept: in.moduleIONotKept,
 	}
-	p.FromUpload = keptLines(t.Definitions, in.genRaw, in.values, in.empty || in.o.ResetValues)
+	sent := in.sent
+	if sent == nil && in.genRaw != nil {
+		sent = [][]byte{in.genRaw}
+	}
+	p.FromUpload = keptLines(t.Definitions, sent, in.values, in.empty || in.o.ResetValues)
 	if g := in.gen.Controller; g != nil {
 		p.ProjectController, p.ProjectProcessor = g.Name, g.ProcessorType
 		p.ProjectRevision = strings.Trim(g.MajorRev+"."+g.MinorRev, ".")

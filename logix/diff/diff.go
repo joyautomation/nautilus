@@ -207,8 +207,8 @@ func (r *Report) Counts() map[Verdict]int {
 // and what differs, then one line of counts. all adds the SAME items.
 func (r *Report) Write(w io.Writer, all bool) {
 	for _, it := range r.Items {
-		if it.Verdict == Same && !all {
-			continue
+		if it.Verdict == Same && !all && len(it.Details) == 0 {
+			continue // a SAME with a word to say (a kept tag's) is shown
 		}
 		fmt.Fprintf(w, "%-15s %s %s\n", it.Verdict, it.Kind, it.Name)
 		for _, d := range it.Details {

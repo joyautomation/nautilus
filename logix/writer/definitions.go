@@ -112,17 +112,6 @@ func (c *Carried) insteadOf(name string) (Definition, bool) {
 	return Definition{}, false
 }
 
-// WithoutTags is c without the tags' data: a write whose new tags start at
-// the project's value (write --onto, an online edit).
-func (c *Carried) WithoutTags() *Carried {
-	if c == nil || len(c.Tags)+len(c.Unsent) == 0 {
-		return c
-	}
-	out := *c
-	out.Tags, out.Unsent = nil, nil
-	return &out
-}
-
 // TagsOnly is the tags' data of c alone, nil for none: for a write of one
 // part of a project whose definitions another part speaks for.
 func (c *Carried) TagsOnly() *Carried {

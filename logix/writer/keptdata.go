@@ -36,29 +36,30 @@ type KeptTag struct {
 	// Print is TagPrint of the writer's own element of the tag at the
 	// import: the data goes only while the writer would write the same.
 	Print string
-	// Timing says the tag holds a timer or a counter, whose state its data
-	// holds too.
-	Timing bool
 }
 
 // keeper places the kept data of one write, and records the print of each
 // tag it writes when the caller asks (Options.TagPrints).
 type keeper struct {
 	kept   map[string]KeptTag // folded label
+	unsent map[string]string  // folded label → why (Carried.Unsent)
 	prints map[string]string
 	warn   func(string)
 }
 
 func (lw *lowered) keeper() *keeper {
 	o := lw.opts
-	if o.TagPrints == nil && (o.Definitions == nil || len(o.Definitions.Tags) == 0) {
+	if o.TagPrints == nil && (o.Definitions == nil || len(o.Definitions.Tags)+len(o.Definitions.Unsent) == 0) {
 		return nil
 	}
 	k := &keeper{prints: o.TagPrints, warn: o.Warn}
-	if o.Definitions != nil && len(o.Definitions.Tags) > 0 {
-		k.kept = map[string]KeptTag{}
+	if o.Definitions != nil {
+		k.kept, k.unsent = map[string]KeptTag{}, map[string]string{}
 		for _, t := range o.Definitions.Tags {
 			k.kept[strings.ToLower(t.Label)] = t
+		}
+		for _, u := range o.Definitions.Unsent {
+			k.unsent[strings.ToLower(u.Label)] = u.Why
 		}
 	}
 	return k
@@ -84,6 +85,9 @@ func (k *keeper) emit(b *strings.Builder, t tagDef) {
 	}
 	kt, ok := k.kept[strings.ToLower(label)]
 	if !ok {
+		if why := k.unsent[strings.ToLower(label)]; why != "" && k.warn != nil {
+			k.warn(why) // the write names it, as the plan, check and diff do
+		}
 		b.WriteString(el)
 		return
 	}
@@ -98,13 +102,19 @@ func (k *keeper) emit(b *strings.Builder, t tagDef) {
 }
 
 // withData is a tag element the writer wrote, with data in place of its own.
+//
+// The writer puts each element of a tag on its own line, and a
+// description's text inside its own <Description> lines: those are passed
+// through whole, so a line of the text that looks like data is never cut.
 func withData(el, data string) string {
 	lines := strings.SplitAfter(el, "\n")
 	var b strings.Builder
-	in := false
+	in, desc := false, false
 	for i, l := range lines {
 		s := strings.TrimSpace(l)
 		switch {
+		case desc || s == "<Description>":
+			desc = s != "</Description>"
 		case strings.HasPrefix(s, "<Data ") || s == "<Data>":
 			in = !strings.HasSuffix(s, "</Data>") && !strings.HasSuffix(s, "/>")
 			continue

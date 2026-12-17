@@ -551,6 +551,16 @@ func logixDiffRecorded(dir string, m *project.Manifest, uf *l5x.File, upRaw []by
 	r.pieces = append(r.pieces, defs.piece(m.Target.Logix.Controller)...)
 	rep, err := diff.CompareRenders(upRaw, r.pieces, r.opts)
 	defs.noteTags(rep)
+	if tags := defs.send().TagsOnly(); err == nil && tags != nil && len(tags.Tags) > 0 {
+		// What the project itself states of the kept tags, for those whose
+		// difference the diff can read.
+		bare := logixRenderRecordedWith(dir, m, uf, opts, nil)
+		defs.refuseIn(&bare.opts)
+		bare.pieces = append(bare.pieces, defs.piece(m.Target.Logix.Controller)...)
+		if brep, berr := diff.CompareRenders(upRaw, bare.pieces, bare.opts); berr == nil {
+			noteReadable(rep, brep, tags)
+		}
+	}
 	cause := r.cause
 	if err == nil && !anyRefused(rep) {
 		cause = "" // what was not rendered left nothing out

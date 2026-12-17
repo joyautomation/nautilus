@@ -2,6 +2,8 @@ package deploy
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -24,26 +26,33 @@ func TestKeptLines(t *testing.T) {
 	c := &writer.Carried{
 		Tags: []writer.KeptTag{
 			{Label: "Spare", Data: kept},
-			{Label: "Slow", Data: kept, Timing: true},
+			{Label: "Slow", Data: kept},
 		},
 		TagsFrom: "Tue Dec 01 08:30:00 2026",
 		Unsent:   []writer.UnsentTag{{Label: "Other", Why: "tag Other starts at the project's value: why"}},
 	}
+	one := func(d []byte) [][]byte { return [][]byte{d} }
 	upload := "Spare starts at the value of the import's upload (Tue Dec 01 08:30:00 2026)"
-	timers := "Slow starts at the value of the import's upload (Tue Dec 01 08:30:00 2026); its timers' and counters' state is from then too"
+	timers := "Slow starts at the value of the import's upload (Tue Dec 01 08:30:00 2026)"
 	own := "Slow starts at the project's value, not at the value of the import's upload"
 	for _, tc := range []struct {
 		name   string
-		sent   []byte
+		sent   [][]byte
 		values *ValuePlan
 		reset  bool
 		want   []string
 	}{
-		{"an empty controller or --reset-values", doc(kept, kept), nil, true, []string{upload, timers, "tag Other starts at the project's value: why"}},
-		{"kept from the controller", doc(kept, kept), &ValuePlan{Kept: []string{"Spare", "Slow", "Other"}}, false, nil},
-		{"new on the controller", doc(kept, kept), &ValuePlan{Kept: []string{"Other"}, New: []string{"Spare", "Slow"}}, false, []string{upload, timers}},
-		{"reset to the project's value", doc(kept, kept), &ValuePlan{Kept: []string{"Spare"}, Reset: []string{"Slow: DINT → Delay"}, New: []string{"Other"}}, false, []string{timers, "tag Other starts at the project's value: why"}},
-		{"the writer did not take it", doc(kept, `<Data Format="Decorated"></Data>`), nil, true, []string{upload, own, "tag Other starts at the project's value: why"}},
+		{"an empty controller or --reset-values", one(doc(kept, kept)), nil, true, []string{upload, timers, "tag Other starts at the project's value: why"}},
+		{"kept from the controller", one(doc(kept, kept)), &ValuePlan{Kept: []string{"Spare", "Slow", "Other"}}, false, nil},
+		{"new on the controller", one(doc(kept, kept)), &ValuePlan{Kept: []string{"Other"}, New: []string{"Spare", "Slow"}}, false, []string{upload, timers}},
+		{"reset to the project's value", one(doc(kept, kept)), &ValuePlan{Kept: []string{"Spare"}, Reset: []string{"Slow: DINT → Delay"}, New: []string{"Other"}}, false, []string{timers, "tag Other starts at the project's value: why"}},
+		// A Fresh tag is left to the controller (its parameters kept, its
+		// locals at the new definition's).
+		{"fresh on the controller", one(doc(kept, kept)), &ValuePlan{Kept: []string{"Other"}, Fresh: []string{"Spare: its locals start at the new definition", "Slow: its locals start at the new definition"}}, false, nil},
+		{"the writer did not take it", one(doc(kept, `<Data Format="Decorated"></Data>`)), nil, true, []string{upload, own, "tag Other starts at the project's value: why"}},
+		// A download in two steps: the skeleton and the program must agree,
+		// whichever of them lacks it.
+		{"a first document without it", [][]byte{doc(kept, `<Data Format="Decorated"></Data>`), doc(kept, kept)}, nil, true, []string{upload, own, "tag Other starts at the project's value: why"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := keptLines(c, tc.sent, tc.values, tc.reset)
@@ -58,7 +67,7 @@ func TestKeptLines(t *testing.T) {
 		})
 	}
 	// The plan says it in words.
-	p := &DownloadPlan{FromUpload: keptLines(c, doc(kept, kept), nil, true), ResetValues: true}
+	p := &DownloadPlan{FromUpload: keptLines(c, one(doc(kept, kept)), nil, true), ResetValues: true}
 	if s := strings.Join(p.Lines(), "\n"); !strings.Contains(s, "    "+upload) {
 		t.Errorf("the plan does not name Spare:\n%s", s)
 	}
@@ -211,6 +220,63 @@ func TestOnlineEditLeavesKeptTagDataAlone(t *testing.T) {
 	for _, w := range rep.Warnings {
 		if strings.Contains(w, "HiLevelSP") {
 			t.Errorf("the edit warns about the kept tag: %s", w)
+		}
+	}
+}
+
+// A program that calls Add-On Instructions goes in two steps, the skeleton
+// and then the program over it: both documents carry the kept data, a
+// controller tag's in the program's context too, so they never disagree,
+// and the plan reads what they send.
+func TestDownloadInTwoStepsSendsKeptTagData(t *testing.T) {
+	motor, _ := os.ReadFile(filepath.Join("..", "writer", "testdata", "conformance", "aoi", "lib", "motor.ld"))
+	src, _ := os.ReadFile(filepath.Join("..", "writer", "testdata", "conformance", "aoi", "Main.ld"))
+	prints := map[string]string{}
+	if _, _, err := writer.Write(string(src), writer.Options{Controller: "DemoLine", Libs: []string{string(motor)}, TagPrints: prints}); err != nil {
+		t.Fatal(err)
+	}
+	mode := "<Data Format=\"L5K\">\n<![CDATA[7]]>\n</Data>\n<Data Format=\"Decorated\">\n<DataValue DataType=\"INT\" Radix=\"Decimal\" Value=\"7\"/>\n</Data>"
+	inst := "<Data Format=\"L5K\">\n<![CDATA[[7,0,0]]]>\n</Data>"
+	tgt := target()
+	tgt.Libs = []string{string(motor)}
+	tgt.Definitions = &writer.Carried{File: "definitions.L5X", TagsFrom: "Tue Dec 01 08:30:00 2026", Tags: []writer.KeptTag{
+		{Label: "P101_Mode", Data: mode, Print: prints["P101_Mode"]},
+		{Label: "Starters.m101", Data: inst, Print: prints["Starters.m101"]},
+	}}
+	if docs := sentDocs(string(src), tgt, writer.Options{Controller: "DemoLine", Libs: tgt.Libs}, nil); len(docs) != 2 {
+		t.Fatalf("the plan reads %d document(s), want the skeleton and the program", len(docs))
+	}
+	f, c := newFakeAgent(t, nil)
+	rep, err := Run(context.Background(), string(src), Options{Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "DemoLine", Client: c, Target: tgt})
+	if err != nil || rep.Applied != Download || rep.Plan == nil {
+		t.Fatalf("err=%v report=%+v", err, rep)
+	}
+	data := func(doc, label string) string {
+		els, err := writer.TagElements([]byte(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range els {
+			if e.Label == label {
+				return strings.TrimSpace(e.Data)
+			}
+		}
+		return "(none)"
+	}
+	skeleton, program := f.staged(".skeleton.L5X"), f.staged(".program.L5X")
+	for _, tc := range []struct{ doc, name, label, want string }{
+		{skeleton, "skeleton", "P101_Mode", mode},
+		{program, "program", "P101_Mode", mode},
+		{program, "program", "Starters.m101", inst},
+	} {
+		if got := data(tc.doc, tc.label); got != tc.want {
+			t.Errorf("the %s sends %s as\n%s\nwant the kept data", tc.name, tc.label, got)
+		}
+	}
+	lines := strings.Join(rep.Plan.Lines(), "\n")
+	for _, l := range []string{"P101_Mode starts at the value of the import's upload", "Starters.m101 starts at the value of the import's upload"} {
+		if !strings.Contains(lines, l) {
+			t.Errorf("the plan lacks %q:\n%s", l, lines)
 		}
 	}
 }

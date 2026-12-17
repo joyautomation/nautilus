@@ -857,10 +857,9 @@ state), the controller's copy goes instead, and the write says so by name.
 
 Some tag values have no place in the project's files: the local tags of an
 Add-On Instruction instance, which the controller exports only in its packed
-L5K form, the outputs of a block the import leaves out because the block
-rewrites them every scan, or an FBD timer's hidden words. The import keeps the
-data of each such tag as the export has it, in `definitions.L5X`, and says how
-many:
+L5K form, or the outputs of a block an FBD routine calls, which the block
+rewrites every scan. The import keeps the data of each such tag as the export
+has it, in `definitions.L5X`, and says how many:
 
 ```text
 2 tags hold values the program files cannot state; definitions.L5X keeps their data as the export has it, and a download that starts such a tag at the project's value starts it there instead
@@ -888,23 +887,42 @@ changed. The plan names each such tag, with the date of the upload:
     Spare starts at the value of the import's upload (Tue Dec 01 08:30:00 2026)
 ```
 
-For a tag that holds a timer or a counter, the plan adds that its timers' and
-counters' state is from then too. An online edit and `naut logix write
---onto` never send it. Nor does a download of one FBD routine, which has no
-place for it: its plan says, on the new tag's line, that the tag starts at the
-project's value. An FBD routine's own program-scope block instance is not
-kept at all, and the diff stays REFUSED for it.
+An online edit and `naut logix write --onto` never send it. Nor does a
+download of one FBD routine, which has no place for it: its plan says, on the
+new tag's line, that the tag starts at the project's value.
 
-A literal on an FBD block's pin (`TON(IN := Go, PT := T#2S)`) is not the
-tag's data: the routine writes it into the block before the block runs, every
-scan. Editing it changes the routine, which the diff names, and leaves the
-kept data alone. A value the source states in the instance's declaration
-(`Dly : TON := (PT := T#2S)`) is the tag's data, and editing it ends the kept
-data, by name.
+Some tags are not kept, and the diff stays REFUSED for them, as it would
+without the import keeping anything:
+
+- A tag whose type holds a timer, a counter or a control anywhere inside it,
+  such as an Add-On Instruction with a local timer, or an FBD timer. Its data
+  holds the preset, and a preset you write in the source is code: nautilus
+  cannot yet read a preset in packed data to check that it is the one your
+  source states, so it never lets the controller's run against yours.
+- Every tag of a project whose only Logix program is one FBD routine. Its
+  download keeps the controller's values and refuses an empty controller, so
+  no command of that project would send the kept data.
+- An FBD routine's own program-scope block instance.
+
+When your project states another value for a kept tag that the diff can read
+(an output an FBD routine's block rewrites each scan, say), the diff still
+reads the tag SAME, as a download would send it, and adds a line with the
+project's own value:
+
+```text
+SAME            tag Beat
+    kept as the import's upload had it (definitions.L5X); the project's own value is another: initial value differs: upload map[...Q:true], project map[...Q:false]
+```
+
+A literal on an FBD block's pin (`Beat(Go := TRUE)`) is logic: the routine
+writes it into the block before the block runs, every scan. Editing it
+changes the routine, which the diff names. A value the source states in the
+instance's declaration (`Beat : Pulse := (Go := TRUE)`) is the tag's data,
+and editing it ends the kept data, by name.
 
 Once you edit the tag or its type's source, the kept data no longer fits the
-project, so the project's value goes. The plan, `naut logix diff` and `naut
-check` name the tag (the warning `logix/tag-data-unkept`, which `check:
+project, so the project's value goes. The plan, `naut logix write`,
+`naut logix diff` and `naut check` name the tag (the warning `logix/tag-data-unkept`, which `check:
 disable:` can silence). Taking the tag's line out of `tags:` starts it at the
 project's value without a word.
 

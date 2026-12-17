@@ -92,7 +92,7 @@ func reach(typ string, byName map[string]writer.Definition) []writer.Definition 
 func timing(typ string, byName map[string]writer.Definition) bool {
 	is := func(t string) bool {
 		switch strings.ToUpper(t) {
-		case "TIMER", "COUNTER", "FBD_TIMER", "FBD_COUNTER":
+		case "TIMER", "COUNTER", "CONTROL", "FBD_TIMER", "FBD_COUNTER":
 			return true
 		}
 		return false
@@ -157,7 +157,7 @@ func keptTagsOf(dir string, upRaw []byte) []importer.KeptTag {
 		return nil
 	}
 	m, err := project.ReadManifest(os.DirFS(dir), "")
-	if err != nil || m.Target == nil || m.Target.Logix == nil {
+	if err != nil || m.Target == nil || m.Target.Logix == nil || oneFBDRoutine(m) {
 		return nil
 	}
 	var fileDefs []writer.Definition
@@ -172,6 +172,7 @@ func keptTagsOf(dir string, upRaw []byte) []importer.KeptTag {
 		return nil
 	}
 	sums := tagSums(pieces, prints, fileDefs, libs)
+	types, byName := renderedTagTypes(pieces), definitionsByName(pieces, fileDefs)
 	els, err := writer.TagElements(upRaw)
 	if err != nil {
 		return nil
@@ -179,7 +180,10 @@ func keptTagsOf(dir string, upRaw []byte) []importer.KeptTag {
 	var out []importer.KeptTag
 	for _, el := range els {
 		k := strings.ToLower(el.Label)
-		if !want[k] || sums[k] == "" || el.Data == "" {
+		if !want[k] || sums[k] == "" || el.Data == "" || timing(types[k], byName) {
+			// timing: a preset in packed data cannot be read against the
+			// project's literal yet (logix-kept-packed-presets), and a
+			// literal preset is code, so such a tag is not kept.
 			continue
 		}
 		out = append(out, importer.KeptTag{Label: el.Label, XML: el.XML, Sum: sums[k]})
@@ -229,15 +233,6 @@ func decideTags(d *project.LogixDefinitions, kept []keptTag, pieces []diff.Piece
 		return
 	}
 	sums := tagSums(pieces, prints, fileDefs, libs)
-	byName := map[string]writer.Definition{}
-	if _, all, err := writtenDefinitions(pieces); err == nil {
-		for _, def := range append(all, fileDefs...) {
-			if k := strings.ToLower(def.Name); byName[k].Name == "" {
-				byName[k] = def
-			}
-		}
-	}
-	types := renderedTagTypes(pieces)
 	folded := map[string]string{}
 	for l, p := range prints {
 		folded[strings.ToLower(l)] = p
@@ -257,11 +252,67 @@ func decideTags(d *project.LogixDefinitions, kept []keptTag, pieces []diff.Piece
 		case !strings.EqualFold(now, strings.TrimSpace(listed[k])):
 			out.tagNotes[k] = fmt.Sprintf("tag %s starts at the project's value, not at the value of the import's upload kept in %s: what the project states of it or of its type changed since the import", t.label, d.File)
 		default:
-			out.carried.Tags = append(out.carried.Tags, writer.KeptTag{Label: t.label, Data: t.data, Print: folded[k], Timing: timing(types[k], byName)})
+			out.carried.Tags = append(out.carried.Tags, writer.KeptTag{Label: t.label, Data: t.data, Print: folded[k]})
 		}
 		if why := out.tagNotes[k]; why != "" {
 			out.tagNames = append(out.tagNames, k)
 			out.carried.Unsent = append(out.carried.Unsent, writer.UnsentTag{Label: t.label, Why: why})
+		}
+	}
+}
+
+// definitionsByName are the definitions the pieces write and the file
+// keeps, by folded name: what timing and reach walk.
+func definitionsByName(pieces []diff.Piece, fileDefs []writer.Definition) map[string]writer.Definition {
+	byName := map[string]writer.Definition{}
+	all := fileDefs
+	if _, written, err := writtenDefinitions(pieces); err == nil {
+		all = append(written, fileDefs...)
+	}
+	for _, def := range all {
+		if k := strings.ToLower(def.Name); byName[k].Name == "" {
+			byName[k] = def
+		}
+	}
+	return byName
+}
+
+// oneFBDRoutine says the project's only Logix write is one FBD routine: no
+// command of it writes a tag's data (the FBD download keeps the
+// controller's, and refuses an empty controller and --reset-values), so it
+// keeps none.
+func oneFBDRoutine(m *project.Manifest) bool {
+	t := m.Target.Logix
+	return len(t.Programs) == 0 && len(m.Tasks) == 1 && writer.Language(m.Tasks[0].Program) == "fbd"
+}
+
+// noteReadable adds, to each kept tag that rep reads SAME, the difference a
+// render without the kept data reads in it when that difference is
+// readable (an FBD routine's tag, whose data an FBD routine write never
+// states): the project's own value is another, and stays in sight.
+func noteReadable(rep, bare *diff.Report, c *writer.Carried) {
+	if rep == nil || bare == nil || c == nil {
+		return
+	}
+	kept := map[string]bool{}
+	for _, t := range c.Tags {
+		kept[strings.ToLower(t.Label)] = true
+	}
+	const would = "a whole-project write WOULD differ: "
+	readable := map[string]string{}
+	for _, it := range bare.Items {
+		if it.Kind != "tag" || !kept[strings.ToLower(it.Name)] {
+			continue
+		}
+		for _, d := range it.Details {
+			if _, r, ok := strings.Cut(d, would); ok {
+				readable[strings.ToLower(it.Name)] = r
+			}
+		}
+	}
+	for i, it := range rep.Items {
+		if r := readable[strings.ToLower(it.Name)]; it.Kind == "tag" && r != "" && (it.Verdict == diff.Same || it.Verdict == diff.EquivalentText) {
+			rep.Items[i].Details = append(rep.Items[i].Details, "kept as the import's upload had it ("+c.File+"); the project's own value is another: "+r)
 		}
 	}
 }
@@ -336,11 +387,7 @@ func keptNewTags(p *deploy.OntoPlan, defs *logixDefs, pieces []diff.Piece) {
 				p.Tags[i].Details = append(p.Tags[i].Details, "starts at the project's value, not at the value of the import's upload: what the project states of it is not what it stated at the import")
 				continue
 			}
-			line := "starts at the value of the import's upload" + when
-			if t.Timing {
-				line += "; its timers' and counters' state is from then too"
-			}
-			p.Tags[i].Details = append(p.Tags[i].Details, line)
+			p.Tags[i].Details = append(p.Tags[i].Details, "starts at the value of the import's upload"+when)
 		}
 		if why := defs.tagNotes[k]; why != "" {
 			p.Tags[i].Details = append(p.Tags[i].Details, why)

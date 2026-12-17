@@ -129,6 +129,9 @@ func TestLogixKeptTagDataGivesWayToAnEdit(t *testing.T) {
 			}
 		}
 		why := "tag " + label + " starts at the project's value, not at the value of the import's upload kept in definitions.L5X"
+		if !strings.Contains(said, why) {
+			t.Errorf("the write does not name %s:\n%s", label, said)
+		}
 		msg, code := checkLogix(t, proj)
 		if code != 0 || !strings.Contains(msg, why) || !strings.Contains(msg, "["+writer.TagDataUnkeptRule+"]") {
 			t.Errorf("check exit %d does not warn %q:\n%s", code, why, msg)
@@ -290,13 +293,13 @@ func TestLogixKeptNewTagsInTheRecordedPlan(t *testing.T) {
 </Tags></Controller></RSLogix5000Content>`)}
 	}
 	defs := &logixDefs{carried: &writer.Carried{
-		Tags:     []writer.KeptTag{{Label: "Spare", Data: kept, Timing: true}},
+		Tags:     []writer.KeptTag{{Label: "Spare", Data: kept}},
 		TagsFrom: "Tue Dec 01 08:30:00 2026",
 		Unsent:   []writer.UnsentTag{{Label: "Other", Why: "tag Other starts at the project's value: why"}},
 	}, tagNotes: map[string]string{"other": "tag Other starts at the project's value: why"}}
 	p := &deploy.OntoPlan{Tags: []deploy.OntoItem{{Name: "Spare"}, {Name: "Other"}}}
 	keptNewTags(p, defs, []diff.Piece{piece(kept)})
-	if got := p.Tags[0].String(); got != "Spare: starts at the value of the import's upload (Tue Dec 01 08:30:00 2026); its timers' and counters' state is from then too" {
+	if got := p.Tags[0].String(); got != "Spare: starts at the value of the import's upload (Tue Dec 01 08:30:00 2026)" {
 		t.Errorf("Spare: %s", got)
 	}
 	if got := p.Tags[1].String(); got != "Other: tag Other starts at the project's value: why" {
@@ -427,7 +430,11 @@ func TestLogixKeptTagDataNotForAnFBDProgramsOwnInstance(t *testing.T) {
 // value is a stored setting the source states in the instance's initializer,
 // which no declaration's element carries. The kept data holds it as the
 // upload had it, so an edit to the setting ends the kept data, by name.
-func TestLogixKeptTagDataGivesWayToAnFBDSetting(t *testing.T) {
+// fbdSettingUpload is the split upload whose FBD routine calls the
+// controller instance Beat2 with its pin Go unwired, a stored setting
+// (Go = 1), and an L5K form of Beat2's data the project cannot state.
+func fbdSettingUpload(t *testing.T) string {
+	t.Helper()
 	up := splitFBDAOIUpload(t)
 	editFile(t, up, func(s string) string {
 		for _, r := range [][2]string{
@@ -450,6 +457,11 @@ func TestLogixKeptTagDataGivesWayToAnFBDSetting(t *testing.T) {
 		}
 		return strings.Replace(s, el, set, 1)
 	})
+	return up
+}
+
+func TestLogixKeptTagDataGivesWayToAnFBDSetting(t *testing.T) {
+	up := fbdSettingUpload(t)
 	proj := importOf(t, up)
 	if d := keptManifest(t, proj); len(d.Tags) != 1 || d.Tags["Beat2"] == "" {
 		t.Fatalf("tags %v, want Beat2 alone", d.Tags)
@@ -467,18 +479,125 @@ func TestLogixKeptTagDataGivesWayToAnFBDSetting(t *testing.T) {
 	}
 }
 
-// A kept tag holds timers or counters when its type is one, or a type it is
-// built on, at any depth, uses one: the plan then says that their state is
-// from the upload too.
+// A tag holds a timer, counter or control when its type is one, or a type
+// it is built on, at any depth, uses one: such a tag's data is not kept.
 func TestLogixKeptTagTiming(t *testing.T) {
 	byName := map[string]writer.Definition{
-		"pump":  {Name: "Pump", Uses: []string{"REAL", "Delay"}},
-		"delay": {Name: "Delay", Uses: []string{"TIMER"}},
-		"spare": {Name: "Spare", Uses: []string{"DINT"}},
+		"pump":   {Name: "Pump", Uses: []string{"REAL", "Delay"}},
+		"delay":  {Name: "Delay", Uses: []string{"TIMER"}},
+		"sorter": {Name: "Sorter", Uses: []string{"CONTROL"}},
+		"spare":  {Name: "Spare", Uses: []string{"DINT"}},
 	}
-	for typ, want := range map[string]bool{"TIMER": true, "fbd_counter": true, "Delay": true, "Pump": true, "Spare": false, "REAL": false} {
+	for typ, want := range map[string]bool{"TIMER": true, "fbd_counter": true, "Delay": true, "Pump": true, "Sorter": true, "Spare": false, "REAL": false} {
 		if got := timing(typ, byName); got != want {
 			t.Errorf("timing(%s) = %v, want %v", typ, got, want)
 		}
+	}
+}
+
+// A tag whose type holds a timer, counter or control anywhere inside it:
+// the kept data would carry its preset, which nautilus cannot yet read
+// against the project's literal (a literal preset is code). Such a tag is
+// not kept, and stays REFUSED by name, as without the kept data.
+func TestLogixKeptTagDataNotForATypeWithATimer(t *testing.T) {
+	up := filepath.Join(t.TempDir(), "up.L5X")
+	s := readText(t, keptUpload)
+	for _, r := range [][2]string{
+		{"<DataValue DataType=\"REAL\" Radix=\"Float\" Value=\"2.0\"/>\n</DefaultData>\n</LocalTag>\n</LocalTags>", "<DataValue DataType=\"REAL\" Radix=\"Float\" Value=\"2.0\"/>\n</DefaultData>\n</LocalTag>\n" + `<LocalTag Name="Dly" DataType="TIMER" ExternalAccess="None">
+<DefaultData Format="L5K">
+<![CDATA[[0,5000,0]]]>
+</DefaultData>
+<DefaultData Format="Decorated">
+<Structure DataType="TIMER">
+<DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="5000"/>
+<DataValueMember Name="ACC" DataType="DINT" Radix="Decimal" Value="0"/>
+<DataValueMember Name="EN" DataType="BOOL" Value="0"/>
+<DataValueMember Name="TT" DataType="BOOL" Value="0"/>
+<DataValueMember Name="DN" DataType="BOOL" Value="0"/>
+</Structure>
+</DefaultData>
+</LocalTag>
+</LocalTags>`},
+		{"4.00000000e+000]]]>", "4.00000000e+000,[0,2000,0]]]]>"},
+		{"3.50000000e+000]]]>", "3.50000000e+000,[0,2000,0]]]]>"},
+	} {
+		if strings.Count(s, r[0]) != 1 {
+			t.Fatalf("the fixture does not have %q once", r[0])
+		}
+		s = strings.Replace(s, r[0], r[1], 1)
+	}
+	if err := os.WriteFile(up, []byte(s), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	proj := importOf(t, up)
+	if d := keptManifest(t, proj); d != nil && len(d.Tags) > 0 {
+		t.Errorf("tags %v kept, want none", d.Tags)
+	}
+	out, _ := diffAll(t, proj, up)
+	for _, tag := range []string{"Spare", "Line.s1"} {
+		if !regexp.MustCompile(`REFUSED\s+tag ` + regexp.QuoteMeta(tag) + `\n`).MatchString(out) {
+			t.Errorf("%s is not REFUSED by name:\n%s", tag, out)
+		}
+	}
+}
+
+// A project whose only Logix write is one FBD routine keeps no tag's
+// data: no command of it would send it (its download keeps the
+// controller's values and refuses an empty controller and
+// --reset-values), so the diff stays REFUSED for the tag, as without it,
+// and the import claims no download.
+func TestLogixKeptTagDataNotInAOneFBDRoutineProject(t *testing.T) {
+	up := fbdSettingUpload(t)
+	editFile(t, up, func(s string) string {
+		for _, r := range []string{"Ladder", "Calc", "MainRoutine", "Manual"} {
+			re := regexp.MustCompile(`(?s)<Routine Name="` + r + `" .*?</Routine>\n`)
+			if !re.MatchString(s) {
+				t.Fatalf("no routine %s", r)
+			}
+			s = re.ReplaceAllString(s, "")
+		}
+		return strings.Replace(s, `MainRoutineName="MainRoutine"`, `MainRoutineName="Logic"`, 1)
+	})
+	proj := filepath.Join(t.TempDir(), "proj")
+	said := captureStdout(t, func() int { return runLogixImport([]string{"--project", proj, up}) })
+	m := readText(t, filepath.Join(proj, project.ManifestName))
+	if !strings.Contains(m, "program: Line.fbd") || strings.Contains(m, "programs:") {
+		t.Fatalf("not a project of one FBD routine:\n%s", m)
+	}
+	if regexp.MustCompile(`\n\s+tags:\n`).MatchString(m) {
+		t.Errorf("tags kept:\n%s", m)
+	}
+	if strings.Contains(said, "hold values the program files cannot state") || strings.Contains(said, "holds values the program files cannot state") {
+		t.Errorf("the import claims kept data:\n%s", said)
+	}
+	if out, _ := diffAll(t, proj, up); !regexp.MustCompile(`REFUSED\s+tag Beat2\n`).MatchString(out) {
+		t.Errorf("Beat2 is not REFUSED:\n%s", out)
+	}
+}
+
+// An FBD routine's tag whose data the project states otherwise (an output
+// the block rewrites each scan, here Q = 1 at the upload): kept, so a
+// download that adds it starts it as the upload had it, and the diff
+// reads SAME, but says the project's own value is another.
+func TestLogixKeptTagDataSaysTheProjectsOwnValue(t *testing.T) {
+	up := fbdSettingUpload(t)
+	editFile(t, up, func(s string) string {
+		head := `<Tag Name="Beat2" TagType="Base" DataType="Pulse" Constant="false" ExternalAccess="Read/Write">` + "\n"
+		at := strings.Index(s, head)
+		el := s[at : at+strings.Index(s[at:], "</Tag>")]
+		q := strings.NewReplacer("<Data Format=\"L5K\">\n<![CDATA[[3,7]]]>\n</Data>\n", "", `<DataValueMember Name="Q" DataType="BOOL" Value="0"/>`, `<DataValueMember Name="Q" DataType="BOOL" Value="1"/>`).Replace(el)
+		if strings.Contains(q, "L5K") || !strings.Contains(q, `Name="Q" DataType="BOOL" Value="1"`) {
+			t.Fatalf("Beat2 has another shape:\n%s", el)
+		}
+		return strings.Replace(s, el, q, 1)
+	})
+	proj := importOf(t, up)
+	if d := keptManifest(t, proj); d == nil || d.Tags["Beat2"] == "" {
+		t.Fatalf("Beat2 is not kept: %+v", d)
+	}
+	// Without -v too: a SAME with a word to say is shown.
+	out, _, code := diffRun(t, proj, up)
+	if code != 0 || !regexp.MustCompile(`SAME\s+tag Beat2\n\s+kept as the import's upload had it \(definitions.L5X\); the project's own value is another: initial value differs: upload map\[[^\n]*Q:true`).MatchString(out) {
+		t.Errorf("exit %d; Beat2 does not say the project's own value:\n%s", code, out)
 	}
 }

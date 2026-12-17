@@ -83,3 +83,14 @@ func TestTagPrintLeavesTheDescriptionOut(t *testing.T) {
 		t.Errorf("prints: %s %s %s", TagPrint(a), TagPrint(b), TagPrint(c))
 	}
 }
+
+// A description's text passes through whole, even a line of it that looks
+// like data.
+func TestWithDataLeavesTheDescriptionWhole(t *testing.T) {
+	el := "<Tag Name=\"A\" TagType=\"Base\" DataType=\"DINT\">\n<Description>\n<![CDATA[note\n<Data Format=\"L5K\">\n</Tag>]]>\n</Description>\n<Data Format=\"L5K\">\n<![CDATA[0]]>\n</Data>\n</Tag>\n"
+	got := withData(el, "<Data Format=\"L5K\">\n<![CDATA[42]]>\n</Data>")
+	want := "<Tag Name=\"A\" TagType=\"Base\" DataType=\"DINT\">\n<Description>\n<![CDATA[note\n<Data Format=\"L5K\">\n</Tag>]]>\n</Description>\n<Data Format=\"L5K\">\n<![CDATA[42]]>\n</Data>\n</Tag>\n"
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}

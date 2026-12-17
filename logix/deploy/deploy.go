@@ -776,7 +776,7 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 			rep.ModuleIO, rep.ModuleIONotKept = ioPlan.Kept, ioPlan.NotKept
 		}
 		// The plan, and its refusals, before anything is built or sent.
-		dp := planFor(ctx, o, written, gen, before, full, beforeRaw, beforeRaw == nil, rep, rel("before.ACD"))
+		dp := planFor(ctx, o, written, gen, before, full, sentDocs(src, t, wopts, full), beforeRaw, beforeRaw == nil, rep, rel("before.ACD"))
 		for _, l := range dp.Lines() {
 			logf("%s", l)
 		}
@@ -952,7 +952,7 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	}
 	if o.Mode == BuildOnly {
 		// What a download would do, and whether it would be refused.
-		dp := planFor(ctx, o, written, gen, before, full, beforeRaw, beforeRaw == nil, rep, rel("before.ACD"))
+		dp := planFor(ctx, o, written, gen, before, full, sentDocs(src, t, wopts, full), beforeRaw, beforeRaw == nil, rep, rel("before.ACD"))
 		dp.Diffs = append([]string{}, rep.Diffs...)
 		if err := dp.check(o); err != nil {
 			dp.Refused = err.Error()
@@ -1152,11 +1152,24 @@ func downloadBuilt(ctx context.Context, o Options, rep *Report, rel func(string)
 
 // planFor makes a download's plan and puts it in the report.
 //
+// sentDocs are the documents a download of src sends: full, or, when the
+// program uses Add-On Instructions, the skeleton and the program it is
+// built in two steps from (what the plan's check of the kept tags' data
+// must read).
+func sentDocs(src string, t Target, wopts writer.Options, full []byte) [][]byte {
+	if !writer.UsesAOIs("program."+langOf(t), src, wopts) {
+		return [][]byte{full}
+	}
+	skeleton, _, _ := writer.WriteSkeleton("program."+langOf(t), src, wopts)
+	program, _, _ := writer.WriteProgramPartial("program."+langOf(t), src, wopts)
+	return [][]byte{skeleton, program}
+}
+
 // genRaw and beforeRaw are what the download sends (the writer's L5X) and
 // the controller's upload, for the modules' configuration; an FBD
 // download, built on the controller's own modules, passes neither.
-func planFor(ctx context.Context, o Options, written string, gen, before *l5x.File, genRaw, beforeRaw []byte, empty bool, rep *Report, beforeACD string) *DownloadPlan {
-	in := planInput{o: o, written: written, gen: gen, before: before, genRaw: genRaw, beforeRaw: beforeRaw, empty: empty, mode: rep.ModeBefore, values: rep.Values, moduleIO: rep.ModuleIO, moduleIONotKept: rep.ModuleIONotKept}
+func planFor(ctx context.Context, o Options, written string, gen, before *l5x.File, genRaw []byte, sent [][]byte, beforeRaw []byte, empty bool, rep *Report, beforeACD string) *DownloadPlan {
+	in := planInput{o: o, written: written, gen: gen, before: before, genRaw: genRaw, sent: sent, beforeRaw: beforeRaw, empty: empty, mode: rep.ModeBefore, values: rep.Values, moduleIO: rep.ModuleIO, moduleIONotKept: rep.ModuleIONotKept}
 	if o.Mode == BuildOnly && !empty {
 		// A build reads the mode for the plan; a download read it first.
 		in.mode = controllerMode(ctx, o.Client, beforeACD, o.Target.CommPath)

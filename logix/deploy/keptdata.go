@@ -11,10 +11,13 @@ import (
 // kept as its upload had it (target.logix.definitions.tags) that the
 // download does not leave at the controller's value: it starts at the
 // upload's value, or, when the tag is no longer as imported, at the
-// project's. sent is the document the download sends; reset says every
-// tag starts at what it holds (an empty controller, --reset-values).
-func keptLines(c *writer.Carried, sent []byte, values *ValuePlan, reset bool) []string {
-	if c == nil || len(c.Tags)+len(c.Unsent) == 0 || sent == nil {
+// project's. sent are the documents the download sends (one, or the
+// skeleton and the program of a download in two steps): a tag starts at
+// the upload's value only when every one of them that has it holds the
+// kept data. reset says every tag starts at what it holds (an empty
+// controller, --reset-values).
+func keptLines(c *writer.Carried, sent [][]byte, values *ValuePlan, reset bool) []string {
+	if c == nil || len(c.Tags)+len(c.Unsent) == 0 || len(sent) == 0 {
 		return nil
 	}
 	kept := map[string]bool{}
@@ -27,13 +30,20 @@ func keptLines(c *writer.Carried, sent []byte, values *ValuePlan, reset bool) []
 			kept[strings.ToLower(label)] = true
 		}
 	}
-	els, err := writer.TagElements(sent)
-	if err != nil {
-		return []string{"the tags whose value the import kept: the document sent does not read (" + err.Error() + ")"}
-	}
 	data := map[string]string{}
-	for _, el := range els {
-		data[strings.ToLower(el.Label)] = el.Data
+	differs := map[string]bool{}
+	for _, doc := range sent {
+		els, err := writer.TagElements(doc)
+		if err != nil {
+			return []string{"the tags whose value the import kept: the document sent does not read (" + err.Error() + ")"}
+		}
+		for _, el := range els {
+			k := strings.ToLower(el.Label)
+			if d, ok := data[k]; ok && strings.TrimSpace(d) != strings.TrimSpace(el.Data) {
+				differs[k] = true
+			}
+			data[k] = el.Data
+		}
 	}
 	when := ""
 	if c.TagsFrom != "" {
@@ -46,12 +56,8 @@ func keptLines(c *writer.Carried, sent []byte, values *ValuePlan, reset bool) []
 		if !ok || kept[k] {
 			continue // not sent, or at the controller's value
 		}
-		if strings.TrimSpace(got) == strings.TrimSpace(t.Data) {
-			line := fmt.Sprintf("%s starts at the value of the import's upload%s", t.Label, when)
-			if t.Timing {
-				line += "; its timers' and counters' state is from then too"
-			}
-			out = append(out, line)
+		if !differs[k] && strings.TrimSpace(got) == strings.TrimSpace(t.Data) {
+			out = append(out, fmt.Sprintf("%s starts at the value of the import's upload%s", t.Label, when))
 			continue
 		}
 		out = append(out, fmt.Sprintf("%s starts at the project's value, not at the value of the import's upload: what the project states of it is not what it stated at the import", t.Label))

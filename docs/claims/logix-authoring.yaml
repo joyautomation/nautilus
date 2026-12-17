@@ -1848,21 +1848,27 @@ claims:
       `naut logix import --project` keeps the data of each tag that the diff
       of the fresh import reads REFUSED for its value alone, verbatim, in
       `definitions.L5X` (`target.logix.definitions.tags`), with the upload's
-      date; the diff of the untouched import then reads it SAME. A value the
-      diff reads as CHANGED, a ladder timer's or counter's, and an FBD
-      routine's own program-scope block instance are never kept.
+      date; the diff of the untouched import then reads it SAME. Never kept,
+      so still REFUSED: a value the diff reads as CHANGED, a tag whose type
+      holds a timer, counter or control, every tag of a project whose only
+      Logix write is one FBD routine, and an FBD routine's own program-scope
+      block instance. A kept tag whose project value the diff can read says
+      that value on its SAME line.
     source: "#values-the-program-files-cannot-state"
     tests:
       - go ./cmd/naut TestLogixKeptTagDataGoesBackAsUploaded
       - go ./cmd/naut TestLogixKeptTagDataWithoutUnusedDefinitions
       - go ./cmd/naut TestLogixKeptTagDataNeverATimersPreset
       - go ./cmd/naut TestLogixKeptTagDataNotForAnFBDProgramsOwnInstance
+      - go ./cmd/naut TestLogixKeptTagDataNotForATypeWithATimer
+      - go ./cmd/naut TestLogixKeptTagDataNotInAOneFBDRoutineProject
+      - go ./cmd/naut TestLogixKeptTagDataSaysTheProjectsOwnValue
   - id: LGA-085
     claim: >-
       A kept tag's data goes whole or not at all: only while the project
       states the tag (its description aside) and its type's source as at the
       import, checked again as the writer writes the tag. Otherwise the
-      project's value goes, and the write, `naut check`
+      project's value goes, and the write, the plan, `naut check`
       (`logix/tag-data-unkept`) and the diff name the tag.
     source: "#values-the-program-files-cannot-state"
     tests:
@@ -1870,6 +1876,7 @@ claims:
       - go ./cmd/naut TestLogixKeptTagDataGivesWayToAnFBDSetting
       - go ./logix/writer TestKeptTagData
       - go ./logix/writer TestTagPrintLeavesTheDescriptionOut
+      - go ./logix/writer TestWithDataLeavesTheDescriptionWhole
   - id: LGA-086
     claim: >-
       A download keeps the controller's value for a tag it has as it is, and
@@ -1882,6 +1889,7 @@ claims:
     tests:
       - go ./cmd/naut TestLogixKeptTagDataDownloadKeepsTheControllersValue
       - go ./logix/deploy TestDownloadSendsKeptTagData
+      - go ./logix/deploy TestDownloadInTwoStepsSendsKeptTagData
       - go ./logix/deploy TestFBDDownloadNamesAKeptTagItDoesNotSend
       - go ./cmd/naut TestLogixKeptTagDataRecordedDownloadPlan
       - go ./cmd/naut TestLogixKeptTagTiming

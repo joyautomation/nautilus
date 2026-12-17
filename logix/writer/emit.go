@@ -567,12 +567,12 @@ func emitRungs(lw *lowered, o Options) []byte {
 	w(`<Controller Use="Context" Name="%s">`, attr(o.Controller))
 	emitContextTypes(w, lw)
 	if len(lw.ctrlTags) > 0 {
-		emitContextTags(&b, onlineTags(lw.ctrlTags))
+		emitContextTags(&b, onlineTags(lw.ctrlTags), nil)
 	}
 	w(`<Programs Use="Context">`)
 	w(`<Program Use="Context" Name="%s">`, attr(o.Program))
 	if len(lw.progTags) > 0 {
-		emitContextTags(&b, onlineTags(lw.progTags))
+		emitContextTags(&b, onlineTags(lw.progTags), nil)
 	}
 	w(`<Routines Use="Context">`)
 	w(`<Routine Use="Context" Name="%s">`, attr(o.Routine))
@@ -618,9 +618,9 @@ func onlineTags(tags []tagDef) []tagDef {
 
 // emitContextTags writes a tag list marked Use="Context": the exporter's
 // form for tags a partial export references but does not carry.
-func emitContextTags(b *strings.Builder, tags []tagDef) {
+func emitContextTags(b *strings.Builder, tags []tagDef, k *keeper) {
 	var inner strings.Builder
-	emitTags(&inner, tags, nil)
+	emitTags(&inner, tags, k)
 	s := strings.Replace(inner.String(), "<Tags>", `<Tags Use="Context">`, 1)
 	b.WriteString(s)
 }
@@ -723,12 +723,12 @@ func WriteRoutine(path, src string, opts Options) ([]byte, []Diag, error) {
 	w(`<Controller Use="Context" Name="%s">`, attr(o.Controller))
 	emitContextTypes(w, lw)
 	if len(lw.ctrlTags) > 0 {
-		emitContextTags(&b, onlineTags(lw.ctrlTags))
+		emitContextTags(&b, onlineTags(lw.ctrlTags), nil)
 	}
 	w(`<Programs Use="Context">`)
 	w(`<Program Use="Context" Name="%s">`, attr(o.Program))
 	if len(lw.progTags) > 0 {
-		emitContextTags(&b, onlineTags(lw.progTags))
+		emitContextTags(&b, onlineTags(lw.progTags), nil)
 	}
 	w(`<Routines Use="Context">`)
 	if lw.st {
@@ -1110,7 +1110,10 @@ func WriteProgramPartial(path, src string, opts Options) ([]byte, []Diag, error)
 		attr(o.SoftwareRevision), attr(o.Program), attr(o.ExportDate))
 	w(`<Controller Use="Context" Name="%s">`, attr(o.Controller))
 	if len(lw.ctrlTags) > 0 {
-		emitContextTags(&b, lw.ctrlTags)
+		// The same data as the skeleton sends for a kept tag: a context
+		// tag's data must not disagree with the project the program goes
+		// into.
+		emitContextTags(&b, lw.ctrlTags, lw.keeper())
 	}
 	w(`<Programs Use="Context">`)
 	w(`<Program Use="Target" Name="%s" TestEdits="false" MainRoutineName="%s" Disabled="false" UseAsFolder="false">`, attr(o.Program), attr(o.Routine))
