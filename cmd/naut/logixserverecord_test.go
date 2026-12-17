@@ -299,7 +299,7 @@ func TestLogixServeRecordedPlans(t *testing.T) {
 		{name: "a preset", setup: func(t *testing.T, proj string) {
 			editProject(t, proj, "Line_Calc.st", "END_VAR", "END_VAR\nVAR\n  Extra : DINT;\nEND_VAR")
 			editProject(t, proj, "Line_Calc.st", "1000", "Extra")
-		}, refused: []string{"a download is needed", "naut logix write --project DIR --onto"}},
+		}, refused: []string{"a download is needed", "naut logix deploy --download sends it"}},
 		{name: "no base", setup: func(t *testing.T, proj string) { calc(t, proj); _ = os.Remove(filepath.Join(proj, deploy.BaseName)) },
 			refused: []string{"no record of what the controller held", "The editor does not overwrite"}},
 		{name: "counters that do not read", setup: calc, f: func(f *lineController) { f.reads, f.signalErr = 0, errors.New("timeout") }, refused: []string{"timeout"}},
@@ -451,7 +451,7 @@ func TestLogixServeRecordedOverHTTP(t *testing.T) {
 	if res, err := http.DefaultClient.Do(req); err != nil || res.StatusCode != 409 {
 		t.Errorf("PUT: %v %v", res, err)
 	}
-	if code, m := postLine(ctx, t, base, map[string]any{"mode": "download", "source": src, "confirm": "Line", "plan": "x"}); code != 501 {
+	if code, m := postLine(ctx, t, base, map[string]any{"mode": "download", "source": src, "confirm": "Line", "plan": "x"}); code != 501 || !strings.Contains(jsonText(m), "naut logix deploy --download") {
 		t.Errorf("download: %d %v", code, m)
 	}
 	if code, m := postLine(ctx, t, base, map[string]any{"mode": "online-plan", "source": src + "\n(* unsaved *)"}); code != 409 || m["saveFirst"] != true {
@@ -507,4 +507,9 @@ func TestLogixServeRecordedOverHTTP(t *testing.T) {
 	if code, m := postLine(ctx, t, base, map[string]any{"mode": "online", "source": src, "plan": token}); code != 409 || m["planAgain"] != true || len(f.imports) != 1 {
 		t.Errorf("the same plan again: %d %v, %d import(s)", code, m, len(f.imports))
 	}
+}
+
+func jsonText(m map[string]any) string {
+	b, _ := json.Marshal(m)
+	return string(b)
 }

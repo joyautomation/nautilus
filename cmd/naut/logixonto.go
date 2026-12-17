@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/joyautomation/nautilus/internal/project"
@@ -72,6 +73,14 @@ func readBase(who, dir string, strict bool) (*deploy.Base, error) {
 // online says it is an online edit's plan, and only then names the one
 // routine it sends, "" for all of them.
 func planLogixOnto(who, dir string, upload []byte, uf *l5x.File, overwrite []string, online bool, only string) (*deploy.OntoPlan, error) {
+	return planLogixProject(who, dir, upload, uf, overwrite, online, only, false)
+}
+
+// planLogixProject is planLogixOnto; definitions adds the definitions no
+// program uses (target.logix.definitions) to the comparison, as a download
+// judges them: kept and equal is the same, and what a write of the whole
+// project would refuse of them refuses.
+func planLogixProject(who, dir string, upload []byte, uf *l5x.File, overwrite []string, online bool, only string, definitions bool) (*deploy.OntoPlan, error) {
 	m, err := recordedProject(dir)
 	if err != nil {
 		return nil, err
@@ -90,10 +99,33 @@ func planLogixOnto(who, dir string, upload []byte, uf *l5x.File, overwrite []str
 	for name := range r.incomplete {
 		delete(r.unrendered, name)
 	}
-	return deploy.PlanOnto(deploy.OntoInput{
+	var defs *logixDefs
+	if definitions {
+		defs, err = projectDefinitions(dir, m)
+		if err != nil {
+			defs = unreadDefinitions(m.Target.Logix.Definitions, err)
+		}
+		defs.refuseIn(&r.opts)
+		r.pieces = append(r.pieces, defs.piece(m.Target.Logix.Controller)...)
+	}
+	p, err := deploy.PlanOnto(deploy.OntoInput{
 		Upload: upload, Pieces: r.pieces, Options: r.opts, Unrendered: r.unrendered, Incomplete: r.incomplete,
 		Settings: r.settings, Base: base, Overwrite: overwrite, Online: online, Only: only,
 	})
+	if err != nil || defs == nil {
+		return p, err
+	}
+	// A download refuses what a write of the whole project refuses of the
+	// definitions no program uses (#1962), by name; an online edit or a
+	// write --onto keeps the controller's own.
+	p.Kept = slices.DeleteFunc(p.Kept, func(it deploy.OntoItem) bool {
+		why := defs.refused[it.Name]
+		if why != "" {
+			p.Refusals = append(p.Refusals, it.Name+": "+why)
+		}
+		return why != ""
+	})
+	return p, nil
 }
 
 // runLogixWriteOnto is `naut logix write --project DIR --onto UPLOAD.L5X`:
@@ -385,6 +417,41 @@ func logixProjectEdit(who, dir, routine string, overwrite []string, say io.Write
 				return err
 			}
 			fmt.Fprintln(say, "wrote", filepath.Join(dir, deploy.BaseName)+":", n, "is settled; commit it")
+			return nil
+		},
+	}, nil
+}
+
+// logixProjectDownload is the project in dir as deploy.RunProjectDownload
+// asks for it: every routine it changed, onto the controller's own project.
+// The plan and what is written into the base are said on say.
+func logixProjectDownload(who, dir string, overwrite []string, say io.Writer) (deploy.ProjectDownload, error) {
+	if _, err := recordedProject(dir); err != nil {
+		return deploy.ProjectDownload{}, err
+	}
+	if _, err := readBase(who, dir, true); err != nil {
+		return deploy.ProjectDownload{}, err // before the minute an upload takes
+	}
+	return deploy.ProjectDownload{
+		Plan: func(upload []byte, uf *l5x.File) (*deploy.OntoPlan, error) {
+			return planLogixProject(who, dir, upload, uf, overwrite, true, "", true)
+		},
+		Show: func(p *deploy.OntoPlan) { printOntoPlan(say, p) },
+		Settled: func(p *deploy.OntoPlan, after []byte) error {
+			b, err := deploy.ReadBase(dir)
+			if err != nil {
+				return err // one this naut cannot read is never written over
+			}
+			if b == nil {
+				b = deploy.NewBase()
+			}
+			if err := p.SettleDownload(b, after); err != nil {
+				return err
+			}
+			if err := b.Write(dir); err != nil {
+				return err
+			}
+			fmt.Fprintln(say, "wrote", filepath.Join(dir, deploy.BaseName)+": what the download sent is settled; commit it")
 			return nil
 		},
 	}, nil

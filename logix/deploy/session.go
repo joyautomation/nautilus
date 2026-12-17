@@ -680,7 +680,7 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 		replaced = ir.ReplaceCount
 	}
 	if ierr != nil {
-		ierr = withEvents(step, ierr, evs)
+		ierr = importFailed(step, ierr, evs)
 		if sessionGone(ierr) && !st.reopened {
 			// The agent's word that it did not import: nothing changed.
 			s.log("the agent no longer holds the online session; reopening it once")

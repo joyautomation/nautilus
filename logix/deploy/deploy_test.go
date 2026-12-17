@@ -190,7 +190,7 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": f.downloadErr})
 	case (strings.HasSuffix(r.URL.Path, "/import-rungs") || strings.HasSuffix(r.URL.Path, "/partial-import-with-target")) && f.importErr != nil:
 		w.WriteHeader(502)
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": f.importErr})
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": f.importErr, "events": f.logFor(r, body)})
 	case strings.HasPrefix(r.URL.Path, "/v1/files/"):
 		name := strings.TrimPrefix(r.URL.Path, "/v1/files/")
 		if r.Method == http.MethodPut {

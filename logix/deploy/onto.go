@@ -134,8 +134,11 @@ type OntoPlan struct {
 	aliases map[string]string                 // a new tag → what it is an alias for, "" for none
 	patches map[string][]byte                 // tagKey → an existing tag's element, its settings changed
 	want    []settingCheck
-	sent    [][2]string                // each setting sent: its name and value
-	mine    map[string]diff.RoutineSum // what the project holds
+	sent    [][2]string // each setting sent: its name and value
+	// carriers say which unchanged routines a download sends again, to carry
+	// a setting no changed routine names (downloadPartials).
+	carriers []string
+	mine     map[string]diff.RoutineSum // what the project holds
 	// What the controller holds, for TakeLoaded.
 	theirs struct {
 		routines map[string]diff.RoutineSum

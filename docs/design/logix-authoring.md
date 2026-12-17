@@ -2810,6 +2810,45 @@ the online edit, the editor and the download are to use the same plan.
   partial import does create a new program tag, with its value (tried once, outside
   naut); whether an edit may use that is a later decision.
 
+**A download goes onto a copy of the controller's own project** (`naut logix
+deploy --download`, `RunProjectDownload`; command line only, the editor still
+refuses it).
+
+- The same plan, made on an upload taken for the download: every routine it
+  replaces or adds is overwrite-imported into a copy of that upload, the main
+  routine of its program last, each with every tag it names carrying the
+  upload's whole tag (the FBD download's `withData`). A definition goes only if
+  the plan sends it; the import never brings one along. Then the copy is built,
+  read back and compared with the upload, values included, downloaded, uploaded
+  again and compared once more. The base changes only for what was sent.
+- **On a copy, nothing the plan keeps is lost**: what the project does not carry
+  stays as the upload has it, a definition no program uses included. What a
+  download does lose is named before the confirmation: every value goes back to
+  the upload's, so the upload may be at most 15 minutes old, checked when the
+  plan is confirmed and again right before the send; connections drop; the
+  prescan runs.
+- A block setting on a tag that no changed routine names rides with an
+  unchanged routine that names it, sent as the controller has it, and the plan
+  says which.
+- **It refuses, by name, nothing sent**: what the plan refuses; a known
+  difference (`differing`), since a download replaces it; a new tag no sent
+  routine names; a routine that names an alias tag (what an overwrite import
+  does to an alias is not measured yet); what a write of the whole project
+  refuses of the definitions no program uses (#1962); a confirmation without
+  the plan's token ("plan first"); pending or test edits, forced values, a
+  safety controller;
+  change counters that cannot be read or that moved; another controller at the
+  comm path (its serial read for the plan and again right before the send); a
+  controller with no project; `--reset-values`; `--routine` (`--overwrite` names
+  what was changed on both sides). The confirming run plans again from its own
+  upload, and a token other than the confirmed one says to plan again.
+- Not checked, and the plan says so: whether forces are enabled, the fault
+  log, and an item the comparison cannot read and finds no bytes of (said
+  again by the verify). The final verify leaves out tag values and the state
+  of alarm tags; the read-back before the download compares both. A refused import says Logix's own reason (the import log's summary
+  and its error and warning lines), and a refused build names the routines that
+  were imported.
+
 ## 8. The demo this enables
 
 James's target demo (2026-10-03), which replaces the Tier A `ab01` draft in the

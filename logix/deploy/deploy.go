@@ -789,7 +789,7 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 			return done(err)
 		}
 		if _, evs, err := c.Convert(ctx, skelRel, acdRel, false); err != nil {
-			return done(withEvents("SDK import (skeleton)", err, evs))
+			return done(importFailed("SDK import (skeleton)", err, evs))
 		} else if err := checkImport("SDK import (skeleton)", evs); err != nil {
 			return done(err) // before the download: nothing was sent
 		}
@@ -799,7 +799,7 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 		}
 		if evs, err := built.PartialImport(ctx, "Controller/Programs", progRel, logixd.Overwrite, true); err != nil {
 			_ = built.Close(context.Background())
-			return done(withEvents("SDK import (program)", err, evs))
+			return done(importFailed("SDK import (program)", err, evs))
 		} else if err := checkImport("SDK import (program)", evs); err != nil {
 			_ = built.Close(context.Background())
 			return done(err)
@@ -810,7 +810,7 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 		}
 	} else {
 		if _, evs, err := c.Convert(ctx, fullRel, acdRel, false); err != nil {
-			return done(withEvents("SDK import", err, evs))
+			return done(importFailed("SDK import", err, evs))
 		} else if err := checkImport("SDK import", evs); err != nil {
 			return done(err)
 		}
@@ -931,7 +931,7 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 			return err
 		}))
 	}
-	return downloadBuilt(ctx, o, rep, rel, acdRel, beforeRaw != nil, want, t.keptMissing(), upload, logf, done)
+	return downloadBuilt(ctx, o, rep, rel, acdRel, beforeRaw != nil, want, t.keptMissing(), upload, logf, done, nil)
 }
 
 // uploader uploads the controller at commPath into a new project and
@@ -980,9 +980,10 @@ func verifyAgainst(ctx context.Context, commPath string, rep *Report, want *l5x.
 // downloadBuilt is step 3 of a download: the built project at acdRel to
 // the controller (the mode read again first, Program mode as a step of
 // its own), then the verify against want (and extra, when set: what
-// else the controller must hold), then Run when asked. hadProject says
+// else the controller must hold), then Run when asked. last, when set, is
+// the caller's own check right before the controller is changed. hadProject says
 // the controller held a project when it was planned.
-func downloadBuilt(ctx context.Context, o Options, rep *Report, rel func(string) string, acdRel string, hadProject bool, want *l5x.Logic, extra func(*l5x.File) []string, upload func(context.Context, string) (*l5x.File, []byte, error), logf func(string, ...any), done func(error) (*Report, error)) (*Report, error) {
+func downloadBuilt(ctx context.Context, o Options, rep *Report, rel func(string) string, acdRel string, hadProject bool, want *l5x.Logic, extra func(*l5x.File) []string, upload func(context.Context, string) (*l5x.File, []byte, error), logf func(string, ...any), done func(error) (*Report, error), last func(context.Context) error) (*Report, error) {
 	c, t := o.Client, o.Target
 	verify := func(ctx context.Context) (*Report, error) {
 		return verifyAgainst(ctx, t.CommPath, rep, want, extra, upload, logf, done)
@@ -1017,6 +1018,12 @@ func downloadBuilt(ctx context.Context, o Options, rep *Report, rel func(string)
 	// upload would be replaced by this one.
 	if err := rep.recheckSignal(ctx, o); err != nil {
 		return done(err)
+	}
+	// The caller's own last checks (nil for none).
+	if last != nil {
+		if err := last(ctx); err != nil {
+			return done(err)
+		}
 	}
 	// The record, then the loud line, after the build and every check,
 	// right before the controller is changed: never for a download a

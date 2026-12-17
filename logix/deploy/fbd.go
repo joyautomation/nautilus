@@ -538,7 +538,7 @@ func (s *Session) editFBD(ctx context.Context, src string, wopts writer.Options,
 	const step = "online routine import"
 	evs, ierr := s.s.ImportWithTarget(wctx, logixd.ProgramPath(s.prog), s.rout, rel, logixd.FinalizeEdits)
 	if ierr != nil {
-		ierr = withEvents(step, ierr, evs)
+		ierr = importFailed(step, ierr, evs)
 		if sessionGone(ierr) && !st.reopened {
 			s.log("the agent no longer holds the online session; reopening it once")
 			s.drop()
