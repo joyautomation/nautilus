@@ -59,6 +59,15 @@ through logixd, and then — on request — puts it on the controller:
                it back. It needs
                target.logix.host: nothing is sent when the controller's
                change counters cannot be read, or moved since the upload.
+               A timer's or counter's preset tuned on the controller (an
+               HMI) is kept, and said in one line, while the source still
+               holds the value logix-base.json recorded at the last
+               verified download or online edit; changed in the source it
+               needs a download, changed on both sides it is refused, and
+               without a record any difference is refused. A verified
+               download or online edit of a one-routine project records
+               there the presets the controller holds at the project's
+               value (commit it); one in doubt clears them.
   --download   DOWNLOAD: stops the controller and replaces its project.
                Without --yes it prints the PLAN and sends nothing: the
                controller's mode and what happens to it (Run → Program,
@@ -525,6 +534,9 @@ func runLogixDeploy(args []string) (code int) {
 		ChangeSignal: sessionSignal(p),
 	}
 	opts.BeforeEdit = editHook(erec)
+	if !records {
+		opts.PresetBase = presetBaseOf(dir)
+	}
 	if rec != nil {
 		opts.BeforeDownload = func(rep *deploy.Report) (string, error) {
 			rec.fromReport(rep)
@@ -538,6 +550,7 @@ func runLogixDeploy(args []string) (code int) {
 		// (exit 4, whatever else the plan would refuse; deploy.Run's own
 		// gate is the backstop).
 		opts.Mode, opts.Log = deploy.BuildOnly, func(string, ...any) {}
+		opts.PresetBase = nil // a download sends the project's presets
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 		defer cancel()
 		var rep *deploy.Report
@@ -614,6 +627,15 @@ func runLogixDeploy(args []string) (code int) {
 	if !records { // its plan has said them
 		for _, d := range rep.Diffs {
 			fmt.Println("  " + d)
+		}
+		// A verified transfer records its presets; one in doubt clears
+		// them (holdPresets).
+		line, warning := holdPresets(dir, rep, err)
+		if warning != "" {
+			fmt.Fprintln(os.Stderr, "naut logix deploy: warning:", warning)
+		}
+		if line != "" {
+			fmt.Println(line)
 		}
 	}
 	if err != nil {

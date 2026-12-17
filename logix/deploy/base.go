@@ -115,7 +115,7 @@ type baseFile struct {
 	AwaitingAccept     []string            `json:"awaitingAccept,omitempty"`
 }
 
-const baseAbout = "Written by naut logix import, naut logix base, naut logix write and naut logix deploy --online: what the controller held at the import or at the last write it was seen to hold, and what was sent since. Commit it; do not edit it."
+const baseAbout = "Written by naut logix import, naut logix base, naut logix write and naut logix deploy: what the controller held at the import or at the last write it was seen to hold, and what was sent since. Commit it; do not edit it."
 
 // BaseUnreadableError is a logix-base.json that is there and says nothing
 // this naut can use.
@@ -465,6 +465,20 @@ func (b *Base) settingSince(name, got string, same func(a, b string) bool) (stri
 	}
 	_, v, ok := b.setting(name)
 	return v, ok
+}
+
+// HoldPresets makes a one-routine project's presets what a verified
+// download or online edit says they are (Report.HeldPresets): Settings
+// becomes held, as a whole. It says whether the base changed.
+func (b *Base) HoldPresets(held map[string]string) bool {
+	if len(b.Settings) == 0 && len(held) == 0 || maps.Equal(b.Settings, held) {
+		return false
+	}
+	b.Settings = maps.Clone(held)
+	if b.Settings == nil {
+		b.Settings = map[string]string{}
+	}
+	return true
 }
 
 // sentSetting is the value the last write sent for a setting.

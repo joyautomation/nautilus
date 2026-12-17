@@ -265,6 +265,29 @@ type Options struct {
 	// Session takes it from Connect's options; EditBefore sets it for one
 	// edit.
 	BeforeEdit func(rep *Report) (note string, err error)
+	// PresetBase, when set, reads the base of a one-routine project
+	// (logix-base.json): the value of each timer's and counter's preset a
+	// verified download or online edit left on the controller. An online
+	// edit (and a build's word on whether one would go) judges a preset
+	// the project and the controller differ on by it (judgeCodeValues):
+	// tuned on the controller, kept; changed in the source, a download;
+	// both, refused. Unset, nil, or an error is no base: any difference
+	// refuses. A Session reads it once per edit.
+	PresetBase func() (*Base, error)
+}
+
+// presetBase is the project's base for its presets, nil for none: one
+// that cannot be read is none, and says so.
+func (o Options) presetBase(logf func(string, ...any)) *Base {
+	if o.PresetBase == nil {
+		return nil
+	}
+	b, err := o.PresetBase()
+	if err != nil {
+		logf("warning: %v; a preset the controller and the project differ on is refused", err)
+		return nil
+	}
+	return b
 }
 
 // beforeEdit runs an online edit's BeforeEdit hook (nil: nothing to
@@ -434,6 +457,22 @@ type Report struct {
 	// MESSAGE's parameters) that the controller does not hold, one
 	// sentence each (codevalues.go): an online edit cannot change them.
 	CodeDiffs []string
+	// KeptPresets are the presets tuned on the controller that an online
+	// edit leaves as they are, one line each (judgeCodeValues).
+	KeptPresets []string
+	// HeldPresets, set once a download or an online edit of a one-routine
+	// project is verified, is what its base's presets become, as a whole
+	// (Base.HoldPresets), by "Program.Tag.PRE": each preset the controller
+	// holds at the project's value, and each tune an online edit kept at
+	// the base's value. nil when there is nothing to record.
+	HeldPresets map[string]string
+	// records says HeldPresets is set at the verify: the project's
+	// presets (presets), from the judgement before an online edit
+	// (judged: an online edit writes no tag data, so a tune made during
+	// it changes nothing), or from the upload after a download.
+	records bool
+	presets []writer.CodeValue
+	judged  map[string]string
 	// Applied is what was done to the controller, BuildOnly for nothing.
 	Applied               Mode
 	ModeBefore, ModeAfter string
@@ -870,8 +909,22 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	if err != nil {
 		return done(err)
 	}
-	rep.CodeDiffs = codeValueDiffs(code, before)
+	// An online edit, or a build's word on whether one would go, judges a
+	// preset by the project's base; a download sends the project's.
+	var base *Base
+	if o.Mode != Download {
+		base = o.presetBase(logf)
+	}
+	j := judgeCodeValues(code, before, base)
+	rep.CodeDiffs, rep.KeptPresets = j.diffs, j.kept
+	rep.records, rep.presets = true, presetsOf(code)
+	if o.Mode == Online {
+		rep.judged = j.held
+	}
 	rep.Same = len(rep.Diffs) == 0 && len(rep.CodeDiffs) == 0
+	for _, k := range rep.KeptPresets {
+		logf("%s", k)
+	}
 	for _, d := range rep.Diffs {
 		// A tag difference, or any difference in an Add-On Instruction,
 		// is structural: an online rung edit cannot carry it.
@@ -973,6 +1026,12 @@ func verifyAgainst(ctx context.Context, commPath string, rep *Report, want *l5x.
 		logf("%s", n)
 	}
 	rep.Verified = true
+	if rep.records {
+		rep.HeldPresets = rep.judged
+		if rep.HeldPresets == nil {
+			rep.HeldPresets = heldPresets(rep.presets, after)
+		}
+	}
 	logf("verified: the controller at %s runs what was sent", commPath)
 	return done(nil)
 }

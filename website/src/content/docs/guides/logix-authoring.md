@@ -1153,10 +1153,38 @@ and build it, and then:
   (`PT := T#5S`, `PV := 3`) or a READ/WRITE's message parameters, which
   live in the tag, not in the rung, and a literal preset inside a ladder
   function block (an Add-On Instruction's definition, which no online
-  edit changes). That includes a preset an operator
-  tuned from an HMI: the refusal names both values, and you either put
+  edit changes). The refusal names both values, and you either put
   the controller's value in the source or download. (A preset in ST, or
   one from a variable, is in the logic and goes online as usual.)
+  A timer's or counter's preset an operator tuned on the controller (from
+  an HMI) is the exception: the plant's value counts. Once a download or
+  an online edit of the project is verified, `logix-base.json` records
+  each preset the controller then holds at the project's value (commit
+  it); a preset the source no longer gives as a literal (a variable sets
+  it now) leaves the record. An online edit then judges a preset the two
+  sides differ on by that record:
+  - the source still says what the record says, the controller does not:
+    tuned on the controller. The edit goes and leaves it, and says so in
+    one line (`d.PRE: tuned on the controller, from 2000 to 7000: the
+    online edit keeps the controller's value`). The record keeps 2000, so
+    the next edit says the same, until you put the tuned value in the
+    source or download. A download puts the project's preset back.
+  - the controller still holds the recorded value, the source does not:
+    changed in the source, which only a download carries. Refused.
+  - both changed: refused, naming both values.
+  - no record of it (a project last sent by an older naut, or a record
+    that does not read): refused, as above; nobody can tell who changed
+    it. A record that does not read is never written over.
+  A transfer that failed or was refused records nothing. One in doubt
+  (OUTCOME UNKNOWN) clears the record's presets: the controller may now
+  run logic that set one, and until a verified download or online edit
+  records them again any difference is refused. The record judges the
+  source and controller by what it says, so check it out with the source
+  it was written for: a record and a source taken back together (a git
+  checkout of an older commit) read a value a later download put on the
+  controller as tuned there. A
+  message parameter, and a preset in a function block's body, are never
+  judged by the record: any difference refuses.
   An FBD program goes as an online import of its routine
   (`target.logix` names the `program:` and `routine:`). Beyond the above,
   it is refused, with nothing sent, when the program is an import that
@@ -1692,7 +1720,10 @@ palette:
   controller again (about a minute) before refusing an edit over one, and
   before comparing a preset that logic on the controller sets with a
   MOVE (a preset from a variable, which an earlier edit may have added or
-  removed); a plain edit stays at about two seconds. Each edit reads
+  removed); a plain edit stays at about two seconds. A preset tuned on
+  the controller, with the source still at the recorded value, is kept
+  as on the command line, without reading the controller again, and the
+  edit's progress and result say so in one line. Each edit reads
   `nautilus.yaml` again: after a change there (an alias moved, a tag
   retyped), the session opens again with it. A preset changed
   from an HMI during the session is seen when the session reads the
