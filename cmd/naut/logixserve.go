@@ -339,6 +339,17 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 		return func() { sink.Store(nil) }
 	}
 	dopts, signalAt := sessionOptions(client, p, logf), signalHost(p)
+	dopts.PresetBase = presetBaseOf(dir)
+	// hold records what a verified transfer left on the controller.
+	hold := func(rep *deploy.Report, err error) {
+		line, warning := holdPresets(dir, rep, err)
+		if warning != "" {
+			logf("warning: %s", warning)
+		}
+		if line != "" {
+			logf("%s", line)
+		}
+	}
 	// The Download button is the warm path: one project held open and
 	// online, an edit is one rung import. The session opens on the first
 	// edit and reopens itself if the agent drops it.
@@ -445,6 +456,7 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 				return sess.EditBefore(ctx, src, editHook(rec))
 			}()
 			rec.editOutcome(rep, err)
+			hold(rep, err)
 			return rep, err
 		},
 		Download: func(ctx context.Context, src string, do facade.DownloadOptions, progress func(string)) (*deploy.Report, error) {
@@ -503,6 +515,7 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			}
 			rep, err := deploy.Run(rec.withRef(ctx), src, o)
 			rec.deployOutcome(rep, err)
+			hold(rep, err)
 			code = exitOf(err)
 			if err != nil {
 				return rep, err
@@ -525,7 +538,11 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			if fresh.target.CommPath == "" {
 				fresh.target.CommPath = p.target.CommPath
 			}
-			rep, err := deploy.Run(ctx, src, downloadOptions(dopts, fresh, deploy.BuildOnly, do))
+			o := downloadOptions(dopts, fresh, deploy.BuildOnly, do)
+			// A download's plan: it sends the project's presets, so no
+			// preset is judged as an online edit would (a kept tune).
+			o.PresetBase = nil
+			rep, err := deploy.Run(ctx, src, o)
 			// A plan for a target that does not allow downloads from the
 			// editor says so first (#1795), before anyone types the name.
 			if gate := editorGate(fresh, client, fresh.target, false); gate != nil && err == nil && rep != nil && rep.Plan != nil {

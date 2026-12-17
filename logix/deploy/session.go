@@ -98,6 +98,9 @@ type Session struct {
 	unchecked string
 	// fresh: opened by Connect and not yet used by an edit (sessionFresh).
 	fresh bool
+	// presetBase reads the project's base for its presets, once per edit
+	// (Options.PresetBase).
+	presetBase func() (*Base, error)
 }
 
 // onlineEditStep is how far one FinalizeEdits import moves the first
@@ -289,7 +292,7 @@ func Connect(ctx context.Context, o Options) (*Session, error) {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	s := &Session{c: o.Client, t: o.Target, log: logf, sig: o.ChangeSignal, before: o.BeforeEdit}
+	s := &Session{c: o.Client, t: o.Target, log: logf, sig: o.ChangeSignal, before: o.BeforeEdit, presetBase: o.PresetBase}
 	if err := s.open(ctx); err != nil {
 		return nil, err
 	}
@@ -566,18 +569,26 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 	if err != nil {
 		return done(err)
 	}
-	diffs := codeValueDiffs(code, s.ctrl)
-	if (len(diffs) > 0 || s.preStale(code)) && s.opened.Before(started) {
+	// A preset tuned on the controller, with the source still at the
+	// base, is kept and needs no fresh read: an online edit leaves it
+	// whatever the controller holds now.
+	base := Options{PresetBase: s.presetBase}.presetBase(s.log)
+	j := judgeCodeValues(code, s.ctrl, base)
+	if (len(j.diffs) > 0 || s.preStale(code)) && s.opened.Before(started) {
 		s.log("reading the controller again before comparing presets and message parameters (upload, open, go online: about a minute)")
 		s.drop()
 		if err := s.open(ctx); err != nil {
 			return done(err)
 		}
-		diffs = codeValueDiffs(code, s.ctrl)
+		j = judgeCodeValues(code, s.ctrl, base)
 	}
-	if len(diffs) > 0 {
-		rep.CodeDiffs = diffs
-		return done(&NeedsDownloadError{Values: diffs})
+	if len(j.diffs) > 0 {
+		rep.CodeDiffs = j.diffs
+		return done(&NeedsDownloadError{Values: j.diffs})
+	}
+	rep.KeptPresets = j.kept
+	for _, k := range j.kept {
+		s.log("%s", k)
 	}
 	if !s.pick(rep.Program, rep.Routine) {
 		rep.RoutineMissing = true
@@ -742,6 +753,9 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 	}
 	s.adopt(&nowCmp)
 	rep.Verified = true
+	// An online edit writes no tag data: what the controller held before
+	// it, it holds still.
+	rep.HeldPresets = j.held
 	s.rebase(wctx, true, rep)
 	s.log("online edit live and verified: %s/%s replaced online, controller %s, %s", s.prog, s.rout, after, time.Since(started).Round(time.Millisecond))
 	return done(nil)

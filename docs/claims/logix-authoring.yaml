@@ -1916,3 +1916,27 @@ claims:
     note: >-
       In CI against a stand-in for logixd and the controller; an emulated
       5580 run is in the PR.
+
+  - id: LGA-083
+    claim: >-
+      A timer's or counter's preset tuned on the controller is kept by an
+      online edit of a one-routine project, and said in one line, while the
+      source still holds the value logix-base.json recorded at the last
+      verified transfer; changed in the source it needs a download, changed
+      on both sides it is refused naming both values, and without a record
+      it is refused. Only a verified transfer records, never a kept tune.
+    source: "#the-loop"
+    tests:
+      - go ./logix/deploy TestOnlineEditJudgesAPresetByTheBase
+      - go ./logix/deploy TestAKeptTuneStaysKept
+      - go ./logix/deploy TestAMessageDifferenceRefusesWithABase
+      - go ./logix/deploy TestAFailedTransferRecordsNoPreset
+      - go ./logix/deploy TestAVerifiedDownloadRecordsItsPresets
+      - go ./logix/deploy TestHoldPresets
+      - go ./cmd/naut TestLogixDeployOnlineJudgesAPresetByTheBase
+      - go ./cmd/naut TestLogixServeOnlineEditJudgesAPresetByTheBase
+    partial: true
+    note: >-
+      In CI against a stand-in for logixd and the controller; the Echo run
+      (a TON tuned on the controller, another rung edited online) is in
+      the PR.
