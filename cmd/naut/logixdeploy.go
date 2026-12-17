@@ -368,7 +368,7 @@ func runLogixDeploy(args []string) (code int) {
 	keep := fs.String("keep", "", "directory to keep artifacts in")
 	routine := fs.String("routine", "", "with --online or its preview, the routine to send (PROGRAM/ROUTINE), in a project that records its Logix programs")
 	var overwrite stringList
-	fs.Var(&overwrite, "overwrite", "with --online or its preview, send this routine although the project cannot tell who changed it (PROGRAM/ROUTINE)")
+	fs.Var(&overwrite, "overwrite", "with --online, --download or the preview, send this routine although the project cannot tell who changed it (PROGRAM/ROUTINE)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -385,20 +385,30 @@ func runLogixDeploy(args []string) (code int) {
 		dir = fs.Arg(0)
 	}
 	// A project that records its Logix programs sends one routine of them,
-	// and without --online says which.
-	recorded := !*download && recordsPrograms(dir)
-	if !recorded && (*routine != "" || len(overwrite) > 0) {
-		fmt.Fprintln(os.Stderr, "naut logix deploy: --routine and --overwrite go with --online or its preview (no mode flag), in a project that records its Logix programs (target.logix.programs)")
+	// and without --online says which; --download sends all it changed.
+	records := recordsPrograms(dir)
+	recorded := !*download && records
+	recordedDownload := *download && records
+	if !records && (*routine != "" || len(overwrite) > 0) {
+		fmt.Fprintln(os.Stderr, "naut logix deploy: --routine and --overwrite go with a project that records its Logix programs (target.logix.programs)")
+		return 2
+	}
+	if recordedDownload && *routine != "" {
+		fmt.Fprintln(os.Stderr, "naut logix deploy: --routine goes with --online or its preview: a download sends every routine the project changed")
 		return 2
 	}
 	load := loadLogixProject
 	var edit deploy.ProjectEdit
-	if recorded {
+	var dl deploy.ProjectDownload
+	if records {
 		load = loadLogixRecord
 	}
 	p, err := load(dir)
 	if err == nil && recorded {
 		edit, err = logixProjectEdit("naut logix deploy", dir, *routine, overwrite, os.Stdout)
+	}
+	if err == nil && recordedDownload {
+		dl, err = logixProjectDownload("naut logix deploy", dir, overwrite, os.Stdout)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "naut logix deploy:", err)
@@ -496,7 +506,7 @@ func runLogixDeploy(args []string) (code int) {
 	if (*online || *download || recorded) && p.target.CommPath == "" {
 		return refuse(2, "no comm path — set target.logix.comm-path or pass --comm-path")
 	}
-	if w := writer.LocalModuleWarning(p.target.Processor, p.target.Revision); w != "" && !recorded && p.target.Hardware == nil && !p.target.Quiet[writer.LocalModuleRule] {
+	if w := writer.LocalModuleWarning(p.target.Processor, p.target.Revision); w != "" && !records && p.target.Hardware == nil && !p.target.Quiet[writer.LocalModuleRule] {
 		fmt.Fprintf(os.Stderr, "naut logix deploy: warning: %s [%s]\n", w, writer.LocalModuleRule)
 	}
 	mode := deploy.BuildOnly
@@ -530,13 +540,20 @@ func runLogixDeploy(args []string) (code int) {
 		opts.Mode, opts.Log = deploy.BuildOnly, func(string, ...any) {}
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 		defer cancel()
-		rep, err := deploy.Run(ctx, p.source, opts)
+		var rep *deploy.Report
+		if recordedDownload {
+			rep, err = deploy.RunProjectDownload(ctx, opts, dl)
+		} else {
+			rep, err = deploy.Run(ctx, p.source, opts)
+		}
 		var plan *deploy.DownloadPlan
 		if err == nil && rep.Plan != nil {
 			plan = rep.Plan
 			for _, l := range plan.Lines() {
 				fmt.Println(l)
 			}
+		} else if err != nil && recordedDownload && (errors.As(err, new(*deploy.ProjectDownloadRefusedError)) || errors.As(err, new(*deploy.BuildRefusedError))) {
+			fmt.Fprintf(os.Stderr, "naut logix deploy: %v\n", err)
 		} else if err != nil {
 			fmt.Fprintf(os.Stderr, "naut logix deploy: could not work out the download's plan: %v\n", err)
 		}
@@ -551,7 +568,20 @@ func runLogixDeploy(args []string) (code int) {
 			fmt.Fprintf(os.Stderr, "naut logix deploy: %v\n", fr)
 			return 4
 		}
-		fmt.Fprint(os.Stderr, downloadRefusal(p.target.CommPath, plan, *programMode, p.downloads))
+		refusal := downloadRefusal(p.target.CommPath, plan, *programMode, p.downloads)
+		if recordedDownload {
+			// The routines named are part of the plan: the command repeats them.
+			var named string
+			for _, n := range overwrite {
+				named += " --overwrite " + n
+			}
+			refusal = strings.Replace(refusal, " --confirm ", named+" --confirm ", 1)
+			if err == nil && rep.Same {
+				fmt.Println("nothing to download: the project changes nothing on the controller")
+				return 0
+			}
+		}
+		fmt.Fprint(os.Stderr, refusal)
 		return 2
 	}
 	if *keep != "" {
@@ -568,9 +598,12 @@ func runLogixDeploy(args []string) (code int) {
 		return previewProjectEdit(ctx, opts, edit, gate)
 	}
 	var rep *deploy.Report
-	if recorded {
+	switch {
+	case recorded:
 		rep, err = deploy.RunProjectEdit(ctx, opts, edit)
-	} else {
+	case recordedDownload:
+		rep, err = deploy.RunProjectDownload(rec.withRef(ctx), opts, dl)
+	default:
 		rep, err = deploy.Run(rec.withRef(ctx), p.source, opts)
 	}
 	rec.deployOutcome(rep, err)
@@ -578,7 +611,7 @@ func runLogixDeploy(args []string) (code int) {
 	for _, w := range rep.Warnings {
 		fmt.Fprintln(os.Stderr, "naut logix deploy: warning:", w)
 	}
-	if !recorded { // its plan has said them
+	if !records { // its plan has said them
 		for _, d := range rep.Diffs {
 			fmt.Println("  " + d)
 		}
@@ -632,6 +665,10 @@ func runLogixDeploy(args []string) (code int) {
 	if rep.ModeWarning != "" {
 		fmt.Fprintln(os.Stderr, "naut logix deploy: WARNING: "+rep.ModeWarning)
 	}
+	if recordedDownload && rep.Same {
+		fmt.Println("nothing to download: the project changes nothing on the controller")
+		return 0
+	}
 	if rep.Applied != deploy.BuildOnly {
 		fmt.Printf("%s done and verified in %s since the command started\n", rep.Applied, rep.Elapsed.Round(time.Millisecond))
 	} else if rep.Plan != nil {
@@ -651,7 +688,7 @@ func runLogixDeploy(args []string) (code int) {
 
 // downloadRecorded is how a change of a project that records its Logix
 // programs gets to the controller when no online edit carries it.
-const downloadRecorded = "naut does not download a project that records its Logix programs yet: write it onto an upload (naut logix write --project DIR --onto UPLOAD.L5X -o OUT.L5X) and download that from Studio 5000"
+const downloadRecorded = "naut logix deploy --download sends it: onto a copy of the controller's own project, uploaded first, every routine the project changed (without --yes it prints the plan and sends nothing)"
 
 // previewProjectEdit is naut logix deploy without a mode, on a project that
 // records its Logix programs: what --online would do now, and nothing sent.
@@ -763,8 +800,12 @@ func downloadRefusal(commPath string, p *deploy.DownloadPlan, programMode, allow
 	fmt.Fprintf(&b, "naut logix deploy: refusing a download without --yes; nothing sent.\n\n"+
 		"  A download STOPS the controller at %s and replaces its project:\n"+
 		"  every output goes to its Program-mode state, and the controller stays in\n"+
-		"  Program mode afterwards (--run-after puts it back in Run once verified).\n"+
-		"  Tag values are kept where the tag is unchanged; --reset-values resets them all.\n", commPath)
+		"  Program mode afterwards (--run-after puts it back in Run once verified).\n", commPath)
+	if p != nil && p.Recorded {
+		b.WriteString("  Every tag goes back to its value at the upload the confirming command takes\n  first, but for the settings the plan sends.\n")
+	} else {
+		b.WriteString("  Tag values are kept where the tag is unchanged; --reset-values resets them all.\n")
+	}
 	if !allowed {
 		b.WriteString("  --yes is a download confirmed by flags, and this target refuses those: set\n  target.logix.downloads: allowed in the manifest to let one go.\n")
 	}

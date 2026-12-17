@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/logix/diff"
@@ -131,6 +132,14 @@ type DownloadPlan struct {
 	// the stored settings the source states that the download changes.
 	FBD      bool     `json:"fbd,omitempty"`
 	Settings []string `json:"settings,omitempty"`
+	// Recorded says the download is a recorded project's
+	// (projectdownload.go): built on the controller's own project, uploaded
+	// at UploadedAt, like an FBD program's, and its I/O modules never change.
+	// Notes are its plan's own lines (what stays only on the controller, what
+	// is not checked).
+	Recorded   bool      `json:"recorded,omitempty"`
+	UploadedAt time.Time `json:"uploadedAt,omitempty"`
+	Notes      []string  `json:"notes,omitempty"`
 	// Unchecked, when set, is why an edit made on the controller after
 	// its upload would not be seen before the download (no change
 	// signal, or its first read failed): the person reads it before
@@ -194,7 +203,14 @@ func (p *DownloadPlan) Lines() []string {
 	default:
 		add("  mode: %s (stopped already); it stays in Program mode afterwards", p.Mode)
 	}
+	if p.Recorded {
+		add("  built on the controller's own project, uploaded at %s (%s ago); every routine, tag and definition the plan does not send stays as that upload has it", p.UploadedAt.Format("15:04:05"), downloadClock().Sub(p.UploadedAt).Round(time.Second))
+	}
 	switch {
+	case p.Recorded && len(p.Modules) == 0:
+		add("  I/O modules: none besides the controller's own; this download never changes them")
+	case p.Recorded:
+		add("  I/O modules, unchanged by this download (outputs go to their Program-mode state): %s", strings.Join(p.Modules, "; "))
 	case p.FBD && len(p.Modules) == 0:
 		add("  I/O modules: none besides the controller's own; an FBD download never changes them")
 	case p.FBD:
@@ -226,6 +242,12 @@ func (p *DownloadPlan) Lines() []string {
 		add("  module I/O data NOT kept, the project's image is sent: %s", n)
 	}
 	switch {
+	case p.Recorded:
+		add("  tag values: EVERY tag goes back to its value at that upload: what the process has moved since (totals, counts) is lost")
+		for _, st := range p.Settings {
+			add("    but this setting the project changes: %s", st)
+		}
+		add("  open connections (HMI, messages) drop during the download; going back to Run runs the prescan and first-scan logic")
 	case p.FBD && len(p.Settings) == 0:
 		add("  tag values: all kept as of the controller's upload")
 	case p.FBD:
@@ -256,6 +278,9 @@ func (p *DownloadPlan) Lines() []string {
 			add("    %s", d)
 		}
 	}
+	for _, n := range p.Notes {
+		add("  %s", n)
+	}
 	switch p.ByFlags {
 	case ByFlagsAllowed:
 		add("  downloads confirmed by flags: allowed (target.logix.downloads)")
@@ -285,9 +310,9 @@ type MismatchError struct {
 func (e *MismatchError) Error() string {
 	if e.What == "planned" {
 		if e.Note != "" {
-			return fmt.Sprintf("the edit was planned on controller %s, and who the comm path reaches now could not be read (%s): nothing sent. Plan the edit again", e.Project, e.Note)
+			return fmt.Sprintf("it was planned on controller %s, and who the comm path reaches now could not be read (%s): nothing sent. Plan it again", e.Project, e.Note)
 		}
-		return fmt.Sprintf("the edit was planned on controller %s, and the comm path reaches %s now: this is another controller, nothing sent", e.Project, e.Controller)
+		return fmt.Sprintf("it was planned on controller %s, and the comm path reaches %s now: this is another controller, nothing sent", e.Project, e.Controller)
 	}
 	if e.Note != "" {
 		return fmt.Sprintf("target.logix.serial pins %s, but the controller's serial could not be read (%s): nothing sent; remove the pin to download without the check", e.Project, e.Note)

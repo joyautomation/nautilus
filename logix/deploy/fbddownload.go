@@ -1103,7 +1103,7 @@ func runFBDDownload(ctx context.Context, src string, o Options, wopts writer.Opt
 	if err != nil {
 		return done(err)
 	}
-	return downloadBuilt(ctx, o, rep, rel, acdRel, true, l5x.LogicOf(built), d.verifySettings, upload, logf, done)
+	return downloadBuilt(ctx, o, rep, rel, acdRel, true, l5x.LogicOf(built), d.verifySettings, upload, logf, done, nil)
 }
 
 // verifySettings names each setting the source states that the

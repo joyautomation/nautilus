@@ -418,22 +418,21 @@ func TestLogixOnlineProjectAPresetTwoRoutinesState(t *testing.T) {
 }
 
 // --routine and --overwrite choose among a recorded project's routines. A
-// deploy that has none to choose from says so, instead of dropping the word.
+// deploy that has none to choose from says so, instead of dropping the word,
+// and so does a download, which sends every routine the project changed.
 func TestLogixOnlineProjectFlagsElsewhere(t *testing.T) {
 	up := splitUpload(t)
 	proj := lineProject(t, up)
 	f := newLineController(t, up)
-	const why = "--routine and --overwrite go with --online or its preview (no mode flag), in a project that records its Logix programs"
-	for _, flag := range []string{"--routine", "--overwrite"} {
-		args := []string{"--download", "--agent", f.url, flag, "Line/Calc", proj}
-		var code int
-		stderr, _ := captureStderr(t, func() int {
-			captureStdout(t, func() int { code = runLogixDeploy(args); return code })
-			return code
-		})
-		if code != 2 || !strings.Contains(stderr, why) || len(f.files) != 0 {
-			t.Errorf("%s with --download: exit %d, %d file(s) sent:\n%s", flag, code, len(f.files), stderr)
-		}
+	const why = "--routine and --overwrite go with a project that records its Logix programs"
+	args := []string{"--download", "--agent", f.url, "--routine", "Line/Calc", proj}
+	var code int
+	stderr, _ := captureStderr(t, func() int {
+		captureStdout(t, func() int { code = runLogixDeploy(args); return code })
+		return code
+	})
+	if code != 2 || !strings.Contains(stderr, "--routine goes with --online or its preview: a download sends every routine the project changed") || len(f.files) != 0 {
+		t.Errorf("--routine with --download: exit %d, %d file(s) sent:\n%s", code, len(f.files), stderr)
 	}
 	editFile(t, filepath.Join(proj, "nautilus.yaml"), func(s string) string {
 		return regexp.MustCompile(`(?s)    # One Logix program per entry.*?\n\n`).ReplaceAllString(s, "\n")
@@ -838,7 +837,7 @@ func TestLogixOnlineProjectPreview(t *testing.T) {
 		{name: "another comm path", setup: []func(*testing.T, string){calc}, more: []string{"--comm-path", `EmulateEthernet\192.0.2.99`}, says: []string{"routines to replace:\n  Line/Calc\n", `--online would be refused: refusing an online edit at --comm-path EmulateEthernet\192.0.2.99`}, not: []string{"would send routine", "online edits: allowed"}},
 		{name: "two changed", setup: []func(*testing.T, string){calc, ladder}, says: []string{"Line/Calc", "Line/Ladder", "--online would send nothing now: the project changed 2 routines"}},
 		{name: "two changed, one named", setup: []func(*testing.T, string){calc, ladder}, more: []string{"--routine", "Line/Ladder"}, says: []string{"would send routine Line/Ladder", "routine Line/Calc\n      changed in the project"}},
-		{name: "a preset", setup: []func(*testing.T, string){func(t *testing.T, proj string) { editProject(t, proj, "Line_Ladder.ld", "PT := T#5S", "PT := T#7S") }}, says: []string{"would send nothing now", "a download is needed", "naut does not download a project that records its Logix programs yet"}},
+		{name: "a preset", setup: []func(*testing.T, string){func(t *testing.T, proj string) { editProject(t, proj, "Line_Ladder.ld", "PT := T#5S", "PT := T#7S") }}, says: []string{"would send nothing now", "a download is needed", "naut logix deploy --download sends it"}},
 		{name: "counters that do not read", setup: []func(*testing.T, string){calc}, f: func(f *lineController) { f.reads, f.signalErr = 0, errors.New("timeout") }, says: []string{"routines to replace:\n  Line/Calc\n", "would send nothing now", "the change counters could not be read (timeout)"}},
 		{name: "no upload", setup: []func(*testing.T, string){calc}, f: func(f *lineController) { f.failUpload = 1 }, code: 1, says: []string{"no route to the controller"}},
 		{name: "an upload that does not read", setup: []func(*testing.T, string){calc}, f: func(f *lineController) { f.running = "<RSLogix5000Content><Controller>" }, code: 1},

@@ -1078,8 +1078,9 @@ Let one `naut` at a time work in a project directory: two that write
 
 Some changes need a download, and the edit then sends nothing: a new tag or
 routine, a block setting your file changed, and the generated main routine (which
-routines run, and in what order). nautilus does not download such a project yet:
-write it onto an upload and download the result from Studio 5000.
+routines run, and in what order). Download it from the command line, as
+[Download a program of several routines](#download-a-program-of-several-routines)
+says.
 
 `target.logix.writes: allowed` is needed, and so is `target.logix.host`. nautilus
 reads the controller's change counters before the upload and again just before
@@ -1751,8 +1752,46 @@ has begun, the server finishes it, verifies it and records it in `logix-base.jso
 The next window on that project says how it ended.
 
 The editor does not overwrite. What needs `--overwrite` is refused with the command
-to run. **Download Project** is refused as well: nautilus does not download such a
-project yet.
+to run. **Download Project** is refused as well: download such a project from the
+command line.
+
+### Download a program of several routines
+
+```sh
+naut logix deploy --download .              # the plan; nothing is sent
+naut logix deploy --download --yes --program-mode --confirm NAME --plan TOKEN .
+```
+
+The download goes onto the controller's own project. nautilus uploads it, copies it,
+imports every routine your project changed into the copy, builds it and reads it back.
+Only then does it download. Afterwards it uploads again and compares. What your
+project does not carry stays as the upload has it: other routines, tags, definitions
+no program uses, I/O modules.
+
+The plan says what goes and what stays, and the price of a download: every tag goes
+back to its value at that upload, so what the process moved since (totals, counts)
+is lost. The upload may be at most 15 minutes old when you confirm and again right
+before the send; otherwise plan again. Open connections drop, the controller stops,
+and the prescan runs when it goes back to Run. A block setting on a tag that no
+changed routine names goes with a routine that names it, sent as the controller has
+it, and the plan says which one.
+
+The confirming command plans again from its own upload. If that plan is not the one
+you confirmed, nothing is sent and it says to plan again. `logix-base.json` changes
+only for what was sent; commit it.
+
+Nothing is sent, and the reason is named, for:
+
+- anything that refuses `naut logix write --onto`, and an item that differed at the
+  import (a download would replace it);
+- a new tag that no routine of the download names;
+- pending or test edits, forced values, or a safety controller;
+- change counters that cannot be read or that moved, or another controller at the
+  comm path (the serial is read for the plan and again just before the send);
+- a controller with no project, `--reset-values` and `--routine`. `--overwrite`
+  names a routine changed on both sides, as for an online edit.
+
+Not checked, and the plan says so: whether forces are enabled, and the fault log.
 
 ### While a deploy runs
 

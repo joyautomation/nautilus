@@ -204,7 +204,7 @@ func (p *programPlane) deployRecorded(w http.ResponseWriter, r *http.Request, re
 	case "online":
 		p.sendRecorded(w, r, req, started)
 	case "plan", "download":
-		writeJSON(w, http.StatusNotImplemented, "naut does not download a project that records its Logix programs yet; run `naut logix write --project DIR --onto UPLOAD.L5X -o OUT.L5X` and download that from Studio 5000")
+		writeJSON(w, http.StatusNotImplemented, "the editor does not download a project that records its Logix programs yet: run `naut logix deploy --download` in the project, which prints the plan and sends nothing until you confirm it")
 	default:
 		writeJSON(w, http.StatusBadRequest, "mode must be \"online-plan\" or \"online\"")
 	}
