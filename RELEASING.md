@@ -522,3 +522,16 @@ applies the rules below. Run the guard locally to see what CI would decide:
 `.goreleaser.yaml` fails a normal CI run rather than a tagged release. To dry
 -run a full build locally without publishing: `goreleaser release --snapshot
 --clean`.
+
+The first release whose Logix import keeps an ONS rung as Logix text when
+anything else names its storage bit (task logix-ons-shared-bit). Before
+its tag:
+
+- [ ] **The release notes' "Upgrading" section carries this line:**
+  - **Import a Logix project with one-shots (ONS) again.** An earlier import
+    turned an ONS into an edge even when another rung, routine, program,
+    alias or a COP or MOVE over its word also used its storage bit, and
+    the edge no longer held the one-shot off. `naut logix diff` against the
+    controller's export shows such a rung as CHANGED.
+
+After that release, remove this paragraph.
