@@ -101,6 +101,23 @@ type cmp struct {
 	clockFold map[string]bool
 	// limits: the LIMITs the rung's header names that no fold has used.
 	limits limitBudget
+	// ons: the ONS markers of the rung's header (@logix ONS x=st), taken
+	// in the writer's order; headONS: the storage bits the head edges
+	// took, by edge tag, for series to find.
+	ons     []onsMark
+	headONS map[string][]string
+}
+
+// takeONS mirrors the writer's: the storage bit the header names for the
+// edge on ref, as the L5X spells it.
+func (c *cmp) takeONS(ref string) (string, bool) {
+	for i := range c.ons {
+		if m := &c.ons[i]; !m.used && norm(m.Edge) == norm(ref) {
+			m.used = true
+			return c.logixRef(m.Storage), true
+		}
+	}
+	return "", false
 }
 
 func (c *cmp) problemf(rung, format string, a ...any) {
@@ -146,6 +163,7 @@ func (c *cmp) logixRef(ref string) string {
 
 func (c *cmp) rung(r ld.Rung, notes string) {
 	c.outs, c.resets, c.seen = nil, nil, map[string]int{}
+	c.ons, c.headONS = onsMarks(r.Comment), map[string][]string{}
 	c.limits = newLimitBudget(r.Comment)
 	c.helpers(r, r.Elements, true)
 	gr, ok := c.take(r.Name)
@@ -208,6 +226,15 @@ func (c *cmp) rung(r ld.Rung, notes string) {
 // edge and mid-rung edge coil ahead of it, as the writer names it. It
 // returns the coils the rung then reads back as.
 func (c *cmp) edgeCoil(r ld.Rung, ec ld.Element) []ld.Element {
+	if ec.Mode == "P" {
+		if st, ok := c.takeONS(ec.Ref); ok {
+			// an import's <cond>ONS(st)OTE(X): the header's storage bit
+			if g, ok := c.next(r); ok && (g.Kind != "fn" || g.Fn != "ONS" || g.Args != st) {
+				c.problemf(r.Name, "element %+v, want ONS(%s) for ( P %s )", g, st, ec.Ref)
+			}
+			return []ld.Element{{Kind: "coil", Ref: ec.Ref}}
+		}
+	}
 	kind, fn := "rt", "ONS"
 	if ec.Mode == "N" {
 		kind, fn = "ft", "OSF"
@@ -330,7 +357,15 @@ func (c *cmp) helpers(r ld.Rung, elems []ld.Element, top bool) {
 			}
 			c.legHead = inherited
 		case "edge":
-			if e.Mode == "P" && (top && i == 0 || !top && c.legHead && i == 0) {
+			head := top && i == 0 || !top && c.legHead && i == 0
+			if head {
+				if st, ok := c.takeONS(e.Ref); ok {
+					// XIC(x)ONS(st) / XIO(x)ONS(st) in place: no helper, no name
+					c.headONS[norm(e.Ref)] = append(c.headONS[norm(e.Ref)], st)
+					continue
+				}
+			}
+			if e.Mode == "P" && head {
 				c.seen[strings.ToLower("rt_"+sanitizeIdent(r.Name)+"_"+sanitizeIdent(e.Ref))]++
 				continue
 			}
@@ -479,6 +514,21 @@ func (c *cmp) series(r ld.Rung, elems []ld.Element, top, noCoils bool) {
 				c.problemf(r.Name, "element %+v, want %s(%s)", g, fn, want)
 			}
 		case "edge":
+			if q := c.headONS[norm(e.Ref)]; len(q) > 0 && (top && i == 0 && c.idx == 0 && c.pos > 0 || !top && c.legHead && i == 0) {
+				c.headONS[norm(e.Ref)] = q[1:]
+				g1, ok := c.next(r)
+				if !ok {
+					return
+				}
+				g2, ok := c.next(r)
+				if !ok {
+					return
+				}
+				if g1.Kind != "contact" || g1.Ref != c.logixRef(e.Ref) || g1.Neg != (e.Mode == "N") || g2.Kind != "fn" || g2.Fn != "ONS" || g2.Args != q[0] {
+					c.problemf(r.Name, "elements %+v %+v, want the carried one-shot on %s%s, ONS(%s)", g1, g2, e.Mode, e.Ref, q[0])
+				}
+				continue
+			}
 			if e.Mode == "P" && (top && i == 0 && c.idx == 0 && c.pos > 0 || !top && c.legHead && i == 0) {
 				g1, ok := c.next(r)
 				if !ok {

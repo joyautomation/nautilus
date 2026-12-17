@@ -1105,7 +1105,10 @@ report.
 
 "Restructured" is the compound one-shot: one Logix rung becomes two
 nautilus rungs with a pulse tag, equivalent and not byte-identical; every
-other complete routine re-emits the export's rung text.
+other complete routine re-emits the export's rung text. (Since 2026-12 that
+rung keeps its Logix text instead, and every ONS the import lowers names
+its storage bit in the rung's header, `@logix ONS x=st`: the writer gives
+the ONS back on that bit and adds no tag.)
 
 **Measured on Echo:** the `data` conformance project (an ADD per edge, a
 CPT scaling and an ABS, MUL/SUB, a CMP, boxes in parallel legs, a

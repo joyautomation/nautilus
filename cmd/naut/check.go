@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"github.com/joyautomation/nautilus/logix/pragma"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -373,6 +375,13 @@ func runCheckBody(args []string) int {
 		return ov
 	}
 	logixQuiet := map[string]map[string]bool{}
+	// The program files the Logix rules read, by project (the directory of
+	// the manifest that governs them, wherever under it they sit), for the
+	// rules that span files (writer.ONSStorageShared); the manifest's name,
+	// and each file's libraries.
+	logixFiles := map[string]map[string]string{}
+	logixManifest := map[string]string{}
+	logixLibs := map[string]map[string][]string{}
 	logixQuietFor := func(f string) map[string]bool {
 		root := stproject.ProjectRoot(f)
 		q, ok := logixQuiet[root]
@@ -651,6 +660,60 @@ func runCheckBody(args []string) int {
 		// lowering `naut logix write` uses, so what passes here writes.
 		if *target == "logix" && checkLogixTarget(f, original, libSources, logixQuietFor(f)) {
 			markBad(f)
+		}
+		if *target == "logix" && stproject.DeclaresProgram(original) {
+			root, mname, ok := project.GoverningManifest(f, *manifest)
+			if !ok {
+				root, mname = stproject.ProjectRoot(f), *manifest
+			}
+			if logixFiles[root] == nil {
+				logixFiles[root], logixLibs[root] = map[string]string{}, map[string][]string{}
+			}
+			logixFiles[root][f], logixLibs[root][f], logixManifest[root] = original, libSources, mname
+		}
+	}
+	// A carried ONS's storage bit that another program file names, or an
+	// alias: every program file of the project is read, whichever were
+	// named (naut logix write One.ld checks One.ld), and the refusals are
+	// said on the files checked.
+	for _, root := range slices.Sorted(maps.Keys(logixFiles)) {
+		files, libs, checked := maps.Clone(logixFiles[root]), maps.Clone(logixLibs[root]), map[string]bool{}
+		for f := range files {
+			if abs, err := filepath.Abs(f); err == nil {
+				checked[abs] = true
+			}
+		}
+		var aliases map[string]string
+		if m, err := project.ReadManifest(project.DirFS(root), logixManifest[root]); err == nil {
+			aliases = manifestAliases(m)
+			for _, t := range m.Tasks {
+				p := filepath.Join(root, filepath.FromSlash(t.Program))
+				abs, err := filepath.Abs(p)
+				if err != nil || checked[abs] {
+					continue
+				}
+				if src, err := os.ReadFile(p); err == nil && stproject.DeclaresProgram(string(src)) {
+					if wd, err := os.Getwd(); err == nil {
+						if rel, err := filepath.Rel(wd, abs); err == nil {
+							p = rel // named as the files given are
+						}
+					}
+					files[p] = string(src)
+					_, libs[p], _ = stproject.PreludeParts(p, nil)
+				}
+			}
+		}
+		shared := writer.ONSStorageShared(files, aliases, libs)
+		for _, f := range slices.Sorted(maps.Keys(shared)) {
+			if _, ok := logixFiles[root][f]; !ok {
+				continue // another file's refusal is said when it is checked
+			}
+			for _, d := range shared[f] {
+				emit(Diag{File: f, Line: d.Line, Col: 1, Sev: sevError, Implicit: true, Prefix: "logix target: ", ID: d.Rule, Msg: d.Message, ShowID: true})
+			}
+			if abs, err := filepath.Abs(f); err != nil || !ownBad[abs] {
+				markBad(f)
+			}
 		}
 	}
 

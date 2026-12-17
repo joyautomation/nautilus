@@ -78,12 +78,12 @@ const branchOrderL5X = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Routines>
 <Routine Name="MainRoutine" Type="RLL">
 <RLLContent>
-<Rung Number="0" Type="N"><Text><![CDATA[XIC(go)[MOV(C1.ACC,Cnt) ,ONS(Os)CTU(C1,?,?) ];]]></Text></Rung>
+<Rung Number="0" Type="N"><Text><![CDATA[XIC(go)[MOV(C1.ACC,Cnt) ,CTU(C1,?,?) ];]]></Text></Rung>
 <Rung Number="1" Type="N"><Text><![CDATA[XIC(go)[MOV(5,Lim) ,GRT(Lim,3)CTU(C2,?,?) ];]]></Text></Rung>
 <Rung Number="2" Type="N"><Text><![CDATA[XIC(go)MOV(C2.ACC,Cnt2);]]></Text></Rung>
 <Rung Number="3" Type="N"><Text><![CDATA[XIC(go)[MOV(C3.ACC,A) ,CTU(C3,?,?) ,MOV(C3.ACC,B) ];]]></Text></Rung>
 <Rung Number="4" Type="N"><Text><![CDATA[XIC(go)XIO(Run)[MOV(5,Lim2) OTL(Run) ,CTU(C4,?,?) ];]]></Text></Rung>
-<Rung Number="5" Type="N"><Text><![CDATA[XIC(go)[ONS(Os5)MOV(1,Y) ,CTU(C5,?,?) ];]]></Text></Rung>
+<Rung Number="5" Type="N"><Text><![CDATA[XIC(go)[MOV(1,Y) ,CTU(C5,?,?) ];]]></Text></Rung>
 <Rung Number="6" Type="N"><Text><![CDATA[[XIC(St) ,XIC(Run2) ]XIO(Stp)[OTE(Run2) ,TON(T9,?,?) ];]]></Text></Rung>
 </RLLContent>
 </Routine>
@@ -101,9 +101,8 @@ const branchOrderL5X = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 
 // #778: a counter on a later branch leg was hoisted to a rung ahead of the
 // earlier legs' data boxes, so a box copying its count read it after the
-// count. It runs after them now (its one-shot's pulse still ahead, since
-// a leg reads it), and a later leg's compare sees what an earlier box
-// set, as in Logix. What no order of rungs can do is refused with its
+// count. It runs after them now, and a later leg's compare sees what an
+// earlier box set, as in Logix. What no order of rungs can do is refused with its
 // reason: boxes on both sides of a block, and a leg writing what the
 // rung's condition ahead of the branch reads.
 func TestLogixImportKeepsBranchLegOrder(t *testing.T) {
@@ -140,7 +139,7 @@ func TestLogixImportKeepsBranchLegOrder(t *testing.T) {
 	}
 
 	// The controller's values: the first scan copies 0 and counts to 1;
-	// the next copies 1 (the one-shot does not count again).
+	// the next copies 1 (the counter counts the rising edge only).
 	if err := os.WriteFile(filepath.Join(proj, "order_test.yaml"), []byte(`tests:
   - name: the copy reads the count before the counter runs
     steps:

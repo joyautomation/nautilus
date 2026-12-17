@@ -26,20 +26,43 @@ import (
 // does not name, or one edited since, is written as the coils it is. Each
 // marker takes exactly one word, so words a person writes after it stay
 // rung documentation.
+//
+// An ONS(st) has no output bit: it imports as an edge, +x for
+// XIC(x)ONS(st), -x for XIO(x)ONS(st), or as the edge coil ( P y ) for
+// <cond>ONS(st)OTE(y). The edge keeps its own memory, so st would be
+// dropped and the writer would name a new storage tag. The header names
+// st instead, keyed by the edge's tag or the coil's output:
+//
+//	RUNG r4 (* @logix ONS Run=Os1 *)
+//	  +Run ( Out1 )
+//
+// and the writer gives XIC(Run)ONS(Os1)OTE(Out1) back, with no tag of its
+// own.
 
-// OneShot is one carried one-shot: OSR or OSF, and its storage bit.
+// OneShot is one carried one-shot: OSR, OSF or ONS, and its storage bit.
+// Edge is an ONS's key: the tag of the edge +x / -x, or the output of
+// the edge coil ( P y ), whose one-shot it is. "" for OSR and OSF.
 type OneShot struct {
-	Instr   string // "OSR" or "OSF"
+	Instr   string // "OSR", "OSF" or "ONS"
 	Storage string
+	Edge    string
 }
 
-var oneShotRe = regexp.MustCompile(`(?i)@logix\s+(OSR|OSF)\s+(\S+)`)
+var oneShotRe = regexp.MustCompile(`(?i)@logix\s+(?:(OSR|OSF)\s+(\S+)|ONS\s+([^\s=]+)=(\S+))`)
+
+// onsWordRe finds every ONS marker, well formed or not: one that does not
+// read as ONS edge=storage is the writer's to refuse (BadONSMarkers).
+var onsWordRe = regexp.MustCompile(`(?i)@logix\s+ONS\b\S*(\s+\S+)?`)
 
 // OneShotMarker is the header-comment text naming the one-shots a rung
 // lowered, "" for none.
 func OneShotMarker(shots []OneShot) string {
 	var out []string
 	for _, s := range shots {
+		if strings.EqualFold(s.Instr, "ONS") {
+			out = append(out, "@logix ONS "+s.Edge+"="+s.Storage)
+			continue
+		}
 		out = append(out, "@logix "+strings.ToUpper(s.Instr)+" "+s.Storage)
 	}
 	return strings.Join(out, " ")
@@ -49,7 +72,24 @@ func OneShotMarker(shots []OneShot) string {
 func OneShots(comment string) []OneShot {
 	var out []OneShot
 	for _, m := range oneShotRe.FindAllStringSubmatch(comment, -1) {
+		if m[1] == "" {
+			out = append(out, OneShot{Instr: "ONS", Storage: m[4], Edge: m[3]})
+			continue
+		}
 		out = append(out, OneShot{Instr: strings.ToUpper(m[1]), Storage: m[2]})
+	}
+	return out
+}
+
+// BadONSMarkers are the ONS markers of a header comment that do not read
+// as @logix ONS edge=storage: a typo the writer must not take for rung
+// documentation, since the edge would then get a storage tag of its own.
+func BadONSMarkers(comment string) []string {
+	var out []string
+	for _, m := range onsWordRe.FindAllString(comment, -1) {
+		if loc := oneShotRe.FindStringIndex(m); loc == nil || loc[0] != 0 {
+			out = append(out, strings.TrimSpace(m))
+		}
 	}
 	return out
 }

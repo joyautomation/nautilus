@@ -38,6 +38,11 @@ type rungCtx struct {
 	// midWrites are the tags this rung's mid-rung coils write, in scan
 	// order, as the Logix operand spells them.
 	midWrites []midWrite
+	// ons are the ONS storage bits the rung's header names (@logix ONS
+	// x=st), each taken by the edge it belongs to (takeONS).
+	ons []onsMark
+	// onsKind: the kind of edge (+, - or P) that took a marker, by tag
+	onsKind map[string]string
 }
 
 // midWrite is one coil ahead of other elements or in a branch leg: the
@@ -59,10 +64,11 @@ func (lw *lowered) rung(r ld.Rung, notes string) {
 		lw.rungs = append(lw.rungs, rungOut{Text: "NOP()", Comment: rungComment(notes, r.Comment), Source: r.Name, Line: r.Line})
 		return
 	}
-	c := &rungCtx{lw: lw, r: r, seen: map[string]int{}, rail: len(r.Coils) == 0}
+	c := &rungCtx{lw: lw, r: r, seen: map[string]int{}, rail: len(r.Coils) == 0, ons: onsMarks(r.Comment)}
 	text := c.series(r.Elements, true)
 	coils := c.coils(r.Coils)
 	c.checkHelpers()
+	c.checkONS()
 	// A rung with no coils and a block as its last element is legal in
 	// both worlds; a bare continuation left by a TOF with nothing after
 	// it would not be, and series never produces one.
@@ -122,7 +128,7 @@ func (c *rungCtx) series(elems []ld.Element, top bool) string {
 		case "edge":
 			// At the rung's head, or at the head of a leg of a branch that
 			// is itself at the head: the one-shot sees that contact alone.
-			parts = append(parts, c.edge(e, top && i == 0 && len(c.segments) == 0 || !top && c.legHead && i == 0))
+			parts = append(parts, c.edge(e, top && i == 0 && len(c.segments) == 0 || !top && c.legHead && i == 0, top))
 		case "branch":
 			if t, ok := c.limitFold(e); ok {
 				// A LIMIT compare is an input instruction: at the rail it
@@ -415,6 +421,13 @@ func (c *rungCtx) coils(coils []ld.Element) string {
 			if len(coils) != 1 {
 				if why := edgeBesideRefusal(coils, e, len(c.r.Elements) > 0); why != "" {
 					c.lw.diag(ruleCoilEdge, c.r.Line, c.r.Name, "( %s %s ): %s; split the rung", e.Mode, e.Ref, why)
+					continue
+				}
+			}
+			if len(coils) == 1 && e.Mode == "P" {
+				// an import's <cond>ONS(st)OTE(x), its storage bit the header's
+				if st, ok := c.takeONS("P", e.Ref); ok {
+					out = append(out, "ONS("+st+")OTE("+ref+")")
 					continue
 				}
 			}
@@ -810,10 +823,33 @@ func sanitizeIdent(s string) string { return pragma.SanitizeIdent(s) }
 // XIC(Name)OSR(storage,out) — and the rung reads XIC(out). OSF's storage
 // bit holds the previous rung-in, initially 0, so a falling edge does not
 // fire on the first scan, exactly as nautilus's F_TRIG does not.
-func (c *rungCtx) edge(e ld.Element, head bool) string {
+func (c *rungCtx) edge(e ld.Element, head, top bool) string {
 	ref, ok := c.ref(e.Ref)
 	if !ok {
 		return ""
+	}
+	if head {
+		// An import's ONS: its storage bit is the header's
+		// (@logix ONS x=st), and -x is XIO(x)ONS(st), which on the
+		// first scan after Run agrees with nautilus's falling edge
+		// (prescan sets st; measured on a v38 controller).
+		kind := "+"
+		if e.Mode == "N" {
+			kind = "-"
+		}
+		if st, ok := c.takeONS(kind, e.Ref); ok {
+			contact := "XIC("
+			if e.Mode == "N" {
+				contact = "XIO("
+			}
+			// spelled as the export spells it: in a branch leg, the
+			// instructions are apart by a space (join)
+			sep := ""
+			if !top {
+				sep = " "
+			}
+			return contact + ref + ")" + sep + "ONS(" + st + ")"
+		}
 	}
 	if e.Mode == "P" && head {
 		st := c.edgeName("rt", e.Ref)

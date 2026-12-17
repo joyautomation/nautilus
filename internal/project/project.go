@@ -2830,6 +2830,19 @@ func TagDefsForErr(file, manifestName string) (defs []runtime.TagDef, manifestDi
 	return WithSubstituteCompanions(m, defs), dir, name, nil
 }
 
+// GoverningManifest is the manifest that governs file: the directory that
+// holds it and its name, the nearest in the file's directory or above
+// (manifestName first, when given, then nautilus.yaml). ok is false outside
+// a project. A program in a subfolder is governed by the root's manifest,
+// so this, not stproject.ProjectRoot, is the project a file belongs to.
+func GoverningManifest(file, manifestName string) (dir, name string, ok bool) {
+	abs, err := filepath.Abs(file)
+	if err != nil {
+		return "", "", false
+	}
+	return governingManifest(abs, manifestName)
+}
+
 // governingManifest finds the manifest that governs the file at abs: the
 // nearest one in its directory or above (manifestName first, when given,
 // then nautilus.yaml).
