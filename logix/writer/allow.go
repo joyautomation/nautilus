@@ -22,6 +22,7 @@ var warningRules = map[string]bool{
 	DownloadsNoAgentRule:   true,
 	DownloadsNoSerialRule:  true,
 	DefinitionsRefusedRule: true,
+	TagDataUnkeptRule:      true,
 	// Two aliases of one input point: legal on Logix, and in imported
 	// controllers; two of one output point is logix/alias-shared, an error.
 	AliasSharedInputRule: true,

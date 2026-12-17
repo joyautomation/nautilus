@@ -50,7 +50,11 @@ const (
 	// DefinitionsRefusedRule is naut check's word ahead of a write that
 	// ruleDefinitions would refuse.
 	DefinitionsRefusedRule = "logix/definitions-refused"
-	DownloadsNoSerialRule  = "logix/downloads-no-serial"
+	// TagDataUnkeptRule is naut check's word on a tag whose data the
+	// import kept as its upload had it (target.logix.definitions.tags)
+	// and that a download would start at the project's value instead.
+	TagDataUnkeptRule     = "logix/tag-data-unkept"
+	DownloadsNoSerialRule = "logix/downloads-no-serial"
 	// AliasSharedInputRule: two tags alias one rack input point, which
 	// Logix allows and existing controllers have (AliasProblems).
 	AliasSharedInputRule = "logix/alias-shared-input"
@@ -128,6 +132,7 @@ var Rules = []struct{ ID, Description string }{
 	{ruleConstantWrite, "logic writes a tag marked @logix constant: true (an assignment, a coil, an output binding); Studio refuses that on verify"},
 	{ruleHardware, "the hardware configuration's Local module is the target's processor, at the target's revision"},
 	{ruleDefinitions, "the definitions no program uses go back as the controller had them (target.logix.definitions): the file is the one the import wrote, and none of them was edited or needs a definition that changed"},
+	{TagDataUnkeptRule, "a warning: a tag whose value the import kept as its upload had it (target.logix.definitions.tags) changed in the project, or in its type's source, since the import, so a download that writes its value starts it at the project's"},
 	{DefinitionsRefusedRule, "a warning: a write of the whole project would be refused, because a definition no program uses cannot go back as the controller had it (logix/definitions says which and why when it is written); an online edit and write --onto are not held up"},
 	{ruleConversion, "ST conversions are written so Logix computes nautilus's result: REAL → integer only as the whole right-hand side of an assignment to a tag of that integer type (the store rounds), TRUNC_<int> only as the whole right-hand side of an integer assignment, no integer / whose quotient meets a REAL, in ST or on a rung (DIV, CPT, CMP), since Logix divides it in REAL, no unsigned, bit-string, LINT or LTIME conversions, STRING ones only as DTOS/STOD/STOR, BOOL → number and int → LREAL only as a whole right-hand side, int → REAL of a tag or literal"},
 }

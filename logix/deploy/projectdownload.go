@@ -213,7 +213,7 @@ func RunProjectDownload(ctx context.Context, o Options, e ProjectDownload) (*Rep
 	// revision are the target's, its I/O the controller's.
 	major, minor, _ := strings.Cut(t.Revision, ".")
 	gen := &l5x.File{Controller: &l5x.Controller{Name: t.Controller, ProcessorType: t.Processor, MajorRev: major, MinorRev: minor, Modules: before.Controller.Modules}}
-	dp := planFor(ctx, o, p.downloadToken(parts), gen, before, nil, nil, false, rep, rel("before.ACD"))
+	dp := planFor(ctx, o, p.downloadToken(parts), gen, before, nil, nil, nil, false, rep, rel("before.ACD"))
 	dp.Recorded, dp.UploadedAt = true, uploaded
 	dp.Diffs = append([]string{}, rep.Diffs...)
 	for _, it := range p.Settings {

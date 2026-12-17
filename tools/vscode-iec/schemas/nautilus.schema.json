@@ -841,7 +841,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "enum": ["LD001", "LD002", "LD003", "LD004", "LD005", "LD006", "FBD001", "FBD002", "FBD003", "SFC001", "SFC002", "IO010", "IO012", "REQ006", "logix/alias-shared-input", "logix/definitions-refused", "logix/downloads-no-agent", "logix/downloads-no-serial", "logix/local-module", "logix/pair-state", "logix/restart", "logix/st-source", "logix/string-unmeasured", "logix/verbatim-rung"]
+            "enum": ["LD001", "LD002", "LD003", "LD004", "LD005", "LD006", "FBD001", "FBD002", "FBD003", "SFC001", "SFC002", "IO010", "IO012", "REQ006", "logix/alias-shared-input", "logix/definitions-refused", "logix/downloads-no-agent", "logix/downloads-no-serial", "logix/local-module", "logix/pair-state", "logix/restart", "logix/st-source", "logix/string-unmeasured", "logix/tag-data-unkept", "logix/verbatim-rung"]
           },
           "description": "Rule IDs not reported in this project: structure rules, the I/O list's IO010 and IO012, the requirements file's REQ006, and a deploy target's warnings (logix/...). Errors are never switched off; IO020 and REQ005 are silenced on their row (allow:)."
         },
@@ -992,7 +992,7 @@
               "type": "object",
               "additionalProperties": false,
               "required": ["file", "sha256"],
-              "description": "The data types and Add-On Instructions no program uses, kept as the controller has them. `naut logix import` writes this; taking a line out of sources: stops that definition going back.",
+              "description": "The data types and Add-On Instructions no program uses, kept as the controller has them, and the data of tags the program files cannot state. `naut logix import` writes this; taking a line out of sources: stops that definition going back.",
               "properties": {
                 "file": {
                   "type": "string",
@@ -1006,6 +1006,11 @@
                   "type": "object",
                   "additionalProperties": { "type": "string" },
                   "description": "Each definition that goes back, with the hash of its source in lib/ at the import. Once the source is edited, a write is refused until a program uses the definition or its line is taken out."
+                },
+                "tags": {
+                  "type": "object",
+                  "additionalProperties": { "type": "string" },
+                  "description": "Each tag whose data the file keeps as the import's upload had it (a value the program files cannot state), with the hash of what the project stated of it and of its type's sources at the import. A download that starts such a tag at the project's value starts it at this one instead, while the hash matches. Taking a line out starts that tag at the project's value."
                 }
               }
             },

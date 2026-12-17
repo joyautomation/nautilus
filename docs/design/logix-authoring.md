@@ -2080,6 +2080,69 @@ back.
 - **Incomplete imports.** A library whose import lost a rung refuses every
   write of the project, as before, also when only the kept copy would go.
 
+**Tags' data the project cannot state (2026-12-17).** Some tag values live
+only where the project has no words for them: an Add-On Instruction's local
+tags and hidden members, which the controller exports in the packed L5K form
+alone; the outputs of a block the import leaves out on purpose; an FBD
+timer's hidden words. `naut logix diff` reads such a tag REFUSED, so a real
+controller's upload never reached exit 0. The import now keeps each such
+tag's `<Data>`, verbatim, in `definitions.L5X` (`target.logix.definitions.tags`).
+
+- **Which tags.** Those the diff of the fresh import reads REFUSED with
+  values and SAME without (`keptTagsOf`): data only the packed L5K form
+  holds, and an FBD routine's tags, whose data an FBD routine write never
+  states (the diff's "a whole-project write WOULD differ"). A value the
+  diff reads as CHANGED is the import's to carry and is not kept, so it
+  stays in sight. Not kept, so REFUSED as before (ruling on #1974's
+  review): a tag whose type holds a TIMER, COUNTER or CONTROL at any depth
+  (`timing`), because its packed data holds the preset, a literal preset
+  is code (#273), and nautilus cannot yet read the packed preset against
+  the source's (task logix-kept-packed-presets); every tag of a project
+  whose only Logix write is one FBD routine (`oneFBDRoutine`: no command
+  of it sends a tag's data); and an FBD routine's own program-scope
+  instance, which the FBD writer has no place for. So #1973's recorded
+  presets and kept data never speak for the same value.
+- **The project's own value stays in sight.** For a kept tag of the FBD
+  class the diff renders the project again without the kept data, and
+  adds the readable difference to the tag's SAME line (`noteReadable`); a
+  SAME with a detail is printed without `-v` too.
+- **A pin's literal is logic.** `Beat(Go := TRUE)` in FBD is an input
+  reference wired to the pin: the routine writes it before the block runs,
+  each scan, and an edit of it reads as a CHANGED routine. A stored setting
+  (the instance's initializer) is in the tag's own element, so the print
+  holds it.
+- **Whole or nothing.** The kept `<Data>` goes in place of the writer's own,
+  whole. It goes while the hash holds: the writer's own element of the tag
+  (its description aside) and the source of its type and of every definition
+  that type is built on. The writer checks the element again when it writes
+  the tag (`KeptTag.Print`), so an editor's text that differs from the saved
+  file never sends a stale value. A writer change that alters a tag's element
+  also ends the match: it fails to the project's value, by name.
+- **Where it goes.** Wherever a write writes the tag's value: a whole-project
+  write, naut logix diff, and a download where the tag starts at the
+  project's value (an empty controller, `--reset-values`, the tag new there,
+  its type or shape changed). A download that keeps the controller's value
+  (`PlanValues`) keeps it, as before. Never an online edit (its tags carry no
+  data) or `write --onto` (rendered without them); a recorded project's
+  download takes it for a new tag. A download of one FBD routine sends
+  none, and says so on the new tag's line. A download in two steps (a
+  program that calls Add-On Instructions) sends the kept data in the
+  skeleton and in the program partial, a controller tag's in its context
+  too, so the two never disagree; the plan reads both documents. The plan names each such tag with the
+  upload's date, and says when its timers' and counters' state is from then
+  too.
+- **No longer as imported.** The project's value goes; the plan, `naut check`
+  (`logix/tag-data-unkept`, a warning) and the diff name the tag. A
+  `definitions.L5X` that is not the import's still stops the write, as for
+  the definitions.
+- **A kept block a program starts to use.** When its unedited source differs
+  from the controller's copy only in default data the packed L5K form alone
+  holds (a local's instance default), the controller's copy goes in place of
+  the writer's own, and the write says so by name. Any other difference is
+  refused as before, and so is one built on a definition that changed shape.
+- **Not measured.** Whether Logix Designer takes the verbatim L5K and
+  Decorated pair back on a download.
+
 **Why not stubs first.** The 2026-10-06 spike found that Logix Designer's
 import takes a module stub — `Name`, `CatalogNumber`, `Vendor`,
 `ProductType`, `ProductCode`, `Major`, `Minor`, `ParentModule`,

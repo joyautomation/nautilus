@@ -162,6 +162,10 @@ type Options struct {
 	// write does not read them: the controller keeps its own. nil: none,
 	// and the write holds only the definitions something in it uses.
 	Definitions *Carried
+	// TagPrints, when not nil, gets TagPrint of every tag a write writes
+	// with its data, by its label (KeptTag.Label): what the import records
+	// of a tag whose data it keeps, and what a write checks it against.
+	TagPrints map[string]string
 	// ControllerAttrs are target.logix.controller-attributes: <Controller>
 	// attributes as uploaded, over the processor family's defaults
 	// (ControllerAttributeDefaults). Keys other than those the defaults

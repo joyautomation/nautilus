@@ -212,11 +212,28 @@ func TestLogixUnusedDefinitionThatBecomesUsed(t *testing.T) {
 		editOnce(t, line, "    Level : REAL;", "    w1    : LevelWatch;\n    Level : REAL;")
 		editOnce(t, line, "( Lamp )\n", "( Lamp )\n\n  RUNG r1\n    w1:LevelWatch(Value := Level)\n")
 	}
-	// Its local tag of Scaler has the export's values, which the writer does
-	// not state.
+	// Its local tag of Scaler has a default only the export's packed L5K
+	// form holds (Scaler's local Gain), which the source cannot state. That
+	// is the only difference, and the source is as imported: the
+	// controller's element goes, byte for byte, in the place of the
+	// writer's own, and the write says so.
 	proj, up := defsProject(t)
 	use(proj)
-	refusedBy(t, proj, up, "aoi LevelWatch", "LevelWatch is used by a program now, and its source here does not come out as the controller has it")
+	doc, said, code := writeLine(t, proj)
+	kept := element(t, readText(t, defsUpload), "LevelWatch")
+	if code != 0 || kept == "" || element(t, doc, "LevelWatch") != kept || strings.Count(doc, `<AddOnInstructionDefinition Name="LevelWatch"`) != 1 {
+		t.Fatalf("LevelWatch is not the controller's own (exit %d):\n%s\n%s", code, said, element(t, doc, "LevelWatch"))
+	}
+	if want := "LevelWatch goes back as the controller had it, not from its source: the two differ only in default data the controller keeps in its packed L5K form"; !strings.Contains(said, want) {
+		t.Errorf("the write does not say %q:\n%s", want, said)
+	}
+	if out, _ := diffAll(t, proj, up); !regexp.MustCompile(`(SAME|EQUIVALENT-TEXT)\s+aoi LevelWatch\n`).MatchString(out) {
+		t.Errorf("LevelWatch as the controller had it is not the controller's:\n%s", out)
+	}
+	// Built on Scaler, which now has another shape: the stored default no
+	// longer fits, refused by name.
+	editOnce(t, filepath.Join(proj, "lib", "Scaler.ld"), "Gain : REAL := 2.0;", "Gain : REAL := 2.0;\n    Offset : REAL;")
+	refusedBy(t, proj, up, "aoi LevelWatch", "LevelWatch is used by a program now, and goes as the controller had it (its source differs only in default data the controller keeps in its packed L5K form), and is built on Scaler")
 
 	up = filepath.Join(t.TempDir(), "up.L5X")
 	raw := strings.Replace(readText(t, defsUpload), "Scaler(Inner,Value)GT(Inner.Out,50.0)", "GT(Value,50.0)", 1)
@@ -227,7 +244,7 @@ func TestLogixUnusedDefinitionThatBecomesUsed(t *testing.T) {
 	}
 	proj = importOf(t, up)
 	use(proj)
-	doc, said, code := writeLine(t, proj)
+	doc, said, code = writeLine(t, proj)
 	if code != 0 || strings.Count(doc, `<AddOnInstructionDefinition Name="LevelWatch"`) != 1 {
 		t.Fatalf("exit %d:\n%s", code, said)
 	}

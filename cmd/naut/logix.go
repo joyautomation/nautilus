@@ -305,6 +305,7 @@ func runLogixImport(args []string) int {
 	if *projectDir != "" {
 		if code := runLogixImportProject(f, *projectDir, importer.Options{
 			Programs: splitPatterns(*programs), CommPath: *commPath, Host: *host, Source: filepath.Base(fs.Arg(0)),
+			KeptTags: keptTagsByImport(raw),
 		}); code != 0 {
 			return code
 		}
@@ -397,6 +398,13 @@ func runLogixImportProject(f *l5x.File, dir string, opts importer.Options) int {
 		plural(p.Routines, "ladder routine"), p.Complete, plural(p.Rungs, "rung"), p.Imported)
 	if n := p.CarriedTypes + p.CarriedAOIs; n > 0 {
 		fmt.Printf("%s and %s no program here uses are kept as the controller has them in %s; %s\n", plural(p.CarriedTypes, "type"), plural(p.CarriedAOIs, "Add-On Instruction"), importer.DefinitionsFile, howKeptGoBack(dir))
+	}
+	if p.KeptTags > 0 {
+		verb := "hold"
+		if p.KeptTags == 1 {
+			verb = "holds"
+		}
+		fmt.Printf("%s %s values the program files cannot state; %s keeps their data as the export has it, and a download that starts such a tag at the project's value starts it there instead\n", plural(p.KeptTags, "tag"), verb, importer.DefinitionsFile)
 	}
 	if rs := p.KeptReasons(); len(rs) > 0 {
 		fmt.Printf("%s of them kept as Logix text (@logix verbatim: written back unchanged, never run by nautilus), by reason: %s\n", plural(p.Verbatim, "rung"), strings.Join(rs, ", "))

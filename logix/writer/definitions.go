@@ -68,6 +68,25 @@ type Carried struct {
 	// is: part of the project does not render. A whole-project write that
 	// nothing else stops is refused with it.
 	Undecided string
+	// Tags are the tags whose data goes back as the import's upload had
+	// it (keptdata.go), where a write writes their data at all.
+	Tags []KeptTag
+	// TagsFrom is the moment of the upload the tags' data is from, as its
+	// export dated it; "" when it did not.
+	TagsFrom string
+	// Instead are definitions a program uses, written from source, that go
+	// as the controller had them in the place of the writer's own: the two
+	// differ only in default data the controller's packed L5K form alone
+	// holds, and the source was not edited.
+	Instead []Definition
+	// Unsent are the tags the import kept whose data does not go, with why:
+	// they start at the project's value where a write writes one.
+	Unsent []UnsentTag
+}
+
+// UnsentTag is a tag of Carried.Unsent.
+type UnsentTag struct {
+	Label, Why string
 }
 
 // Settled is c without what refuses a write: the definitions that can go
@@ -76,7 +95,30 @@ func (c *Carried) Settled() *Carried {
 	if c == nil {
 		return nil
 	}
-	return &Carried{File: c.File, Definitions: c.Definitions}
+	return &Carried{File: c.File, Definitions: c.Definitions, Instead: c.Instead, Tags: c.Tags, TagsFrom: c.TagsFrom, Unsent: c.Unsent}
+}
+
+// insteadOf is the definition that goes in the place of the writer's own
+// of that name (Instead).
+func (c *Carried) insteadOf(name string) (Definition, bool) {
+	if c == nil {
+		return Definition{}, false
+	}
+	for _, d := range c.Instead {
+		if strings.EqualFold(d.Name, name) || strings.EqualFold(l5x.Ident(d.Name), name) {
+			return d, true
+		}
+	}
+	return Definition{}, false
+}
+
+// TagsOnly is the tags' data of c alone, nil for none: for a write of one
+// part of a project whose definitions another part speaks for.
+func (c *Carried) TagsOnly() *Carried {
+	if c == nil || len(c.Tags)+len(c.Unsent) == 0 {
+		return nil
+	}
+	return &Carried{File: c.File, Tags: c.Tags, TagsFrom: c.TagsFrom, Unsent: c.Unsent}
 }
 
 // AsTheControllerHas is every definition that only the controller's copy
