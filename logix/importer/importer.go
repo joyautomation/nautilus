@@ -839,6 +839,8 @@ type importer struct {
 	unstarted []string
 	// texts caches each routine's lower-cased logic text (textOf).
 	texts map[*l5x.Routine]string
+	// aliasIdx caches the export's alias links (aliases).
+	aliasIdx *aliasIndex
 	// realNoted: the REAL-to-integer store note is given (once).
 	realNoted bool
 	// timerRun names every timer a TON, TOF or RTO runs anywhere in the

@@ -25,6 +25,9 @@ type parsed struct {
 	// TOF or CTU and heads the rest with XIC(inst.DN); nautilus continues
 	// from the block's Q in the same rung.
 	cont *parsed
+	// refused is why the rung keeps its Logix text, known before anything
+	// of it is lowered or folded (sharedONS).
+	refused *refusal
 }
 
 // routine is the per-routine lowering state: the folds found in the
@@ -61,6 +64,9 @@ type routine struct {
 	// presetLit maps an instance to the literal a MOVE ahead of its rung
 	// set its preset to.
 	presetLit map[string]int64
+	// moveRungs holds, by instance, the MOVE rungs the pre-pass folded into
+	// a preset: a block rung kept as Logix text or skipped takes them back.
+	moveRungs map[string][]*parsed
 	// timerReset maps a timer run by TON to the condition of a RES rung on
 	// it: the dialect's TONR Reset pin.
 	timerReset map[string]string
@@ -134,6 +140,9 @@ func (im *importer) lowerRoutine(sc *scope, r *l5x.Routine, p *pou) {
 	}
 	p.total = len(r.Rungs)
 	first := len(p.rungs)
+	for _, pr := range rt.rungs {
+		pr.refused = rt.sharedONS(pr.terms)
+	}
 	rt.prepass()
 	rt.scanPresetWrites()
 	for i, pr := range rt.rungs {
@@ -349,7 +358,7 @@ func instrIs(t l5x.Term, mnemonics ...string) *l5x.Instr {
 
 func (rt *routine) prepass() {
 	for i, pr := range rt.rungs {
-		if pr.drop {
+		if pr.drop || pr.refused != nil {
 			continue
 		}
 		terms := pr.terms
@@ -396,6 +405,7 @@ func (rt *routine) prepass() {
 					var n int64
 					fmt.Sscan(mv.Args[0], &n)
 					rt.presetLit[strings.ToLower(inst)] = n
+					rt.foldMove(pr, inst)
 					pr.drop = true
 					rt.p.imported++
 					continue
@@ -422,6 +432,7 @@ func (rt *routine) prepass() {
 						}
 						if ok && inst == baseOf(inst) {
 							rt.presetVar[strings.ToLower(inst)] = mv.Args[0]
+							rt.foldMove(pr, inst)
 							pr.drop = true
 							rt.p.imported++
 							continue
@@ -434,6 +445,7 @@ func (rt *routine) prepass() {
 								rt.presetMs = map[string]string{}
 							}
 							rt.presetMs[strings.ToLower(inst)] = mv.Args[0]
+							rt.foldMove(pr, inst)
 							pr.drop = true
 							rt.p.imported++
 							continue
@@ -551,11 +563,40 @@ func (rt *routine) presetMoves(v string) int {
 	return n
 }
 
+// foldMove records that MOVE rung pr was folded into inst's preset.
+func (rt *routine) foldMove(pr *parsed, inst string) {
+	if rt.moveRungs == nil {
+		rt.moveRungs = map[string][]*parsed{}
+	}
+	k := strings.ToLower(inst)
+	rt.moveRungs[k] = append(rt.moveRungs[k], pr)
+}
+
+// returnMoves gives back, ahead of block rung pr, the MOVE rungs folded
+// into the presets of the instances it runs: a rung kept as Logix text or
+// skipped carries no preset, so the MOVE would vanish from the import.
+func (rt *routine) returnMoves(pr *parsed) {
+	walkTerms(pr.terms, func(in *l5x.Instr) {
+		if !blockInstr[strings.ToUpper(in.Mnemonic)] || len(in.Args) == 0 {
+			return
+		}
+		k := strings.ToLower(in.Args[0])
+		for _, mv := range rt.moveRungs[k] {
+			rt.p.imported--
+			rt.keepOrSkip(mv, "preset-move", "the block rung it presets, rung "+fmt.Sprint(pr.rg.Number)+", is kept as Logix text or skipped")
+		}
+		delete(rt.moveRungs, k)
+	})
+}
+
 // blockRungAfter finds the block instruction that owns inst in the next
 // few rungs (the writer puts the MOVE directly ahead; a person may put a
 // comment rung between).
 func (rt *routine) blockRungAfter(i int, inst string) string {
 	for j := i + 1; j < len(rt.rungs) && j <= i+3; j++ {
+		if rt.rungs[j].refused != nil {
+			continue // kept as Logix text: it takes no preset from the MOVE
+		}
 		found := ""
 		walkTerms(rt.rungs[j].terms, func(in *l5x.Instr) {
 			if blockInstr[strings.ToUpper(in.Mnemonic)] && len(in.Args) > 0 && strings.EqualFold(in.Args[0], inst) {
@@ -646,6 +687,10 @@ func (rt *routine) boolCond(terms []l5x.Term) (string, bool) {
 
 // lower emits the nautilus rung(s) for pr, or skips it with a reason.
 func (rt *routine) lower(i int, pr *parsed) {
+	if pr.refused != nil {
+		rt.keepCallOrSkip(i, pr, pr.refused.reason, pr.refused.text)
+		return
+	}
 	rt.curName = fmt.Sprintf("r%d", pr.rg.Number)
 	rt.placed = nil
 	rt.limits = rt.enableLimits[i]
@@ -764,6 +809,7 @@ func (rt *routine) lower(i int, pr *parsed) {
 // of it where it stood: the helper drives the call's enable. When either
 // cannot be kept so, both are comments (skipHelper), as before.
 func (rt *routine) keepCallOrSkip(i int, pr *parsed, reason, why string) {
+	rt.returnMoves(pr)
 	if _, ok := rt.enable[i]; !ok || i == 0 {
 		rt.keepOrSkip(pr, reason, why)
 		return
@@ -2784,191 +2830,8 @@ func (rt *routine) edgeHelper(os *l5x.Instr, x string) bool {
 // coil keeps an edge memory of its own, so a second writer would part
 // them: the rung keeps its Logix text. "" when st is the one-shot's alone.
 func (rt *routine) storageShared(self *l5x.Instr) string {
-	st := self.Args[0]
-	if varIndex.MatchString(st) {
-		// Logix keeps one storage bit per element: an index that moves
-		// picks another edge memory, where ( P q ) has one.
-		return fmt.Sprintf("a variable index picks its storage bit %s, and nautilus's edge coil has one edge memory for every element", st)
+	if why := indexedStorage(self); why != "" {
+		return why
 	}
 	return rt.namedElsewhere(self, 0, contactsRead, contactsRead)
-}
-
-// aliasNames is base and every name that reaches the same tag through
-// aliases, lower-cased: an alias of base, the tag base is an alias of, and
-// so on both ways (an alias of a bit or an element counts as one of the
-// tag's). In an Add-On Instruction, its Alias parameters and the locals
-// they name; elsewhere, the controller's alias tags and every program's.
-func (rt *routine) aliasNames(base string) []string {
-	edges := map[string][]string{}
-	link := func(name, target string) {
-		if target = strings.TrimSpace(target); target == "" {
-			return
-		}
-		a, b := strings.ToLower(name), strings.ToLower(baseOf(target))
-		edges[a] = append(edges[a], b)
-		edges[b] = append(edges[b], a)
-	}
-	if rt.sc.routine == nil {
-		for _, a := range rt.im.file.Controller.AOIs {
-			if "AOI:"+a.Name == rt.sc.owner {
-				for _, p := range a.Parameters {
-					if strings.EqualFold(p.TagType, "Alias") {
-						link(p.Name, p.AliasFor)
-					}
-				}
-			}
-		}
-	} else {
-		for _, tg := range rt.im.file.Controller.Tags {
-			link(tg.Name, tg.AliasFor)
-		}
-		for _, p := range rt.im.file.Controller.Programs {
-			for _, tg := range p.Tags {
-				link(tg.Name, tg.AliasFor)
-			}
-		}
-	}
-	out := []string{strings.ToLower(base)}
-	seen := map[string]bool{out[0]: true}
-	for k := 0; k < len(out); k++ {
-		for _, n := range edges[out[k]] {
-			if !seen[n] {
-				seen[n] = true
-				out = append(out, n)
-			}
-		}
-	}
-	return out
-}
-
-// contactsRead: a contact only reads the bit it names.
-var contactsRead = []string{"XIC", "XIO"}
-
-// namedElsewhere says why the operand self.Args[arg] of a one-shot is not
-// the one-shot's alone: an Add-On Instruction parameter names it, or
-// another instruction does, under its own name or an alias's, in this
-// routine or another that can see it. Only reads, the instructions that
-// name it without counting, here in this routine and in the others: a
-// carried bit stays readable (XIC, XIO); a dropped one does not (none),
-// and the helper's output only by the contacts the fold turns into the
-// edge (XIC, this routine). Another bit of the very element it is in is
-// another bit. "" when nothing else names it.
-func (rt *routine) namedElsewhere(self *l5x.Instr, arg int, readsHere, readsOther []string) string {
-	st := self.Args[arg]
-	base := baseOf(st)
-	norm := func(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), "")) }
-	names := rt.aliasNames(base)
-	why := fmt.Sprintf("its %s bit %s is also named by ", map[int]string{0: "storage", 1: "output"}[arg], st)
-	if rt.sc.routine == nil {
-		for _, n := range names {
-			if p, ok := rt.sc.params[n]; ok {
-				return why + "the parameter " + p.Name + ", which every caller can write"
-			}
-		}
-	}
-	quoted := make([]string, len(names))
-	for k, n := range names {
-		quoted[k] = regexp.QuoteMeta(n)
-	}
-	word := regexp.MustCompile(`(?i)(^|[^a-z0-9_.])(` + strings.Join(quoted, "|") + `)($|[^a-z0-9_])`)
-	// otherBit: a, beside st, is another bit or member of the very element
-	// st is in (flags.1 beside flags.0, words[1].1 beside words[1].0), an
-	// element no variable index picks. Anything else naming the tag (the
-	// element itself, the array, a copy over it, an index, an alias) may
-	// write st.
-	otherBit := func(a string) bool {
-		na, ns := norm(a), norm(st)
-		ia, is := strings.LastIndexByte(na, '.'), strings.LastIndexByte(ns, '.')
-		return ia > 0 && is > 0 && na != ns && na[:ia] == ns[:is] && !varIndex.MatchString(ns[:is])
-	}
-	// nameIn: another instruction's operand that is st, or the tag st is
-	// a bit or member of, or an alias of either, or an expression naming
-	// one. A contact only reads it.
-	nameIn := func(in *l5x.Instr, reads []string) bool {
-		for _, r := range reads {
-			if strings.EqualFold(in.Mnemonic, r) {
-				return false
-			}
-		}
-		for k, a := range in.Args {
-			if in == self && k == arg {
-				continue
-			}
-			if !word.MatchString(a) {
-				continue
-			}
-			if otherBit(a) {
-				continue
-			}
-			return true
-		}
-		return false
-	}
-	// hit is where rungs name st, "" for nowhere.
-	hit := func(rg l5x.Rung, terms []l5x.Term, parsed bool, reads []string) string {
-		if !parsed {
-			if word.MatchString(rg.Text) {
-				return fmt.Sprintf("rung %d, which does not parse", rg.Number)
-			}
-			return ""
-		}
-		var in *l5x.Instr
-		walkTerms(terms, func(i *l5x.Instr) {
-			if in == nil && nameIn(i, reads) {
-				in = i
-			}
-		})
-		if in != nil {
-			return fmt.Sprintf("%s on rung %d", strings.ToUpper(in.Mnemonic), rg.Number)
-		}
-		return ""
-	}
-	for _, pr := range rt.rungs {
-		if where := hit(pr.rg, pr.terms, pr.terms != nil || strings.TrimSpace(pr.rg.Text) == ";", readsHere); where != "" {
-			return why + where
-		}
-	}
-	// The routines that can see st: the Add-On Instruction's own others
-	// (Prescan, EnableInFalse, Postscan) for a local, else every routine of
-	// the tag's program, or of every program for a controller tag.
-	var others []*l5x.Routine
-	f := rt.sc.lookup(base)
-	switch {
-	case rt.sc.routine == nil:
-		for _, a := range rt.im.file.Controller.AOIs {
-			if "AOI:"+a.Name == rt.sc.owner {
-				for _, r := range a.Routines {
-					if !strings.EqualFold(r.Name, "Logic") {
-						others = append(others, r)
-					}
-				}
-			}
-		}
-	case f != nil && f.tag != nil:
-		for _, p := range rt.im.file.Controller.Programs {
-			if f.tag.Scope != "" && !strings.EqualFold(p.Name, f.tag.Scope) {
-				continue
-			}
-			for _, r := range p.Routines {
-				if r != rt.sc.routine {
-					others = append(others, r)
-				}
-			}
-		}
-	}
-	for _, r := range others {
-		if !strings.EqualFold(r.Type, "RLL") {
-			if word.MatchString(rt.im.textOf(r)) {
-				return why + fmt.Sprintf("routine %s (%s)", r.Name, r.Type)
-			}
-			continue
-		}
-		for _, rg := range r.Rungs {
-			terms, err := l5x.ParseRung(rg.Text)
-			if where := hit(rg, terms, err == nil, readsOther); where != "" {
-				return why + where + " of routine " + r.Name
-			}
-		}
-	}
-	return ""
 }
