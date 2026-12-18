@@ -543,3 +543,21 @@ its tag:
     into Logix text, which nautilus does not simulate.
 
 After that release, remove this paragraph.
+
+The first release whose Logix writer keeps an input a ladder call leaves
+out (#1977). Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries this line:**
+  - **An input a ladder call of a function block leaves out now keeps its
+    value on a Logix controller**, as it does in nautilus. The rung used to
+    pass a literal 0 there on every scan; it now passes the instance's own
+    parameter (`Hold(h1,run,h1.Wait)`), so the next diff, online edit or
+    download shows those rungs as changed. A controller that ran the old rung
+    may still hold the 0: neither a download nor an online edit changes it
+    yet. After deploying, look at those inputs and set each to the value
+    you want, with *Set Live Value…* in VS Code or a POST to `/api/tags`,
+    on `naut logix serve --host <controller> --project .` (it needs
+    `target.logix.writes: allowed`). `naut logix deploy --download
+    --reset-values` sets them too, and every other tag with them.
+
+After that release, remove this paragraph.
