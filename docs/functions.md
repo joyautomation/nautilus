@@ -1070,7 +1070,8 @@ picker: unbound, it is TRUE.
 
 On a Logix controller the same holds: the call passes the instance's own
 parameter (`h1.NoFlowTime`) for an input it leaves out, so the controller
-keeps that input's value too.
+keeps that input's value too. (An input marked `@logix required: false` has no
+operand at all, so a call for Logix must leave it out.)
 
 ### VAR_IN_OUT is a reference pin
 

@@ -2103,3 +2103,28 @@ claims:
     note: >-
       In CI against a stand-in for logixd and the controller; the Echo run is
       in the PR.
+
+  - id: LGA-091
+    claim: >-
+      A ladder call of a block passes an operand for each Required input and
+      output and every InOut, in the block's declaration order, and none for
+      the rest. The writer refuses by name a call that binds an input with no
+      operand, the rung's power landing on one, and a Required output left
+      unnamed or named twice. An imported call binds each operand to the parameter Logix
+      passes it to and writes back as the same rung; one behind a condition
+      nautilus could not hold off stays Logix text.
+    source: "#what-a-call-of-a-block-passes"
+    tests:
+      - go ./logix/writer TestLadderOperandsFollowTheWrittenDefinition
+      - go ./logix/writer TestLadderCallNamesWhatItHasNoOperandFor
+      - go ./logix/writer TestLadderInputSetAheadOfTheCall
+      - go ./logix/writer TestLadderCallMisreadByAnEarlierImport
+      - go ./logix/importer TestAOICallBindsTheParametersLogixPasses
+      - go ./logix/importer TestAOICallBehindAConditionNautilusCannotHold
+      - go ./logix/importer TestAOICallWithAnUnpassedEN
+      - go ./logix/importer TestAOIInputSetAheadRoundTrips
+      - go ./logix/deploy TestDownloadKeepsAnInputItIsNotSureOf
+      - go ./logix/deploy TestDownloadReadsALiteralAtItsOwnPlace
+    note: >-
+      The order was measured with v38 SDK builds (every other order and count
+      tried is refused) and read back on an Echo, not in CI.

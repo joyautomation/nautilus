@@ -571,3 +571,26 @@ out (#1977). Before its tag:
     `target.logix.writes: allowed`.
 
 After that release, remove this paragraph.
+
+The first release whose Logix ladder calls pass only the Required
+parameters (task logix-required-false-ladder). Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries this line:**
+  - **Import a Logix project again if a ladder rung calls an Add-On
+    Instruction with as many inputs that are not Required as outputs that
+    are.** The import took that call's operands for the wrong parameters and
+    said nothing, so `naut run`, tests and simulation computed with the wrong
+    values. The controller was not affected: the rung was written back as it
+    came. The writer now refuses such a project by name until it is imported
+    again. Other calls of a block with an input that is not Required, or an
+    output that is, came in as Logix text, which nautilus does not run;
+    importing again brings them in as calls.
+  - **A call of an Add-On Instruction with an FBD body now stays Logix text
+    when it is behind a condition, or behind a call nautilus continues from.**
+    It came in as a call that nautilus ran on every scan, where the controller
+    skips it, or as one that did not compile.
+  - **`naut check --target logix` refuses a ladder call you wrote that binds an
+    input that is not Required**, or whose rung's power lands on one. It passed
+    before, but no Logix build accepts the rung it wrote.
+
+After that release, remove this paragraph.

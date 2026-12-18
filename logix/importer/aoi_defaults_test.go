@@ -65,7 +65,7 @@ const gainAOI = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Routine Name="Main" Type="RLL">
 <RLLContent>
 <Rung Number="0" Type="N">
-<Text><![CDATA[Gainer(Beat,5);]]></Text>
+<Text><![CDATA[Gainer(Beat);]]></Text>
 </Rung>
 </RLLContent>
 </Routine>
@@ -136,13 +136,13 @@ func TestAOIParamDefaultAndInstanceInitRoundTrip(t *testing.T) {
 	for _, c := range []struct {
 		name         string
 		gain, cnt    string // the stored values ("" = the export stores none)
-		ldDecl       string // ladder: the call binds Gain, so only Count is carried
+		ldDecl       string // ladder: the call has no operand for Gain, so both are carried
 		stDecl       string // ST: both
 		wantG, wantC string // written Data
 	}{
-		{"stored zero against 27648 stays an explicit zero", "0", "0", "Beat : Gainer := (Count := 0);", "Beat2 : Gainer := (Gain := 0, Count := 0);", "0", "0"},
+		{"stored zero against 27648 stays an explicit zero", "0", "0", "Beat : Gainer := (Gain := 0, Count := 0);", "Beat2 : Gainer := (Gain := 0, Count := 0);", "0", "0"},
 		{"stored equal to the default starts at the default", "27648", "27648", "Beat : Gainer;", "Beat2 : Gainer;", "27648", "27648"},
-		{"a stored non-default value is carried", "100", "100", "Beat : Gainer := (Count := 100);", "Beat2 : Gainer := (Gain := 100, Count := 100);", "100", "100"},
+		{"a stored non-default value is carried", "100", "100", "Beat : Gainer := (Gain := 100, Count := 100);", "Beat2 : Gainer := (Gain := 100, Count := 100);", "100", "100"},
 		{"nothing stored is unset: the default applies", "", "", "Beat : Gainer;", "Beat2 : Gainer;", "27648", "27648"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -317,7 +317,7 @@ func TestCalledControllerAOIInstanceIsNotTypedTwice(t *testing.T) {
 </Tags>`
 	}
 	base := strings.NewReplacer("@GAIN@", "", "@COUNT@", "").Replace(gainAOI)
-	called := string(edit(t, base, "<Tags/>", spare("100", "0"), "Gainer(Beat,5);", "Gainer(Spare,5);"))
+	called := string(edit(t, base, "<Tags/>", spare("100", "0"), "Gainer(Beat);", "Gainer(Spare);"))
 	p := mustImport(t, []byte(called))
 	// One declaration: the program's, moved back to controller scope on
 	// write-back; no tag-file entry beside it.
@@ -327,7 +327,7 @@ func TestCalledControllerAOIInstanceIsNotTypedTwice(t *testing.T) {
 	if m := string(p.Files["nautilus.yaml"]); !strings.Contains(m, "controller-scoped:") || !strings.Contains(m, "Spare") {
 		t.Errorf("manifest does not list Spare as controller-scoped:\n%s", m)
 	}
-	if ld := string(p.Files["Fill.ld"]); !strings.Contains(ld, "Spare : Gainer := (Count := 0);") {
+	if ld := string(p.Files["Fill.ld"]); !strings.Contains(ld, "Spare : Gainer := (Gain := 100, Count := 0);") {
 		t.Errorf("the program does not declare the instance it calls:\n%s", ld)
 	}
 	out, diags, err := writer.Write(string(p.Files["Fill.ld"]), writer.Options{Controller: "Tank", Libs: libsOf(p), ControllerScoped: []string{"Spare"}})

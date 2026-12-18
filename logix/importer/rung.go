@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"bytes"
 	"fmt"
 	"maps"
 	"regexp"
@@ -1566,6 +1567,13 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 			if err != nil {
 				return nil, err
 			}
+			if !eno && !slices.ContainsFunc(in.Args, genEn.MatchString) &&
+				(slices.ContainsFunc(prefix, func(p string) bool { return !strings.HasPrefix(p, "{ ") }) || rt.im.stopsPower(terms[:i])) {
+				// Logix skips the call while the condition is false; a BOOL
+				// operand 1 is not the condition, and nautilus would give the
+				// input that. The writer's own shape passes an en_ tag.
+				return nil, refuse("AOI", "%s is called behind a condition (or another call's output), and without an ENO nautilus cannot skip the call while it is false", in.Mnemonic)
+			}
 			if rt.holdsCoil(parts) && powerBound {
 				// The writer moves the condition and the coil to a helper
 				// rung that sets the call's power pin.
@@ -1680,6 +1688,29 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 
 // hoistable are the instructions hoistBlocks gives a rung of their own.
 var hoistable = map[string]bool{"TON": true, "TOF": true, "CTU": true, "MSG": true}
+
+// stopsPower reports an element of terms that can stop the rung's power: a
+// contact, a compare, a branch holding one, and whatever is not known to
+// pass it on. A coil, a timer, a data box and a message pass it on. So does
+// a call, when nautilus continues from no output of the block (it has no ENO
+// and no BOOL output) and its logic does not name EnableOut, which Logix
+// continues from.
+func (im *importer) stopsPower(terms []l5x.Term) bool {
+	return slices.ContainsFunc(terms, func(t l5x.Term) bool {
+		if t.Instr == nil {
+			return slices.ContainsFunc(t.Legs, im.stopsPower)
+		}
+		m := strings.ToUpper(t.Instr.Mnemonic)
+		if a := im.aois[strings.ToLower(m)]; a != nil {
+			return aoiEnableOut(a) || slices.ContainsFunc(a.Parameters, func(p l5x.Parameter) bool {
+				return p.Usage == "Output" && strings.EqualFold(p.DataType, "BOOL") && !strings.EqualFold(p.Name, "EnableOut")
+			}) || slices.ContainsFunc(a.Routines, func(r *l5x.Routine) bool {
+				return bytes.Contains(bytes.ToLower(r.Raw), []byte("enableout"))
+			})
+		}
+		return !isBox(m) && !isCoil(t.Instr) && !hoistable[m] && m != "NOP" && m != "GSV" && m != "SSV"
+	})
+}
 
 // isBox reports a data box: an instruction that writes an operand
 // (assignInstr, and the copies).
@@ -2428,9 +2459,11 @@ func ownParam(v, inst string, p *l5x.Parameter) bool {
 }
 
 // aoiCall lowers Block(inst,in1,…) to inst:Block(P := in1, …). The
-// operand order is the definition's: Inputs then InOuts, Required or
-// not. An input whose operand is the instance's own parameter is left out
-// (ownParam), as long as the rung's power still lands where it did. Returns the name of the output the writer continues power from.
+// operands are the definition's CallParams; a Required Output comes back as
+// Q => tag. An input with no operand (not Required), or whose operand is
+// the instance's own parameter (ownParam), is left out, as long as the
+// rung's power still lands where it did. Returns the name of the output the
+// writer continues power from.
 func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound bool, err *refusal) {
 	a := rt.im.aois[strings.ToLower(in.Mnemonic)]
 	if len(in.Args) < 1 {
@@ -2466,22 +2499,13 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound boo
 		rt.im.movedInstance(f)
 	}
 	if f.tag != nil {
-		// The call binds every Input, so only what the call leaves at its
-		// stored value (the Outputs, and an input bound to the instance's
-		// own parameter) is carried.
-		d.Init = aoiInstanceInit(a, f.tag.Value, rt.im, true, rt.sc.held[strings.ToLower(inst)], rt.conditioned)
+		// Carried: what the call leaves at its stored value (the Outputs,
+		// an input it has no operand for, and one bound to the instance's
+		// own parameter).
+		d.Init = aoiInstanceInit(a, f.tag.Value, rt.im, rt.sc.held[strings.ToLower(inst)], rt.conditioned)
 	}
 	rt.p.declare(d)
-	var params []*l5x.Parameter
-	for i := range a.Parameters {
-		p := &a.Parameters[i]
-		if strings.EqualFold(p.Name, "EnableIn") || strings.EqualFold(p.Name, "EnableOut") {
-			continue
-		}
-		if p.Usage == "Input" || p.Usage == "InOut" {
-			params = append(params, p)
-		}
-	}
+	params := a.CallParams()
 	for _, p := range params {
 		if _, ok := rt.im.typeText(p.DataType, dimText(p.Dimension)); !ok && moduleDefined(p.DataType) {
 			return "", "", false, refuse("type", "%s(%s): parameter %s: %s; %s", a.Name, strings.Join(in.Args, ","), p.Name, typeMissing(p.DataType), moduleAdvice)
@@ -2490,10 +2514,33 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound boo
 	if len(in.Args)-1 != len(params) {
 		return "", "", false, refuse("AOI", "%s(%s): %d operands for %d parameters", a.Name, strings.Join(in.Args, ","), len(in.Args)-1, len(params))
 	}
-	hasEN := slices.ContainsFunc(params, func(p *l5x.Parameter) bool { return isPowerEN(p) })
+	hasEN := false
+	for i := range a.Parameters {
+		if p := &a.Parameters[i]; isPowerEN(p) {
+			if hasEN = true; !p.Required {
+				return "", "", false, refuse("AOI", "%s: EN is not Required, so the call leaves it alone, and in nautilus the rung's power drives it", a.Name)
+			}
+		}
+	}
 	var binds []string
-	for i, p := range params {
-		v := in.Args[i+1]
+	ops := in.Args[1:]
+	for i := range a.Parameters {
+		p := &a.Parameters[i]
+		v := inst + "." + p.Name // the instance's own value: no operand
+		if slices.Contains(params, p) {
+			v, ops = ops[0], ops[1:]
+		} else if p.Usage != "Input" || strings.EqualFold(p.Name, "EnableIn") {
+			continue
+		}
+		if p.Usage == "Output" {
+			ref, err := rt.ref(v, "")
+			if err != nil {
+				return "", "", false, err
+			}
+			rt.markWritten(v)
+			binds = append(binds, l5x.Ident(p.Name)+" => "+ref)
+			continue
+		}
 		switch {
 		case p.Usage == "Input" && ownParam(v, inst, p) &&
 			(!strings.EqualFold(p.DataType, "BOOL") || (hasEN && !isPowerEN(p)) || (!hasEN && powerBound)):

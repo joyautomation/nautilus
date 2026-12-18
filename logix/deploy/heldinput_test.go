@@ -193,10 +193,16 @@ func TestDownloadKeepsAnInputItIsNotSureOf(t *testing.T) {
 		{"the project passes it whole", st, nil, []string{newRung + "XIC(z.Q)OTE(Y);", newRung + "COP(z,z2,1);"}, "false 0 0 0", "uses the instance other than in a ladder call of its own"},
 		{"a value shown in hex", st, []string{`Name="N" DataType="DINT" Radix="Decimal" Value="0"`, `Name="N" DataType="DINT" Radix="Hex" Value="16#0000_0000"`}, nil, "true 0 2.5 1500", "its place in the controller's data is not certain"},
 		{"a packed value that disagrees", st, []string{"[[23,0,", "[[23,1,"}, nil, "false 0 0 0", "its place in the controller's data is not certain"},
-		{"an input a call may leave out", st, []string{`Name="N" TagType="Base" DataType="DINT" Usage="Input" Radix="Decimal" Required="true"`, `Name="N" TagType="Base" DataType="DINT" Usage="Input" Radix="Decimal" Required="false"`},
-			nil, "false 0 0 0", "which operand is whose is not certain"},
-		{"an output a call must pass", st, []string{`Name="QN" TagType="Base" DataType="DINT" Usage="Output" Radix="Decimal" Required="false"`, `Name="QN" TagType="Base" DataType="DINT" Usage="Output" Radix="Decimal" Required="true"`},
-			nil, "false 0 0 0", "which operand is whose is not certain"},
+		// The running call has no operand for N and one for QN, so as many
+		// as there are Inputs: no rung stored N's 0.
+		{"an input a call leaves out and an output it passes", st, []string{
+			`Name="N" TagType="Base" DataType="DINT" Usage="Input" Radix="Decimal" Required="true"`, `Name="N" TagType="Base" DataType="DINT" Usage="Input" Radix="Decimal" Required="false"`,
+			`Name="QN" TagType="Base" DataType="DINT" Usage="Output" Radix="Decimal" Required="false"`, `Name="QN" TagType="Base" DataType="DINT" Usage="Output" Radix="Decimal" Required="true"`,
+			oldRung, "Hold(z,1,0,0,0,seen)"}, nil, "true 0 2.5 1500", ""},
+		// The running call stored N's 0; the project's has no operand for N.
+		{"an input the project's call has no operand for", st, nil, []string{
+			`Name="N" TagType="Base" DataType="DINT" Usage="Input" Radix="Decimal" Required="true"`, `Name="N" TagType="Base" DataType="DINT" Usage="Input" Radix="Decimal" Required="false"`,
+			newRung, "Hold(z,1,z.B,z.R,z.T)"}, "true 4 2.5 1500", ""},
 		{"a rung that does not parse", st, []string{oldRung + "XIC(z.Q)OTE(Y);", "NOP();" + oldRung + "XIC(z.Q)OTE(Y);"}, nil, "false 0 0 0", "what the running logic passes there does not read"},
 		{"a call with another number of operands", st, []string{oldRung, "Hold(z,1,0,0,0)"}, nil, "false 0 0 0", "what the running logic passes there does not read"},
 	} {
@@ -222,6 +228,61 @@ func TestDownloadKeepsAnInputItIsNotSureOf(t *testing.T) {
 				t.Errorf("InputsKept = %q, want %q for N", p.InputsKept, tc.kept)
 			}
 		})
+	}
+}
+
+// An operand's place in a call says whose it is: here outputs the call passes
+// and an InOut stand ahead of the inputs, and the inputs get different
+// literals. Taken for the wrong input, each would look like somebody's value.
+func TestDownloadReadsALiteralAtItsOwnPlace(t *testing.T) {
+	const lib = `TYPE Pair : STRUCT X : DINT; END_STRUCT END_TYPE
+FUNCTION_BLOCK Mix
+VAR_OUTPUT
+  O1 : DINT; (* @logix required: true *)
+END_VAR
+VAR_INPUT
+  I1 : DINT := 4;
+  N : DINT := 5; (* @logix required: false *)
+END_VAR
+VAR_IN_OUT U : Pair; END_VAR
+VAR_INPUT I2 : DINT := 6; END_VAR
+VAR_OUTPUT
+  O2 : DINT; (* @logix required: true *)
+END_VAR
+O1 := I1;
+O2 := I2 + N;
+U.X := N;
+END_FUNCTION_BLOCK
+`
+	const src = "PROGRAM Main\nVAR\n  m : Mix;\n  u : Pair;\n  x1, x2 : DINT;\nEND_VAR\nLD\n  RUNG r (* call *)\n    m:Mix(O1 => x1, U := u, O2 => x2)\nEND_LD\nEND_PROGRAM\n"
+	doc, diags, err := writer.Write(src, writer.Options{Controller: "DemoLine", Libs: []string{lib}})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("write: %v %v", err, diags)
+	}
+	project, err := l5x.Parse(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		i1, i2 int64
+		want   string
+	}{
+		{11, 22, "I1:  I2: "}, // what the running rung stored: both are set
+		{22, 11, "I1: the running rung passes a literal 11, so something else wrote it I2: the running rung passes a literal 22, so something else wrote it"},
+	} {
+		have, err := l5x.Parse(heldEdit(t, doc, "Mix(m,x1,m.I1,u,m.I2,x2)", "Mix(m,x1,11,u,22,x2)"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := tagIn(t, have, "Main", "m").Value.(map[string]any)
+		v["I1"], v["I2"] = c.i1, c.i2
+		var got []string
+		for _, h := range heldInputs(have, project) {
+			got = append(got, h.param+": "+h.keep)
+		}
+		if s := strings.Join(got, " "); s != c.want {
+			t.Errorf("stored %d and %d: %q, want %q", c.i1, c.i2, s, c.want)
+		}
 	}
 }
 
