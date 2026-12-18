@@ -3,6 +3,7 @@ package hmibuild
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/joyautomation/nautilus/internal/walkroot"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,7 +25,7 @@ import (
 func sidecarFiles(project string) map[string]json.RawMessage {
 	out := map[string]json.RawMessage{}
 	winner := map[string]string{}
-	_ = filepath.WalkDir(project, func(p string, d os.DirEntry, err error) error {
+	_ = walkroot.Dir(project, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}

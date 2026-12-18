@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/joyautomation/nautilus/internal/walkroot"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -1890,12 +1891,12 @@ func emitBinary(self, dir, out, manifest string, history []byte, hmi map[string]
 		}
 	}
 	zw := zip.NewWriter(f)
-	err = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+	err = walkroot.Dir(dir, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
-			if embedSkipDirs[d.Name()] || isPKIStore(p) {
+			if (p != dir && embedSkipDirs[d.Name()]) || isPKIStore(p) {
 				return filepath.SkipDir
 			}
 			return nil
