@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joyautomation/nautilus/eip"
+	"github.com/joyautomation/nautilus/eip/codegen"
+	"github.com/joyautomation/nautilus/eip/logix"
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/logix/diff"
 	"github.com/joyautomation/nautilus/logix/writer"
@@ -179,7 +182,7 @@ func TestDownloadKeepsAnInputItIsNotSureOf(t *testing.T) {
 	}{
 		{"somebody's value", st,
 			[]string{"[[23,0,", "[[23,7,", `Name="N" DataType="DINT" Radix="Decimal" Value="0"`, `Name="N" DataType="DINT" Radix="Decimal" Value="7"`},
-			nil, "true 7 2.5 1500", "Main.z.N stays at the controller's 7, not the project's 4: the running rung passes a literal 0, so something else wrote it"},
+			nil, "true 7 2.5 1500", "Main.z.N stays at the controller's 7, not the project's 4: the running rung passes a literal 0, so something else wrote it; write the value (Main_z.N in naut logix serve) to change it"},
 		{"two calls, the same literal", heldSource("", second), nil, nil, "true 4 2.5 1500", ""},
 		{"an earlier call with another literal", heldSource("", second),
 			[]string{"<Rung Number=\"0\"", "<Rung Number=\"-1\" Type=\"N\"><Text><![CDATA[Hold(z,1,0,3,0,0);]]></Text></Rung><Rung Number=\"0\""},
@@ -295,6 +298,61 @@ func TestACallOfAnotherProgramsTagIsNotCounted(t *testing.T) {
 	}
 }
 
+// The line gives the name naut logix serve takes for the input, in the
+// controller's own spelling: each case's name is looked up in what serve
+// generates from the same tags. Two tags serve has to tell apart by a number
+// get none, or the line could name the other one.
+func TestAHeldInputIsNamedAsServeNamesIt(t *testing.T) {
+	src := heldSource("", "")
+	gen, err := l5x.Parse(heldDoc(t, src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, prog, tag, other, want string
+	}{
+		{"a program's tag", "Main", "z", "", "Main_z"},
+		{"spelled otherwise on the controller", "MAIN", "Z", "", "MAIN_Z"},
+		{"underscores serve folds", "Main", "z", "Main__y", "Main_z"},
+		{"another tag with that name", "Main", "z", "Main__z", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			have, err := l5x.Parse(staleController(t, src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			z := tagIn(t, have, "Main", "z")
+			have.Controller.Programs[0].Name, z.Scope, z.Name = tc.prog, tc.prog, tc.tag
+			dint, _ := logix.TypeByName("DINT")
+			syms := []logix.Symbol{{Name: "Program:" + tc.prog + "." + tc.tag, Type: dint.Code}}
+			if tc.other != "" {
+				have.Controller.Tags = append(have.Controller.Tags, &l5x.Tag{Name: tc.other, DataType: "DINT"})
+				syms = append(syms, logix.Symbol{Name: tc.other, Type: dint.Code})
+			}
+			serve, err := codegen.Generate(&logix.BrowseResult{Symbols: syms}, codegen.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			hs := heldInputs(have, gen)
+			if len(hs) != 4 {
+				t.Fatalf("held = %+v", hs)
+			}
+			for _, h := range hs {
+				want := "write the value"
+				if tc.want != "" {
+					want += " (" + tc.want + "." + h.param + " in naut logix serve)"
+				}
+				if got := h.write(); got != want {
+					t.Errorf("write = %q, want %q", got, want)
+				}
+			}
+			if tc.want != "" && !slices.ContainsFunc(serve.Manifest.Tags, func(b eip.TagBinding) bool { return b.Name == tc.want && b.Device == syms[0].Name }) {
+				t.Errorf("serve names the tags %+v, not %s", serve.Manifest.Tags, tc.want)
+			}
+		})
+	}
+}
+
 func heldDownload(t *testing.T, f *fakeAgent, o Options, src string) (*Report, error) {
 	t.Helper()
 	o.Target, o.Mode, o.ByFlags, o.ProgramMode, o.Confirm = heldTarget(), Download, Typed, true, "DemoLine"
@@ -397,7 +455,7 @@ func staysLines(ws []string) (out []string) {
 	return out
 }
 
-const nStays = "Main.z.N stays at the controller's 0, not the project's 4: the running rung passes a literal there, the new one leaves the input at its own value, and an online edit writes no tag data (and a later download keeps the value too): write the value, or download instead of editing online"
+const nStays = "Main.z.N stays at the controller's 0, not the project's 4: the running rung passes a literal there, the new one leaves the input at its own value, and an online edit writes no tag data (and a later download keeps the value too): write the value (Main_z.N in naut logix serve), or download instead of editing online"
 
 // An online edit names each input and sends no tag data.
 func TestOnlineEditNamesAnInputItLeaves(t *testing.T) {
@@ -498,7 +556,7 @@ func TestRecordedProjectWritesNameAnInputTheyLeave(t *testing.T) {
 		t.Fatalf("the download's plan: %v", err)
 	}
 	got := staysLines(rep.Plan.Notes)
-	if want := "Main.z.N stays at the controller's 0, not the project's 4: the running rung passes a literal there, the new one leaves the input at its own value, and such a download keeps every tag's value: write the value to change it"; len(got) != 4 || got[1] != want {
+	if want := "Main.z.N stays at the controller's 0, not the project's 4: the running rung passes a literal there, the new one leaves the input at its own value, and such a download keeps every tag's value: write the value (Main_z.N in naut logix serve) to change it"; len(got) != 4 || got[1] != want {
 		t.Errorf("the download's notes = %q", got)
 	}
 	// A routine the write does not replace says nothing.

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/joyautomation/nautilus/eip"
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/logix/diff"
 )
@@ -37,6 +38,9 @@ type heldInput struct {
 	// stored and want are the controller's value and the project's, in
 	// Decorated spelling.
 	stored, want string
+	// served is the input's name in naut logix serve, which a write takes;
+	// "" when another tag of the controller may have that name there.
+	served string
 	// keep is why a download leaves the stored value ("" for one it does
 	// not leave).
 	keep string
@@ -47,17 +51,26 @@ func (h heldInput) taken() string {
 }
 
 func (h heldInput) kept() string {
-	return fmt.Sprintf("%s stays at the controller's %s, not the project's %s: %s; write the value to change it", h.label, h.stored, h.want, h.keep)
+	return fmt.Sprintf("%s stays at the controller's %s, not the project's %s: %s; %s to change it", h.label, h.stored, h.want, h.keep, h.write())
 }
 
-// stays is the line of a write that leaves every tag's data alone.
+// write is how to set the value.
+func (h heldInput) write() string {
+	if h.served == "" {
+		return "write the value"
+	}
+	return "write the value (" + h.served + " in naut logix serve)"
+}
+
+// stays is the line of a write that leaves every tag's data alone. what
+// says why, with a %s for how to set the value.
 func (h heldInput) stays(what string) string {
-	return fmt.Sprintf("%s stays at the controller's %s, not the project's %s: the running rung passes a literal there, the new one leaves the input at its own value, and %s", h.label, h.stored, h.want, what)
+	return fmt.Sprintf("%s stays at the controller's %s, not the project's %s: the running rung passes a literal there, the new one leaves the input at its own value, and "+what, h.label, h.stored, h.want, h.write())
 }
 
 // After the edit the running rung passes no literal, so a later download
 // has nothing to tell the value by and keeps it: the order matters.
-const onlineWritesNoData = "an online edit writes no tag data (and a later download keeps the value too): write the value, or download instead of editing online"
+const onlineWritesNoData = "an online edit writes no tag data (and a later download keeps the value too): %s, or download instead of editing online"
 
 // stayLines is stays for each of hs.
 func stayLines(hs []heldInput, what string) []string {
@@ -74,9 +87,10 @@ func stayLines(hs []heldInput, what string) []string {
 // another value than the project's. project is the whole written program: an
 // online edit's own document carries no tag data.
 func heldInputs(have, project *l5x.File) []heldInput {
-	ctl := map[string]*l5x.Tag{}
+	ctl, served := map[string]*l5x.Tag{}, map[string]int{}
 	for _, t := range scopedTags(have) {
 		ctl[t.key] = t.tag
+		served[eip.Ident(tagName(t.tag))]++
 	}
 	var out []heldInput
 	for _, pt := range scopedTags(project) {
@@ -106,6 +120,9 @@ func heldInputs(have, project *l5x.File) []heldInput {
 			}
 			typ := aoiParamType(have, c.DataType, p.Name)
 			h := heldInput{key: pt.key, label: tagName(pt.tag) + "." + p.Name, param: p.Name, stored: "value", want: spell(want, p.DataType)}
+			if id := eip.Ident(tagName(c)); served[id] == 1 {
+				h.served = id + "." + p.Name
+			}
 			lit, litErr := strconv.ParseFloat(ops[0], 64)
 			if read {
 				h.stored = spell(stored, p.DataType)
