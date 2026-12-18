@@ -165,7 +165,7 @@ ladder call
 
 - passes the instance's own parameter for a Required input it leaves out,
   which keeps its value;
-- must name a tag for a Required output (`Total => n`): the call stores it.
+- must name one tag for a Required output (`Total => n`): the call stores it.
   Any other `=>` is a copy rung after the call. A known difference, when the
   call is behind a condition and the block has an `ENO` marked
   `@logix enable-out: true`: while the condition is false, the controller still
@@ -672,9 +672,9 @@ A ladder call comes in the same way: `Pump(p1,5,n)` is
 `p1:Pump(Speed := 5, Total => n)`. An input the call has no operand for is
 left out and the instance carries its stored value; a BOOL one the rung's
 power would land on is bound to itself (`NB := p1.NB`), which writes back as
-no operand. A call behind a condition that nautilus could not hold off (the
-block has an FBD body, and no BOOL operand takes the power) stays as its Logix
-text, named in the report.
+no operand. A call of a block with an FBD body stays as its Logix text, named
+in the report, when it is behind a condition (or behind a call with a BOOL
+output): the controller skips such a call, and nautilus could not.
 
 An FBD routine comes in as an FBD program (`.fbd`). Each sheet is a
 `NETWORK` titled with the sheet's description. Each block is spelled the

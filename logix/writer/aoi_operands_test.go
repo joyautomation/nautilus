@@ -86,6 +86,9 @@ func TestLadderCallNamesWhatItHasNoOperandFor(t *testing.T) {
 	for _, c := range []struct{ name, rung, want string }{
 		{"a number", "m:Mix(N := 7, NB := m.NB, " + all + ")", "input N is not Required, so a Logix call has no operand for it; set it on a rung ahead of the call, { m.N := 7 }, or mark it required"},
 		{"a REAL", "m:Mix(R := 1.5, NB := m.NB, " + all + ")", "{ m.R := 1.5 }"},
+		{"arithmetic", "m:Mix(N := c + 1, NB := m.NB, " + all + ")", "{ m.N := c + 1 }"},
+		// { m.N := ADD(c, 1) } does not write, so it is not offered.
+		{"a function", "m:Mix(N := ADD(c, 1), NB := m.NB, " + all + ")", "has no operand for it; compute it on a rung ahead of the call and store it in m.N, or mark"},
 		{"a BOOL tag", "m:Mix(NB := go, " + all + ")", "ahead of the call, go ( m.NB ), or"},
 		{"a BOOL tag's not", "m:Mix(NB := /go, " + all + ")", "ahead of the call, /go ( m.NB ), or"},
 		// Words on a rung are contacts: NOT go ( m.NB ) is two of them.
@@ -95,6 +98,7 @@ func TestLadderCallNamesWhatItHasNoOperandFor(t *testing.T) {
 		{"the rung's power", "go m:Mix(" + all + ")", "the rung's power drives input NB, which is not Required, so a Logix call has no operand for it; mark it required, or bind NB := m.NB"},
 		{"the rail's power", "m:Mix(" + all + ")", "the rung's power drives input NB"},
 		{"a Required output", "m:Mix(NB := m.NB, " + rest + ")", "output Out2 is Required, so a Logix call must name a tag for it; add Out2 => a tag"},
+		{"a Required output twice", "m:Mix(NB := m.NB, " + all + ", Out1 => s)", "output Out1 is Required, so a Logix call stores it in one tag, and this one names two, o1 and s; keep one, and copy m.Out1 to the other on a rung after the call"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, diags := mixWrite(t, "  RUNG r (* call *)\n    "+c.rung+"\n")
@@ -132,7 +136,8 @@ func TestLadderInputSetAheadOfTheCall(t *testing.T) {
 
 // A program an earlier import bound to the wrong parameters (as many Inputs
 // left out as Outputs passed, so the operand count agreed) is refused
-// whichever way it was misread, and the refusal says to import it again.
+// whichever way it was misread, and the refusal says first to import it again:
+// the other offers would keep the operands where the misread put them.
 func TestLadderCallMisreadByAnEarlierImport(t *testing.T) {
 	lib := "FUNCTION_BLOCK Add2\nVAR_INPUT\n  N : @T@; (* @logix required: false *)\n  C : DINT;\nEND_VAR\nVAR_OUTPUT\n  Sum : DINT; (* @logix required: true *)\nEND_VAR\nSum := C;\nEND_FUNCTION_BLOCK\n"
 	for _, c := range []struct{ typ, call string }{
@@ -142,8 +147,14 @@ func TestLadderCallMisreadByAnEarlierImport(t *testing.T) {
 	} {
 		src := "PROGRAM P\nVAR_EXTERNAL c, o : DINT; END_VAR\nVAR a : Add2; END_VAR\nLD\n  RUNG r (* call *)\n    " + c.call + " { o := 1 }\nEND_LD\nEND_PROGRAM\n"
 		_, diags, _ := WriteProgram("p.ld", src, Options{Controller: "C", Libs: []string{strings.Replace(lib, "@T@", c.typ, 1)}})
-		if len(diags) == 0 || !strings.Contains(diags[0].Message, "import it again") {
+		if len(diags) == 0 || !strings.HasPrefix(diags[0].Message, "if an earlier naut imported this program, import it again") {
 			t.Errorf("%s with N a %s: %v", c.call, c.typ, diags)
 		}
+	}
+	// No import wrote a => for a Required output: this call was written so.
+	src := "PROGRAM P\nVAR_EXTERNAL c, o : DINT; END_VAR\nVAR a : Add2; END_VAR\nLD\n  RUNG r (* call *)\n    a:Add2(N := 7, C := c, Sum => o)\nEND_LD\nEND_PROGRAM\n"
+	_, diags, _ := WriteProgram("p.ld", src, Options{Controller: "C", Libs: []string{strings.Replace(lib, "@T@", "DINT", 1)}})
+	if len(diags) != 1 || !strings.HasPrefix(diags[0].Message, "a:Add2: input N is not Required") {
+		t.Errorf("a call that names the output: %v", diags)
 	}
 }

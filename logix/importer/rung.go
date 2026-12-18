@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"bytes"
 	"fmt"
 	"maps"
 	"regexp"
@@ -1566,8 +1567,12 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 			if err != nil {
 				return nil, err
 			}
-			if len(parts) > 0 && !eno && !powerBound {
-				return nil, refuse("AOI", "%s is called behind a condition, and no BOOL operand of the call takes the rung's power", in.Mnemonic)
+			if !eno && !slices.ContainsFunc(in.Args, genEn.MatchString) &&
+				(slices.ContainsFunc(prefix, func(p string) bool { return !strings.HasPrefix(p, "{ ") }) || rt.im.stopsPower(terms[:i])) {
+				// Logix skips the call while the condition is false; a BOOL
+				// operand 1 is not the condition, and nautilus would give the
+				// input that. The writer's own shape passes an en_ tag.
+				return nil, refuse("AOI", "%s is called behind a condition (or another call's output), and without an ENO nautilus cannot skip the call while it is false", in.Mnemonic)
 			}
 			if rt.holdsCoil(parts) && powerBound {
 				// The writer moves the condition and the coil to a helper
@@ -1683,6 +1688,29 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 
 // hoistable are the instructions hoistBlocks gives a rung of their own.
 var hoistable = map[string]bool{"TON": true, "TOF": true, "CTU": true, "MSG": true}
+
+// stopsPower reports an element of terms that can stop the rung's power: a
+// contact, a compare, a branch holding one, and whatever is not known to
+// pass it on. A coil, a timer, a data box and a message pass it on. So does
+// a call, when nautilus continues from no output of the block (it has no ENO
+// and no BOOL output) and its logic does not name EnableOut, which Logix
+// continues from.
+func (im *importer) stopsPower(terms []l5x.Term) bool {
+	return slices.ContainsFunc(terms, func(t l5x.Term) bool {
+		if t.Instr == nil {
+			return slices.ContainsFunc(t.Legs, im.stopsPower)
+		}
+		m := strings.ToUpper(t.Instr.Mnemonic)
+		if a := im.aois[strings.ToLower(m)]; a != nil {
+			return aoiEnableOut(a) || slices.ContainsFunc(a.Parameters, func(p l5x.Parameter) bool {
+				return p.Usage == "Output" && strings.EqualFold(p.DataType, "BOOL") && !strings.EqualFold(p.Name, "EnableOut")
+			}) || slices.ContainsFunc(a.Routines, func(r *l5x.Routine) bool {
+				return bytes.Contains(bytes.ToLower(r.Raw), []byte("enableout"))
+			})
+		}
+		return !isBox(m) && !isCoil(t.Instr) && !hoistable[m] && m != "NOP" && m != "GSV" && m != "SSV"
+	})
+}
 
 // isBox reports a data box: an instruction that writes an operand
 // (assignInstr, and the copies).

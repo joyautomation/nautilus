@@ -4,8 +4,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joyautomation/nautilus/lang/fbd"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/lang/l5x"
+	lad "github.com/joyautomation/nautilus/lang/ld"
 	"github.com/joyautomation/nautilus/logix/writer"
 )
 
@@ -40,7 +42,7 @@ func mixDoc(body, rung string) string {
 <Routines>` + body + `</Routines>
 </AddOnInstructionDefinition>
 </AddOnInstructionDefinitions>
-<Tags>` + tag("c", "DINT") + tag("sum", "DINT") + tag("hit", "BOOL") + tag("go", "BOOL") + `</Tags>
+<Tags>` + tag("c", "DINT") + tag("sum", "DINT") + tag("hit", "BOOL") + tag("go", "BOOL") + tag("q", "BOOL") + tag("r", "BOOL") + `</Tags>
 <Programs>
 <Program Name="Fill" TestEdits="false" MainRoutineName="MainRoutine" Disabled="false" UseAsFolder="false">
 <Tags>
@@ -122,14 +124,58 @@ func TestAOICallBindsTheParametersLogixPasses(t *testing.T) {
 	}
 }
 
-// With no ENO and no BOOL operand for the rung's power, nautilus has no way
-// to run the call only when the condition is true: the rung stays Logix text.
-func TestAOICallBehindAConditionNothingTakes(t *testing.T) {
-	const rung = "XIC(go)Tally(m,sum,c,hit);"
-	p := mustImport(t, []byte(mixDoc(mixFBD, rung)))
-	ld := string(p.Files["Fill.ld"])
-	if !strings.Contains(ld, "@logix verbatim text: '"+rung+"'") || !strings.Contains(ld, "AOI: Tally is called behind a condition, and no BOOL operand") {
-		t.Fatalf("want the rung kept as Logix text, by name:\n%s", ld)
+// A block with an FBD body has no ENO, so nautilus cannot skip its call: one
+// behind a condition stays Logix text, also where a BOOL operand is 1, which
+// nautilus would give the condition. What passes power on is no condition.
+func TestAOICallBehindAConditionNautilusCannotHold(t *testing.T) {
+	needsNB := []string{`Name="NB" TagType="Base" DataType="BOOL" Usage="Input" Radix="Decimal" Required="false"`, `Name="NB" TagType="Base" DataType="BOOL" Usage="Input" Radix="Decimal" Required="true"`}
+	noBOOLOut := []string{`Name="Hit" TagType="Base" DataType="BOOL"`, `Name="Hit" TagType="Base" DataType="DINT"`, `<Tag Name="hit" TagType="Base" DataType="BOOL"`, `<Tag Name="hit" TagType="Base" DataType="DINT"`}
+	clears := append([]string{`Operand="Sum"`, `Operand="EnableOut"`}, noBOOLOut...)
+	const call = "m:Tally(NB := m.NB, Sum => sum, C := c, Hit => hit)"
+	for _, c := range []struct {
+		name, rung, want string // want "": kept as Logix text
+		edit             []string
+	}{
+		{"a contact", "XIC(go)Tally(m,sum,c,hit);", "", nil},
+		{"a compare", "GT(c,1)Tally(m,sum,c,hit);", "", nil},
+		{"a branch with a contact", "[XIC(go),MOVE(1,c)]Tally(m,sum,c,hit);", "", nil},
+		{"a contact ahead of the call's branch", "XIC(go)[Tally(m,sum,c,hit)OTE(q),OTE(r)];", "", nil},
+		{"a contact, and a BOOL operand 1", "XIC(go)Tally(m,1,sum,c,hit);", "", needsNB},
+		{"a contact, and a MOVE after it", "XIC(go)MOVE(1,c)Tally(m,sum,c,hit);", "", nil},
+		{"a MOVE", "MOVE(1,c)Tally(m,sum,c,hit);", "{ c := 1 } " + call, nil},
+		{"a MOVE, and a BOOL operand 1", "MOVE(1,c)Tally(m,1,sum,c,hit);", "{ c := 1 } m:Tally(Sum => sum, C := c, Hit => hit)", needsNB},
+		{"the writer's en_ tag", "XIC(go)OTE(en_r0_m);]]></Text></Rung><Rung Number=\"1\" Type=\"N\"><Text><![CDATA[Tally(m,en_r0_m,sum,c,hit);", "go m:Tally(Sum => sum, C := c, Hit => hit)",
+			append([]string{`<Tag Name="go"`, `<Tag Name="en_r0_m" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"/><Tag Name="go"`}, needsNB...)},
+		// nautilus continues from the first BOOL output, or from none.
+		{"a call with a BOOL output", "Tally(m,sum,c,hit)Tally(m2,sum,c,hit);", "", nil},
+		{"a call with none", "Tally(m,sum,c,hit)Tally(m2,sum,c,hit);", call + " m2:Tally(NB := m2.NB, Sum => sum, C := c, Hit => hit)", noBOOLOut},
+		{"a call that writes EnableOut", "Tally(m,sum,c,hit)Tally(m2,sum,c,hit);", "", clears},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			doc := mixDoc(mixFBD, c.rung)
+			at := strings.Index(doc, `<Tag Name="m" `)
+			m := doc[at : at+strings.Index(doc[at:], "</Tag>")+len("</Tag>")]
+			doc = strings.Replace(doc, m, m+strings.Replace(m, `Name="m"`, `Name="m2"`, 1), 1)
+			p := mustImport(t, []byte(strings.NewReplacer(c.edit...).Replace(doc)))
+			ld := string(p.Files["Fill.ld"])
+			if c.want != "" {
+				if !strings.Contains(ld, "    "+c.want+"\n") {
+					t.Fatalf("want the call %s:\n%s", c.want, ld)
+				}
+				// And nautilus compiles it: each call has its power.
+				lib, err := fbd.Transpile(string(p.Files["lib/Tally.fbd"]))
+				if err == nil {
+					_, err = lad.Transpile(ld, lib)
+				}
+				if err != nil {
+					t.Errorf("%v\n%s", err, ld)
+				}
+				return
+			}
+			if !strings.Contains(ld, "@logix verbatim text: '"+c.rung+"'") || !strings.Contains(ld, "AOI: Tally is called behind a condition") {
+				t.Fatalf("want the rung kept as Logix text, by name:\n%s", ld)
+			}
+		})
 	}
 }
 

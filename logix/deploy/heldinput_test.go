@@ -231,6 +231,61 @@ func TestDownloadKeepsAnInputItIsNotSureOf(t *testing.T) {
 	}
 }
 
+// An operand's place in a call says whose it is: here outputs the call passes
+// and an InOut stand ahead of the inputs, and the inputs get different
+// literals. Taken for the wrong input, each would look like somebody's value.
+func TestDownloadReadsALiteralAtItsOwnPlace(t *testing.T) {
+	const lib = `TYPE Pair : STRUCT X : DINT; END_STRUCT END_TYPE
+FUNCTION_BLOCK Mix
+VAR_OUTPUT
+  O1 : DINT; (* @logix required: true *)
+END_VAR
+VAR_INPUT
+  I1 : DINT := 4;
+  N : DINT := 5; (* @logix required: false *)
+END_VAR
+VAR_IN_OUT U : Pair; END_VAR
+VAR_INPUT I2 : DINT := 6; END_VAR
+VAR_OUTPUT
+  O2 : DINT; (* @logix required: true *)
+END_VAR
+O1 := I1;
+O2 := I2 + N;
+U.X := N;
+END_FUNCTION_BLOCK
+`
+	const src = "PROGRAM Main\nVAR\n  m : Mix;\n  u : Pair;\n  x1, x2 : DINT;\nEND_VAR\nLD\n  RUNG r (* call *)\n    m:Mix(O1 => x1, U := u, O2 => x2)\nEND_LD\nEND_PROGRAM\n"
+	doc, diags, err := writer.Write(src, writer.Options{Controller: "DemoLine", Libs: []string{lib}})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("write: %v %v", err, diags)
+	}
+	project, err := l5x.Parse(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		i1, i2 int64
+		want   string
+	}{
+		{11, 22, "I1:  I2: "}, // what the running rung stored: both are set
+		{22, 11, "I1: the running rung passes a literal 11, so something else wrote it I2: the running rung passes a literal 22, so something else wrote it"},
+	} {
+		have, err := l5x.Parse(heldEdit(t, doc, "Mix(m,x1,m.I1,u,m.I2,x2)", "Mix(m,x1,11,u,22,x2)"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := tagIn(t, have, "Main", "m").Value.(map[string]any)
+		v["I1"], v["I2"] = c.i1, c.i2
+		var got []string
+		for _, h := range heldInputs(have, project) {
+			got = append(got, h.param+": "+h.keep)
+		}
+		if s := strings.Join(got, " "); s != c.want {
+			t.Errorf("stored %d and %d: %q, want %q", c.i1, c.i2, s, c.want)
+		}
+	}
+}
+
 // rungs is a ladder body of these rungs.
 func rungs(texts ...string) string {
 	var b strings.Builder

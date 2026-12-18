@@ -126,10 +126,17 @@ func (p *aoiParam) isRequired() bool {
 	return l5x.TakesOperand(p.Usage, req)
 }
 
-// reimport is a hint for a block with as many Inputs a call leaves out as
-// Outputs it passes: an earlier import of a ladder call took the operands
-// for the wrong parameters, and their count did not show it.
-func (a *aoiDef) reimport() string {
+// reimport is a hint for a call of a block with as many Inputs a call leaves
+// out as Outputs it passes: an earlier import took the operands for the wrong
+// parameters, and their count did not show it. It named no Required output
+// (the => bindings are in args), and following another offer would keep the
+// misread operands, so the hint comes first.
+func (a *aoiDef) reimport(args string) string {
+	for _, arg := range splitArgs(args) {
+		if pin, _, isOut, _ := splitBinding(arg); isOut && a.param(pin) != nil && a.param(pin).isRequired() {
+			return ""
+		}
+	}
 	left, passed := 0, 0
 	for i := range a.Params {
 		switch p := &a.Params[i]; {
@@ -142,24 +149,32 @@ func (a *aoiDef) reimport() string {
 	if left == 0 || left != passed {
 		return ""
 	}
-	return " (if an earlier naut imported this program, import it again: it read the operands of such a call for the wrong parameters)"
+	return "if an earlier naut imported this program, import it again and change nothing here: it read the operands of such a call for the wrong parameters. Otherwise: "
 }
 
-// setAhead is the rung that gives an input a call has no operand for the
-// value val: a coil for a BOOL (Logix's MOVE takes none), else an assignment.
+// callRe finds a function call in a value: few have a Logix expression form.
+var callRe = regexp.MustCompile(`[A-Za-z0-9_]\s*\(`)
+
+// setAhead is how to give an input a call has no operand for the value val:
+// a rung ahead of the call, with a coil for a BOOL (Logix's MOVE takes none),
+// else an assignment.
 func (p *aoiParam) setAhead(inst, val string) string {
 	ref := inst + "." + p.Name
+	if p.DataType != "BOOL" && callRe.MatchString(val) {
+		return "compute it on a rung ahead of the call and store it in " + ref
+	}
+	rung := val + " ( " + ref + " )"
 	switch {
 	case p.DataType != "BOOL":
-		return "{ " + ref + " := " + val + " }"
+		rung = "{ " + ref + " := " + val + " }"
 	case strings.EqualFold(val, "TRUE") || val == "1":
-		return "( " + ref + " )"
+		rung = "( " + ref + " )"
 	case strings.EqualFold(val, "FALSE") || val == "0":
-		return "( R " + ref + " )"
+		rung = "( R " + ref + " )"
 	case !isRef(strings.TrimPrefix(val, "/")):
-		return "contacts for " + val + " and then ( " + ref + " )"
+		rung = "contacts for " + val + " and then ( " + ref + " )"
 	}
-	return val + " ( " + ref + " )"
+	return "set it on a rung ahead of the call, " + rung
 }
 
 func (a *aoiDef) param(name string) *aoiParam {
@@ -709,6 +724,10 @@ func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool)
 				return "", "", false, false
 			}
 			if p.isRequired() {
+				if first, twice := bound[strings.ToLower(p.Name)]; twice {
+					c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:%s: output %s is Required, so a Logix call stores it in one tag, and this one names two, %s and %s; keep one, and copy %s.%s to the other on a rung after the call", e.Inst, e.Type, p.Name, first, target, e.Inst, p.Name)
+					return "", "", false, false
+				}
 				bound[strings.ToLower(p.Name)] = target // the call stores it
 				continue
 			}
@@ -725,7 +744,7 @@ func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool)
 		}
 		if own := e.Inst + "." + p.Name; !p.isRequired() {
 			if !strings.EqualFold(strings.TrimSpace(val), own) {
-				c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:%s: input %s is not Required, so a Logix call has no operand for it; set it on a rung ahead of the call, %s, or mark it required, and every Logix call of %s then passes it%s", e.Inst, e.Type, p.Name, p.setAhead(e.Inst, strings.TrimSpace(val)), e.Type, a.reimport())
+				c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s%s:%s: input %s is not Required, so a Logix call has no operand for it; %s, or mark it required, and every Logix call of %s then passes it", a.reimport(e.Args), e.Inst, e.Type, p.Name, p.setAhead(e.Inst, strings.TrimSpace(val)), e.Type)
 				return "", "", false, false
 			}
 			bound[strings.ToLower(p.Name)] = own
@@ -770,7 +789,7 @@ func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool)
 		if !strings.EqualFold(powerIn, "EN") {
 			keep = fmt.Sprintf(", or bind %s := %s.%s to leave it at its own value", powerIn, e.Inst, powerIn)
 		}
-		c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:%s: the rung's power drives input %s, which is not Required, so a Logix call has no operand for it; mark it required%s%s", e.Inst, e.Type, powerIn, keep, a.reimport())
+		c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s%s:%s: the rung's power drives input %s, which is not Required, so a Logix call has no operand for it; mark it required%s", a.reimport(e.Args), e.Inst, e.Type, powerIn, keep)
 		return "", "", false, false
 	}
 	enable := ""
@@ -814,7 +833,7 @@ func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool)
 		case "Output":
 			v, ok := bound[strings.ToLower(p.Name)]
 			if !ok {
-				c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:%s: output %s is Required, so a Logix call must name a tag for it; add %s => a tag%s", e.Inst, e.Type, p.Name, p.Name, a.reimport())
+				c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s%s:%s: output %s is Required, so a Logix call must name a tag for it; add %s => a tag", a.reimport(e.Args), e.Inst, e.Type, p.Name, p.Name)
 				return "", "", false, false
 			}
 			operands = append(operands, v)

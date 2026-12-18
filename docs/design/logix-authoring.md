@@ -812,7 +812,9 @@ program, so a timer, a counter and an edge inside a block get the same
 rewrites and generated names. A call `inst:Block(In := x, …, Out => y)`
 is the instruction `Block(inst,x,…)` at the head of its rung, with an
 operand for each Required input and output and each InOut in declaration
-order (`l5x.CallParams`, which the importer and the deploy read too) — `EN`, or
+order (`l5x.TakesOperand` says which; the importer and the deploy read the
+list from a definition with `l5x.CallParams`, and a test ties the writer's own
+to it) — `EN`, or
 the first unbound BOOL input, is the power-in, any other input the call
 leaves out is the instance's own parameter (`inst.In`, which stores its
 value back unchanged; measured on a v38 controller, #1977), and a call with a rung
