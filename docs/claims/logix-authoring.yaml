@@ -2054,7 +2054,7 @@ claims:
       (a TON tuned on the controller, another rung edited online) is in
       the PR.
 
-  - id: LGA-084
+  - id: LGA-089
     claim: >-
       An input a ladder or ST call of a user FUNCTION_BLOCK leaves out keeps
       its value on the controller: the call passes the instance's own

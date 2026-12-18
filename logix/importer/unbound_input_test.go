@@ -41,6 +41,7 @@ func TestUnboundInputComesBackUnbound(t *testing.T) {
 VAR
   a : Hold;
   b : Hold := (Auto := FALSE, Count := 9, Level := 0.0);
+  c : Hold;
   Go : BOOL;
   Y : BOOL;
 END_VAR
@@ -51,12 +52,14 @@ LD
     a:Hold() ( Y )
   RUNG r_cond (* under a condition, one input bound *)
     Go b:Hold(Auto := Go) ( Y )
+  RUNG r_go (* under a condition, every input left out *)
+    Go c:Hold() ( Y )
 END_LD
 END_PROGRAM
 `, heldLib)
 	p := mustImport(t, doc)
 	src := string(p.Files["Main.ld"])
-	for _, want := range []string{"a:Hold(Run := TRUE, Auto := a.Auto)", "b:Hold(Auto := Go)", "(Count := 9, Level := 0.0)"} {
+	for _, want := range []string{"a:Hold(Run := TRUE, Auto := a.Auto)", "b:Hold(Auto := Go)", "Go c:Hold()", "(Count := 9, Level := 0.0)"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("the import lacks %q:\n%s", want, src)
 		}
