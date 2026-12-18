@@ -99,7 +99,7 @@ func TestBuildThroughLinkedProjectDir(t *testing.T) {
 // A project directory called vendor or node_modules is the one the user
 // named: it is checked and built, not skipped whole.
 func TestRootNamedLikeASkippedDirIsNotSkipped(t *testing.T) {
-	files := map[string]string{"nautilus.yaml": "name: p\ntasks:\n  - program: program.st\n", "program.st": "PROGRAM P\nEND_PROGRAM"}
+	files := map[string]string{"nautilus.yaml": "name: p\ntasks:\n  - program: program.st\n", "program.st": "PROGRAM P\nEND_PROGRAM", "extra.st": "PROGRAM E\nEND_PROGRAM\n"}
 	for _, name := range []string{"vendor", "node_modules"} {
 		root := filepath.Join(writeFiles(t, nil), name)
 		for f, body := range files {
@@ -111,7 +111,7 @@ func TestRootNamedLikeASkippedDirIsNotSkipped(t *testing.T) {
 			}
 		}
 		out, code := capture(t, func() int { return runCheck([]string{root}) })
-		if code != 0 || !strings.Contains(out, "1 file(s)") {
+		if code != 0 || !strings.Contains(out, "2 file(s)") {
 			t.Fatalf("check of a directory called %s: exit %d\n%s", name, code, out)
 		}
 		runner := filepath.Join(t.TempDir(), "runner")
