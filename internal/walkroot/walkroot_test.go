@@ -74,3 +74,28 @@ func TestDirBrokenLinkKeepsItsError(t *testing.T) {
 		t.Fatalf("fn called %d times", n)
 	}
 }
+
+// A link to "." resolves to ".", whose children come without a prefix.
+func TestDirLinkToCurrentDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a symlink needs privileges on Windows")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.st"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(".", filepath.Join(dir, "self")); err != nil {
+		t.Skip(err)
+	}
+	t.Chdir(dir)
+	got := collect(t, "self")
+	want := []string{"self", "self/a.st", "self/self"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+}

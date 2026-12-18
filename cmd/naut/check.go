@@ -153,6 +153,9 @@ func runCheckBody(args []string) int {
 				return err
 			}
 			if d.IsDir() {
+				if path == p {
+					return nil // the directory named on the command line is checked whatever it is called
+				}
 				// Skip the usual dependency/VCS trees.
 				switch d.Name() {
 				case ".git", "node_modules", "vendor":

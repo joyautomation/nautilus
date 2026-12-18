@@ -1896,7 +1896,7 @@ func emitBinary(self, dir, out, manifest string, history []byte, hmi map[string]
 			return err
 		}
 		if d.IsDir() {
-			if embedSkipDirs[d.Name()] || isPKIStore(p) {
+			if p != dir && (embedSkipDirs[d.Name()] || isPKIStore(p)) {
 				return filepath.SkipDir
 			}
 			return nil

@@ -15,7 +15,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 // Dir is filepath.WalkDir(root, fn) for a root that may be a link to a
@@ -32,6 +31,10 @@ func Dir(root string, fn fs.WalkDirFunc) error {
 		return filepath.WalkDir(root, fn)
 	}
 	return filepath.WalkDir(real, func(p string, d fs.DirEntry, err error) error {
-		return fn(root+strings.TrimPrefix(p, real), d, err)
+		rel, rerr := filepath.Rel(real, p)
+		if rerr != nil || rel == "." {
+			return fn(root, d, err)
+		}
+		return fn(filepath.Join(root, rel), d, err)
 	})
 }

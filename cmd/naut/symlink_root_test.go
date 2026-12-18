@@ -95,3 +95,40 @@ func TestBuildThroughLinkedProjectDir(t *testing.T) {
 		t.Fatalf("a binary built through the link is %d bytes, from the real path %d", len(viaLink), len(real))
 	}
 }
+
+// A project directory called vendor or node_modules is the one the user
+// named: it is checked and built, not skipped whole.
+func TestRootNamedLikeASkippedDirIsNotSkipped(t *testing.T) {
+	files := map[string]string{"nautilus.yaml": "name: p\ntasks:\n  - program: program.st\n", "program.st": "PROGRAM P\nEND_PROGRAM"}
+	for _, name := range []string{"vendor", "node_modules"} {
+		root := filepath.Join(writeFiles(t, nil), name)
+		for f, body := range files {
+			if err := os.MkdirAll(root, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, f), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out, code := capture(t, func() int { return runCheck([]string{root}) })
+		if code != 0 || !strings.Contains(out, "1 file(s)") {
+			t.Fatalf("check of a directory called %s: exit %d\n%s", name, code, out)
+		}
+		runner := filepath.Join(t.TempDir(), "runner")
+		os.WriteFile(runner, []byte("RUNNER"), 0o755)
+		out1 := filepath.Join(t.TempDir(), "out")
+		if _, err := emitBinary(runner, root, out1, "", nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		plain := writeFiles(t, files)
+		out2 := filepath.Join(t.TempDir(), "out")
+		if _, err := emitBinary(runner, plain, out2, "", nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		a, _ := os.ReadFile(out1)
+		b, _ := os.ReadFile(out2)
+		if !bytes.Equal(a, b) {
+			t.Fatalf("a build of a directory called %s holds different files than the same project elsewhere (%d vs %d bytes)", name, len(a), len(b))
+		}
+	}
+}
