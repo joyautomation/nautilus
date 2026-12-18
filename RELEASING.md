@@ -555,7 +555,9 @@ out (#1977). Before its tag:
     download shows those rungs as changed. A controller that ran the old rung
     still holds the 0. `naut logix deploy --download` of a project's program
     puts the project's value in its place where the 0 is certain to be the
-    old rung's, and its plan lists each such input and each it leaves. **Use
+    old rung's (the call is the first thing on its rung, in a routine that
+    runs whole on every scan), and its plan lists each such input and each it
+    leaves. **Use
     that download as the first deploy after upgrading:** an online edit, and
     a download onto an imported project, write no such value, only name the
     inputs that keep the 0, and once an online edit has replaced the rung a

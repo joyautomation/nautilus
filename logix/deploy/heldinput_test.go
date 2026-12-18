@@ -192,7 +192,13 @@ func TestDownloadKeepsAnInputItIsNotSureOf(t *testing.T) {
 		{"an alias of the instance", st, []string{`<Tag Name="Y"`, `<Tag Name="zz" TagType="Alias" AliasFor="z"/><Tag Name="Y"`}, nil, "false 0 0 0", "uses the instance other than in a ladder call of its own"},
 		{"the project passes it whole", st, nil, []string{newRung + "XIC(z.Q)OTE(Y);", newRung + "COP(z,z2,1);"}, "false 0 0 0", "uses the instance other than in a ladder call of its own"},
 		{"a value shown in hex", st, []string{`Name="N" DataType="DINT" Radix="Decimal" Value="0"`, `Name="N" DataType="DINT" Radix="Hex" Value="16#0000_0000"`}, nil, "true 0 2.5 1500", "its place in the controller's data is not certain"},
-		{"a packed value that disagrees", st, []string{"[[23,0,", "[[23,1,"}, nil, "true 0 2.5 1500", "its place in the controller's data is not certain"},
+		{"a packed value that disagrees", st, []string{"[[23,0,", "[[23,1,"}, nil, "false 0 0 0", "its place in the controller's data is not certain"},
+		{"an input a call may leave out", st, []string{`Name="N" TagType="Base" DataType="DINT" Usage="Input" Radix="Decimal" Required="true"`, `Name="N" TagType="Base" DataType="DINT" Usage="Input" Radix="Decimal" Required="false"`},
+			nil, "false 0 0 0", "which operand is whose is not certain"},
+		{"an output a call must pass", st, []string{`Name="QN" TagType="Base" DataType="DINT" Usage="Output" Radix="Decimal" Required="false"`, `Name="QN" TagType="Base" DataType="DINT" Usage="Output" Radix="Decimal" Required="true"`},
+			nil, "false 0 0 0", "which operand is whose is not certain"},
+		{"a rung that does not parse", st, []string{oldRung + "XIC(z.Q)OTE(Y);", "NOP();" + oldRung + "XIC(z.Q)OTE(Y);"}, nil, "false 0 0 0", "what the running logic passes there does not read"},
+		{"a call with another number of operands", st, []string{oldRung, "Hold(z,1,0,0,0)"}, nil, "false 0 0 0", "what the running logic passes there does not read"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			doc := heldEdit(t, heldDoc(t, tc.src), tc.project...)
@@ -214,6 +220,97 @@ func TestDownloadKeepsAnInputItIsNotSureOf(t *testing.T) {
 			lines := strings.Join(p.InputsKept, "\n")
 			if (lines == "") != (tc.kept == "") || !strings.Contains(lines, tc.kept) || !strings.Contains(lines, "Main.z.N") && tc.kept != "" {
 				t.Errorf("InputsKept = %q, want %q for N", p.InputsKept, tc.kept)
+			}
+		})
+	}
+}
+
+// rungs is a ladder body of these rungs.
+func rungs(texts ...string) string {
+	var b strings.Builder
+	for i, s := range texts {
+		fmt.Fprintf(&b, `<Rung Number="%d" Type="N"><Text><![CDATA[%s]]></Text></Rung>`, i, s)
+	}
+	return b.String()
+}
+
+// A 0 the old call may not have stored is somebody's value for all the
+// download knows: the value is taken only where one call is certain to be
+// scanned, true, on every scan.
+func TestDownloadTakesALiteralOnlyFromACallScannedEveryScan(t *testing.T) {
+	const (
+		call = oldRung + "XIC(z.Q)OTE(Y);"
+		main = `<Routine Name="MainRoutine" Type="RLL">`
+		body = main + "\n<RLLContent>\n"
+	)
+	// sub puts the call's routine under a main routine of these rungs.
+	sub := func(texts ...string) []string {
+		return []string{main, main + "<RLLContent>" + rungs(texts...) + `</RLLContent></Routine><Routine Name="Sub" Type="RLL">`}
+	}
+	ahead := func(texts ...string) []string { return []string{body, body + rungs(texts...)} }
+	for _, tc := range []struct {
+		name    string
+		running []string
+		taken   bool
+	}{
+		{"first on its rung, in the main routine", nil, true},
+		{"after other rungs", ahead("XIC(Y)OTE(Y);"), true},
+		{"in a periodic task", []string{`Type="CONTINUOUS"`, `Type="PERIODIC" Rate="100"`}, true},
+		{"in a routine the main routine calls first on a rung", sub("XIC(Y)OTE(Y);", "JSR(Sub,0);"), true},
+		{"one certain call of two", ahead("XIC(Y)" + call), true},
+		{"one certain call of two, the first", []string{call + "]]>", call + `]]></Text></Rung><Rung Number="1" Type="N"><Text><![CDATA[XIC(Y)` + call + "]]>"}, true},
+
+		{"a contact ahead of it", []string{call, "XIC(Y)" + call}, false},
+		{"in a branch", []string{call, "[" + oldRung + ",XIC(Y)]OTE(Y);"}, false},
+		{"a jump in its routine", ahead("XIC(Y)JMP(skip);"), false},
+		{"a TND in its routine", ahead("XIC(Y)TND();"), false},
+		{"an MCR in its routine", ahead("XIC(Y)MCR();"), false},
+		{"a RET in its routine", ahead("XIC(Y)RET();"), false},
+		{"an AFI in its routine", ahead("AFI()OTE(Y);"), false},
+		{"a jump in a branch", ahead("[XIC(Y)JMP(skip),XIO(Y)]OTE(Y);"), false},
+		{"another rung that does not parse", ahead("XIC(Y;"), false},
+		{"an edit not yet assembled", []string{`<Rung Number="0" Type="N">`, `<Rung Number="0" Type="I">`}, false},
+		{"in a routine nothing calls", sub("XIC(Y)OTE(Y);"), false},
+		{"in a routine a tag has the name of", sub("XIC(Sub)OTE(Y);"), false},
+		{"in a routine another one is called instead of", sub("JSR(Other,0);"), false},
+		{"in a routine called on a condition", sub("XIC(Y)JSR(Sub,0);"), false},
+		{"in a routine called from a branch", sub("[JSR(Sub,0),XIC(Y)];"), false},
+		{"in a routine called after a jump", sub("XIC(Y)JMP(skip);", "JSR(Sub,0);"), false},
+		{"a jump in the called routine", append(sub("JSR(Sub,0);"), call+"]]>", "XIC(Y)JMP(skip);]]></Text></Rung><Rung Number=\"1\" Type=\"N\"><Text><![CDATA["+call+"]]>"), false},
+		{"a main routine that is not ladder", []string{main, `<Routine Name="MainRoutine" Type="ST"><STContent></STContent></Routine><Routine Name="Sub" Type="RLL">`}, false},
+		{"a program with no main routine", []string{`MainRoutineName="MainRoutine"`, `MainRoutineName=""`}, false},
+		{"a program that is not scheduled", []string{`<ScheduledProgram Name="Main"/>`, ""}, false},
+		{"another program scheduled", []string{`<ScheduledProgram Name="Main"/>`, `<ScheduledProgram Name="Other"/>`}, false},
+		{"a disabled program", []string{`Disabled="false" UseAsFolder`, `Disabled="true" UseAsFolder`}, false},
+		{"an inhibited task", []string{`InhibitTask="false"`, `InhibitTask="true"`}, false},
+		{"an event task", []string{`Type="CONTINUOUS"`, `Type="EVENT"`}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := heldSource("", "")
+			doc := heldDoc(t, src)
+			gen, err := l5x.Parse(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := PlanValues(gen, heldEdit(t, staleController(t, src), tc.running...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := p.Apply(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, kept := "true 4 2.5 1500", 0
+			if !tc.taken {
+				want, kept = "false 0 0 0", 4
+			}
+			if got := heldValues(t, out, "Main"); got != want || len(p.InputsKept) != kept || len(p.Inputs) != 4-kept {
+				t.Errorf("z = %s, want %s; Inputs = %q, InputsKept = %q", got, want, p.Inputs, p.InputsKept)
+			}
+			for _, l := range p.InputsKept {
+				if !strings.Contains(l, ": the running call may not be scanned every scan; write the value (Main_z.") {
+					t.Errorf("kept with %q", l)
+				}
 			}
 		})
 	}
@@ -391,15 +488,27 @@ func TestDownloadSetsTheInputAndReadsItBack(t *testing.T) {
 		t.Errorf("the last upload is call %d and the last mode change %d, mode %s: want the read-back before Run", up, run, f.mode)
 	}
 
-	// A controller that does not hold it is not verified.
-	f, c = newFakeAgent(t, staleController(t, src))
-	f.readBack = func(doc []byte) []byte {
-		return heldEdit(t, doc, `Name="N" DataType="DINT" Radix="Decimal" Value="4"`, `Name="N" DataType="DINT" Radix="Decimal" Value="0"`)
+	// A controller that does not hold it is not verified, also when the
+	// project keeps definitions, whose read-back is another.
+	for _, defs := range []*writer.Carried{nil, kept()} {
+		f, c = newFakeAgent(t, staleController(t, src))
+		f.readBack = func(doc []byte) []byte {
+			return heldEdit(t, doc, `Name="N" DataType="DINT" Radix="Decimal" Value="4"`, `Name="N" DataType="DINT" Radix="Decimal" Value="0"`)
+		}
+		o := Options{Client: c, Target: heldTarget(), Mode: Download, ByFlags: Typed, ProgramMode: true, RunAfter: true, Confirm: "DemoLine"}
+		o.Target.Definitions = defs
+		var ve *VerifyError
+		rep, err = Run(context.Background(), src, o)
+		if !errors.As(err, &ve) || rep.Verified || !slices.Equal(ve.Diffs, []string{"Main.z.N: 4 was sent, and the controller does not hold it"}) {
+			t.Errorf("kept definitions %t: a value that did not take: err = %v", defs != nil, err)
+		}
 	}
-	o.Client = c
-	var ve *VerifyError
-	if rep, err = heldDownload(t, f, o, src); !errors.As(err, &ve) || rep.Verified || !slices.Equal(ve.Diffs, []string{"Main.z.N: 4 was sent, and the controller does not hold it"}) {
-		t.Errorf("a value that did not take: err = %v", err)
+
+	// Nor one whose upload after lacks the instance.
+	p := &ValuePlan{held: []heldInput{{key: "main/z", label: "Main.z.N", param: "N", want: "4"}}}
+	after, err := l5x.Parse(heldEdit(t, heldDoc(t, heldSource("", "")), `<Tag Name="z"`, `<Tag Name="y2"`))
+	if got := p.heldUnset(after); err != nil || len(got) != 1 {
+		t.Errorf("err = %v, a missing instance reads back as %q", err, got)
 	}
 }
 
@@ -440,7 +549,9 @@ func TestPlanTokenCoversAnInputTheDownloadSets(t *testing.T) {
 func TestResetValuesSinglesOutNoInput(t *testing.T) {
 	src := heldSource("", "")
 	f, c := newFakeAgent(t, staleController(t, src))
-	rep, err := heldDownload(t, f, Options{Client: c, ResetValues: true}, src)
+	// The plan's token goes with the download: it names no input either.
+	plan := buildPlan(t, f, c, src, Options{Target: heldTarget(), ProgramMode: true, ResetValues: true})
+	rep, err := heldDownload(t, f, Options{Client: c, ResetValues: true, Plan: plan.Token}, src)
 	if err != nil || rep.Values != nil || heldValues(t, f.running, "Main") != "true 4 2.5 1500" {
 		t.Errorf("err = %v, values = %+v", err, rep.Values)
 	}
@@ -457,6 +568,9 @@ func staysLines(ws []string) (out []string) {
 
 const nStays = "Main.z.N stays at the controller's 0, not the project's 4: the running rung passes a literal there, the new one leaves the input at its own value, and an online edit writes no tag data (and a later download keeps the value too): write the value (Main_z.N in naut logix serve), or download instead of editing online"
 
+// nStayed is nStays once the edit was sent.
+const nStayed = "Main.z.N stays at the controller's 0, not the project's 4: the running rung passes a literal there, the new one leaves the input at its own value, and an online edit writes no tag data: write the value (Main_z.N in naut logix serve); a download no longer sets it"
+
 // An online edit names each input and sends no tag data.
 func TestOnlineEditNamesAnInputItLeaves(t *testing.T) {
 	src := heldSource("", "")
@@ -466,7 +580,7 @@ func TestOnlineEditNamesAnInputItLeaves(t *testing.T) {
 	if err != nil || rep.Applied != Online {
 		t.Fatalf("err = %v, report = %+v", err, rep)
 	}
-	if got := staysLines(rep.Warnings); len(got) != 4 || got[1] != nStays {
+	if got := staysLines(rep.Warnings); len(got) != 4 || got[1] != nStayed {
 		t.Errorf("warnings = %q", got)
 	}
 	for name, doc := range f.files {
@@ -497,7 +611,7 @@ func TestSessionNamesAnInputOnce(t *testing.T) {
 	if err != nil || rep.Applied != Online || !rep.Verified {
 		t.Fatalf("err = %v, report = %+v", err, rep)
 	}
-	if got := staysLines(rep.Warnings); len(got) != 4 || got[1] != nStays {
+	if got := staysLines(rep.Warnings); len(got) != 4 || got[1] != nStayed {
 		t.Errorf("warnings = %q", got)
 	}
 	rep, err = s.Edit(context.Background(), heldSource("", "  RUNG r_more (* another rung *)\n    Y ( Y )\n"))
@@ -565,7 +679,35 @@ func TestRecordedProjectWritesNameAnInputTheyLeave(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.bodies = nil
-	if got := p.heldStays("x"); len(got) != 0 {
+	if got := p.heldStays("%s"); len(got) != 0 {
 		t.Errorf("a routine that is not sent: %q", got)
+	}
+}
+
+// The line is about an edit that went: one the SDK refused changed no rung
+// and says nothing, and one that may have gone says it.
+func TestAnEditThatMayHaveGoneNamesTheInputs(t *testing.T) {
+	src := heldSource("", "")
+	for _, tc := range []struct {
+		fails string
+		lines int
+	}{{"refuse", 0}, {"fatal", 4}} {
+		f, c := newFakeAgent(t, staleController(t, src))
+		f.importFails = tc.fails
+		rep, err := Run(context.Background(), src, Options{Client: c, Target: heldTarget(), Mode: Online, Writes: WritesAllowed})
+		if got := staysLines(rep.Warnings); err == nil || len(got) != tc.lines {
+			t.Errorf("%s: err = %v, warnings = %q", tc.fails, err, got)
+		}
+		f, c = newFakeAgent(t, staleController(t, src))
+		s, err := connect(context.Background(), f.checked(Options{Client: c, Target: heldTarget()}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.importFails = tc.fails
+		rep, err = s.Edit(context.Background(), src)
+		if got := staysLines(rep.Warnings); err == nil || len(got) != tc.lines {
+			t.Errorf("%s, in a session: err = %v, warnings = %q", tc.fails, err, got)
+		}
+		s.Close(context.Background())
 	}
 }

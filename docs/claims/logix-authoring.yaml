@@ -2081,8 +2081,8 @@ claims:
       A one-program download puts the project's value in place of a literal
       an old rung stored in an Add-On Instruction input the source now leaves
       out, when every running ladder call of the instance passes that
-      literal, the controller holds it and the parameter's type is
-      unchanged. The plan lists each, its token covers it and the verify
+      literal, one of them is certain to be scanned on every scan, the
+      controller holds it and the parameter's type is unchanged. The plan lists each, its token covers it and the verify
       reads it back; any other such input keeps the controller's value and is
       named with why. An online edit, and a download of a recorded project,
       write none and name each.
@@ -2090,6 +2090,9 @@ claims:
     tests:
       - go ./logix/deploy TestDownloadReplacesAnOldRungsLiteral
       - go ./logix/deploy TestDownloadKeepsAnInputItIsNotSureOf
+      - go ./logix/deploy TestDownloadTakesALiteralOnlyFromACallScannedEveryScan
+      - go ./logix/deploy TestAHeldInputIsNamedAsServeNamesIt
+      - go ./logix/deploy TestAnEditThatMayHaveGoneNamesTheInputs
       - go ./logix/deploy TestDownloadLeavesOtherInputsAlone
       - go ./logix/deploy TestARetypedInputIsNotTaken
       - go ./logix/deploy TestDownloadSetsTheInputAndReadsItBack

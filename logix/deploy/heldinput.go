@@ -26,9 +26,9 @@ import (
 // A literal a rung stored on every scan is the old program's, not the
 // plant's. So a one-program download sends the project's value in its place,
 // only when that is certain: every running call of the instance passes the
-// same literal there, the stored value is that literal, and the parameter's
-// type is the same. Anything else is kept and named, as it is wherever no
-// tag data is written.
+// same literal there, one of them is scanned every scan (steadyRoutines),
+// the stored value is that literal, and the parameter's type is the same.
+// Anything else is kept and named, as it is wherever no tag data is written.
 
 // heldInput is one input whose value on the controller is a running rung's
 // literal's doing, or may be, while the project's rung keeps it.
@@ -38,6 +38,8 @@ type heldInput struct {
 	// stored and want are the controller's value and the project's, in
 	// Decorated spelling.
 	stored, want string
+	// sets is what the running logic does to the input, for stays.
+	sets string
 	// served is the input's name in naut logix serve, which a write takes;
 	// "" when another tag of the controller may have that name there.
 	served string
@@ -65,12 +67,15 @@ func (h heldInput) write() string {
 // stays is the line of a write that leaves every tag's data alone. what
 // says why, with a %s for how to set the value.
 func (h heldInput) stays(what string) string {
-	return fmt.Sprintf("%s stays at the controller's %s, not the project's %s: the running rung passes a literal there, the new one leaves the input at its own value, and "+what, h.label, h.stored, h.want, h.write())
+	return fmt.Sprintf("%s stays at the controller's %s, not the project's %s: %s, the new one leaves the input at its own value, and "+what, h.label, h.stored, h.want, h.sets, h.write())
 }
 
 // After the edit the running rung passes no literal, so a later download
 // has nothing to tell the value by and keeps it: the order matters.
 const onlineWritesNoData = "an online edit writes no tag data (and a later download keeps the value too): %s, or download instead of editing online"
+
+// onlineWroteNoData is onlineWritesNoData once the edit was sent.
+const onlineWroteNoData = "an online edit writes no tag data: %s; a download no longer sets it"
 
 // stayLines is stays for each of hs.
 func stayLines(hs []heldInput, what string) []string {
@@ -83,9 +88,10 @@ func stayLines(hs []heldInput, what string) []string {
 
 // heldInputs lists, in tag order, the inputs of have's (the controller's)
 // Add-On Instruction instances that a running ladder call passes a literal
-// for, every ladder call in project leaves at their own value, and that hold
-// another value than the project's. project is the whole written program: an
-// online edit's own document carries no tag data.
+// for (or passes nothing that reads), every ladder call in project leaves at
+// their own value, and that hold another value than the project's. project is
+// the whole written program: an online edit's own document carries no tag
+// data.
 func heldInputs(have, project *l5x.File) []heldInput {
 	ctl, served := map[string]*l5x.Tag{}, map[string]int{}
 	for _, t := range scopedTags(have) {
@@ -105,8 +111,13 @@ func heldInputs(have, project *l5x.File) []heldInput {
 			if p.Usage != "Input" || !allOf(now.by[k], func(v string) bool { return strings.EqualFold(v, pt.tag.Name+"."+p.Name) }) {
 				continue
 			}
-			ops := was.by[k]
-			if !slices.ContainsFunc(ops, literalRe.MatchString) {
+			ops, first, sets := was.by[k], "", "the running rung passes a literal there"
+			if len(ops) > 0 {
+				first = ops[0]
+			}
+			if len(ops) == 0 && was.other {
+				sets = "what the running logic passes there does not read"
+			} else if !slices.ContainsFunc(ops, literalRe.MatchString) {
 				continue
 			}
 			want, ok := inputValue(pt.tag.Value, p.Name)
@@ -119,11 +130,11 @@ func heldInputs(have, project *l5x.File) []heldInput {
 				continue
 			}
 			typ := aoiParamType(have, c.DataType, p.Name)
-			h := heldInput{key: pt.key, label: tagName(pt.tag) + "." + p.Name, param: p.Name, stored: "value", want: spell(want, p.DataType)}
+			h := heldInput{key: pt.key, label: tagName(pt.tag) + "." + p.Name, param: p.Name, stored: "value", want: spell(want, p.DataType), sets: sets}
 			if id := eip.Ident(tagName(c)); served[id] == 1 {
 				h.served = id + "." + p.Name
 			}
-			lit, litErr := strconv.ParseFloat(ops[0], 64)
+			lit, litErr := strconv.ParseFloat(first, 64)
 			if read {
 				h.stored = spell(stored, p.DataType)
 			}
@@ -132,12 +143,18 @@ func heldInputs(have, project *l5x.File) []heldInput {
 				h.keep = "the controller's export does not state the value"
 			case !strings.EqualFold(typ, p.DataType):
 				h.keep = "its type changed, " + typ + " → " + p.DataType
+			case len(ops) == 0:
+				h.keep = sets
+			case was.optional:
+				h.keep = "the running definition has an input a call may leave out, or an output it passes, so which operand is whose is not certain"
 			case was.other || now.other:
 				h.keep = "the logic also uses the instance other than in a ladder call of its own"
-			case !allOf(ops, func(v string) bool { return v == ops[0] }):
+			case !allOf(ops, func(v string) bool { return v == first }):
 				h.keep = "the running calls of the instance pass it different values (" + strings.Join(slices.Compact(slices.Clone(ops)), ", ") + ")"
 			case litErr != nil || !same(stored, lit, isReal):
-				h.keep = "the running rung passes a literal " + ops[0] + ", so something else wrote it"
+				h.keep = "the running rung passes a literal " + first + ", so something else wrote it"
+			case !was.steady:
+				h.keep = "the running call may not be scanned every scan"
 			}
 			out = append(out, h)
 		}
@@ -185,6 +202,11 @@ type operands struct {
 	// whole (an ST or FBD call, an InOut argument, an alias), so what is
 	// passed to its inputs is not all here.
 	other bool
+	// optional: the definition has an Input a call may leave out, or an
+	// Output it must pass, so an operand's place does not say whose it is.
+	optional bool
+	// steady: one of the calls is scanned every scan.
+	steady bool
 }
 
 func inputOperands(f *l5x.File, t *l5x.Tag) operands {
@@ -199,6 +221,9 @@ func inputOperands(f *l5x.File, t *l5x.Tag) operands {
 		case strings.EqualFold(p.Name, "EnableIn") || strings.EqualFold(p.Name, "EnableOut"):
 		case p.Usage == "Input":
 			inputs = append(inputs, strings.ToLower(p.Name))
+			out.optional = out.optional || !p.Required
+		case p.Usage == "Output":
+			out.optional = out.optional || p.Required
 		case p.Usage == "InOut":
 			inputs = append(inputs, "")
 		}
@@ -207,6 +232,9 @@ func inputOperands(f *l5x.File, t *l5x.Tag) operands {
 	whole := regexp.MustCompile(`(?i)([(,]\s*` + name + `\s*[,)]|Operand="` + name + `")`)
 	for _, o := range scopedTags(f) {
 		out.other = out.other || o.tag.TagType == "Alias" && strings.EqualFold(o.tag.AliasFor, t.Name)
+	}
+	ownCall := func(x *l5x.Instr) bool {
+		return x != nil && strings.EqualFold(x.Mnemonic, a.Name) && len(x.Args) == len(inputs)+1 && strings.EqualFold(strings.TrimSpace(x.Args[0]), t.Name)
 	}
 	var walk func([]l5x.Term)
 	walk = func(ts []l5x.Term) {
@@ -218,7 +246,7 @@ func inputOperands(f *l5x.File, t *l5x.Tag) operands {
 				continue
 			}
 			args := x.Instr.Args
-			own := strings.EqualFold(x.Instr.Mnemonic, a.Name) && len(args) == len(inputs)+1 && strings.EqualFold(strings.TrimSpace(args[0]), t.Name)
+			own := ownCall(x.Instr)
 			for i, v := range args {
 				v = strings.TrimSpace(v)
 				if own && i > 0 && inputs[i-1] != "" {
@@ -234,6 +262,7 @@ func inputOperands(f *l5x.File, t *l5x.Tag) operands {
 			t.Scope == "" && slices.ContainsFunc(pr.Tags, func(o *l5x.Tag) bool { return strings.EqualFold(o.Name, t.Name) }) {
 			continue // the name is another tag's there
 		}
+		steady := steadyRoutines(f.Controller, pr)
 		for _, r := range pr.Routines {
 			if r.Type != "RLL" {
 				out.other = out.other || whole.MatchString(r.Text) || whole.Match(r.Raw)
@@ -246,10 +275,63 @@ func inputOperands(f *l5x.File, t *l5x.Tag) operands {
 					continue
 				}
 				walk(ts)
+				out.steady = out.steady || len(ts) > 0 && ownCall(ts[0].Instr) && slices.Contains(steady, strings.ToLower(r.Name))
 			}
 		}
 	}
 	return out
+}
+
+// steadyRoutines are pr's ladder routines, lower-cased, that are certain to
+// run whole on every scan: the main routine, and one it calls by a JSR with
+// nothing ahead of it on its rung. None when the program is not scheduled in
+// a task that runs by itself. An instruction at the head of a rung there is
+// scanned every scan with its rung true, and nothing else is claimed.
+func steadyRoutines(c *l5x.Controller, pr *l5x.Program) []string {
+	if pr.Disabled || !slices.ContainsFunc(c.Tasks, func(t *l5x.Task) bool {
+		return !t.Inhibited && (t.Type == "CONTINUOUS" || t.Type == "PERIODIC") &&
+			slices.ContainsFunc(t.Programs, func(n string) bool { return strings.EqualFold(n, pr.Name) })
+	}) {
+		return nil
+	}
+	heads, ok := rungHeads(pr, pr.MainRoutineName)
+	if !ok {
+		return nil
+	}
+	out := []string{strings.ToLower(pr.MainRoutineName)}
+	for _, x := range heads {
+		if strings.EqualFold(x.Mnemonic, "JSR") && len(x.Args) > 0 {
+			sub := strings.TrimSpace(x.Args[0])
+			if _, ok := rungHeads(pr, sub); ok {
+				out = append(out, strings.ToLower(sub))
+			}
+		}
+	}
+	return out
+}
+
+// skipsRe are the instructions that can keep a rung of their routine from
+// being scanned, or from being true.
+var skipsRe = regexp.MustCompile(`(?i)\b(JMP|TND|MCR|RET|AFI)\b`)
+
+// rungHeads are the instructions at the head of the rungs of pr's routine
+// name (none of one that is not ladder). Not ok: no such routine, or one
+// that may not run whole.
+func rungHeads(pr *l5x.Program, name string) (out []*l5x.Instr, ok bool) {
+	i := slices.IndexFunc(pr.Routines, func(r *l5x.Routine) bool { return strings.EqualFold(r.Name, name) })
+	if i < 0 {
+		return nil, false
+	}
+	for _, g := range pr.Routines[i].Rungs {
+		ts, err := l5x.ParseRung(g.Text)
+		if err != nil || g.Type != "N" || skipsRe.MatchString(g.Text) {
+			return nil, false // g.Type: an edit not yet assembled
+		}
+		if len(ts) > 0 && ts[0].Instr != nil {
+			out = append(out, ts[0].Instr)
+		}
+	}
+	return out, true
 }
 
 // allOf says every one of vs is f, and that there is one.
@@ -333,13 +415,12 @@ func (p *ValuePlan) heldUnset(after *l5x.File) []string {
 	}
 	var out []string
 	for _, h := range p.held {
-		for _, t := range scopedTags(after) {
-			if t.key != h.key {
-				continue
-			}
-			if got, ok := inputValue(t.tag.Value, h.param); !ok || spell(got, aoiParamType(after, t.tag.DataType, h.param)) != h.want {
-				out = append(out, fmt.Sprintf("%s: %s was sent, and the controller does not hold it", h.label, h.want))
-			}
+		holds := func(t scoped) bool {
+			got, ok := inputValue(t.tag.Value, h.param)
+			return ok && t.key == h.key && spell(got, aoiParamType(after, t.tag.DataType, h.param)) == h.want
+		}
+		if !slices.ContainsFunc(scopedTags(after), holds) {
+			out = append(out, fmt.Sprintf("%s: %s was sent, and the controller does not hold it", h.label, h.want))
 		}
 	}
 	return out

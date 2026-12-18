@@ -663,7 +663,7 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 		return done(err)
 	}
 	st.sent = true
-	rep.Warnings = append(rep.Warnings, stayLines(heldInputs(s.ctrl, gen), onlineWritesNoData)...)
+	stays := stayLines(heldInputs(s.ctrl, gen), onlineWroteNoData)
 	s.log("%d difference(s) from the controller; replacing %s/%s online (FinalizeEdits)", len(rep.Diffs), s.prog, s.rout)
 	wctx, cancel := committed(ctx)
 	defer cancel()
@@ -673,6 +673,7 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 	// dropped, so the next edit reopens it and reads the controller first.
 	inDoubt := func(step string, err error) (*Report, error) {
 		s.drop()
+		rep.Warnings = append(rep.Warnings, stays...)
 		return done(&OutcomeUnknownError{Step: step, Err: err})
 	}
 	var replaced uint32
@@ -754,6 +755,7 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 	}
 	s.adopt(&nowCmp)
 	rep.Verified = true
+	rep.Warnings = append(rep.Warnings, stays...)
 	// An online edit writes no tag data: what the controller held before
 	// it, it holds still.
 	rep.HeldPresets = j.held

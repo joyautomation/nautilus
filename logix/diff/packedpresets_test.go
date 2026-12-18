@@ -284,7 +284,12 @@ func TestSetInputSetsOneParameter(t *testing.T) {
 		{alarm(), "Enable", strings.Replace(data, "[[23,", "[[279,", 1), "BOOL host"},
 		{alarm(), "Enable", strings.Replace(data, "[[23,", "[[19,", 1), "Enable is 1 in its Decorated data and 0"},
 		{alarm(), "Delay", strings.Replace(data, ",[0,7,3]", "", 1), "not the 7 elements"},
-		{long, "Limit", data, "LREAL"},
+		{long, "Limit", strings.Replace(data, `Name="Limit" DataType="REAL"`, `Name="Limit" DataType="LREAL"`, 1), "an LREAL"},
+		// Another parameter than the one to set does not bear the layout out.
+		{alarm(), "Delay", strings.Replace(data, `Value="90.0"`, `Value="91.0"`, 1), "parameter Limit is 91.0 in its Decorated data"},
+		// An L5K form that is there and does not read is not left as it is.
+		{alarm(), "Delay", strings.NewReplacer("<![CDATA[", "", "]]></Data>", "</Data>", "]]>", "").Replace(data), "L5K data does not read"},
+		{alarm(), "Delay", strings.Replace(data, `<Data Format="L5K">`, `<Data Format="L5K" Use="x">`, 1), "L5K data does not read"},
 	} {
 		if got, err := SetInput(c.data, c.a, c.name, "1"); err == nil || got != "" || !strings.Contains(err.Error(), c.why) {
 			t.Errorf("%s: err = %v, want %q", c.name, err, c.why)

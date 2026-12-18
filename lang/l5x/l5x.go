@@ -153,6 +153,8 @@ type Task struct {
 	RateMs float64
 	// Programs are the scheduled programs, in scan order.
 	Programs []string
+	// Inhibited says the controller never runs the task (InhibitTask).
+	Inhibited bool
 }
 
 // DataType is one <DataType>: a UDT, or one of the module-defined and
@@ -542,7 +544,7 @@ func parseController(dec *xml.Decoder, src []byte, lines *lineIndex) (*Controlle
 					if se.Name.Local != "Task" {
 						return skip(dec)
 					}
-					t := &Task{Name: attr(se, "Name"), Type: attr(se, "Type")}
+					t := &Task{Name: attr(se, "Name"), Type: attr(se, "Type"), Inhibited: attr(se, "InhibitTask") == "true"}
 					if r := attr(se, "Rate"); r != "" {
 						t.RateMs, _ = strconv.ParseFloat(r, 64)
 					}

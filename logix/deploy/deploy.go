@@ -978,12 +978,15 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	// caller's deadline, not its cancel), and a failure is in doubt
 	// (outcome.go, #1404).
 	if o.Mode == Online {
-		rep.Warnings = append(rep.Warnings, stayLines(heldInputs(before, gen), onlineWritesNoData)...)
 		im := routineImport{project: rel("before.ACD"), file: rungsRel, rungs: t.Language != "st", running: len(running.Rungs)}
-		return done(importOnline(ctx, o, rep, im, logf, func(wctx context.Context) error {
+		err := importOnline(ctx, o, rep, im, logf, func(wctx context.Context) error {
 			_, err := verifyAgainst(wctx, t.CommPath, rep, want, nil, upload, logf, done)
 			return err
-		}))
+		})
+		if doubt := (*OutcomeUnknownError)(nil); rep.Applied == Online || errors.As(err, &doubt) {
+			rep.Warnings = append(rep.Warnings, stayLines(heldInputs(before, gen), onlineWroteNoData)...)
+		}
+		return done(err)
 	}
 	extra := func(after *l5x.File) []string { return plan.heldUnset(after) }
 	if missing := t.keptMissing(); missing != nil {
