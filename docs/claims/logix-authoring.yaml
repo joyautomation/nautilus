@@ -596,7 +596,7 @@ claims:
       `naut logix deploy --download` refuses without `--yes`, and the
       controller must already be in Program mode or `--program-mode`
       passed. With `--yes` it also needs target.logix.downloads: allowed
-      (LGA-061).
+      and the token of a printed plan (LGA-061).
     source: "#the-loop"
     tests:
       - go ./cmd/naut TestLogixDeployRefusals
@@ -1308,7 +1308,11 @@ claims:
       refused: the plan is printed and the download refused, nothing sent,
       exit status 4. Allowed, it still needs --confirm with the
       controller's name, whatever the mode, and every check of the
-      download still applies; a --comm-path that is not the target's is
+      download still applies; `naut logix deploy --download --yes` also
+      needs the token of a plan an earlier run printed (--plan), and
+      without one prints the plan and the command that confirms it, sends
+      nothing and exits 1 (`naut logix download` has no plan and goes in
+      one command); a --comm-path that is not the target's is
       refused, and so is a logixd that is not target.logix.agent when the
       manifest sets one. A loud DOWNLOAD CONFIRMED BY FLAGS line naming
       the controller, its path and the logixd goes out after the build
@@ -1328,6 +1332,7 @@ claims:
     source: "#downloads-confirmed-by-flags"
     tests:
       - go ./logix/deploy TestDownloadConfirmedByFlags
+      - go ./logix/deploy TestAPlannedTokenConfirmsItsDownload
       - go ./logix/deploy TestFBDDownloadConfirmedByFlags
       - go ./logix/deploy TestDownloadNeedsTheControllersNameTyped
       - go ./cmd/naut TestLogixServeEditorWritesNeedDownloadsAllowed
@@ -2012,6 +2017,7 @@ claims:
       - go ./cmd/naut TestLogixDownloadProjectAPresetAlone
       - go ./cmd/naut TestLogixDownloadProjectAnotherControllerBeforeTheDownload
       - go ./cmd/naut TestLogixDownloadProjectKeptDefinitions
+      - go ./cmd/naut TestLogixDownloadProjectKeptDefinitionBuiltOnAReshapedOne
       - go ./cmd/naut TestLogixDownloadProjectAliasRefused
       - go ./cmd/naut TestLogixDownloadProjectReadBackRefusesByName
       - go ./cmd/naut TestLogixDownloadProjectInDoubtLeavesTheBase

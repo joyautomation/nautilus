@@ -43,6 +43,7 @@ import (
 //     its serial cannot be read (MismatchError);
 //   - the typed confirmation is not the controller's name, or is missing
 //     for a controller in Run (ConfirmError);
+//   - it is confirmed by flags and names no plan (PlanFirstError);
 //   - the plan the person confirmed no longer describes the controller
 //     (PlanChangedError): its logic, I/O, tag set or identity changed, or
 //     the source or the options did.
@@ -494,6 +495,16 @@ func (e *ConfirmError) Error() string {
 	return fmt.Sprintf("the confirmation %q is not the controller's name %q: nothing sent", e.Got, e.Want)
 }
 
+// planFirst is why a download confirmed by flags without its plan's token
+// is refused. Two runs, always: what goes is a plan an earlier run printed.
+const planFirst = "plan first: `naut logix deploy --download` without --yes prints the plan and sends nothing, and the command it ends with confirms that plan by its token (--plan)"
+
+// PlanFirstError refuses a download confirmed by flags that names no plan
+// (Options.Plan): nobody read the one it would go on. Nothing was sent.
+type PlanFirstError struct{}
+
+func (e *PlanFirstError) Error() string { return "download refused, nothing sent: " + planFirst }
+
 // PlanChangedError refuses a download whose confirmed plan no longer
 // describes the controller.
 type PlanChangedError struct{ Confirmed, Now string }
@@ -906,8 +917,12 @@ func (p *DownloadPlan) check(o Options) error {
 	return nil
 }
 
+// CheckConfirmation is confirm for a caller that holds a build's plan: why
+// a download of it confirmed as o says would be refused, nil for none.
+func (p *DownloadPlan) CheckConfirmation(o Options) error { return p.confirm(o) }
+
 // confirm refuses a download whose typed confirmation or reviewed plan
-// does not match.
+// does not match, or, confirmed by flags, names no plan.
 func (p *DownloadPlan) confirm(o Options) error {
 	want := p.Confirmation()
 	switch o.ByFlags {
@@ -930,6 +945,9 @@ func (p *DownloadPlan) confirm(o Options) error {
 			mode = "an unread"
 		}
 		return &ConfirmError{Want: want, Mode: mode}
+	}
+	if o.Plan == "" && o.ByFlags == ByFlagsAllowed {
+		return &PlanFirstError{}
 	}
 	if o.Plan != "" && o.Plan != p.Token {
 		if p.checkedToken != "" && o.Plan == p.checkedToken {

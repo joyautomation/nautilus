@@ -1345,8 +1345,9 @@ and build it, and then:
   cannot be read at first, it goes, with a line that starts with NOT CHECKED.
 - with `--download` alone, prints the download's **plan** and sends
   nothing (below);
-- with `--download --yes --confirm <controller>`, downloads the project,
-  if the manifest allows a download confirmed by flags (below). **That
+- with `--download --yes --confirm <controller> --plan <token>`, downloads
+  the project as that plan says, if the manifest allows a download confirmed
+  by flags (below). **That
   stops the controller.** The controller must be in Program mode already,
   or pass `--program-mode`. Tag values are kept (below); `--reset-values`
   starts every tag at the project's value instead.
@@ -1373,7 +1374,9 @@ DOWNLOAD to DemoLine at AB_ETH-1\192.0.2.21 (plan 2ba33c647617e1b0)
 It ends with the command that downloads exactly that plan:
 `naut logix deploy --download --yes --program-mode --confirm DemoLine --plan
 2ba33c647617e1b0`. `--confirm` is the controller's name as you type it;
-`--plan` is the plan's token. The download uploads the controller again
+`--plan` is the plan's token, and `--yes` needs it: without one the command
+prints the plan and the command that confirms it, sends nothing and exits
+with status 1. The download uploads the controller again
 and refuses, with nothing sent, when the controller no longer matches the
 plan: its logic, I/O modules, tag set (names and types) or identity
 changed, or the project (its source or `nautilus.yaml`), the options
@@ -1446,8 +1449,8 @@ Before anything is sent, a download is also refused when:
 ### Downloads confirmed by flags
 
 `--yes --confirm <controller>` is a download confirmed by flags: a
-script, a pipeline or a recalled shell command can type it, and nobody
-has to read the plan first. So it goes only to a controller whose
+script, a pipeline or a recalled shell command can type it. So it needs the
+token of a plan an earlier run printed (`--plan`), and it goes only to a controller whose
 project allows it, in a line someone reviews:
 
 ```yaml
@@ -1462,7 +1465,7 @@ audit:
 
 Without it (or with `downloads: refused`), the download prints its plan
 and is refused, with nothing sent and exit status 4. Allowed changes
-nothing else: the name is still needed, and every check above still
+nothing else: the name and the plan's token are still needed, and every check above still
 applies. A `--comm-path` that is not `target.logix.comm-path` is refused
 too, also with exit status 4, because the opt-in covers the controller
 the manifest names and no other. The same goes for the logixd: when the
@@ -1486,7 +1489,9 @@ any other value.
 path and say `downloads: allowed`. Without `--comm-path` it downloads to
 the manifest's path, through the manifest's logixd by default, and, with
 `target.logix.serial` set, it reads the controller's serial first and
-refuses another unit or a serial it cannot read (exit status 1).
+refuses another unit or a serial it cannot read (exit status 1). This
+command shows no plan and still goes in one command; for a download you
+review first, use `naut logix deploy --download`.
 
 #### Its audit entry
 
@@ -1590,6 +1595,12 @@ only: an `--agent` or `$NAUTILUS_LOGIXD_URL` naming another is refused.
 It also needs `audit.path` in the manifest, where it records its audit
 entry (#1784).
 
+**Breaking (v0.24):** `naut logix deploy --download --yes --confirm NAME`
+without `--plan` no longer downloads. It prints the plan and the command that
+confirms it, sends nothing and exits with status 1. A script that downloaded
+in one command now takes two: `naut logix deploy --download` for the plan,
+then, once someone has read it, the command it ends with.
+
 `--program-mode` puts the controller in Program mode as a step of its
 own, and reads the mode back. A controller that stays in Run (its
 keyswitch in RUN) is refused, nothing downloaded and still running. The
@@ -1641,7 +1652,8 @@ place in the tag's packed data is not known (a `BOOL` pin's, an Add-On
 Instruction's parameter: keep the controller's value in the source).
 
 `naut logix download <project.ACD>`, which sends a Logix Designer project
-as it is, needs `--yes --confirm <controller>` too, and
+as it is, shows no plan and goes in one command. It needs
+`--yes --confirm <controller>` too, and
 `--project <dir>`: a project whose `target.logix` names the controller
 (`controller:` is the ACD's name, `comm-path:` is where it goes; a
 `--comm-path` is refused when it is not the target's) and says
@@ -1952,7 +1964,7 @@ Nothing is sent, and the reason is named, for:
   import (a download would replace it);
 - a new tag that no routine of the download names;
 - a routine that names an alias tag: what an import does to an alias is not
-  measured yet, so send such a routine with an online edit;
+  measured yet, so change such a routine in Studio;
 - a definition no program uses that a write of the whole project refuses (its
   source edited since the import, say);
 - `--yes` without the plan's `--plan` token: plan first;

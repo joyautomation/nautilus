@@ -140,7 +140,9 @@ to a logixd agent on the licensed Windows machine (tools/logixd):
                                        --project's target.logix names the
                                        controller and says writes: allowed.
   naut logix download <proj.ACD>   Download a project to a controller.
-                                       STOPS it and resets tags; needs --yes --confirm <name>
+                                       STOPS it and resets tags, in one command and with
+                                       no plan shown ("naut logix deploy --download" has
+                                       one); needs --yes --confirm <name>
                                        and --project <dir> whose target.logix names the
                                        controller and says downloads: allowed
                                        (its agent and serial, when set, must match);
@@ -182,7 +184,8 @@ to a logixd agent on the licensed Windows machine (tools/logixd):
                                        on the controller named by
                                        target: logix — as an online edit
                                        (--online) or a download
-                                       (--download --yes). Experimental.
+                                       (--download prints its plan and the
+                                       command that confirms it). Experimental.
                                        "naut logix deploy -h" for the flags.
 
 Import flags:

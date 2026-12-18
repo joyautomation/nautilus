@@ -215,8 +215,9 @@ func TestAFailedTransferRecordsNoPreset(t *testing.T) {
 
 	f, cl := newFakeAgent(t, running)
 	f.downloadKeeps = true
-	rep, err := Run(context.Background(), dlySrc("T#9S", "Go"), Options{Client: cl, Target: target(), Mode: Download, Writes: WritesAllowed, ByFlags: ByFlagsAllowed, Confirm: "DemoLine", ProgramMode: true, PresetBase: baseAt("")})
-	if err == nil || rep.Verified || rep.HeldPresets != nil {
+	token := plannedToken(t, dlySrc("T#9S", "Go"), Options{Client: cl, Target: target()})
+	rep, err := Run(context.Background(), dlySrc("T#9S", "Go"), Options{Client: cl, Target: target(), Mode: Download, Writes: WritesAllowed, ByFlags: ByFlagsAllowed, Plan: token, Confirm: "DemoLine", ProgramMode: true, PresetBase: baseAt("")})
+	if !errors.As(err, new(*OutcomeUnknownError)) || rep.Verified || rep.HeldPresets != nil {
 		t.Errorf("download that did not take: err = %v, verified %v, records %v; want an error and nothing recorded", err, rep.Verified, rep.HeldPresets)
 	}
 }
@@ -237,7 +238,8 @@ func TestAVerifiedDownloadRecordsItsPresets(t *testing.T) {
 	} {
 		f, cl := newFakeAgent(t, withPRE(t, dlySrc("T#2S", "/Go"), "7000"))
 		f.readBack = c.readBack
-		rep, err := Run(context.Background(), dlySrc("T#2S", "Go"), Options{Client: cl, Target: target(), Mode: Download, Writes: WritesAllowed, ByFlags: ByFlagsAllowed, Confirm: "DemoLine", ProgramMode: true, PresetBase: baseAt("2000")})
+		token := plannedToken(t, dlySrc("T#2S", "Go"), Options{Client: cl, Target: target()})
+		rep, err := Run(context.Background(), dlySrc("T#2S", "Go"), Options{Client: cl, Target: target(), Mode: Download, Writes: WritesAllowed, ByFlags: ByFlagsAllowed, Plan: token, Confirm: "DemoLine", ProgramMode: true, PresetBase: baseAt("2000")})
 		if err != nil || !rep.Verified || rep.HeldPresets == nil {
 			t.Fatalf("%s: err = %v, verified %v, records %v; want a verified download that records", c.name, err, rep != nil && rep.Verified, rep.HeldPresets)
 		}

@@ -128,8 +128,7 @@ func RunProjectDownload(ctx context.Context, o Options, e ProjectDownload) (*Rep
 		return refuse("a project that records its Logix programs is downloaded onto the controller's own project, uploaded first: set target.logix.comm-path")
 	}
 	if o.Mode == Download && o.Plan == "" {
-		// Two runs, always: what goes is the plan a person read, by its token.
-		return refuse("plan first: `naut logix deploy --download` without --yes prints the plan and sends nothing, and the command it ends with confirms that plan by its token (--plan)")
+		return refuse(planFirst)
 	}
 	if o.ResetValues {
 		return refuse("--reset-values: such a download keeps every value as of the controller's upload, but for the block settings the plan sends; the project holds no values to reset to")
@@ -633,7 +632,7 @@ func (p *OntoPlan) downloadPartials(uf *l5x.File, expected []byte) ([]projectPar
 		ctlKeys, progKeys := scopeKeys(j.pg, j.body)
 		if aliases := aliasesIn(expected, span, append(slices.Clone(ctlKeys), progKeys...)); len(aliases) > 0 {
 			for _, a := range aliases {
-				why = append(why, fmt.Sprintf("alias tag %s: routine %s names it, and what an overwrite import does to an alias is not measured yet, so such a routine is not downloaded; send it with an online edit, or change it in Studio", a, j.name))
+				why = append(why, fmt.Sprintf("alias tag %s: routine %s names it, and what an overwrite import does to an alias is not measured yet, so such a routine is not downloaded; change it in Studio", a, j.name))
 			}
 			continue
 		}

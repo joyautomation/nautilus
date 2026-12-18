@@ -146,9 +146,9 @@ func TestLogixDeployNeedsDownloadWayOut(t *testing.T) {
 		name, file, src, want, never string
 	}{
 		{"ladder", "Fill.ld", "PROGRAM Fill\nVAR X : BOOL; Y : BOOL; END_VAR\nLD\n  RUNG r X ( Y )\nEND_LD\nEND_PROGRAM\n",
-			"use --download --yes", "not in the Logix subset yet"},
+			"naut logix deploy --download prints the plan of a download, and the command that confirms it", "not in the Logix subset yet"},
 		{"FBD", "Fill.fbd", "PROGRAM Fill\nVAR X : BOOL; Y : BOOL; END_VAR\nFBD\n  NETWORK\n  Y := X\nEND_FBD\nEND_PROGRAM\n",
-			"use --download --yes", "not in the Logix subset yet"},
+			"naut logix deploy --download prints the plan of a download, and the command that confirms it", "not in the Logix subset yet"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, url, stop := newFakeLogixd(t)

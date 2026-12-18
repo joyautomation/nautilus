@@ -66,10 +66,11 @@ func differsFrom(expected, after []byte) (*verified, error) {
 	if err != nil {
 		return nil, err
 	}
-	blind := map[string]bool{}
+	blind, names := map[string]bool{}, map[string]string{}
 	for _, it := range self.Items {
 		if it.Verdict == diff.Refused {
-			blind[itemKey(it.Kind, it.Name)] = true
+			k := itemKey(it.Kind, it.Name)
+			blind[k], names[k] = true, it.Kind+" "+it.Name
 		}
 	}
 	var want, have map[string][]byte
@@ -81,9 +82,10 @@ func differsFrom(expected, after []byte) (*verified, error) {
 			return nil, err
 		}
 	}
-	seen := map[string]bool{}
+	seen, met := map[string]bool{}, map[string]bool{}
 	for _, it := range rep.Items {
 		k := itemKey(it.Kind, it.Name)
+		met[k] = true
 		line := OntoItem{it.Kind + " " + it.Name, it.Details}
 		switch {
 		case it.Verdict == diff.Refused && blind[k]:
@@ -103,6 +105,12 @@ func differsFrom(expected, after []byte) (*verified, error) {
 			v.text = append(v.text, line)
 		default:
 			v.diffs = append(v.diffs, line.String())
+		}
+	}
+	// The comparison says nothing of protected code only expected has.
+	for _, k := range sortedNames(blind) {
+		if !met[k] {
+			v.diffs = append(v.diffs, names[k]+": gone from the controller's export; naut cannot read its code")
 		}
 	}
 	return v, nil

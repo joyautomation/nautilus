@@ -73,9 +73,10 @@ func TestLogixDeployDownloadSendsTheAuditEntryOnBothCalls(t *testing.T) {
 	dir := flagProject(t, agent, "allowed")
 	journal := filepath.Join(dir, "journal")
 	got := map[string]stamp{}
+	args := withPlan(t, dir, "--download", "--yes", "--program-mode", "--confirm", "Line", "--token", auditToken)
 	takesTheDownload(f, nil)
 	stampsOf(f, got, f.hook)
-	if out, errOut, code := runFlagDeploy(t, dir, "--download", "--yes", "--program-mode", "--confirm", "Line", "--token", auditToken); code != 0 {
+	if out, errOut, code := runFlagDeploy(t, dir, args...); code != 0 {
 		t.Fatalf("exit %d\nstdout: %s\nstderr: %s", code, out, errOut)
 	}
 	intent, _ := wantIntentAndOutcome(t, journalOf(t, journal), "ok", outcomeVerified)

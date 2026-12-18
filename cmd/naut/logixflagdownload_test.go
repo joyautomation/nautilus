@@ -80,6 +80,8 @@ func TestLogixDeployFlagDownloadGate(t *testing.T) {
 		noAgent               bool // refused before the agent is asked anything
 		noPath                bool // the manifest sets no comm-path
 		holds                 string
+		plan                  bool // confirms the plan printed first (--plan)
+		never                 []string
 	}{
 		{
 			// The opt-in decides first: no plan refusal makes it exit 1.
@@ -116,25 +118,61 @@ func TestLogixDeployFlagDownloadGate(t *testing.T) {
 			// The controller never takes what the fake is sent, so the
 			// verify fails after the download: it was sent.
 			name: "allowed: sent, with the loud line", downloads: "allowed", mode: "Run",
-			args: []string{"--download", "--yes", "--program-mode", "--confirm", "Line"}, code: 1, sends: true,
+			args: []string{"--download", "--yes", "--program-mode", "--confirm", "Line"}, code: 1, sends: true, plan: true,
 			stdout: []string{"downloads confirmed by flags: allowed (target.logix.downloads)", loud},
 		},
 		{
 			// Typed at a prompt, a controller already stopped needs no
 			// name; confirmed by flags, it always does.
 			name: "allowed, controller in Program, no --confirm: refused", downloads: "allowed", mode: "Program",
-			args: []string{"--download", "--yes"}, code: 1,
+			args: []string{"--download", "--yes"}, code: 1, plan: true,
 			stderr: []string{"a download confirmed by flags needs the controller's name typed: --confirm Line", "nothing sent"},
 		},
 		{
 			name: "allowed, controller in Run, no --confirm: refused", downloads: "allowed", mode: "Run",
-			args: []string{"--download", "--yes", "--program-mode"}, code: 1,
+			args: []string{"--download", "--yes", "--program-mode"}, code: 1, plan: true,
 			stderr: []string{"--confirm Line", "nothing sent"},
 		},
 		{
 			name: "allowed, wrong name: refused", downloads: "allowed", mode: "Run",
-			args: []string{"--download", "--yes", "--program-mode", "--confirm", "line"}, code: 1,
+			args: []string{"--download", "--yes", "--program-mode", "--confirm", "line"}, code: 1, plan: true,
 			stderr: []string{`the confirmation "line" is not the controller's name "Line"`},
+		},
+		{
+			// One command, no plan anybody read: the plan and how to
+			// confirm it, with the options asked for, and nothing sent.
+			name: "allowed, no --plan: the plan and its command", downloads: "allowed", mode: "Run",
+			args: []string{"--download", "--yes", "--confirm", "Line", "--run-after", "--reset-values"}, code: 1,
+			stdout: []string{"DOWNLOAD to Line at " + flagPath, "THE CONTROLLER STOPS", "difference(s) from what the controller runs"},
+			stderr: []string{"download refused, nothing sent: plan first", "naut logix deploy --download --yes --program-mode --reset-values --run-after --confirm Line --plan "},
+		},
+		{
+			name: "allowed, no --plan, controller in Program: the same", downloads: "allowed", mode: "Program",
+			args: []string{"--download", "--yes", "--confirm", "Line"}, code: 1,
+			stderr: []string{"plan first", "naut logix deploy --download --yes --confirm Line --plan "},
+		},
+		{
+			name: "allowed, no --plan, wrong name: refused by name, no command", downloads: "allowed", mode: "Run",
+			args: []string{"--download", "--yes", "--program-mode", "--confirm", "line"}, code: 1,
+			stdout: []string{"DOWNLOAD to Line at " + flagPath},
+			stderr: []string{`the confirmation "line" is not the controller's name "Line"`}, never: []string{"--plan "},
+		},
+		{
+			name: "allowed, no --plan, no name: refused by name, no command", downloads: "allowed", mode: "Run",
+			args: []string{"--download", "--yes", "--program-mode"}, code: 1,
+			stderr: []string{"--confirm Line", "nothing sent"}, never: []string{"--plan "},
+		},
+		{
+			name: "allowed, no --plan, a plan that is refused: why, no command", downloads: "allowed", mode: "Run",
+			holds: strings.Replace(emptyLine, `Name="Line"`, `Name="Boiler"`, 1),
+			args:  []string{"--download", "--yes", "--program-mode", "--confirm", "Boiler"}, code: 1,
+			stdout: []string{"REFUSED: the controller holds project \"Boiler\""},
+			stderr: []string{"the controller holds project \"Boiler\""}, never: []string{"--plan "},
+		},
+		{
+			name: "allowed, the token of no plan: refused", downloads: "allowed", mode: "Run",
+			args: []string{"--download", "--yes", "--program-mode", "--confirm", "Line", "--plan", "0123456789abcdef"}, code: 1,
+			stderr: []string{"the controller changed since the plan you confirmed (plan 0123456789abcdef"},
 		},
 		{
 			name: "allowed, --comm-path elsewhere: refused before the agent", downloads: "allowed", mode: "Run",
@@ -144,7 +182,7 @@ func TestLogixDeployFlagDownloadGate(t *testing.T) {
 		{
 			// The manifest's spelling, not the flag's.
 			name: "allowed, --comm-path the target's: sent", downloads: "allowed", mode: "Run",
-			args: []string{"--download", "--yes", "--program-mode", "--confirm", "Line", "--comm-path", strings.ToLower(flagPath)}, code: 1, sends: true,
+			args: []string{"--download", "--yes", "--program-mode", "--confirm", "Line", "--comm-path", strings.ToLower(flagPath)}, code: 1, sends: true, plan: true,
 			stdout: []string{loud, "DOWNLOAD to Line at " + flagPath},
 		},
 		{
@@ -171,12 +209,11 @@ func TestLogixDeployFlagDownloadGate(t *testing.T) {
 				path = ""
 			}
 			dir := flagProjectAt(t, agent, path, c.downloads)
-			var errOut string
-			var code int
-			out := captureStdout(t, func() int {
-				errOut, code = captureStderr(t, func() int { return runLogixDeploy(append(c.args, dir)) })
-				return code
-			})
+			args := c.args
+			if c.plan {
+				args = withPlan(t, dir, args...)
+			}
+			out, errOut, code := runFlagDeploy(t, dir, args...)
 			if code != c.code {
 				t.Fatalf("exit %d, want %d\nstdout: %s\nstderr: %s", code, c.code, out, errOut)
 			}
@@ -197,6 +234,11 @@ func TestLogixDeployFlagDownloadGate(t *testing.T) {
 			for _, w := range c.stderr {
 				if !strings.Contains(errOut, w) {
 					t.Errorf("stderr lacks %q:\n%s", w, errOut)
+				}
+			}
+			for _, w := range c.never {
+				if strings.Contains(errOut, w) {
+					t.Errorf("stderr has %q:\n%s", w, errOut)
 				}
 			}
 			if !c.sends && strings.Contains(out, "DOWNLOAD CONFIRMED BY FLAGS") {
@@ -332,12 +374,10 @@ func TestLogixDeployFlagDownloadStaysOnTheProjectsAgent(t *testing.T) {
 			if c.flag != "" {
 				args = append(args, "--agent", pick[c.flag])
 			}
-			var errOut string
-			var code int
-			out := captureStdout(t, func() int {
-				errOut, code = captureStderr(t, func() int { return runLogixDeploy(append(args, dir)) })
-				return code
-			})
+			if c.viaA {
+				args = withPlan(t, dir, args...)
+			}
+			out, errOut, code := runFlagDeploy(t, dir, args...)
 			if code != c.code || !strings.Contains(errOut, c.stderr) {
 				t.Fatalf("exit %d, want %d %q\nstdout: %s\nstderr: %s", code, c.code, c.stderr, out, errOut)
 			}

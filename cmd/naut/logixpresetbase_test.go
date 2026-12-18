@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -187,7 +188,7 @@ func TestLogixDeployOnlineJudgesAPresetByTheBase(t *testing.T) {
 			before, _ := os.ReadFile(filepath.Join(dir, deploy.BaseName))
 			writeFiles2(t, dir, map[string]string{"Fill.ld": c.src})
 			out, errOut, code := deployOnline(t, url, dir, "--online")
-			if code != 1 || imported(f) || !strings.Contains(errOut, c.want) || !strings.Contains(errOut, "use --download --yes") {
+			if code != 1 || imported(f) || !strings.Contains(errOut, c.want) || !strings.Contains(errOut, "naut logix deploy --download prints the plan") {
 				t.Errorf("exit %d, imported %v; want a refusal with %q\n%s%s", code, imported(f), c.want, out, errOut)
 			}
 			if after, _ := os.ReadFile(filepath.Join(dir, deploy.BaseName)); string(after) != string(before) {
@@ -266,7 +267,11 @@ func TestLogixDeployOnlineJudgesAPresetByTheBase(t *testing.T) {
 			withBase(t, dir, "2000")
 			c.fail(f)
 			writeFiles2(t, dir, map[string]string{"Fill.ld": c.src})
-			out, errOut, code := deployOnline(t, url, dir, c.args...)
+			args := c.args
+			if args[0] == "--download" {
+				args = withPlan(t, dir, append(slices.Clone(args), "--agent", url)...)
+			}
+			out, errOut, code := deployOnline(t, url, dir, args...)
 			if code != 1 || !strings.Contains(errOut, "OUTCOME UNKNOWN") {
 				t.Fatalf("exit %d; want a transfer in doubt\n%s%s", code, out, errOut)
 			}

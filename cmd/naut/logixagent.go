@@ -59,7 +59,9 @@ const logixAgentUsage = `naut logix — agent-backed verbs (need a logixd agent)
                                   ONLINE EDIT of a running controller.
   naut logix download <project.ACD>
                                   Download a whole project to a controller.
-                                  STOPS IT and resets its tags — requires
+                                  STOPS IT and resets its tags. It shows no
+                                  plan and goes in one command (naut logix
+                                  deploy --download shows one) — requires
                                   --yes --confirm <name> and --project <dir>
                                   whose target.logix names the controller
                                   and says downloads: allowed; its agent

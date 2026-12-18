@@ -322,13 +322,20 @@ func TestDownloadConfirmedByFlags(t *testing.T) {
 		{"the zero value, in Run", "Run", "DemoLine", Unconfirmed, true, "does not say how it was confirmed"},
 		{"allowed, program, no name", "Program", "", ByFlagsAllowed, false, "needs the controller's name typed: --confirm DemoLine"},
 		{"allowed, wrong name", "Program", "demoline", ByFlagsAllowed, false, "is not the controller's name"},
+		{"allowed, named, no plan", "Program", "DemoLine", ByFlagsAllowed, false, "download refused, nothing sent: plan first"},
+		{"allowed, run, named, no plan", "Run", "DemoLine", ByFlagsAllowed, true, "download refused, nothing sent: plan first"},
 		{"allowed, program, named", "Program", "DemoLine", ByFlagsAllowed, false, ""},
 		{"allowed, run, named", "Run", "DemoLine", ByFlagsAllowed, true, ""},
 	} {
 		f, c := newFakeAgent(t, running(t))
 		f.mode = tc.mode
+		token := ""
+		if !strings.HasSuffix(tc.name, "no plan") {
+			token = plannedToken(t, src, Options{Client: c, Target: keepTarget(t)})
+		}
+		planned := len(writes(f))
 		var log []string
-		rep, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ProgramMode: tc.programMode, Confirm: tc.confirm, ByFlags: tc.by,
+		rep, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ProgramMode: tc.programMode, Confirm: tc.confirm, ByFlags: tc.by, Plan: token,
 			Log: func(format string, a ...any) { log = append(log, fmt.Sprintf(format, a...)) }})
 		all := strings.Join(log, "\n")
 		loud := strings.Contains(all, "DOWNLOAD CONFIRMED BY FLAGS of DemoLine at ")
@@ -347,11 +354,49 @@ func TestDownloadConfirmedByFlags(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want %q", tc.name, err, tc.want)
 		}
-		if w := writes(f); len(w) > 0 {
+		if w := writes(f)[planned:]; len(w) > 0 {
 			t.Errorf("%s: wrote %v", tc.name, w)
 		}
 		if loud {
 			t.Errorf("%s: the loud line went out for a refused download:\n%s", tc.name, all)
+		}
+	}
+}
+
+// plannedToken is the token of the plan a build of src prints.
+func plannedToken(t *testing.T, src string, o Options) string {
+	t.Helper()
+	o.Mode = BuildOnly
+	rep, err := Run(context.Background(), src, o)
+	if err != nil || rep.Plan == nil || rep.Plan.Token == "" {
+		t.Fatalf("no plan: %v", err)
+	}
+	return rep.Plan.Token
+}
+
+// Every download that can go has a plan whose token confirms it: a build
+// and a download work the token out at different points, and a script has
+// no other way in. A controller with no project included.
+func TestAPlannedTokenConfirmsItsDownload(t *testing.T) {
+	src := keepSource(t)
+	for _, tc := range []struct {
+		name, mode string
+		up         []byte
+		o          Options
+	}{
+		{"a controller with no project", "Program", nil, Options{}},
+		{"--reset-values", "Run", running(t), Options{ProgramMode: true, ResetValues: true}},
+		{"--run-after", "Run", running(t), Options{ProgramMode: true, RunAfter: true}},
+		{"--remove-modules", "Program", withModules(t, running(t), "Out1:1756-OB16E"), Options{RemoveModules: true}},
+	} {
+		f, c := newFakeAgent(t, tc.up)
+		f.mode = tc.mode
+		o := tc.o
+		o.Client, o.Target, o.Confirm, o.ByFlags = c, keepTarget(t), "DemoLine", ByFlagsAllowed
+		o.Plan = plannedToken(t, src, o)
+		o.Mode = Download
+		if rep, err := Run(context.Background(), src, o); err != nil || !rep.Verified {
+			t.Errorf("%s: err = %v", tc.name, err)
 		}
 	}
 }
@@ -372,6 +417,7 @@ func TestFlagDownloadLoudLineIsTheLastThingBeforeTheWrite(t *testing.T) {
 	} {
 		f, c := newFakeAgent(t, running(t))
 		f.mode = "Run"
+		token := plannedToken(t, src, Options{Client: c, Target: keepTarget(t)})
 		var mu sync.Mutex
 		var events []string
 		add := func(e string) {
@@ -389,7 +435,7 @@ func TestFlagDownloadLoudLineIsTheLastThingBeforeTheWrite(t *testing.T) {
 				f.mode = tc.moveTo
 			}
 		}
-		_, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ProgramMode: true, Confirm: "DemoLine", ByFlags: ByFlagsAllowed,
+		_, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ProgramMode: true, Confirm: "DemoLine", ByFlags: ByFlagsAllowed, Plan: token,
 			Log: func(format string, a ...any) { add(fmt.Sprintf(format, a...)) }})
 		mu.Lock()
 		ev := append([]string{}, events...)
@@ -656,6 +702,7 @@ func TestBeforeDownloadIsTheRecordBeforeTheWrite(t *testing.T) {
 	} {
 		f, c := newFakeAgent(t, running(t))
 		f.mode = "Run"
+		token := plannedToken(t, src, Options{Client: c, Target: keepTarget(t)})
 		var mu sync.Mutex
 		var events []string
 		add := func(e string) {
@@ -674,7 +721,7 @@ func TestBeforeDownloadIsTheRecordBeforeTheWrite(t *testing.T) {
 			}
 		}
 		calls := 0
-		_, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ProgramMode: true, Confirm: "DemoLine", ByFlags: ByFlagsAllowed,
+		_, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ProgramMode: true, Confirm: "DemoLine", ByFlags: ByFlagsAllowed, Plan: token,
 			Log: func(format string, a ...any) { add(fmt.Sprintf(format, a...)) },
 			BeforeDownload: func(rep *Report) (string, error) {
 				calls++
