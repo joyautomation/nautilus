@@ -722,6 +722,7 @@ func (rt *routine) lower(i int, pr *parsed) {
 	header, lines := rungComment(pr.rg.Comment)
 	// A continuation rung (XIC(inst.DN) after the block's rung) folds in:
 	// its rest, on the block's rung, with power from Q.
+	last, ran := i, pr.terms // the last rung folded in, and what they all run
 	for j, next := range rt.rungs {
 		if next.cont != pr || next.drop {
 			continue
@@ -774,6 +775,10 @@ func (rt *routine) lower(i int, pr *parsed) {
 		}
 		next.drop = true
 		rt.p.imported++
+		last, ran = j, slices.Concat(ran, next.terms)
+	}
+	if len(bodies) == 1 {
+		rt.foldOutputCopies(last, ran, bodies[0])
 	}
 	for k, body := range bodies {
 		name := fmt.Sprintf("r%d", pr.rg.Number)
@@ -800,6 +805,88 @@ func (rt *routine) lower(i int, pr *parsed) {
 	}
 	rt.p.imported++
 }
+
+// foldOutputCopies binds `Out => tag` on the calls in body for the rungs
+// right after rung i that the writer wrote for such a binding
+// (l5x.OutputCopy), in the writer's order, so the trip back gives the same
+// rungs. terms is what the body was lowered from. Only the form that holds
+// its target is the writer's for certain: a plain copy is folded where a
+// holding one comes after it, and is a rung of its own anywhere else, as it
+// was. A copy whose target is named on the rung after the call stays too:
+// the controller copies after the rung, and nautilus at the call.
+func (rt *routine) foldOutputCopies(i int, terms []l5x.Term, body []string) {
+	binds, sure, at := []func(){}, 0, 0
+	for _, next := range rt.rungs[i+1:] {
+		if next.drop || strings.TrimSpace(next.rg.Comment) != "" {
+			break
+		}
+		k, held, bind := rt.outputCopy(at, terms, body, next.terms)
+		if bind == nil {
+			break
+		}
+		at = k
+		binds = append(binds, func() { bind(); next.drop = true; rt.p.imported++ })
+		if held {
+			sure = len(binds)
+		}
+	}
+	for _, bind := range binds[:sure] {
+		bind()
+	}
+}
+
+// outputCopy finds the call in terms[from:] that rung copy copies an output
+// of, whether that copy holds its target, and what binds it (nil for none).
+func (rt *routine) outputCopy(from int, terms []l5x.Term, body []string, copy []l5x.Term) (at int, held bool, bind func()) {
+	for k := from; k < len(terms); k++ {
+		in := terms[k].Instr
+		if in == nil || len(in.Args) == 0 {
+			continue
+		}
+		a, f := rt.im.aois[strings.ToLower(in.Mnemonic)], rt.sc.lookup(in.Args[0])
+		if a == nil || f == nil {
+			continue
+		}
+		held := aoiEnableOut(a) && rt.im.stopsPower(terms[:k])
+		out, target, ok := l5x.ReadOutputCopy(a, in.Args[0], copy, held)
+		if !ok || rt.copiedLate(terms[k+1:], in, target) {
+			continue
+		}
+		ref, err := rt.ref(target, "")
+		for e := len(body) - 1; err == nil && e >= 0; e-- {
+			if head, isCall := strings.CutSuffix(body[e], ")"); isCall && strings.HasPrefix(head, f.name+":") {
+				return k, held, func() {
+					head = strings.TrimSuffix(body[e], ")")
+					if !strings.HasSuffix(head, "(") {
+						head += ", "
+					}
+					body[e] = head + l5x.Ident(out) + " => " + ref + ")"
+					rt.markWritten(target)
+				}
+			}
+		}
+	}
+	return 0, false, nil
+}
+
+// copiedLate reports that a copy made after the rung is not one made at the
+// call: what follows the call on the rung names the target (or the index in
+// it), or calls the same instance again.
+func (rt *routine) copiedLate(after []l5x.Term, call *l5x.Instr, target string) bool {
+	bases := append(rt.aliasNames(baseOf(target)), strings.ToLower(baseOf(target)))
+	if m := indexTagRe.FindStringSubmatch(target); m != nil {
+		bases = append(bases, strings.ToLower(m[1]))
+	}
+	late := false
+	walkTerms(after, func(in *l5x.Instr) {
+		late = late || strings.EqualFold(in.Mnemonic, call.Mnemonic) && len(in.Args) > 0 && strings.EqualFold(in.Args[0], call.Args[0]) ||
+			slices.ContainsFunc(in.Args, func(a string) bool { return slices.Contains(bases, strings.ToLower(baseOf(a))) })
+	})
+	return late
+}
+
+// indexTagRe finds the tag that indexes an operand, Level[i].
+var indexTagRe = regexp.MustCompile(`\[\s*([A-Za-z_][A-Za-z0-9_:]*)`)
 
 // keepCallOrSkip is keepOrSkip for rung i, which may be an Add-On
 // Instruction call the pre-pass folded its en_ helper rung into. Kept as
@@ -2230,6 +2317,9 @@ func (rt *routine) ref(a string, blockType string) (string, *refusal) {
 	}
 	if m := rt.stringMember(a); m != "" {
 		return "", refuse("string", "%s: a string's %s has no form outside ST yet (#1842)", a, m)
+	}
+	if strings.EqualFold(rest, ".EnableIn") && rt.im.aois[strings.ToLower(f.dtype)] != nil {
+		return "", refuse("AOI", "%s is the rung-in of the last call of %s, which a nautilus block has no member for", a, base)
 	}
 	out, err := rt.accessors(rest)
 	if err != nil {

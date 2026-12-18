@@ -596,3 +596,25 @@ parameters (task logix-required-false-ladder). Before its tag:
     before, but no Logix build accepts the rung it wrote.
 
 After that release, remove this paragraph.
+
+The first release whose Logix copy rungs hold their target while the call is
+skipped (task logix-copy-rung-false). Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries these lines:**
+  - **`Out => tag` on a ladder call behind a condition no longer writes its
+    tag on a Logix controller while the condition is false**, when the block's
+    `ENO` is marked `@logix enable-out: true`. nautilus always left the tag
+    alone then; the controller copied the output on every scan, over
+    anything else that wrote the tag. The copy rung now reads the call's
+    `EnableIn`, so the next diff, online edit or download shows those rungs as
+    changed. Every other copy rung keeps its text. An online edit takes the
+    change in a program; inside another block's body it needs a download.
+  - **A project imported from such a controller still has the old copies as
+    rungs of their own** (`{ n := p1.Total }`), which run on every scan in
+    nautilus too. Move them into the call as `Total => n` where the tag should
+    hold instead.
+  - **A call with such an `=>` is refused when the same instance is called
+    again later on its rung.** The copy runs after both calls, so it took the
+    last call's value. Give the second call its own instance or its own rung.
+
+After that release, remove this paragraph.

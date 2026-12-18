@@ -819,7 +819,8 @@ the first unbound BOOL input, is the power-in, any other input the call
 leaves out is the instance's own parameter (`inst.In`, which stores its
 value back unchanged; measured on a v38 controller, #1977), and a call with a rung
 condition in front of it moves to a helper rung so the instruction sits
-first — with one copy rung per `=>` binding. `VAR_EXTERNAL` inside a
+first — with one copy rung per `=>` binding (`l5x.OutputCopy`; a call the
+controller can skip holds its targets by its stored `EnableIn`). `VAR_EXTERNAL` inside a
 block is refused (an AOI sees only its parameters). The L5X reader's
 `LogicOf` includes AOI definitions, so drift and the deploy diff see a
 changed block, and a changed definition forces a download: Logix does

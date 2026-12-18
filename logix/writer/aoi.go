@@ -3,6 +3,7 @@ package writer
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/fbcatalog"
@@ -35,7 +36,9 @@ import (
 //     BOOL VAR_OUTPUT) as XIC(inst.Out), or from the condition tag when
 //     the block has no BOOL output.
 //   - `Out => tag` is a copy rung after the call (OTE for a BOOL, MOVE
-//     otherwise).
+//     otherwise). Logix skips a bare call (an ENO marked enable-out) while
+//     its rung-in is false, and nautilus then leaves the tag alone: the
+//     copy rung holds it too (l5x.OutputCopy).
 //   - VAR_EXTERNAL inside a block has no Logix equivalent (an AOI cannot
 //     reach a controller tag) and is refused; promote it to a parameter.
 //
@@ -682,8 +685,9 @@ func powerPins(params []aoiParam) (in, out string) {
 // aoiCall lowers a ladder call of a user block: a helper rung for the
 // condition when the block takes power, the instruction with its
 // operands, copy rungs for output bindings. It returns the instruction
-// text and the continuation contact.
-func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool) (text, cont string, bare, ok bool) {
+// text and the continuation contact. before and after are the elements
+// either side of the call on its rung.
+func (c *rungCtx) aoiCall(e ld.Element, before, after []ld.Element, partsBefore []string, top, railEnd bool) (text, cont string, bare, ok bool) {
 	a, ok := c.lw.resolveAOI(e.Type, c.r.Line)
 	if !ok {
 		if c.lw.aois[strings.ToLower(e.Type)] == nil && c.lw.blockSourceMissing(e.Type) {
@@ -702,7 +706,11 @@ func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool)
 		return "", "", false, false
 	}
 	bound := map[string]string{} // own value for an input with no operand
-	var captures []rungOut
+	type capture struct {
+		p      *aoiParam
+		target string
+	}
+	var captures []capture
 	for _, arg := range splitArgs(e.Args) {
 		pin, val, isOut, ok := splitBinding(arg)
 		if !ok {
@@ -731,11 +739,7 @@ func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool)
 				bound[strings.ToLower(p.Name)] = target // the call stores it
 				continue
 			}
-			if p.DataType == "BOOL" {
-				captures = append(captures, rungOut{Text: "XIC(" + e.Inst + "." + p.Name + ")OTE(" + target + ")", Source: c.r.Name, Line: c.r.Line})
-			} else {
-				captures = append(captures, rungOut{Text: "MOVE(" + e.Inst + "." + p.Name + "," + target + ")", Source: c.r.Name, Line: c.r.Line})
-			}
+			captures = append(captures, capture{p, target})
 			continue
 		}
 		if p.Usage == "Output" {
@@ -839,7 +843,15 @@ func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool)
 			operands = append(operands, v)
 		}
 	}
-	c.post = append(c.post, captures...)
+	bare = a.enableOut && powerIn == ""
+	held := bare && c.stopsPower(before)
+	for _, cp := range captures {
+		if held && callsInstance(after, e.Inst) {
+			c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:%s is called again later on this rung, and the rung that copies %s to %s runs after both calls, so it would copy the last call's value; give the second call an instance of its own, or a rung of its own", e.Inst, e.Type, cp.p.Name, cp.target)
+			return "", "", false, false
+		}
+		c.post = append(c.post, rungOut{Text: l5x.OutputCopy(e.Inst, cp.p.Name, cp.target, cp.p.DataType == "BOOL", held), Source: c.r.Name, Line: c.r.Line})
+	}
 	text = e.Type + "(" + strings.Join(operands, ",") + ")"
 	switch {
 	case a.enableOut:
@@ -850,7 +862,37 @@ func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool)
 	case enable != "" && enable != "1":
 		cont = "XIC(" + enable + ")"
 	}
-	return text, cont, a.enableOut && powerIn == "", true
+	return text, cont, bare, true
+}
+
+// stopsPower reports an element that can keep the rung's power from what
+// follows it: a contact, a compare, an edge, a branch holding one, and a
+// block that continues on an output. Data, a coil and the clock pass it on.
+// The importer's stopsPower is the same rule on Logix text.
+func (c *rungCtx) stopsPower(elems []ld.Element) bool {
+	return slices.ContainsFunc(elems, func(e ld.Element) bool {
+		switch e.Kind {
+		case "contact", "fn", "edge":
+			return true
+		case "branch":
+			return slices.ContainsFunc(e.Legs, c.stopsPower)
+		case "fb":
+			if isLocalTime(e.Type) || strings.EqualFold(e.Type, setClockType) {
+				return false
+			}
+			a := c.lw.aois[strings.ToLower(e.Type)]
+			return a == nil || a.enableOut || a.powerOut != ""
+		}
+		return false
+	})
+}
+
+// callsInstance reports a call of inst in elems.
+func callsInstance(elems []ld.Element, inst string) bool {
+	return slices.ContainsFunc(elems, func(e ld.Element) bool {
+		return e.Kind == "fb" && strings.EqualFold(e.Inst, inst) ||
+			slices.ContainsFunc(e.Legs, func(leg []ld.Element) bool { return callsInstance(leg, inst) })
+	})
 }
 
 func (lw *lowered) blockSourceMissing(name string) bool {

@@ -199,7 +199,7 @@ func (c *rungCtx) series(elems []ld.Element, top bool) string {
 				if (aoi == nil || !aoi.enableOut) && midCoil() {
 					continue
 				}
-				t, cont, bare, ok := c.aoiCall(e, parts, top, atRail)
+				t, cont, bare, ok := c.aoiCall(e, elems[:i], elems[i+1:], parts, top, atRail)
 				if !ok || (!bare && midCoil()) {
 					continue
 				}
