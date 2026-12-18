@@ -1,7 +1,9 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -130,5 +132,44 @@ func TestRootNamedLikeASkippedDirIsNotSkipped(t *testing.T) {
 		if !bytes.Equal(a, b) {
 			t.Fatalf("a build of a directory called %s holds different files than the same project elsewhere (%d vs %d bytes)", name, len(a), len(b))
 		}
+	}
+}
+
+// A project directory that is itself a key store (own/private in it) ships
+// no key: not a PEM one, which pemPrivateKey would catch anywhere, and not a
+// DER one, which only the store check keeps out.
+func TestRootThatIsAKeyStoreShipsNoKey(t *testing.T) {
+	root := writeFiles(t, map[string]string{
+		"nautilus.yaml":       "name: p\ntasks:\n  - program: program.st\n",
+		"program.st":          "PROGRAM P\nEND_PROGRAM",
+		"own/private/key.der": "\x30\x82\x04\xa4DERKEYBYTES",
+	})
+	runner := filepath.Join(t.TempDir(), "runner")
+	os.WriteFile(runner, []byte("RUNNER"), 0o755)
+	out := filepath.Join(t.TempDir(), "out")
+	if _, err := emitBinary(runner, root, out, "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	st, _ := f.Stat()
+	off, ok := embeddedOffset(f, st.Size())
+	if !ok {
+		t.Fatal("no embedded project")
+	}
+	zr, err := zip.NewReader(io.NewSectionReader(f, off, st.Size()-16-off), st.Size()-16-off)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range zr.File {
+		if strings.Contains(e.Name, "private") || strings.HasSuffix(e.Name, ".der") {
+			t.Fatalf("the binary carries %s", e.Name)
+		}
+	}
+	if len(zr.File) == 0 {
+		t.Fatal("nothing was built in")
 	}
 }
