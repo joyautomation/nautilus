@@ -131,14 +131,17 @@ you need it and a comm path (`naut logix browse` lists the ones it allows).
 naut logix upload --comm-path 'AB_ETH-1\10.0.0.5\Backplane\0' -o Plant.L5X
 
 # 2. Make it a nautilus project. --comm-path and --host go into the manifest.
-naut logix import --project plant Plant.L5X \
-  --comm-path 'AB_ETH-1\10.0.0.5\Backplane\0' --host 10.0.0.5
+naut logix import --project plant \
+  --comm-path 'AB_ETH-1\10.0.0.5\Backplane\0' --host 10.0.0.5 Plant.L5X
 
 # 3. Check it.
 naut check plant
-naut logix diff --project plant Plant.L5X       # nothing should differ yet
+naut logix diff --project plant Plant.L5X       # what it lists is what to look at before you change anything
 
-# 4. Change a rung in plant/, then see the plan and send it.
+# 4. Add `writes: allowed` under target.logix in plant/nautilus.yaml.
+#    It lets nautilus change the running controller; --online is refused without it.
+
+# 5. Change a rung in plant/, then see the plan and send it.
 naut logix deploy plant                          # the plan: nothing is sent
 naut logix deploy --online plant                 # the one routine you changed
 ```
