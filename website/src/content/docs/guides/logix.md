@@ -71,7 +71,13 @@ wrote demoline/MainProgram.ld
 wrote demoline/nautilus.yaml
 wrote demoline/tags/logix.yaml
 1 ladder routine, 1 complete; 2 rungs, 2 carried
+target.logix in nautilus.yaml: comm-path is needed to deploy (...); host is for naut logix serve and online edits (...); agent is optional: ...
 ```
+
+The last line says which `target.logix` keys the import left out and what
+each is for: the `comm-path` is needed to deploy, the `host` is for `naut
+logix serve` and online edits, and the `agent` (the `logixd` URL) is optional,
+since `naut` also reads `NAUTILUS_LOGIXD_URL`.
 
 Every ladder routine becomes a nautilus PROGRAM in ladder source, with its
 rung comments, its tags' descriptions and their initial values
@@ -137,17 +143,20 @@ naut logix deploy plant                          # the plan: nothing is sent
 naut logix deploy --online plant                 # the one routine you changed
 ```
 
-The import ends by listing the `target.logix` keys a deploy still needs and
-you add by hand in `nautilus.yaml`: the `agent` (the `logixd` URL, or set
-`NAUTILUS_LOGIXD_URL`), and the `comm-path` and `host` if you left the flags
-out. It never sets three others, on purpose. `writes: allowed` lets nautilus
-change a running controller, `downloads: allowed` lets it stop one, and
-`serial` pins which controller a download may go to. Add each when you want
-it; [Writes to a running
+The import ends by saying which `target.logix` keys it left out and what each
+is for. The `comm-path` is needed to deploy (the flag above sets it). The `host`
+is for `naut logix serve` and online edits, not for a download. The `agent` is
+optional: `naut` finds `logixd` from `NAUTILUS_LOGIXD_URL`, then its default
+URL, and a manifest `agent:` only pins one. The import never sets three other
+keys, on purpose. `writes: allowed` lets nautilus change a running controller,
+`downloads: allowed` lets it stop one, and `serial` pins which controller a
+download may go to. Add each when you want it; [Writes to a running
 controller](/guides/logix-authoring/#writes-to-a-running-controller) says what
-each allows. The import prints a long list of notes about things Logix does
-at an edge nobody has measured on a controller; it folds them into one line
-per kind, and `--verbose` prints each one.
+each allows. The import prints a long list of notes about things Logix does at
+an edge nobody has measured on a controller. It folds only notes that say the
+same thing in the same words into one line with a count and the places; a note
+that differs, or that says nautilus faults the scan, keeps its own line, and
+`--verbose` prints every note on its own.
 
 The rest of the loop, the plan and its checks, and what an import carries, are
 in [Authoring for Logix](/guides/logix-authoring/#the-loop).
