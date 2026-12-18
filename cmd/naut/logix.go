@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -442,30 +443,40 @@ func runLogixImportProject(f *l5x.File, dir string, opts importer.Options, verbo
 	return 0
 }
 
-// deployKeysLine says which target.logix keys a deploy of the imported
-// project still needs and the import cannot know (the agent never has a
-// flag), and how to set each. writes, downloads and serial are left out on
-// purpose: they are the user's own edit.
+// deployKeysLine says which target.logix keys the import left out and what
+// each is for, and only calls one needed that is: a deploy needs the
+// comm-path. The agent is optional ($NAUTILUS_LOGIXD_URL, then the default
+// URL; a key pins it), and the host is for `naut logix serve` and online
+// edits. writes, downloads and serial are left out on purpose: they are the
+// user's own edit.
 func deployKeysLine(opts importer.Options) string {
-	var missing []string
+	var parts []string
 	if opts.CommPath == "" {
-		missing = append(missing, "comm-path (the FactoryTalk Linx path to the controller; or run the import again with --comm-path)")
+		parts = append(parts, "comm-path is needed to deploy (the FactoryTalk Linx path to the controller; set it, or import again with --comm-path)")
 	}
 	if opts.Host == "" {
-		missing = append(missing, "host (the controller's address, for naut logix serve; or run the import again with --host)")
+		parts = append(parts, "host is for naut logix serve and online edits (the controller's address; set it, or import again with --host)")
 	}
-	missing = append(missing, "agent (the logixd URL; or set $NAUTILUS_LOGIXD_URL, with $NAUTILUS_LOGIXD_TOKEN)")
-	return "before `naut logix deploy`, set in target.logix of " + project.ManifestName + ": " + strings.Join(missing, "; ") + ". writes:, downloads: and serial: are yours to add when you want them; the import never sets them"
+	parts = append(parts, "agent is optional: the logixd URL comes from $NAUTILUS_LOGIXD_URL, then the default, unless you pin one with agent")
+	return "target.logix in " + project.ManifestName + ": " + strings.Join(parts, "; ") + ". writes:, downloads: and serial: are yours to add when you want them; the import never sets them"
 }
 
 // projectNoteLines are the import's notes that are not about one rung, one
-// line each, except that the "not measured on a controller" ones (#1842) fold
-// into one line per reason, with a count and the places. verbose keeps every
-// note on a line of its own.
+// line each, except that notes that say the same thing in the same words (the
+// "not measured on a controller" ones, #1842, repeated once per routine)
+// fold into one line: the note, a count and the places. Notes that differ in
+// any word, in the instruction they name or in whether nautilus faults the
+// scan, stay on lines of their own, so what a note says is never only behind
+// --verbose. verbose keeps every note on a line of its own.
 func projectNoteLines(notes []importer.Note, verbose bool) []string {
 	var lines []string
-	var order []string
-	groups := map[string][]importer.Note{}
+	type group struct {
+		first  importer.Note
+		owners []string
+		n      int
+		at     int // its place in lines
+	}
+	groups := map[string]*group{}
 	for _, n := range notes {
 		if n.Rung >= 0 {
 			continue
@@ -474,26 +485,26 @@ func projectNoteLines(notes []importer.Note, verbose bool) []string {
 			lines = append(lines, "  note: "+n.String())
 			continue
 		}
-		if _, ok := groups[n.Reason]; !ok {
-			order = append(order, n.Reason)
+		key := n.Reason + "\x00" + n.Why + "\x00" + n.Text
+		g := groups[key]
+		if g == nil {
+			g = &group{first: n, at: len(lines)}
+			groups[key] = g
+			lines = append(lines, "")
 		}
-		groups[n.Reason] = append(groups[n.Reason], n)
+		g.n++
+		if n.Owner != "" && !slices.Contains(g.owners, n.Owner) {
+			g.owners = append(g.owners, n.Owner)
+		}
 	}
-	for _, reason := range order {
-		g := groups[reason]
-		var where []string
-		seen := map[string]bool{}
-		for _, n := range g {
-			if n.Owner != "" && !seen[n.Owner] {
-				seen[n.Owner] = true
-				where = append(where, n.Owner)
-			}
+	for _, g := range groups {
+		if g.n == 1 {
+			lines[g.at] = "  note: " + g.first.String()
+			continue
 		}
-		at := ""
-		if len(where) > 0 {
-			at = "; in " + strings.Join(where, ", ")
-		}
-		lines = append(lines, fmt.Sprintf("  note: %s (%s): %s%s; --verbose lists each", plural(len(g), "note"), reason, stmap.NotMeasured, at))
+		one := g.first
+		one.Owner = ""
+		lines[g.at] = fmt.Sprintf("  note: %s (%s; in %s; --verbose lists each)", one.String(), plural(g.n, "time"), strings.Join(g.owners, ", "))
 	}
 	return lines
 }

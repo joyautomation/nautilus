@@ -219,7 +219,11 @@ func (r *Report) Write(w io.Writer, all bool) {
 	fmt.Fprintf(w, "%d items: %d SAME, %d EQUIVALENT-TEXT, %d CHANGED, %d REFUSED, %d NOT-CARRIED\n",
 		len(r.Items), c[Same], c[EquivalentText], c[Changed], c[Refused], c[NotCarried])
 	if n := c[EquivalentText]; n > 0 {
-		fmt.Fprintf(w, "%s only in text (a comment, spacing or spelling), listed above with what differs. Exit 0 does not mean nothing to send: naut logix deploy sends a changed comment\n", differOnly(n))
+		tail := ""
+		if r.ExitCode() == ExitSame {
+			tail = ". Exit 0 does not mean nothing to send: naut logix deploy sends a changed comment"
+		}
+		fmt.Fprintf(w, "%s only in text (a comment, spacing or spelling), listed above with what differs%s\n", differOnly(n), tail)
 	}
 	if r.ValuesIgnored {
 		n := fmt.Sprintf("%d tags differ or cannot be compared in their values alone", r.ValuesOnly)
