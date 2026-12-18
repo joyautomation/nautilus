@@ -35,7 +35,9 @@ when each one claims the next patch they collide (0.9.28, 0.9.31 and 0.9.32
 were each claimed twice). A PR adds its notes under `## [Unreleased]` at the
 top of the CHANGELOG instead. To ship, a release PR, which can be a one-line
 change, renames `[Unreleased]` to `[0.11.N] - <date>` and bumps the patch
-(`0.11.3` → `0.11.4`). A single urgent fix can still bump in its own PR.
+(`0.11.3` → `0.11.4`). A single urgent fix can still bump in its own PR. CI checks this: a PR that
+changes what ships in the extension needs a version bump or a line added to the
+CHANGELOG (`.github/scripts/ext-bump-guard.sh`).
 
 ## Extension channels
 
