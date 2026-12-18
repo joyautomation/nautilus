@@ -43,6 +43,10 @@ type scope struct {
 	// enableOut: an Add-On Instruction scope whose EnableOut is the
 	// block's ENO (aoiEnableOut): a body naming EnableOut names ENO.
 	enableOut bool
+	// held are the inputs (lower-cased) each Add-On Instruction instance
+	// (lower-cased) keeps at its stored value in a ladder routine: a call
+	// passes the instance's own parameter (noteHeld).
+	held map[string]map[string]bool
 }
 
 // found is one resolved operand base.
@@ -1223,8 +1227,15 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 		}
 		// An FBD routine initializes its instances where it lowers the
 		// call (it knows which pins a wire feeds); the others from here.
-		if f.tag != nil && sc.routine != nil && sc.routine.Type != "FBD" {
-			d.Init = aoiInstanceInit(a, f.tag.Value, im, sc.routine.Type == "RLL")
+		if f.tag != nil {
+			held := sc.held[strings.ToLower(f.tag.Name)]
+			switch {
+			case sc.routine != nil && sc.routine.Type != "FBD":
+				d.Init = aoiInstanceInit(a, f.tag.Value, im, sc.routine.Type == "RLL", held)
+			case sc.routine == nil && len(held) > 0:
+				// An instance in an Add-On Instruction's ladder body.
+				d.Init = aoiInstanceInit(a, f.tag.Value, im, true, held)
+			}
 		}
 		d.Pragma = localPragma(sc, f)
 		p.declare(d)
@@ -1258,20 +1269,22 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 // parameter whose stored value differs from the parameter's default (a
 // stored 0 against a default of 27648 is carried as 0), in definition
 // order. Left out: Required inputs and InOuts (a call binds them), and
-// every input when inputsBound (a ladder call lists them all),
+// every input when inputsBound (a ladder call lists them all), except
+// one in held (the call passes the instance's own parameter, so it keeps
+// the stored value),
 // EnableIn/EnableOut, array and non-scalar parameters, and outputs the
 // body overwrites on every run (a snapshot, aoisnap.go). "" when nothing
 // differs or the export stores no values. skipped says a call can be
 // skipped (its rung has a condition ahead of the call), so the body does not
 // rewrite the outputs on every scan and a snapshot is a value to keep.
-func aoiInstanceInit(a *l5x.AddOnInstruction, value any, im *importer, inputsBound bool, skipped ...bool) string {
-	order, lits, _ := aoiCarried(a, value, im, inputsBound, skipped...)
+func aoiInstanceInit(a *l5x.AddOnInstruction, value any, im *importer, inputsBound bool, held map[string]bool, skipped ...bool) string {
+	order, lits, _ := aoiCarried(a, value, im, inputsBound, held, skipped...)
 	return initList(order, lits)
 }
 
 // aoiCarried is the parameters aoiInstanceInit carries, in order, as
 // literals and as the export's own values (a tag file's init: takes values).
-func aoiCarried(a *l5x.AddOnInstruction, value any, im *importer, inputsBound bool, skipped ...bool) (order []string, lits map[string]string, vals map[string]any) {
+func aoiCarried(a *l5x.AddOnInstruction, value any, im *importer, inputsBound bool, held map[string]bool, skipped ...bool) (order []string, lits map[string]string, vals map[string]any) {
 	m, ok := value.(map[string]any)
 	if !ok {
 		return nil, nil, nil
@@ -1286,7 +1299,8 @@ func aoiCarried(a *l5x.AddOnInstruction, value any, im *importer, inputsBound bo
 	for i := range a.Parameters {
 		pr := &a.Parameters[i]
 		if strings.EqualFold(pr.Name, "EnableIn") || strings.EqualFold(pr.Name, "EnableOut") ||
-			pr.Required || pr.Usage == "InOut" || pr.Dimension > 0 || (inputsBound && pr.Usage == "Input") {
+			pr.Usage == "InOut" || pr.Dimension > 0 ||
+			((pr.Required || (inputsBound && pr.Usage == "Input")) && !held[strings.ToLower(pr.Name)]) {
 			continue
 		}
 		if pr.Usage == "Output" && im.snaps[a][strings.ToLower(pr.Name)] && !(len(skipped) > 0 && skipped[0]) {

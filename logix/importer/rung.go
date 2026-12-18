@@ -136,6 +136,7 @@ func (im *importer) lowerRoutine(sc *scope, r *l5x.Routine, p *pou) {
 		rt.rungs = append(rt.rungs, pr)
 	}
 	p.total = len(r.Rungs)
+	rt.noteHeld()
 	first := len(p.rungs)
 	for _, pr := range rt.rungs {
 		pr.refused = rt.sharedONS(pr.terms)
@@ -2394,9 +2395,42 @@ func timeLit(ms int64) string {
 	return fmt.Sprintf("T#%dMS", ms)
 }
 
+// noteHeld fills the scope's held: the inputs each Add-On Instruction
+// instance's calls pass the instance's own parameter for.
+func (rt *routine) noteHeld() {
+	rt.sc.held = map[string]map[string]bool{}
+	for _, pr := range rt.rungs {
+		walkTerms(pr.terms, func(in *l5x.Instr) {
+			a := rt.im.aois[strings.ToLower(in.Mnemonic)]
+			if a == nil || len(in.Args) < 2 {
+				return
+			}
+			inst := strings.ToLower(in.Args[0])
+			for i := range a.Parameters {
+				p := &a.Parameters[i]
+				if p.Usage != "Input" || !slices.ContainsFunc(in.Args[1:], func(v string) bool { return ownParam(v, inst, p) }) {
+					continue
+				}
+				if rt.sc.held[inst] == nil {
+					rt.sc.held[inst] = map[string]bool{}
+				}
+				rt.sc.held[inst][strings.ToLower(p.Name)] = true
+			}
+		})
+	}
+}
+
+// ownParam says operand v is the instance's own parameter p: the call
+// stores the parameter back unchanged. It is how the writer spells an
+// input the nautilus call leaves out (#1977).
+func ownParam(v, inst string, p *l5x.Parameter) bool {
+	return strings.EqualFold(v, inst+"."+p.Name)
+}
+
 // aoiCall lowers Block(inst,in1,…) to inst:Block(P := in1, …). The
 // operand order is the definition's: Inputs then InOuts, Required or
-// not. Returns the name of the output the writer continues power from.
+// not. An input whose operand is the instance's own parameter is left out
+// (ownParam), as long as the rung's power still lands where it did. Returns the name of the output the writer continues power from.
 func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound bool, err *refusal) {
 	a := rt.im.aois[strings.ToLower(in.Mnemonic)]
 	if len(in.Args) < 1 {
@@ -2433,8 +2467,9 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound boo
 	}
 	if f.tag != nil {
 		// The call binds every Input, so only what the call leaves at its
-		// stored value (the Outputs) is carried.
-		d.Init = aoiInstanceInit(a, f.tag.Value, rt.im, true, rt.conditioned)
+		// stored value (the Outputs, and an input bound to the instance's
+		// own parameter) is carried.
+		d.Init = aoiInstanceInit(a, f.tag.Value, rt.im, true, rt.sc.held[strings.ToLower(inst)], rt.conditioned)
 	}
 	rt.p.declare(d)
 	var params []*l5x.Parameter
@@ -2455,10 +2490,17 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound boo
 	if len(in.Args)-1 != len(params) {
 		return "", "", false, refuse("AOI", "%s(%s): %d operands for %d parameters", a.Name, strings.Join(in.Args, ","), len(in.Args)-1, len(params))
 	}
+	hasEN := slices.ContainsFunc(params, func(p *l5x.Parameter) bool { return isPowerEN(p) })
 	var binds []string
 	for i, p := range params {
 		v := in.Args[i+1]
 		switch {
+		case p.Usage == "Input" && ownParam(v, inst, p) &&
+			(!strings.EqualFold(p.DataType, "BOOL") || (hasEN && !isPowerEN(p)) || (!hasEN && powerBound)):
+			// The call keeps the parameter's value: an unbound input. A
+			// BOOL left out where the rung's power would land on it (no EN,
+			// and no BOOL before it takes the power) stays bound.
+			continue
 		case v == "1" && p.Usage == "Input" && strings.EqualFold(p.DataType, "BOOL") && rt.im.aoiENO(a.Name):
 			// Power is the rung's, as the block's execution control, so a
 			// BOOL input bound to 1 is just that input.
@@ -2491,6 +2533,12 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound boo
 		}
 	}
 	return f.name + ":" + l5x.Ident(a.Name) + "(" + strings.Join(binds, ", ") + ")", powerOut, powerBound, nil
+}
+
+// isPowerEN says p is the EN input a rung's power lands on when the block
+// declares one.
+func isPowerEN(p *l5x.Parameter) bool {
+	return p.Usage == "Input" && strings.EqualFold(p.DataType, "BOOL") && strings.EqualFold(p.Name, "EN")
 }
 
 // mark notes what lowering a rung changes beyond its own text, and

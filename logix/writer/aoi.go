@@ -741,7 +741,11 @@ func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool)
 		case "Input":
 			v, ok := bound[strings.ToLower(p.Name)]
 			if !ok {
-				v = "0"
+				// IEC keeps an input a call leaves out at its last value, and
+				// Logix stores every operand into its parameter: the operand
+				// is the instance's own parameter, which stores it back
+				// unchanged (not 0, which would write one, #1977).
+				v = e.Inst + "." + p.Name
 			}
 			operands = append(operands, v)
 		case "InOut":
