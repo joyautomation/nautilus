@@ -142,7 +142,10 @@ func TestDiffCommentOnlyPair(t *testing.T) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
-	both := strings.Replace(commented, "GE(Plan.Count,4)", "GE(Plan.Count,5)", 1)
+	both := strings.Replace(commented, "GT(s1.Out,10.0)", "GT(s1.Out,11.0)", 1)
+	if both == commented {
+		t.Fatal("fixture rung not found")
+	}
 	out, code = diffAll(t, proj, write("d.L5X", both))
 	if code != 1 || strings.Contains(out, "Exit 0 does not mean") {
 		t.Errorf("exit %d, want 1 and no exit-0 sentence:\n%s", code, out)
