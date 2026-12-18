@@ -421,3 +421,18 @@ func TestLogixServeProjectSelfSigned(t *testing.T) {
 		t.Error("the serve does not serve the self-signed certificate in the state directory")
 	}
 }
+
+// The help says what a download from the editor must carry, as the server
+// checks it: the controller's name typed (confirm) and the plan reviewed
+// (plan). A body with only "yes": true is refused, so the help must not
+// teach it.
+func TestLogixServeUsageNamesTheDownloadsConfirmation(t *testing.T) {
+	for _, w := range []string{`"confirm"`, `"plan"`, "target.logix.downloads: allowed"} {
+		if !strings.Contains(logixServeUsage, w) {
+			t.Errorf("usage does not name %s", w)
+		}
+	}
+	if strings.Contains(logixServeUsage, `"yes": true`) {
+		t.Error(`usage still says a download body needs only "yes": true`)
+	}
+}

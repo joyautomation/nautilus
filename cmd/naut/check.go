@@ -1452,8 +1452,14 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 			continue
 		}
 		warns++
+		// Named by the file that declares it: a tag file's tag is not
+		// declared by the manifest, whatever lists the tag file.
+		declarer := manifestLabel(manifestName)
+		if f := loc.tagFile(d.Name); f != "" {
+			declarer = f
+		}
 		dwf(loc.tag(d.Name), "tags/declared-unbound", "%s declares %s %q, which no program binds — "+
-			"dead, or a stale generated entry", manifestLabel(manifestName), roleName(d.Role), d.Name)
+			"dead, or a stale generated entry", declarer, roleName(d.Role), d.Name)
 	}
 
 	// A tag-meta key that matched a tag was folded into that tag's own

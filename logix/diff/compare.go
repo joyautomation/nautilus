@@ -1057,9 +1057,17 @@ func (c *cmp) routine(owner string, u, p *l5x.Routine, a *acc) {
 	}
 }
 
+// rungCount is "1 rung" or "n rungs".
+func rungCount(n int) string {
+	if n == 1 {
+		return "1 rung"
+	}
+	return fmt.Sprintf("%d rungs", n)
+}
+
 func (c *cmp) rungs(u, p *l5x.Routine, a *acc) {
 	if len(u.Rungs) != len(p.Rungs) {
-		a.add(Changed, "%d rungs in the upload, %d in the project", len(u.Rungs), len(p.Rungs))
+		a.add(Changed, "%s in the upload, %s in the project", rungCount(len(u.Rungs)), rungCount(len(p.Rungs)))
 	}
 	n := len(u.Rungs)
 	if len(p.Rungs) < n {

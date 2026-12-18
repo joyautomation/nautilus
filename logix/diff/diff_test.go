@@ -251,3 +251,14 @@ func TestImportsOnlyL5xAndStdlib(t *testing.T) {
 		}
 	}
 }
+
+// A rung count says "1 rung", not "1 rungs": the plan of an online edit
+// that adds a routine's second rung quotes this line.
+func TestRungCountReadsInTheSingular(t *testing.T) {
+	it := routineVerdict(t, rll("NOP();"), rll("NOP();", "NOP();"))
+	want(t, it, Changed)
+	got := strings.Join(it.Details, "\n")
+	if !strings.Contains(got, "1 rung in the upload, 2 rungs in the project") {
+		t.Fatalf("details = %q", got)
+	}
+}

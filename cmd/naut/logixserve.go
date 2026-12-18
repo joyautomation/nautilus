@@ -77,8 +77,10 @@ Flags:
               every edit reads the controller first.
               POST /api/logix/deploy is the editor's
               "Push Online Edit" and "Download Project" commands: the same
-              online edit, or a DOWNLOAD (stops the controller; the body
-              must say "yes": true; tag values are kept as by
+              online edit, or a DOWNLOAD (stops the controller; needs
+              target.logix.downloads: allowed, and the body must carry
+              "confirm", the controller's name as typed, and "plan",
+              the token of the plan reviewed; tag values are kept as by
               naut logix deploy --download unless the body says
               "resetValues": true), with progress streamed as NDJSON.
               A project that records several Logix routines
