@@ -170,6 +170,7 @@ func (e ProjectEdit) prepare(rep *Report, before *l5x.File, raw []byte) (*prepar
 	if err != nil {
 		return nil, err
 	}
+	r.warnings = append(r.warnings, p.heldStays(onlineWritesNoData)...)
 	return &preparedEdit{plan: p, name: name, expected: expected, edit: r}, nil
 }
 

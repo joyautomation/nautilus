@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/logix/diff"
 	"github.com/joyautomation/nautilus/logix/logixd"
 	"github.com/joyautomation/nautilus/logix/writer"
 )
@@ -592,8 +593,8 @@ func TestPatchL5K(t *testing.T) {
 	if err != nil || string(got) != "<![CDATA[[3,11,5000,350954773,0]]]>" {
 		t.Errorf("DINT: %s %v", got, err)
 	}
-	if l5kReal(1e-45) != "1.00000000e-045" || l5kReal(0) != "0.00000000e+000" {
-		t.Errorf("l5kReal: %s %s", l5kReal(1e-45), l5kReal(0))
+	if diff.L5KReal(1e-45) != "1.00000000e-045" || diff.L5KReal(0) != "0.00000000e+000" {
+		t.Errorf("l5kReal: %s %s", diff.L5KReal(1e-45), diff.L5KReal(0))
 	}
 }
 

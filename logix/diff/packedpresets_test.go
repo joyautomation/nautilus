@@ -254,3 +254,40 @@ func TestPositionsAndReadsAlike(t *testing.T) {
 		t.Errorf("a layout does not read its own data alike")
 	}
 }
+
+// One input is set in both forms, and nothing else of the instance moves;
+// data without the L5K form takes it in the Decorated one.
+func TestSetInputSetsOneParameter(t *testing.T) {
+	data := alarmData("23", "1.25000000e+001", "-1", "[-1610612736,30000,1200]", "[0,7,3]")
+	for _, c := range []struct{ name, value, l5kWas, l5k, decWas, dec string }{
+		{"Enable", "0", "[[23,", "[[19,", `Name="Enable" DataType="BOOL" Value="1"`, `Name="Enable" DataType="BOOL" Value="0"`},
+		{"limit", "-2.5", "9.00000000e+001", "-2.50000000e+000", `Value="90.0"`, `Value="-2.5"`},
+		{"Delay", "-7", ",30,", ",-7,", `Value="30"`, `Value="-7"`},
+	} {
+		want := strings.Replace(strings.Replace(data, c.l5kWas, c.l5k, 1), c.decWas, c.dec, 1)
+		if got, err := SetInput(data, alarm(), c.name, c.value); err != nil || got != want {
+			t.Errorf("%s: err = %v\n%s", c.name, err, got)
+		}
+		_, only, _ := strings.Cut(data, "</Data>\n")
+		if got, err := SetInput(only, alarm(), c.name, c.value); err != nil || got != strings.Replace(only, c.decWas, c.dec, 1) {
+			t.Errorf("%s, Decorated alone: err = %v\n%s", c.name, err, got)
+		}
+	}
+	long := alarm()
+	long.Parameters[4].DataType = "LREAL"
+	for _, c := range []struct {
+		a               *l5x.AddOnInstruction
+		name, data, why string
+	}{
+		{alarm(), "Mask", data, "shown in Hex"},
+		{alarm(), "Gone", data, "does not state Gone"},
+		{alarm(), "Enable", strings.Replace(data, "[[23,", "[[279,", 1), "BOOL host"},
+		{alarm(), "Enable", strings.Replace(data, "[[23,", "[[19,", 1), "Enable is 1 in its Decorated data and 0"},
+		{alarm(), "Delay", strings.Replace(data, ",[0,7,3]", "", 1), "not the 7 elements"},
+		{long, "Limit", data, "LREAL"},
+	} {
+		if got, err := SetInput(c.data, c.a, c.name, "1"); err == nil || got != "" || !strings.Contains(err.Error(), c.why) {
+			t.Errorf("%s: err = %v, want %q", c.name, err, c.why)
+		}
+	}
+}

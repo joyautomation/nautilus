@@ -1232,7 +1232,7 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 			switch {
 			case sc.routine != nil && sc.routine.Type != "FBD":
 				d.Init = aoiInstanceInit(a, f.tag.Value, im, sc.routine.Type == "RLL", held)
-			case sc.routine == nil && len(held) > 0:
+			case sc.routine == nil && sc.held != nil:
 				// An instance in an Add-On Instruction's ladder body.
 				d.Init = aoiInstanceInit(a, f.tag.Value, im, true, held)
 			}

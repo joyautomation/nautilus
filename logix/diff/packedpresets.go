@@ -4,6 +4,8 @@ import (
 	"encoding/xml"
 	"fmt"
 	"math"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -285,6 +287,85 @@ func AOITimers(data string, l *AOILayout) ([]PackedTimer, error) {
 		}
 	}
 	return out, nil
+}
+
+// SetInput is data, the <Data> elements of an instance of a, with the BOOL,
+// integer or REAL parameter name at value (a decimal literal, 0 or 1 for a
+// BOOL) in both its forms, and everything else as it is. Data with no L5K
+// form takes it in the Decorated one alone. An error says why the
+// parameter's place is not certain; nothing is changed then.
+func SetInput(data string, a *l5x.AddOnInstruction, name, value string) (string, error) {
+	dec, err := decoratedMembers(data)
+	if err != nil {
+		return "", err
+	}
+	d, ok := dec[strings.ToLower(name)]
+	if !ok {
+		return "", fmt.Errorf("its Decorated data does not state %s", name)
+	}
+	if d.Radix != "" && d.Radix != "Decimal" && d.Radix != "Float" {
+		return "", fmt.Errorf("%s is shown in %s, which is not written here", name, d.Radix)
+	}
+	if text, has := l5kText(data); has {
+		l, err := PositionsOf(a)
+		if err != nil {
+			return "", err
+		}
+		root, ok := parseL5K(text)
+		if !ok || !root.list || len(root.kids) != l.count || root.kids[0].list {
+			return "", fmt.Errorf("its L5K data is not the %d elements its definition lays out", l.count)
+		}
+		i := slices.IndexFunc(l.slots, func(s aoiSlot) bool { return s.param && strings.EqualFold(s.name, name) })
+		if i < 0 {
+			return "", fmt.Errorf("its definition has no parameter %s", name)
+		}
+		s := l.slots[i]
+		n := root.kids[max(s.slot, 0)]
+		if n.list {
+			return "", fmt.Errorf("%s is not one value in its L5K data", name)
+		}
+		if s.typ == "LREAL" {
+			return "", fmt.Errorf("%s is an LREAL, whose L5K spelling is not measured", name)
+		}
+		packed, set := text[n.start:n.end], value
+		if s.typ == "REAL" {
+			f, err := strconv.ParseFloat(value, 64)
+			if err != nil {
+				return "", fmt.Errorf("%q is not a REAL", value)
+			}
+			set = L5KReal(f)
+		}
+		if s.bit >= 0 {
+			host, err := strconv.ParseInt(packed, 10, 64)
+			if err != nil || host < math.MinInt32 || host > math.MaxUint32 || l.strayBits(host) {
+				return "", fmt.Errorf("its BOOL host %q is not the %d BOOLs its definition lays out", packed, l.bools)
+			}
+			word := uint32(host) &^ (1 << s.bit)
+			if value == "1" {
+				word |= 1 << s.bit
+			}
+			packed, set = strconv.Itoa(int(uint32(host)>>s.bit&1)), strconv.FormatInt(int64(int32(word)), 10)
+		}
+		if !sameScalar(s.typ, packed, d) {
+			return "", fmt.Errorf("%s is %s in its Decorated data and %s in its L5K form", name, d.Value, packed)
+		}
+		at := reL5KData.FindStringSubmatchIndex(data)[4] // the text's offset
+		data = data[:at+n.start] + set + data[at+n.end:]
+	}
+	re := regexp.MustCompile(`(?i)(<DataValueMember\s+Name="` + regexp.QuoteMeta(name) + `"[^>]*?\sValue=")[^"]*(")`)
+	if len(re.FindAllStringIndex(data, -1)) != 1 {
+		return "", fmt.Errorf("its Decorated data does not state %s once", name)
+	}
+	return re.ReplaceAllString(data, "${1}"+value+"${2}"), nil
+}
+
+// L5KReal spells a REAL as Studio's L5K does: 7.25000000e+000.
+func L5KReal(f float64) string {
+	s := strconv.FormatFloat(f, 'e', 8, 64)
+	mant, exp, _ := strings.Cut(s, "e")
+	sign := exp[:1]
+	n, _ := strconv.Atoi(exp[1:])
+	return fmt.Sprintf("%se%s%03d", mant, sign, n)
 }
 
 // FBDTimerPreset is an FBD_TIMER's PRE in data, a tag's <Data> elements:

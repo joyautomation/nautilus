@@ -2075,3 +2075,28 @@ claims:
       That the v38 controller keeps the values (BOOL, DINT, REAL and TIME
       inputs, over millions of scans) was observed on an Echo (#1977), not
       in CI.
+
+  - id: LGA-090
+    claim: >-
+      A one-program download puts the project's value in place of a literal
+      an old rung stored in an Add-On Instruction input the source now leaves
+      out, when every running ladder call of the instance passes that
+      literal, the controller holds it and the parameter's type is
+      unchanged. The plan lists each, its token covers it and the verify
+      reads it back; any other such input keeps the controller's value and is
+      named with why. An online edit, and a download of a recorded project,
+      write none and name each.
+    source: "#what-a-download-does-with-tag-values"
+    tests:
+      - go ./logix/deploy TestDownloadReplacesAnOldRungsLiteral
+      - go ./logix/deploy TestDownloadKeepsAnInputItIsNotSureOf
+      - go ./logix/deploy TestDownloadLeavesOtherInputsAlone
+      - go ./logix/deploy TestARetypedInputIsNotTaken
+      - go ./logix/deploy TestDownloadSetsTheInputAndReadsItBack
+      - go ./logix/deploy TestPlanTokenCoversAnInputTheDownloadSets
+      - go ./logix/deploy TestOnlineEditNamesAnInputItLeaves
+      - go ./logix/deploy TestSessionNamesAnInputOnce
+      - go ./logix/deploy TestRecordedProjectWritesNameAnInputTheyLeave
+    note: >-
+      In CI against a stand-in for logixd and the controller; the Echo run is
+      in the PR.

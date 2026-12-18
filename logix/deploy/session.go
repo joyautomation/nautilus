@@ -663,6 +663,7 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 		return done(err)
 	}
 	st.sent = true
+	rep.Warnings = append(rep.Warnings, stayLines(heldInputs(s.ctrl, gen), onlineWritesNoData)...)
 	s.log("%d difference(s) from the controller; replacing %s/%s online (FinalizeEdits)", len(rep.Diffs), s.prog, s.rout)
 	wctx, cancel := committed(ctx)
 	defer cancel()
@@ -815,6 +816,14 @@ func (s *Session) adopt(r *l5x.RoutineLogic) {
 	s.rungs = c.Rungs
 	s.lines = strings.Split(strings.TrimRight(c.Text, "\n"), "\n")
 	s.routType = c.Type
+	// The upload's copy too, which the next edit's heldInputs reads.
+	for _, p := range s.ctrl.Controller.Programs {
+		for _, r := range p.Routines {
+			if strings.EqualFold(p.Name, s.prog) && strings.EqualFold(r.Name, s.rout) {
+				r.Rungs, r.Text = c.Rungs, c.Text
+			}
+		}
+	}
 }
 
 // aoiRoutinesOf keeps only the Add-On Instruction routines of a logic

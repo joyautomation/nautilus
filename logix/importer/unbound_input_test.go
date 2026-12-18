@@ -194,3 +194,59 @@ END_FUNCTION_BLOCK
 		}
 	}
 }
+
+// What an instance stored does not hang on whether its call holds an input:
+// one read ahead of a call that binds them all still starts at the export's
+// values, its outputs included.
+func TestAnInstanceReadAheadKeepsItsValuesWithEveryInputBound(t *testing.T) {
+	gate := `FUNCTION_BLOCK Gate
+VAR_INPUT
+  Arm : BOOL := TRUE;
+  EN : BOOL;
+  Count : DINT := 4;
+END_VAR
+VAR_OUTPUT
+  Q : BOOL;
+  N : DINT := 2;
+END_VAR
+Q := EN AND Arm AND Count > 3;
+END_FUNCTION_BLOCK
+`
+	for _, tc := range []struct{ call, init string }{
+		{"g:Gate()", "g : Gate := (Arm := FALSE, Count := 9, N := 7);"},
+		{"g:Gate(Arm := In, Count := 5)", "g : Gate := (N := 7);"},
+	} {
+		outer := "FUNCTION_BLOCK Outer\nVAR_INPUT\n  In : BOOL;\nEND_VAR\nVAR_OUTPUT\n  Out : BOOL;\n  Was : BOOL;\nEND_VAR\nVAR\n  g : Gate := (Arm := FALSE, Count := 9, N := 7);\nEND_VAR\nLD\n  RUNG r_was (* last scan's *)\n    g.Q ( Was )\n  RUNG r (* calls it *)\n    In " + tc.call + " ( Out )\nEND_LD\nEND_FUNCTION_BLOCK\n"
+		doc := writeHeld(t, "PROGRAM Main\nVAR\n  o : Outer;\n  Y : BOOL;\nEND_VAR\nLD\n  RUNG r (* runs it *)\n    o:Outer() ( Y )\nEND_LD\nEND_PROGRAM\n", gate, outer)
+		if libs := strings.Join(libsOf(mustImport(t, doc)), "\n"); !strings.Contains(libs, tc.init) {
+			t.Errorf("%s: the import lacks %q:\n%s", tc.call, tc.init, libs)
+		}
+	}
+}
+
+// A block that declares EN takes the rung's power there. EN passed its own
+// parameter is an operand like any other, not an input the call leaves out:
+// left out, the rung would drive it.
+func TestENsOwnOperandIsNotLeftOut(t *testing.T) {
+	gate := `FUNCTION_BLOCK Gate
+VAR_INPUT
+  Arm : BOOL := TRUE;
+  EN : BOOL;
+  Count : DINT := 4;
+END_VAR
+VAR_OUTPUT
+  Q : BOOL;
+END_VAR
+Q := EN AND Arm AND Count > 3;
+END_FUNCTION_BLOCK
+`
+	doc := writeHeld(t, "PROGRAM Main\nVAR\n  g : Gate;\n  Y : BOOL;\nEND_VAR\nLD\n  RUNG r (* calls it *)\n    g:Gate() ( Y )\nEND_LD\nEND_PROGRAM\n", gate)
+	const rail, own = "Gate(g,g.Arm,1,g.Count)", "Gate(g,g.Arm,g.EN,g.Count)"
+	if !bytes.Contains(doc, []byte(rail)) {
+		t.Fatalf("the document lacks %s", rail)
+	}
+	src := string(mustImport(t, bytes.Replace(doc, []byte(rail), []byte(own), 1)).Files["Main.ld"])
+	if strings.Contains(src, "g:Gate()") {
+		t.Errorf("EN's own operand was dropped:\n%s", src)
+	}
+}

@@ -978,13 +978,18 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	// caller's deadline, not its cancel), and a failure is in doubt
 	// (outcome.go, #1404).
 	if o.Mode == Online {
+		rep.Warnings = append(rep.Warnings, stayLines(heldInputs(before, gen), onlineWritesNoData)...)
 		im := routineImport{project: rel("before.ACD"), file: rungsRel, rungs: t.Language != "st", running: len(running.Rungs)}
 		return done(importOnline(ctx, o, rep, im, logf, func(wctx context.Context) error {
 			_, err := verifyAgainst(wctx, t.CommPath, rep, want, nil, upload, logf, done)
 			return err
 		}))
 	}
-	return downloadBuilt(ctx, o, rep, rel, acdRel, beforeRaw != nil, want, t.keptMissing(), upload, logf, done, nil)
+	extra := func(after *l5x.File) []string { return plan.heldUnset(after) }
+	if missing := t.keptMissing(); missing != nil {
+		extra = func(after *l5x.File) []string { return append(missing(after), plan.heldUnset(after)...) }
+	}
+	return downloadBuilt(ctx, o, rep, rel, acdRel, beforeRaw != nil, want, extra, upload, logf, done, nil)
 }
 
 // uploader uploads the controller at commPath into a new project and

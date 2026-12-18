@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/logix/diff"
 	"github.com/joyautomation/nautilus/logix/logixd"
 	"github.com/joyautomation/nautilus/logix/writer"
 )
@@ -514,7 +515,7 @@ func patchL5K(raw []byte, i int, value string) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%q is not a REAL", value)
 		}
-		lit = l5kReal(f)
+		lit = diff.L5KReal(f)
 	} else {
 		n, err := strconv.ParseInt(value, 10, 32)
 		if err != nil {
@@ -526,15 +527,6 @@ func patchL5K(raw []byte, i int, value string) ([]byte, error) {
 	out := append([]byte{}, raw[:open+2]...)
 	out = append(out, strings.Join(words, ",")...)
 	return append(out, raw[open+close:]...), nil
-}
-
-// l5kReal spells a REAL as Studio's L5K does: 7.25000000e+000.
-func l5kReal(f float64) string {
-	s := strconv.FormatFloat(f, 'e', 8, 64)
-	mant, exp, _ := strings.Cut(s, "e")
-	sign := exp[:1]
-	n, _ := strconv.Atoi(exp[1:])
-	return fmt.Sprintf("%se%s%03d", mant, sign, n)
 }
 
 // fbdReadBack compares the built copy with the upload it was made from:
