@@ -19,6 +19,12 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
   in place of the blank: a tag, an alias, or a member whose type says None. It replaces
   only a blank, only while live, and an older `naut` leaves the blank. The Logix FBD view
   does the same for a variable chip.
+- `nautilus.yaml` completes and validates a `docs:` key (company, customer, number,
+  revision, date, title, `intro:`, and the same per document under `io:`, `spec:` and
+  `fat:`), the header and introduction `naut docs` prints.
+- `nautilus.yaml` completes and validates `target.logix.definitions` (the data types and
+  Add-On Instructions no program uses, which `naut logix import` keeps as the controller
+  has them) and `target.logix.definitions.tags` (tag data the program files cannot state).
 
 ### Fixed
 
