@@ -663,6 +663,7 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 		return done(err)
 	}
 	st.sent = true
+	stays := stayLines(heldInputs(s.ctrl, gen), onlineWroteNoData)
 	s.log("%d difference(s) from the controller; replacing %s/%s online (FinalizeEdits)", len(rep.Diffs), s.prog, s.rout)
 	wctx, cancel := committed(ctx)
 	defer cancel()
@@ -672,6 +673,7 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 	// dropped, so the next edit reopens it and reads the controller first.
 	inDoubt := func(step string, err error) (*Report, error) {
 		s.drop()
+		rep.Warnings = append(rep.Warnings, stays...)
 		return done(&OutcomeUnknownError{Step: step, Err: err})
 	}
 	var replaced uint32
@@ -753,6 +755,7 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 	}
 	s.adopt(&nowCmp)
 	rep.Verified = true
+	rep.Warnings = append(rep.Warnings, stays...)
 	// An online edit writes no tag data: what the controller held before
 	// it, it holds still.
 	rep.HeldPresets = j.held
@@ -815,6 +818,14 @@ func (s *Session) adopt(r *l5x.RoutineLogic) {
 	s.rungs = c.Rungs
 	s.lines = strings.Split(strings.TrimRight(c.Text, "\n"), "\n")
 	s.routType = c.Type
+	// The upload's copy too, which the next edit's heldInputs reads.
+	for _, p := range s.ctrl.Controller.Programs {
+		for _, r := range p.Routines {
+			if strings.EqualFold(p.Name, s.prog) && strings.EqualFold(r.Name, s.rout) {
+				r.Rungs, r.Text = c.Rungs, c.Text
+			}
+		}
+	}
 }
 
 // aoiRoutinesOf keeps only the Add-On Instruction routines of a logic

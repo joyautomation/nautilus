@@ -553,10 +553,21 @@ out (#1977). Before its tag:
     pass a literal 0 there on every scan; it now passes the instance's own
     parameter (`Hold(h1,run,h1.Wait)`), so the next diff, online edit or
     download shows those rungs as changed. A controller that ran the old rung
-    may still hold the 0: neither a download nor an online edit changes it
-    yet. After deploying, look at those inputs and set each to the value
-    you want, with *Set Live Value…* in VS Code or a POST to `/api/tags`,
-    on `naut logix serve --host <controller> --project .` (it needs
-    `target.logix.writes: allowed`).
+    still holds the 0. `naut logix deploy --download` of a project's program
+    puts the project's value in its place where the 0 is certain to be the
+    old rung's (the call is the first thing on its rung, in a routine that
+    runs whole on every scan), and its plan lists each such input and each it
+    leaves. **Use
+    that download as the first deploy after upgrading:** an online edit, and
+    a download onto an imported project, write no such value, only name the
+    inputs that keep the 0, and once an online edit has replaced the rung a
+    later download keeps the 0 too. An instance inside another block's body
+    (a local of that block) is neither set nor named: look at it yourself,
+    or download once with `--reset-values`, which puts every tag at the
+    project's value. Set single values with *Set Live Value…* in VS Code or
+    a POST to `/api/tags`, on `naut logix serve --project .`, which names
+    program Main's tag `h1` `Main_h1` (so `Main_h1.Wait`). It writes only to
+    the project's own controller, `target.logix.host`, and only with
+    `target.logix.writes: allowed`.
 
 After that release, remove this paragraph.

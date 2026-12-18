@@ -1752,6 +1752,7 @@ changed survive. Tag by tag:
 | a structure (UDT) or Add-On Instruction instance whose type is defined the same on both sides | **the controller's value**, every member |
 | a `TIMER` or `COUNTER` | the controller's accumulator and status bits; **the preset is the project's**, because a literal `PT := T#30S` is code and a changed one must take effect |
 | an Add-On Instruction instance whose block body has a timer or counter with a changed literal preset (`t1:TON(PT := T#5S)` → `T#2S`) | **the controller's parameters**; its locals (timers, counters, the rest) **start at the new definition**, reported (`MainProgram.dly: parameters kept, locals start at the new definition (Delay's local t1.PRE 5000 → 2000)`). The controller exports an instance's locals only in a packed form, so the new preset cannot be put in alone. The block's inputs are rewritten by its call every scan anyway, so what this keeps is mostly its outputs |
+| an Add-On Instruction input the call leaves out, where the running rungs pass a literal and the controller holds that literal (nautilus before #1977 wrote a 0 there) | **the project's value**, reported (`MainProgram.h1.Wait: 0 → 1500`). Where it is not certain that the rung wrote it (somebody tuned it, two calls pass different literals, or the call may not be scanned every scan: behind a contact, after a jump, in a routine nothing calls), the controller's value stays, reported with why. An instance inside another block's body is not looked at |
 | type, dimensions or the type's definition changed | the project's initial value, reported (`SpareSP: DINT → REAL`) |
 | a constant in the project | the project's value |
 | only in the project | the project's initial value, reported as new |
@@ -1765,7 +1766,10 @@ minute (the import and build) before the controller stops: a value the
 program changes in that window is not carried. A changed `init:` in
 `nautilus.yaml` does not override a kept value, since the controller's
 value wins; use `--reset-values` (or change the tag's value live) when the
-project's value must win. A ladder timer becoming an ST one changes its
+project's value must win. An online edit writes no tag data: it names each
+left-out input that keeps an old rung's literal, and once it has replaced
+that rung a later download keeps the value too, so write the value, or
+download instead of editing online. A ladder timer becoming an ST one changes its
 type (`TIMER` → `FBD_TIMER`), so it starts fresh.
 
 `naut logix mode [--yes run|program] <project-dir>` reads or changes the

@@ -4,6 +4,8 @@ import (
 	"encoding/xml"
 	"fmt"
 	"math"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -212,79 +214,159 @@ func AOITimers(data string, l *AOILayout) ([]PackedTimer, error) {
 	if !ok || !root.list || len(root.kids) != l.count {
 		return nil, fmt.Errorf("its L5K data is not the %d elements its definition lays out", l.count)
 	}
-	scalar := func(n *l5kNode) (string, bool) {
-		if n.list {
-			return "", false
-		}
-		return text[n.start:n.end], true
-	}
-	host, ok := scalar(root.kids[0])
-	if !ok {
-		return nil, fmt.Errorf("its BOOL host is not a number")
-	}
-	hostV, err := strconv.ParseInt(host, 10, 64)
-	if err != nil || hostV < math.MinInt32 || hostV > math.MaxUint32 {
-		return nil, fmt.Errorf("its BOOL host %q is not a DINT", host)
-	}
-	if l.strayBits(hostV) {
-		return nil, fmt.Errorf("its BOOL host %s sets a bit above the %d BOOLs its definition lays out", host, l.bools)
-	}
 	dec, err := decoratedMembers(data)
 	if err != nil {
 		return nil, err
 	}
-	seen := map[string]bool{}
+	if _, err := l.params(text, root, dec); err != nil {
+		return nil, err
+	}
 	var out []PackedTimer
 	for _, s := range l.slots {
-		var packed string
-		if s.bit >= 0 {
-			packed = strconv.FormatInt(int64(uint32(hostV)>>s.bit&1), 10)
-		} else if s.typ == "TIMER" || s.typ == "COUNTER" {
-			n := root.kids[s.slot]
-			if !n.list || len(n.kids) != 3 {
-				return nil, fmt.Errorf("local %s is not the 3 elements of a %s", s.name, s.typ)
-			}
-			pre, ok := scalar(n.kids[1])
-			if !ok {
-				return nil, fmt.Errorf("local %s has no PRE", s.name)
-			}
-			for _, k := range n.kids {
-				if k.list {
-					return nil, fmt.Errorf("local %s is not the 3 elements of a %s", s.name, s.typ)
-				}
-			}
-			v, err := strconv.ParseInt(pre, 10, 32)
-			if err != nil {
-				return nil, fmt.Errorf("local %s's PRE %q is not a DINT", s.name, pre)
-			}
-			out = append(out, PackedTimer{Local: s.name, Kind: s.typ, Pre: v})
+		if s.param || s.bit >= 0 {
 			continue
-		} else {
-			v, ok := scalar(root.kids[s.slot])
-			if !ok {
+		}
+		n := root.kids[s.slot]
+		if s.typ != "TIMER" && s.typ != "COUNTER" {
+			if n.list {
 				return nil, fmt.Errorf("%s is not one value", s.name)
 			}
-			packed = v
+			continue
 		}
+		if !n.list || len(n.kids) != 3 || slices.ContainsFunc(n.kids, func(k *l5kNode) bool { return k.list }) {
+			return nil, fmt.Errorf("local %s is not the 3 elements of a %s", s.name, s.typ)
+		}
+		pre := text[n.kids[1].start:n.kids[1].end]
+		v, err := strconv.ParseInt(pre, 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("local %s's PRE %q is not a DINT", s.name, pre)
+		}
+		out = append(out, PackedTimer{Local: s.name, Kind: s.typ, Pre: v})
+	}
+	return out, nil
+}
+
+// params checks that root, the L5K form of an instance laid out as l,
+// holds every parameter at the value dec, its Decorated form, states, and
+// returns the BOOL host. An error says what does not bear the layout out.
+func (l *AOILayout) params(text string, root *l5kNode, dec map[string]decMember) (uint32, error) {
+	if root.kids[0].list {
+		return 0, fmt.Errorf("its BOOL host is not a number")
+	}
+	host := text[root.kids[0].start:root.kids[0].end]
+	v, err := strconv.ParseInt(host, 10, 64)
+	if err != nil || v < math.MinInt32 || v > math.MaxUint32 {
+		return 0, fmt.Errorf("its BOOL host %q is not a DINT", host)
+	}
+	if l.strayBits(v) {
+		return 0, fmt.Errorf("its BOOL host %s sets a bit above the %d BOOLs its definition lays out", host, l.bools)
+	}
+	seen := map[string]bool{}
+	for _, s := range l.slots {
 		if !s.param {
 			continue
+		}
+		packed := strconv.Itoa(int(uint32(v) >> max(s.bit, 0) & 1))
+		if s.bit < 0 {
+			n := root.kids[s.slot]
+			if n.list {
+				return 0, fmt.Errorf("%s is not one value", s.name)
+			}
+			packed = text[n.start:n.end]
 		}
 		k := strings.ToLower(s.name)
 		d, has := dec[k]
 		if !has {
-			return nil, fmt.Errorf("its Decorated data does not state parameter %s", s.name)
+			return 0, fmt.Errorf("its Decorated data does not state parameter %s", s.name)
 		}
 		seen[k] = true
 		if !sameScalar(s.typ, packed, d) {
-			return nil, fmt.Errorf("parameter %s is %s in its Decorated data and %s where its definition lays it out in the L5K form", s.name, d.Value, packed)
+			return 0, fmt.Errorf("parameter %s is %s in its Decorated data and %s where its definition lays it out in the L5K form", s.name, d.Value, packed)
 		}
 	}
 	for k, d := range dec {
 		if !seen[k] {
-			return nil, fmt.Errorf("its Decorated data states %s, which its definition does not lay out", d.Name)
+			return 0, fmt.Errorf("its Decorated data states %s, which its definition does not lay out", d.Name)
 		}
 	}
-	return out, nil
+	return uint32(v), nil
+}
+
+// SetInput is data, the <Data> elements of an instance of a, with the BOOL,
+// integer or REAL parameter name at value (a decimal literal, 0 or 1 for a
+// BOOL) in both its forms, and everything else as it is. Data with no L5K
+// form takes it in the Decorated one alone. An error says why the
+// parameter's place is not certain; nothing is changed then.
+func SetInput(data string, a *l5x.AddOnInstruction, name, value string) (string, error) {
+	dec, err := decoratedMembers(data)
+	if err != nil {
+		return "", err
+	}
+	d, ok := dec[strings.ToLower(name)]
+	if !ok {
+		return "", fmt.Errorf("its Decorated data does not state %s", name)
+	}
+	if d.Radix != "" && d.Radix != "Decimal" && d.Radix != "Float" {
+		return "", fmt.Errorf("%s is shown in %s, which is not written here", name, d.Radix)
+	}
+	text, has := l5kText(data)
+	if !has && strings.Contains(data, "L5K") {
+		return "", fmt.Errorf("its L5K data does not read")
+	}
+	if has {
+		l, err := PositionsOf(a)
+		if err != nil {
+			return "", err
+		}
+		root, ok := parseL5K(text)
+		if !ok || !root.list || len(root.kids) != l.count {
+			return "", fmt.Errorf("its L5K data is not the %d elements its definition lays out", l.count)
+		}
+		i := slices.IndexFunc(l.slots, func(s aoiSlot) bool { return s.param && strings.EqualFold(s.name, name) })
+		if i < 0 {
+			return "", fmt.Errorf("its definition has no parameter %s", name)
+		}
+		word, err := l.params(text, root, dec)
+		if err != nil {
+			return "", err
+		}
+		s := l.slots[i]
+		n := root.kids[max(s.slot, 0)]
+		if s.typ == "LREAL" {
+			return "", fmt.Errorf("%s is an LREAL, whose L5K spelling is not measured", name)
+		}
+		set := value
+		if s.typ == "REAL" {
+			f, err := strconv.ParseFloat(value, 64)
+			if err != nil {
+				return "", fmt.Errorf("%q is not a REAL", value)
+			}
+			set = L5KReal(f)
+		}
+		if s.bit >= 0 {
+			word &^= 1 << s.bit
+			if value == "1" {
+				word |= 1 << s.bit
+			}
+			set = strconv.FormatInt(int64(int32(word)), 10)
+		}
+		at := reL5KData.FindStringSubmatchIndex(data)[4] // the text's offset
+		data = data[:at+n.start] + set + data[at+n.end:]
+	}
+	re := regexp.MustCompile(`(?i)(<DataValueMember\s+Name="` + regexp.QuoteMeta(name) + `"[^>]*?\sValue=")[^"]*(")`)
+	if len(re.FindAllStringIndex(data, -1)) != 1 {
+		return "", fmt.Errorf("its Decorated data does not state %s once", name)
+	}
+	return re.ReplaceAllString(data, "${1}"+value+"${2}"), nil
+}
+
+// L5KReal spells a REAL as Studio's L5K does: 7.25000000e+000.
+func L5KReal(f float64) string {
+	s := strconv.FormatFloat(f, 'e', 8, 64)
+	mant, exp, _ := strings.Cut(s, "e")
+	sign := exp[:1]
+	n, _ := strconv.Atoi(exp[1:])
+	return fmt.Sprintf("%se%s%03d", mant, sign, n)
 }
 
 // FBDTimerPreset is an FBD_TIMER's PRE in data, a tag's <Data> elements:

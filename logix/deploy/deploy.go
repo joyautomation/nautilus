@@ -979,12 +979,20 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	// (outcome.go, #1404).
 	if o.Mode == Online {
 		im := routineImport{project: rel("before.ACD"), file: rungsRel, rungs: t.Language != "st", running: len(running.Rungs)}
-		return done(importOnline(ctx, o, rep, im, logf, func(wctx context.Context) error {
+		err := importOnline(ctx, o, rep, im, logf, func(wctx context.Context) error {
 			_, err := verifyAgainst(wctx, t.CommPath, rep, want, nil, upload, logf, done)
 			return err
-		}))
+		})
+		if doubt := (*OutcomeUnknownError)(nil); rep.Applied == Online || errors.As(err, &doubt) {
+			rep.Warnings = append(rep.Warnings, stayLines(heldInputs(before, gen), onlineWroteNoData)...)
+		}
+		return done(err)
 	}
-	return downloadBuilt(ctx, o, rep, rel, acdRel, beforeRaw != nil, want, t.keptMissing(), upload, logf, done, nil)
+	extra := func(after *l5x.File) []string { return plan.heldUnset(after) }
+	if missing := t.keptMissing(); missing != nil {
+		extra = func(after *l5x.File) []string { return append(missing(after), plan.heldUnset(after)...) }
+	}
+	return downloadBuilt(ctx, o, rep, rel, acdRel, beforeRaw != nil, want, extra, upload, logf, done, nil)
 }
 
 // uploader uploads the controller at commPath into a new project and

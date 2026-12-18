@@ -153,6 +153,8 @@ type Task struct {
 	RateMs float64
 	// Programs are the scheduled programs, in scan order.
 	Programs []string
+	// Inhibited says the controller never runs the task (InhibitTask).
+	Inhibited bool
 }
 
 // DataType is one <DataType>: a UDT, or one of the module-defined and
@@ -344,8 +346,11 @@ type Routine struct {
 	Type        string // "RLL" | "ST" | "FBD" | "SFC"
 	Description string
 	Rungs       []Rung
-	Text        string
-	Raw         []byte
+	// RLLBodies counts the <RLLContent> bodies Rungs were read from: more
+	// than one is a routine with an online edit in it, and Rungs has both.
+	RLLBodies int
+	Text      string
+	Raw       []byte
 	// TestEditsRaw is the body's pending test edits (OnlineEditType
 	// "TestEdits"), nil when there are none. Raw stays the original.
 	TestEditsRaw []byte
@@ -542,7 +547,7 @@ func parseController(dec *xml.Decoder, src []byte, lines *lineIndex) (*Controlle
 					if se.Name.Local != "Task" {
 						return skip(dec)
 					}
-					t := &Task{Name: attr(se, "Name"), Type: attr(se, "Type")}
+					t := &Task{Name: attr(se, "Name"), Type: attr(se, "Type"), Inhibited: attr(se, "InhibitTask") == "true"}
 					if r := attr(se, "Rate"); r != "" {
 						t.RateMs, _ = strconv.ParseFloat(r, 64)
 					}
@@ -848,6 +853,7 @@ func parseRoutines(dec *xml.Decoder, owner string, lines *lineIndex) ([]*Routine
 				r.Description = txt
 				return err
 			case "RLLContent":
+				r.RLLBodies++
 				return walk(dec, func(se xml.StartElement) error {
 					if se.Name.Local != "Rung" {
 						return skip(dec)

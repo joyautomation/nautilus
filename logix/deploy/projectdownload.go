@@ -219,7 +219,7 @@ func RunProjectDownload(ctx context.Context, o Options, e ProjectDownload) (*Rep
 	for _, it := range p.Settings {
 		dp.Settings = append(dp.Settings, it.String())
 	}
-	dp.Notes = p.downloadNotes()
+	dp.Notes = append(p.downloadNotes(), p.heldStays("such a download keeps every tag's value: %s to change it")...)
 	// What the comparison cannot read and finds no bytes of: said before the
 	// typed name, and again by the verify.
 	unread, err := unreadOf(expected)

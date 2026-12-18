@@ -1967,6 +1967,29 @@ The rule:
   of structures, as a tag's is (the writer once wrote one structure,
   which Studio refused to import, so such a block could not be
   deployed).
+- **an AOI input the source leaves out, holding an old rung's literal**
+  (#1977, `heldinput.go`): the writer once passed a literal 0 there, which
+  the controller stored on every scan, and the new rung (`inst.In`) would
+  keep it for good. The download sends the project's value instead, only
+  when every running ladder call of the instance passes that same literal,
+  one of those calls is certain to be scanned on every scan, the stored
+  value equals it and the parameter's type is unchanged. Certain to be
+  scanned: the call is the first thing on its rung; its routine is the
+  program's main routine, or one the main routine calls by a JSR that is
+  first on its rung; neither holds a JMP, TND, MCR, RET or AFI, a rung that
+  does not parse or an edit not yet assembled; and the program is enabled
+  and scheduled in a continuous or periodic task that is not inhibited. One
+  plan line each, in the plan token, read back by the verify (in Program
+  mode, before Run). Anything less certain (two literals, a value
+  somebody wrote, the instance used whole elsewhere, by an ST or FBD call,
+  a COP or an alias, a running definition with an input that is not
+  required or an output that is, whose operands do not say whose they are)
+  is kept and named. An online edit and a download
+  `--onto` a recorded project write no such value: they name each one.
+  After such an online edit the running rung passes no literal, so a later
+  download has nothing to tell the value by and keeps it. Not looked at: an
+  instance that is another block's local (its data is in the packed form
+  alone), which keeps its value with no line.
 - **reset, with the reason reported:** type, dimensions or definition
   changed; constant in the project; no data in the upload.
 - **new:** only in the project, at its initial value. **Dropped:** only on

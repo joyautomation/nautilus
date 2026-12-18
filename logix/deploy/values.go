@@ -47,6 +47,10 @@ import (
 //   - reset (to the project's value, with the reason reported): the type,
 //     the dimensions or the type's definition changed, the project marks
 //     the tag constant, or the controller's export carries no data for it.
+//   - except an Add-On Instruction input the source leaves out, where the
+//     running rungs passed a literal and the controller holds it (#1977):
+//     that value is the old rung's, so the project's goes in its place
+//     (heldinput.go).
 //   - new: only in the project; it starts at the project's value.
 //
 // Tags only on the controller are dropped by the download and reported.
@@ -67,12 +71,18 @@ type ValuePlan struct {
 	// kept, locals start at the new definition (Delay's local t1.PRE 5000
 	// → 2000)".
 	Fresh []string
+	// Inputs are Add-On Instruction inputs the source leaves out that hold
+	// a running rung's literal (heldinput.go): each with the project's
+	// value the download puts in its place. InputsKept are the ones where
+	// that is not certain: the controller's value stays, with why.
+	Inputs, InputsKept []string
 	// New are tags only in the project.
 	New []string
 	// Dropped are tags only on the controller: the download removes them.
 	Dropped []string
 
 	data map[string][]byte // key → the <Data> elements to put in the project
+	held []heldInput       // Inputs the download sets to the project's value
 }
 
 // Summary is the plan as one line.
@@ -86,6 +96,12 @@ func (p *ValuePlan) Summary() string {
 	}
 	if len(p.Fresh) > 0 {
 		s += fmt.Sprintf(", %d with their locals at the new definition (%s)", len(p.Fresh), strings.Join(p.Fresh, "; "))
+	}
+	if len(p.Inputs) > 0 {
+		s += fmt.Sprintf(", %d input(s) set to the project's value (%s)", len(p.Inputs), strings.Join(p.Inputs, "; "))
+	}
+	if len(p.InputsKept) > 0 {
+		s += fmt.Sprintf(", %d input(s) to look at (%s)", len(p.InputsKept), strings.Join(p.InputsKept, "; "))
 	}
 	if len(p.New) > 0 {
 		s += fmt.Sprintf(", %d new (%s)", len(p.New), strings.Join(p.New, ", "))
@@ -177,12 +193,30 @@ func PlanValues(project *l5x.File, running []byte) (*ValuePlan, error) {
 		}
 		p.Reset = append(p.Reset, label+": "+reason)
 	}
+	byTag := map[string][]heldInput{}
+	for _, h := range heldInputs(have, project) {
+		byTag[h.key] = append(byTag[h.key], h)
+	}
+	for _, pt := range scopedTags(project) {
+		if p.data[pt.key] == nil || byTag[pt.key] == nil {
+			continue // reset or new: it starts at the project's value
+		}
+		data, hs := setHeld(p.data[pt.key], aoiOf(have, pt.tag.DataType), byTag[pt.key])
+		p.data[pt.key] = data
+		for _, h := range hs {
+			if h.keep != "" {
+				p.InputsKept = append(p.InputsKept, h.kept())
+				continue
+			}
+			p.Inputs, p.held = append(p.Inputs, h.taken()), append(p.held, h)
+		}
+	}
 	for _, ht := range scopedTags(have) {
 		if !seen[ht.key] && ht.tag.TagType != "Alias" {
 			p.Dropped = append(p.Dropped, tagName(ht.tag))
 		}
 	}
-	for _, l := range [][]string{p.Kept, p.Reset, p.Fresh, p.New, p.Dropped} {
+	for _, l := range [][]string{p.Kept, p.Reset, p.Fresh, p.Inputs, p.InputsKept, p.New, p.Dropped} {
 		sort.Strings(l)
 	}
 	return p, nil

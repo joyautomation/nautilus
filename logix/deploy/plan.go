@@ -271,6 +271,12 @@ func (p *DownloadPlan) Lines() []string {
 		for _, r := range p.Values.Fresh {
 			add("    %s", r)
 		}
+		for _, r := range p.Values.Inputs {
+			add("    set to the project's value: %s", r)
+		}
+		for _, r := range p.Values.InputsKept {
+			add("    %s", r)
+		}
 	}
 	for _, l := range p.FromUpload {
 		add("    %s", l)
@@ -727,7 +733,8 @@ func makePlan(in planInput) *DownloadPlan {
 	return p
 }
 
-// planToken hashes what the plan rests on, never a tag's value.
+// planToken hashes what the plan rests on: no tag's value but those the
+// download replaces for a reason of its own (Inputs).
 func planToken(in planInput, p *DownloadPlan) string {
 	var mods []string
 	for _, m := range ioModules(in.before) {
@@ -753,6 +760,11 @@ func planToken(in planInput, p *DownloadPlan) string {
 		// the download ends with.
 		Running  string
 		RunAfter bool
+		// Inputs are the plan's lines on inputs an old rung's literal set
+		// (ValuePlan.Inputs): the download replaces those values, so one
+		// written since the plan makes it another plan. A value that stays
+		// is in no token, as any other.
+		Inputs []string `json:",omitempty"`
 		// Checked: a plan that said the counters are read again before
 		// the download never confirms one that cannot read them.
 		Checked bool
@@ -763,6 +775,9 @@ func planToken(in planInput, p *DownloadPlan) string {
 		ResetValues: in.o.ResetValues, RemoveModules: in.o.RemoveModules, ChangeModules: in.o.ChangeModules,
 		Running: runState(in.mode), RunAfter: in.o.RunAfter,
 		Checked: in.checked,
+	}
+	if in.values != nil && !in.o.ResetValues {
+		doc.Inputs = in.values.Inputs
 	}
 	raw, _ := json.Marshal(doc) // maps marshal in key order
 	sum := sha256.Sum256(raw)
