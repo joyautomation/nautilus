@@ -432,6 +432,7 @@ func runLogixImportProject(f *l5x.File, dir string, opts importer.Options, verbo
 	for _, line := range projectNoteLines(p.Notes, verbose) {
 		fmt.Println(line)
 	}
+	fmt.Println(deployKeysLine(opts))
 	switch n := p.Routines - p.Complete + fbdTotal - fbdComplete; {
 	case n == 1:
 		fmt.Println("1 routine is incomplete: its file says so in the header, and `naut logix deploy` of it would leave logic out.")
@@ -439,6 +440,22 @@ func runLogixImportProject(f *l5x.File, dir string, opts importer.Options, verbo
 		fmt.Printf("%d routines are incomplete: their files say so in the header, and `naut logix deploy` of one would leave logic out.\n", n)
 	}
 	return 0
+}
+
+// deployKeysLine says which target.logix keys a deploy of the imported
+// project still needs and the import cannot know (the agent never has a
+// flag), and how to set each. writes, downloads and serial are left out on
+// purpose: they are the user's own edit.
+func deployKeysLine(opts importer.Options) string {
+	var missing []string
+	if opts.CommPath == "" {
+		missing = append(missing, "comm-path (the FactoryTalk Linx path to the controller; or run the import again with --comm-path)")
+	}
+	if opts.Host == "" {
+		missing = append(missing, "host (the controller's address, for naut logix serve; or run the import again with --host)")
+	}
+	missing = append(missing, "agent (the logixd URL; or set $NAUTILUS_LOGIXD_URL, with $NAUTILUS_LOGIXD_TOKEN)")
+	return "before `naut logix deploy`, set in target.logix of " + project.ManifestName + ": " + strings.Join(missing, "; ") + ". writes:, downloads: and serial: are yours to add when you want them; the import never sets them"
 }
 
 // projectNoteLines are the import's notes that are not about one rung, one

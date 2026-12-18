@@ -39,3 +39,18 @@ func TestImportNotesFoldByKind(t *testing.T) {
 		t.Errorf("--verbose gives %d lines, want 21", len(all))
 	}
 }
+
+// The import says which deploy keys it left out, and how to set each, and
+// never offers to fill in writes, downloads or serial.
+func TestDeployKeysLine(t *testing.T) {
+	bare := deployKeysLine(importer.Options{})
+	for _, want := range []string{"comm-path", "--comm-path", "host", "--host", "agent", "NAUTILUS_LOGIXD_URL", "yours to add"} {
+		if !strings.Contains(bare, want) {
+			t.Errorf("line lacks %q: %s", want, bare)
+		}
+	}
+	set := deployKeysLine(importer.Options{CommPath: "x", Host: "y"})
+	if strings.Contains(set, "comm-path (") || strings.Contains(set, "host (") || !strings.Contains(set, "agent") {
+		t.Errorf("given keys are listed as missing: %s", set)
+	}
+}
