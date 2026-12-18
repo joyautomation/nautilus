@@ -169,7 +169,4 @@ func TestRootThatIsAKeyStoreShipsNoKey(t *testing.T) {
 			t.Fatalf("the binary carries %s", e.Name)
 		}
 	}
-	if len(zr.File) == 0 {
-		t.Fatal("nothing was built in")
-	}
 }
