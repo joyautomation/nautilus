@@ -41,12 +41,12 @@ Two numbers are never treated as the same unless both value and type match:
 
 | Code | Meaning |
 |---|---|
-| 0 | Nothing changed. `EQUIVALENT-TEXT` items are listed and still exit 0. |
+| 0 | Nothing changed in behaviour. `EQUIVALENT-TEXT` items (a comment, spacing, spelling) are listed and still exit 0, and the summary says so. Exit 0 is not "nothing to send": `naut logix deploy` sends a changed comment. |
 | 1 | Something is `CHANGED`. |
 | 2 | Usage error, or a file that does not parse. |
 | 3 | Something is `REFUSED` or `NOT-CARRIED`: the comparison is incomplete, so "nothing changed" is not claimed. Exit 3 wins over 1. |
 
-Only exit 0 means the round trip is clean.
+Only exit 0 means the round trip is clean in behaviour. Read the `EQUIVALENT-TEXT` lines too if you are about to deploy.
 
 ## Leaving tag values out
 

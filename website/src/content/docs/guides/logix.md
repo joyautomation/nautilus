@@ -71,7 +71,13 @@ wrote demoline/MainProgram.ld
 wrote demoline/nautilus.yaml
 wrote demoline/tags/logix.yaml
 1 ladder routine, 1 complete; 2 rungs, 2 carried
+target.logix in nautilus.yaml: comm-path is needed to deploy (...); host is for naut logix serve and online edits (...); agent is optional: ...
 ```
+
+The last line says which `target.logix` keys the import left out and what
+each is for: the `comm-path` is needed to deploy, the `host` is for `naut
+logix serve` and online edits, and the `agent` (the `logixd` URL) is optional,
+since `naut` also reads `NAUTILUS_LOGIXD_URL`.
 
 Every ladder routine becomes a nautilus PROGRAM in ladder source, with its
 rung comments, its tags' descriptions and their initial values
@@ -111,6 +117,52 @@ export's tags as a ControlLogix on `127.0.0.1:44818`; point `serve` at it
 with `--host 127.0.0.1`. Like a controller, it refuses to read an Add-On
 Instruction's local tags whose External Access is None, so what you see
 through it is what you would see on the real one.
+
+### A running controller and no file
+
+You do not need an `.ACD` or an L5X to start. If you can reach the controller,
+ask it for its own project, make that a nautilus project, and carry on from
+there. Each step names what it needs; the [`logixd`
+agent](#half-two-driving-a-project--the-logixd-agent) does the upload, so
+you need it and a comm path (`naut logix browse` lists the ones it allows).
+
+```bash
+# 1. Upload what the controller is running, as L5X. Reads only; about 40 s.
+naut logix upload --comm-path 'AB_ETH-1\10.0.0.5\Backplane\0' -o Plant.L5X
+
+# 2. Make it a nautilus project. --comm-path and --host go into the manifest.
+naut logix import --project plant \
+  --comm-path 'AB_ETH-1\10.0.0.5\Backplane\0' --host 10.0.0.5 Plant.L5X
+
+# 3. Check it.
+naut check plant
+naut logix diff --project plant Plant.L5X       # what it lists is what to look at before you change anything
+
+# 4. Add `writes: allowed` under target.logix in plant/nautilus.yaml.
+#    It lets nautilus change the running controller; --online is refused without it.
+
+# 5. Change a rung in plant/, then see the plan and send it.
+naut logix deploy plant                          # the plan: nothing is sent
+naut logix deploy --online plant                 # the one routine you changed
+```
+
+The import ends by saying which `target.logix` keys it left out and what each
+is for. The `comm-path` is needed to deploy (the flag above sets it). The `host`
+is for `naut logix serve` and online edits, not for a download. The `agent` is
+optional: `naut` finds `logixd` from `NAUTILUS_LOGIXD_URL`, then its default
+URL, and a manifest `agent:` only pins one. The import never sets three other
+keys, on purpose. `writes: allowed` lets nautilus change a running controller,
+`downloads: allowed` lets it stop one, and `serial` pins which controller a
+download may go to. Add each when you want it; [Writes to a running
+controller](/guides/logix-authoring/#writes-to-a-running-controller) says what
+each allows. The import prints a long list of notes about things Logix does at
+an edge nobody has measured on a controller. It folds only notes that say the
+same thing in the same words into one line with a count and the places; a note
+that differs, or that says nautilus faults the scan, keeps its own line, and
+`--verbose` prints every note on its own.
+
+The rest of the loop, the plan and its checks, and what an import carries, are
+in [Authoring for Logix](/guides/logix-authoring/#the-loop).
 
 ---
 
@@ -491,6 +543,14 @@ Browser, or name it in the agent's `LOGIXD_COMM_ALLOW`, and try again.
 
 ### Online edits
 
+If you have a nautilus project of the controller (see [A running controller
+and no file](#a-running-controller-and-no-file)), edit the project and run
+`naut logix deploy --online` from it. It uploads the controller, plans what
+changed, and sends the one routine you changed, with the checks and the plan
+described in [Authoring for Logix](/guides/logix-authoring/#online-edit-of-one-routine).
+You do not make an L5X by hand.
+
+`push` is the lower level, for when you do have a hand-made L5X of rungs.
 `--finalize` sends the change to the controller and, if it is in Run,
 assembles it, in one step. It requires `--comm-path`: offline the SDK
 **ignores** the option, so without it the edit would land as pending edits
