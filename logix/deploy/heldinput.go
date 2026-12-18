@@ -319,7 +319,7 @@ var skipsRe = regexp.MustCompile(`(?i)\b(JMP|TND|MCR|RET|AFI)\b`)
 // that may not run whole.
 func rungHeads(pr *l5x.Program, name string) (out []*l5x.Instr, ok bool) {
 	i := slices.IndexFunc(pr.Routines, func(r *l5x.Routine) bool { return strings.EqualFold(r.Name, name) })
-	if i < 0 {
+	if i < 0 || pr.Routines[i].RLLBodies > 1 { // which body runs is not known
 		return nil, false
 	}
 	for _, g := range pr.Routines[i].Rungs {

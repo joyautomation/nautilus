@@ -346,8 +346,11 @@ type Routine struct {
 	Type        string // "RLL" | "ST" | "FBD" | "SFC"
 	Description string
 	Rungs       []Rung
-	Text        string
-	Raw         []byte
+	// RLLBodies counts the <RLLContent> bodies Rungs were read from: more
+	// than one is a routine with an online edit in it, and Rungs has both.
+	RLLBodies int
+	Text      string
+	Raw       []byte
 	// TestEditsRaw is the body's pending test edits (OnlineEditType
 	// "TestEdits"), nil when there are none. Raw stays the original.
 	TestEditsRaw []byte
@@ -850,6 +853,7 @@ func parseRoutines(dec *xml.Decoder, owner string, lines *lineIndex) ([]*Routine
 				r.Description = txt
 				return err
 			case "RLLContent":
+				r.RLLBodies++
 				return walk(dec, func(se xml.StartElement) error {
 					if se.Name.Local != "Rung" {
 						return skip(dec)
