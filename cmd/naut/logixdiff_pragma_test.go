@@ -50,8 +50,10 @@ const pragmaTestProg = `PROGRAM Main
 VAR_EXTERNAL Run : BOOL; L : Limits; END_VAR
 VAR v : Valve; END_VAR
 LD
+  RUNG r0
+    Run ( v.Cmd )
   RUNG r1
-    Run v:Valve(Gain := 3, Lim := L)
+    v:Valve(Cmd := v.Cmd, Gain := 3, Lim := L)
 END_LD
 END_PROGRAM
 `

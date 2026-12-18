@@ -1229,12 +1229,9 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 		// call (it knows which pins a wire feeds); the others from here.
 		if f.tag != nil {
 			held := sc.held[strings.ToLower(f.tag.Name)]
-			switch {
-			case sc.routine != nil && sc.routine.Type != "FBD":
-				d.Init = aoiInstanceInit(a, f.tag.Value, im, sc.routine.Type == "RLL", held)
-			case sc.routine == nil && sc.held != nil:
-				// An instance in an Add-On Instruction's ladder body.
-				d.Init = aoiInstanceInit(a, f.tag.Value, im, true, held)
+			// No routine, but held: an Add-On Instruction's ladder body.
+			if sc.routine != nil && sc.routine.Type != "FBD" || sc.routine == nil && sc.held != nil {
+				d.Init = aoiInstanceInit(a, f.tag.Value, im, held)
 			}
 		}
 		d.Pragma = localPragma(sc, f)
@@ -1268,8 +1265,7 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 // from the export's stored values: `(Gain := 3, Raw := 0)`, every
 // parameter whose stored value differs from the parameter's default (a
 // stored 0 against a default of 27648 is carried as 0), in definition
-// order. Left out: Required inputs and InOuts (a call binds them), and
-// every input when inputsBound (a ladder call lists them all), except
+// order. Left out: Required inputs and InOuts (a call binds them), except
 // one in held (the call passes the instance's own parameter, so it keeps
 // the stored value),
 // EnableIn/EnableOut, array and non-scalar parameters, and outputs the
@@ -1277,14 +1273,14 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 // differs or the export stores no values. skipped says a call can be
 // skipped (its rung has a condition ahead of the call), so the body does not
 // rewrite the outputs on every scan and a snapshot is a value to keep.
-func aoiInstanceInit(a *l5x.AddOnInstruction, value any, im *importer, inputsBound bool, held map[string]bool, skipped ...bool) string {
-	order, lits, _ := aoiCarried(a, value, im, inputsBound, held, skipped...)
+func aoiInstanceInit(a *l5x.AddOnInstruction, value any, im *importer, held map[string]bool, skipped ...bool) string {
+	order, lits, _ := aoiCarried(a, value, im, held, skipped...)
 	return initList(order, lits)
 }
 
 // aoiCarried is the parameters aoiInstanceInit carries, in order, as
 // literals and as the export's own values (a tag file's init: takes values).
-func aoiCarried(a *l5x.AddOnInstruction, value any, im *importer, inputsBound bool, held map[string]bool, skipped ...bool) (order []string, lits map[string]string, vals map[string]any) {
+func aoiCarried(a *l5x.AddOnInstruction, value any, im *importer, held map[string]bool, skipped ...bool) (order []string, lits map[string]string, vals map[string]any) {
 	m, ok := value.(map[string]any)
 	if !ok {
 		return nil, nil, nil
@@ -1300,7 +1296,7 @@ func aoiCarried(a *l5x.AddOnInstruction, value any, im *importer, inputsBound bo
 		pr := &a.Parameters[i]
 		if strings.EqualFold(pr.Name, "EnableIn") || strings.EqualFold(pr.Name, "EnableOut") ||
 			pr.Usage == "InOut" || pr.Dimension > 0 ||
-			((pr.Required || (inputsBound && pr.Usage == "Input")) && !held[strings.ToLower(pr.Name)]) {
+			(pr.Required && !held[strings.ToLower(pr.Name)]) {
 			continue
 		}
 		if pr.Usage == "Output" && im.snaps[a][strings.ToLower(pr.Name)] && !(len(skipped) > 0 && skipped[0]) {

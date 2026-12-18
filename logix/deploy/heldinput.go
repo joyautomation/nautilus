@@ -145,8 +145,6 @@ func heldInputs(have, project *l5x.File) []heldInput {
 				h.keep = "its type changed, " + typ + " → " + p.DataType
 			case len(ops) == 0:
 				h.keep = sets
-			case was.optional:
-				h.keep = "the running definition has an input a call may leave out, or an output it passes, so which operand is whose is not certain"
 			case was.other || now.other:
 				h.keep = "the logic also uses the instance other than in a ladder call of its own"
 			case !allOf(ops, func(v string) bool { return v == first }):
@@ -202,9 +200,6 @@ type operands struct {
 	// whole (an ST or FBD call, an InOut argument, an alias), so what is
 	// passed to its inputs is not all here.
 	other bool
-	// optional: the definition has an Input a call may leave out, or an
-	// Output it must pass, so an operand's place does not say whose it is.
-	optional bool
 	// steady: one of the calls is scanned every scan.
 	steady bool
 }
@@ -215,17 +210,20 @@ func inputOperands(f *l5x.File, t *l5x.Tag) operands {
 	if a == nil {
 		return out
 	}
-	var inputs []string // "" for an InOut, whose operand is not a value
-	for _, p := range a.Parameters {
-		switch {
-		case strings.EqualFold(p.Name, "EnableIn") || strings.EqualFold(p.Name, "EnableOut"):
-		case p.Usage == "Input":
+	var inputs []string // "" for an Output or InOut, whose operand is not a value
+	for _, p := range a.CallParams() {
+		if p.Usage == "Input" {
 			inputs = append(inputs, strings.ToLower(p.Name))
-			out.optional = out.optional || !p.Required
-		case p.Usage == "Output":
-			out.optional = out.optional || p.Required
-		case p.Usage == "InOut":
+		} else {
 			inputs = append(inputs, "")
+		}
+	}
+	// An input with no operand: every call leaves it at its own value.
+	left := func() {
+		for _, p := range a.Parameters {
+			if k := strings.ToLower(p.Name); p.Usage == "Input" && k != "enablein" && !slices.Contains(inputs, k) {
+				out.by[k] = append(out.by[k], t.Name+"."+p.Name)
+			}
 		}
 	}
 	name := regexp.QuoteMeta(t.Name)
@@ -247,6 +245,9 @@ func inputOperands(f *l5x.File, t *l5x.Tag) operands {
 			}
 			args := x.Instr.Args
 			own := ownCall(x.Instr)
+			if own {
+				left()
+			}
 			for i, v := range args {
 				v = strings.TrimSpace(v)
 				if own && i > 0 && inputs[i-1] != "" {

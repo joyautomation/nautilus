@@ -338,7 +338,7 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 				// parameters' defaults, as the writer's init: reads it.
 				// A tag holds a block instance only as role: state.
 				t.Role = "state"
-				_, _, vals := aoiCarried(a, src.Value, im, false, nil)
+				_, _, vals := aoiCarried(a, src.Value, im, nil)
 				if len(vals) > 0 {
 					init := map[string]any{}
 					for k, v := range vals {

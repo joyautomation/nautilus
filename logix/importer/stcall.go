@@ -75,19 +75,7 @@ func (rw *stRewrite) aoiPass(text string, resolve func(string) string) string {
 }
 
 func (rw *stRewrite) aoiStatement(a *l5x.AddOnInstruction, args []string, resolve func(string) string) (string, string) {
-	var params []*l5x.Parameter
-	for i := range a.Parameters {
-		p := &a.Parameters[i]
-		if strings.EqualFold(p.Name, "EnableIn") || strings.EqualFold(p.Name, "EnableOut") {
-			continue
-		}
-		// A Logix ST call binds only the Required parameters (measured on a
-		// v38 controller): Inputs and Outputs that are, and every InOut, in
-		// the definition's order. The others keep the instance's own value.
-		if p.Usage == "InOut" || (p.Usage == "Input" || p.Usage == "Output") && p.Required {
-			params = append(params, p)
-		}
-	}
+	params := a.CallParams()
 	if len(args) != len(params)+1 {
 		return "", fmt.Sprintf("%d operands for an instance and %d parameters", len(args), len(params))
 	}

@@ -193,10 +193,16 @@ func TestDownloadKeepsAnInputItIsNotSureOf(t *testing.T) {
 		{"the project passes it whole", st, nil, []string{newRung + "XIC(z.Q)OTE(Y);", newRung + "COP(z,z2,1);"}, "false 0 0 0", "uses the instance other than in a ladder call of its own"},
 		{"a value shown in hex", st, []string{`Name="N" DataType="DINT" Radix="Decimal" Value="0"`, `Name="N" DataType="DINT" Radix="Hex" Value="16#0000_0000"`}, nil, "true 0 2.5 1500", "its place in the controller's data is not certain"},
 		{"a packed value that disagrees", st, []string{"[[23,0,", "[[23,1,"}, nil, "false 0 0 0", "its place in the controller's data is not certain"},
-		{"an input a call may leave out", st, []string{`Name="N" TagType="Base" DataType="DINT" Usage="Input" Radix="Decimal" Required="true"`, `Name="N" TagType="Base" DataType="DINT" Usage="Input" Radix="Decimal" Required="false"`},
-			nil, "false 0 0 0", "which operand is whose is not certain"},
-		{"an output a call must pass", st, []string{`Name="QN" TagType="Base" DataType="DINT" Usage="Output" Radix="Decimal" Required="false"`, `Name="QN" TagType="Base" DataType="DINT" Usage="Output" Radix="Decimal" Required="true"`},
-			nil, "false 0 0 0", "which operand is whose is not certain"},
+		// The running call has no operand for N and one for QN, so as many
+		// as there are Inputs: no rung stored N's 0.
+		{"an input a call leaves out and an output it passes", st, []string{
+			`Name="N" TagType="Base" DataType="DINT" Usage="Input" Radix="Decimal" Required="true"`, `Name="N" TagType="Base" DataType="DINT" Usage="Input" Radix="Decimal" Required="false"`,
+			`Name="QN" TagType="Base" DataType="DINT" Usage="Output" Radix="Decimal" Required="false"`, `Name="QN" TagType="Base" DataType="DINT" Usage="Output" Radix="Decimal" Required="true"`,
+			oldRung, "Hold(z,1,0,0,0,seen)"}, nil, "true 0 2.5 1500", ""},
+		// The running call stored N's 0; the project's has no operand for N.
+		{"an input the project's call has no operand for", st, nil, []string{
+			`Name="N" TagType="Base" DataType="DINT" Usage="Input" Radix="Decimal" Required="true"`, `Name="N" TagType="Base" DataType="DINT" Usage="Input" Radix="Decimal" Required="false"`,
+			newRung, "Hold(z,1,z.B,z.R,z.T)"}, "true 4 2.5 1500", ""},
 		{"a rung that does not parse", st, []string{oldRung + "XIC(z.Q)OTE(Y);", "NOP();" + oldRung + "XIC(z.Q)OTE(Y);"}, nil, "false 0 0 0", "what the running logic passes there does not read"},
 		{"a call with another number of operands", st, []string{oldRung, "Hold(z,1,0,0,0)"}, nil, "false 0 0 0", "what the running logic passes there does not read"},
 	} {

@@ -137,7 +137,7 @@ below). SFC is not in the subset yet.
 | `t:TON(PT := TO_TIME(ms))`, `ms` a DINT | `MOVE(ms,t.PRE)` ahead of the timer's rung: a preset the logic computes, in milliseconds as `.PRE` is |
 | STRUCT types in a library | UDTs |
 | enumerations (`TYPE Mode : (Idle := 1, Run := 10);`) | `DINT` tags; a member (`Run`, `Mode#Run`) is its value, `10` — Logix has no enumerated type |
-| user FUNCTION_BLOCKs (ladder or ST) | Add-On Instructions; a parameter's declared initial value is its default, and an input a call leaves out keeps its value. The blocks a block is built on, and the types only it uses, are written with it |
+| user FUNCTION_BLOCKs (ladder or ST) | Add-On Instructions; a parameter's declared initial value is its default, and an input a call leaves out keeps its value ([what a call passes](#what-a-call-of-a-block-passes)). The blocks a block is built on, and the types only it uses, are written with it |
 | an instance's initializer, `s : Scaler := (RawMax := 27648.0)` | the Add-On Instruction tag's data: every input and output, from the initializer, else the block's declared value, else zero. A download writes it and still keeps a running tag's values ([below](#what-a-download-does-with-tag-values)); an online edit never writes it over a tag the controller has |
 | a global instance, `VAR_EXTERNAL Mix1 : Scaler` (its `init:` in the manifest) | a controller-scoped Add-On Instruction tag with that data; a global `TON`, `TOF` or `CTU` is a controller-scoped timer or counter (a global timer's `init:` is `PT`, `ET`, `IN` and `Q`, written as its `PRE`, `ACC`, `EN` and `DN`, with `TT` = `IN` and not `Q`; whole milliseconds or a TIME literal, 0 to 2147483647. A download writes it; an online edit never touches values) |
 | ladder `rd:READ(ID := 'line2', VAR_1 := 'Remote', RD_1 := Local)`, `WRITE` likewise with `SD_1` | `MSG(rd)` on a `MESSAGE` tag of type CIP Data Table Read / Write, its path from the `cip` channel `line2` (`2, host[, 1, slot]`); `rd.NDR`/`DONE`→`rd.DN`, `rd.ERROR`→`rd.ER`, `rd.STATUS`→`rd.ERR`. Written back from an import and checked by round trip; not yet run on a controller |
@@ -153,6 +153,31 @@ first scan, where nautilus's edge (`+X`, `( P X )`, R_TRIG) does, as IEC
 The language features in that table are documented with the rest of the
 language: [the assignment element, bit access, arrays of instances and
 dialects](https://github.com/joyautomation/nautilus/blob/main/docs/functions.md).
+
+### What a call of a block passes
+
+A Logix call, in ladder or ST, has an operand for each Required input, each
+Required output and every InOut, in the order the block declares them, and
+none for any other parameter (measured on v38 builds). A `VAR_INPUT` is
+Required and a `VAR_OUTPUT` is not, unless `@logix required:`
+[says otherwise](#attributes-on-members-parameters-and-blocks-logix). So a
+ladder call
+
+- passes the instance's own parameter for a Required input it leaves out,
+  which keeps its value;
+- must name a tag for a Required output (`Total => n`): the call stores it.
+  Any other `=>` is a copy rung after the call. A known difference, when the
+  call is behind a condition and the block has an `ENO` marked
+  `@logix enable-out: true`: while the condition is false, the controller still
+  runs that copy rung every scan, and nautilus's own run leaves the target
+  alone. It shows only when something else writes the target too;
+- cannot bind an input that is not Required. `naut check --target logix`
+  refuses it by name. Set the input on a rung ahead of the call,
+  `{ m.N := 7 }`, or with a coil for a BOOL, `Go ( m.NB )`, or mark it
+  required;
+- needs a Required BOOL input (or none free) for the rung's power. Power that
+  would land on one that is not Required is refused too; bind that input to
+  itself, `NB := m.NB`, to leave it at its own value.
 
 ### Strings
 
@@ -642,6 +667,14 @@ instance's own parameter, which keeps its value, as IEC does. A call with
 another number of operands, an expression, a hexadecimal, signed-plus or
 underscored number, `TRUE` or `FALSE` as an operand, or an instance that is not
 a tag of that type is refused by line, and the routine is reported incomplete.
+
+A ladder call comes in the same way: `Pump(p1,5,n)` is
+`p1:Pump(Speed := 5, Total => n)`. An input the call has no operand for is
+left out and the instance carries its stored value; a BOOL one the rung's
+power would land on is bound to itself (`NB := p1.NB`), which writes back as
+no operand. A call behind a condition that nautilus could not hold off (the
+block has an FBD body, and no BOOL operand takes the power) stays as its Logix
+text, named in the report.
 
 An FBD routine comes in as an FBD program (`.fbd`). Each sheet is a
 `NETWORK` titled with the sheet's description. Each block is spelled the

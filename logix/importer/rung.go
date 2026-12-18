@@ -1566,6 +1566,9 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 			if err != nil {
 				return nil, err
 			}
+			if len(parts) > 0 && !eno && !powerBound {
+				return nil, refuse("AOI", "%s is called behind a condition, and no BOOL operand of the call takes the rung's power", in.Mnemonic)
+			}
 			if rt.holdsCoil(parts) && powerBound {
 				// The writer moves the condition and the coil to a helper
 				// rung that sets the call's power pin.
@@ -2428,9 +2431,11 @@ func ownParam(v, inst string, p *l5x.Parameter) bool {
 }
 
 // aoiCall lowers Block(inst,in1,…) to inst:Block(P := in1, …). The
-// operand order is the definition's: Inputs then InOuts, Required or
-// not. An input whose operand is the instance's own parameter is left out
-// (ownParam), as long as the rung's power still lands where it did. Returns the name of the output the writer continues power from.
+// operands are the definition's CallParams; a Required Output comes back as
+// Q => tag. An input with no operand (not Required), or whose operand is
+// the instance's own parameter (ownParam), is left out, as long as the
+// rung's power still lands where it did. Returns the name of the output the
+// writer continues power from.
 func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound bool, err *refusal) {
 	a := rt.im.aois[strings.ToLower(in.Mnemonic)]
 	if len(in.Args) < 1 {
@@ -2466,22 +2471,13 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound boo
 		rt.im.movedInstance(f)
 	}
 	if f.tag != nil {
-		// The call binds every Input, so only what the call leaves at its
-		// stored value (the Outputs, and an input bound to the instance's
-		// own parameter) is carried.
-		d.Init = aoiInstanceInit(a, f.tag.Value, rt.im, true, rt.sc.held[strings.ToLower(inst)], rt.conditioned)
+		// Carried: what the call leaves at its stored value (the Outputs,
+		// an input it has no operand for, and one bound to the instance's
+		// own parameter).
+		d.Init = aoiInstanceInit(a, f.tag.Value, rt.im, rt.sc.held[strings.ToLower(inst)], rt.conditioned)
 	}
 	rt.p.declare(d)
-	var params []*l5x.Parameter
-	for i := range a.Parameters {
-		p := &a.Parameters[i]
-		if strings.EqualFold(p.Name, "EnableIn") || strings.EqualFold(p.Name, "EnableOut") {
-			continue
-		}
-		if p.Usage == "Input" || p.Usage == "InOut" {
-			params = append(params, p)
-		}
-	}
+	params := a.CallParams()
 	for _, p := range params {
 		if _, ok := rt.im.typeText(p.DataType, dimText(p.Dimension)); !ok && moduleDefined(p.DataType) {
 			return "", "", false, refuse("type", "%s(%s): parameter %s: %s; %s", a.Name, strings.Join(in.Args, ","), p.Name, typeMissing(p.DataType), moduleAdvice)
@@ -2490,10 +2486,33 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound boo
 	if len(in.Args)-1 != len(params) {
 		return "", "", false, refuse("AOI", "%s(%s): %d operands for %d parameters", a.Name, strings.Join(in.Args, ","), len(in.Args)-1, len(params))
 	}
-	hasEN := slices.ContainsFunc(params, func(p *l5x.Parameter) bool { return isPowerEN(p) })
+	hasEN := false
+	for i := range a.Parameters {
+		if p := &a.Parameters[i]; isPowerEN(p) {
+			if hasEN = true; !p.Required {
+				return "", "", false, refuse("AOI", "%s: EN is not Required, so the call leaves it alone, and in nautilus the rung's power drives it", a.Name)
+			}
+		}
+	}
 	var binds []string
-	for i, p := range params {
-		v := in.Args[i+1]
+	ops := in.Args[1:]
+	for i := range a.Parameters {
+		p := &a.Parameters[i]
+		v := inst + "." + p.Name // the instance's own value: no operand
+		if slices.Contains(params, p) {
+			v, ops = ops[0], ops[1:]
+		} else if p.Usage != "Input" || strings.EqualFold(p.Name, "EnableIn") {
+			continue
+		}
+		if p.Usage == "Output" {
+			ref, err := rt.ref(v, "")
+			if err != nil {
+				return "", "", false, err
+			}
+			rt.markWritten(v)
+			binds = append(binds, l5x.Ident(p.Name)+" => "+ref)
+			continue
+		}
 		switch {
 		case p.Usage == "Input" && ownParam(v, inst, p) &&
 			(!strings.EqualFold(p.DataType, "BOOL") || (hasEN && !isPowerEN(p)) || (!hasEN && powerBound)):
