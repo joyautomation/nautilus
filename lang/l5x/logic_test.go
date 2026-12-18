@@ -110,3 +110,21 @@ func TestLogicDiffSeesAnAliasRetarget(t *testing.T) {
 		t.Errorf("Echo's four aliases removed: %v, want 4 differences", d)
 	}
 }
+
+// A routine with one rung on one side says "1 rung", never "1 rungs".
+func TestLogicDiffRungCountPlural(t *testing.T) {
+	mk := func(n int) *Logic {
+		r := &RoutineLogic{Type: "RLL"}
+		for i := 0; i < n; i++ {
+			r.Rungs = append(r.Rungs, Rung{Text: "XIC(a)OTE(b);"})
+		}
+		return &Logic{Routines: map[string]*RoutineLogic{"P/R": r}}
+	}
+	d := strings.Join(LogicDiff(mk(1), mk(2)), "\n")
+	if !strings.Contains(d, "routine P/R: 1 rung vs 2") || strings.Contains(d, "1 rungs") {
+		t.Errorf("want \"1 rung vs 2\", got:\n%s", d)
+	}
+	if d := strings.Join(LogicDiff(mk(3), mk(2)), "\n"); !strings.Contains(d, "3 rungs vs 2") {
+		t.Errorf("got:\n%s", d)
+	}
+}
