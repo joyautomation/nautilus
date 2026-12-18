@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/joyautomation/nautilus/internal/walkroot"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -70,7 +71,7 @@ func shadowProject(dir string) (string, func(), error) {
 	if err != nil {
 		return "", nil, err
 	}
-	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	err = walkroot.Dir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}

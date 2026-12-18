@@ -3,6 +3,7 @@ package hmibuild
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/joyautomation/nautilus/internal/walkroot"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -36,7 +37,7 @@ func skipDir(dir string) bool {
 // root, sorted.
 func Mimics(project string) []string {
 	var out []string
-	_ = filepath.WalkDir(project, func(p string, d os.DirEntry, err error) error {
+	_ = walkroot.Dir(project, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
@@ -287,7 +288,7 @@ func htmlEscape(s string) string {
 // project.
 func componentSources(project string) map[string][]string {
 	out := map[string][]string{}
-	_ = filepath.WalkDir(project, func(p string, d os.DirEntry, err error) error {
+	_ = walkroot.Dir(project, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}

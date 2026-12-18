@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"github.com/joyautomation/nautilus/internal/walkroot"
 	"io/fs"
 	"os"
 	"path"
@@ -27,7 +28,7 @@ func undeclaredControllerScoped(dir string, m *project.Manifest) []string {
 		return nil
 	}
 	vars := map[string]bool{}
-	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	_ = walkroot.Dir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}

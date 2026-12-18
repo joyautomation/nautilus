@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/joyautomation/nautilus/internal/walkroot"
 	"io"
 	"io/fs"
 	"os"
@@ -381,7 +382,7 @@ type projectFile struct {
 func migratable(dir string, skipAbs map[string]bool, tracked map[string]bool) ([]projectFile, []string, error) {
 	var out []projectFile
 	var untracked []string
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	err := walkroot.Dir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
