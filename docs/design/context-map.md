@@ -115,6 +115,9 @@ break one changes this section first and says why.
   for it. `retain` imports only `internal/k8sapi`. `quorum` and its subtree
   import only each other, and only `leader`, the CLI and Verification import
   them: nothing else learns the vote protocol.
+- `internal/walkroot` (walks a project directory that is itself a link, which
+  `filepath.WalkDir` does not enter) imports only the standard library, so
+  every context that walks a project may use it.
 - `internal/fence` (how a write leaves in time on a redundant pair,
   redundancy design §3.4) imports only `io`, so every field and IT driver
   may use it without learning the vote protocol: the pair's gate reaches a

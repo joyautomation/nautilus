@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/joyautomation/nautilus/internal/walkroot"
 	"io/fs"
 	"maps"
 	"os"
@@ -221,7 +222,7 @@ func (f *baseFile) base() *Base {
 // now sends differently.
 func projectHasST(dir string) bool {
 	found := false
-	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	_ = walkroot.Dir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}

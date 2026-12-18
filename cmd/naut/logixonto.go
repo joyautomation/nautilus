@@ -283,7 +283,7 @@ func printOntoPlan(w io.Writer, p *deploy.OntoPlan) {
 	list("settings to change:", p.Settings)
 	list("NOT sent, the controller's stays:", p.NotSent)
 	list("kept as the controller has them (they differed at the import, and neither side has changed them since):", p.Differing)
-	list("kept, not compared (only on the controller, or not comparable):", p.Kept)
+	list("kept, not compared (only on the controller, or not comparable):", groupSameReason(p.Kept))
 	fmt.Fprintln(w, "tag values are not compared: the controller's stay, and a changed init: is not written")
 	for _, r := range p.Refusals {
 		fmt.Fprintln(w, "refused:", r)
@@ -632,4 +632,27 @@ func uploadRoutineIsST(uf *l5x.File, key string) bool {
 		}
 	}
 	return false
+}
+
+// groupSameReason folds the items that say the same thing into one: their
+// names on one line (in the order they came), the reason once under it. An
+// item with a reason of its own stays as it is. Every name is still there.
+func groupSameReason(items []deploy.OntoItem) []deploy.OntoItem {
+	var out []deploy.OntoItem
+	at := map[string]int{} // reasons joined -> index in out
+	for _, it := range items {
+		if len(it.Details) == 0 {
+			out = append(out, it)
+			continue
+		}
+		key := strings.Join(it.Details, "\x00")
+		i, ok := at[key]
+		if !ok {
+			at[key] = len(out)
+			out = append(out, deploy.OntoItem{Name: it.Name, Details: it.Details})
+			continue
+		}
+		out[i].Name += ", " + it.Name
+	}
+	return out
 }

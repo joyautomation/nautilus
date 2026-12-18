@@ -507,7 +507,7 @@ func TestWasmStaysFreeOfControllerCode(t *testing.T) {
 // TestWasmHMIModuleStaysSmall is the reverse guard: the screen builder
 // (cmd/naut-wasm-hmi) carries its own Go runtime, so anything of the
 // controller that creeps into it is paid for twice. It may import the
-// builder and the mimic expander, nothing else of nautilus.
+// builder and the mimic expander (and the root walk they share), nothing else of nautilus.
 func TestWasmHMIModuleStaysSmall(t *testing.T) {
 	out, err := exec.Command("go", "env", "GOMOD").Output()
 	if err != nil {
@@ -525,10 +525,11 @@ func TestWasmHMIModuleStaysSmall(t *testing.T) {
 		module + "/cmd/naut-wasm-hmi": true,
 		module + "/internal/hmibuild": true,
 		module + "/internal/mimicdoc": true,
+		module + "/internal/walkroot": true, // standard library only, a few lines: how hmibuild walks a project that is a link
 	}
 	for _, imp := range strings.Split(strings.TrimSpace(string(listed)), "\n") {
 		if (imp == module || strings.HasPrefix(imp, module+"/")) && !allowed[imp] {
-			t.Errorf("cmd/naut-wasm-hmi now links %s: the screen builder module may import only hmibuild and mimicdoc of nautilus (it ships its own Go runtime; controller code belongs in naut.wasm, and the two talk through the page)", imp)
+			t.Errorf("cmd/naut-wasm-hmi now links %s: the screen builder module may import only hmibuild, mimicdoc and walkroot of nautilus (it ships its own Go runtime; controller code belongs in naut.wasm, and the two talk through the page)", imp)
 		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/joyautomation/nautilus/internal/walkroot"
 	"github.com/joyautomation/nautilus/logix/pragma"
 	"io/fs"
 	"maps"
@@ -147,11 +148,14 @@ func runCheckBody(args []string) int {
 			files = append(files, p)
 			continue
 		}
-		err = filepath.WalkDir(p, func(path string, d fs.DirEntry, err error) error {
+		err = walkroot.Dir(p, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
 			if d.IsDir() {
+				if path == p {
+					return nil // the directory named on the command line is checked whatever it is called
+				}
 				// Skip the usual dependency/VCS trees.
 				switch d.Name() {
 				case ".git", "node_modules", "vendor":

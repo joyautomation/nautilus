@@ -1,6 +1,7 @@
 package stproject
 
 import (
+	"github.com/joyautomation/nautilus/internal/walkroot"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -26,7 +27,7 @@ func AnalysisOverlay(root string, override map[string]string) map[string]string 
 		}
 		out[p] = text
 	}
-	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	_ = walkroot.Dir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
