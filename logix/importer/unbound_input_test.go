@@ -134,3 +134,54 @@ END_PROGRAM
 		})
 	}
 }
+
+// The same for an instance in a block's ladder body, read ahead of its call.
+// Its block declares EN, so the rung's power lands there and no BOOL has to
+// stay bound.
+func TestUnboundInputInABlockBodyComesBackUnbound(t *testing.T) {
+	gate := `FUNCTION_BLOCK Gate
+VAR_INPUT
+  Arm : BOOL := TRUE;
+  EN : BOOL;
+  Count : DINT := 4;
+END_VAR
+VAR_OUTPUT
+  Q : BOOL;
+END_VAR
+Q := EN AND Arm AND Count > 3;
+END_FUNCTION_BLOCK
+`
+	outer := `FUNCTION_BLOCK Outer
+VAR_INPUT
+  In : BOOL;
+END_VAR
+VAR_OUTPUT
+  Out : BOOL;
+  Was : BOOL;
+END_VAR
+VAR
+  g : Gate := (Arm := FALSE, Count := 9);
+END_VAR
+LD
+  RUNG r_was (* last scan's *)
+    g.Q ( Was )
+  RUNG r (* leaves Arm and Count out *)
+    In g:Gate() ( Out )
+END_LD
+END_FUNCTION_BLOCK
+`
+	doc := writeHeld(t, "PROGRAM Main\nVAR\n  o : Outer;\n  Y : BOOL;\nEND_VAR\nLD\n  RUNG r (* runs it *)\n    o:Outer() ( Y )\nEND_LD\nEND_PROGRAM\n", gate, outer)
+	p := mustImport(t, doc)
+	libs := strings.Join(libsOf(p), "\n")
+	for _, want := range []string{"In g:Gate()", "g : Gate := (Arm := FALSE, Count := 9);"} {
+		if !strings.Contains(libs, want) {
+			t.Errorf("the import lacks %q:\n%s", want, libs)
+		}
+	}
+	again := writeHeld(t, string(p.Files["Main.ld"]), libsOf(p)...)
+	for _, d := range [][]byte{doc, again} {
+		if !strings.Contains(norm(string(d)), "Gate(g,g.Arm,<gen>,g.Count)") {
+			t.Error("a document lacks the call on g's own Arm and Count")
+		}
+	}
+}

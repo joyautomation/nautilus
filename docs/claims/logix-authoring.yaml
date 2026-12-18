@@ -2067,6 +2067,7 @@ claims:
       - go ./logix/writer TestUnboundInputInABlockBody
       - go ./logix/writer TestAOICallBindsOnlyTheRequiredParameters
       - go ./logix/importer TestUnboundInputComesBackUnbound
+      - go ./logix/importer TestUnboundInputInABlockBodyComesBackUnbound
       - go ./logix/importer TestOwnParameterBoundWritesTheSameRung
       - go ./logix/importer TestOwnParameterOperandRoundTrips
     note: >-
