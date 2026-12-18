@@ -218,6 +218,9 @@ func (r *Report) Write(w io.Writer, all bool) {
 	c := r.Counts()
 	fmt.Fprintf(w, "%d items: %d SAME, %d EQUIVALENT-TEXT, %d CHANGED, %d REFUSED, %d NOT-CARRIED\n",
 		len(r.Items), c[Same], c[EquivalentText], c[Changed], c[Refused], c[NotCarried])
+	if n := c[EquivalentText]; n > 0 {
+		fmt.Fprintf(w, "%s only in text (a comment, spacing or spelling), listed above with what differs. Exit 0 does not mean nothing to send: naut logix deploy sends a changed comment\n", differOnly(n))
+	}
 	if r.ValuesIgnored {
 		n := fmt.Sprintf("%d tags differ or cannot be compared in their values alone", r.ValuesOnly)
 		if r.ValuesOnly == 1 {
@@ -238,6 +241,13 @@ func (r *Report) Write(w io.Writer, all bool) {
 			fmt.Fprintf(w, "block settings not compared: %s\n", why)
 		}
 	}
+}
+
+func differOnly(n int) string {
+	if n == 1 {
+		return "1 item differs"
+	}
+	return fmt.Sprintf("%d items differ", n)
 }
 
 func countSettings(n int) string {
