@@ -2053,3 +2053,25 @@ claims:
       In CI against a stand-in for logixd and the controller; the Echo run
       (a TON tuned on the controller, another rung edited online) is in
       the PR.
+
+  - id: LGA-089
+    claim: >-
+      An input a ladder or ST call of a user FUNCTION_BLOCK leaves out keeps
+      its value on the controller: the call passes the instance's own
+      parameter, in a program and in a block's ladder body. Imported, such a
+      ladder call leaves the input out again (a BOOL the rung's power would
+      land on stays bound to itself) and the instance carries the value it
+      holds.
+    source: "#what-the-target-accepts"
+    tests:
+      - go ./logix/writer TestUnboundInputKeepsItsValue
+      - go ./logix/writer TestUnboundInputInABlockBody
+      - go ./logix/writer TestAOICallBindsOnlyTheRequiredParameters
+      - go ./logix/importer TestUnboundInputComesBackUnbound
+      - go ./logix/importer TestUnboundInputInABlockBodyComesBackUnbound
+      - go ./logix/importer TestOwnParameterBoundWritesTheSameRung
+      - go ./logix/importer TestOwnParameterOperandRoundTrips
+    note: >-
+      That the v38 controller keeps the values (BOOL, DINT, REAL and TIME
+      inputs, over millions of scans) was observed on an Echo (#1977), not
+      in CI.

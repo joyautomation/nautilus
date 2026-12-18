@@ -810,8 +810,10 @@ and arrays (a scalar is refused with the rule's name); `VAR` as local
 tags; the body as the `Logic` routine through the same lowering as a
 program, so a timer, a counter and an edge inside a block get the same
 rewrites and generated names. A call `inst:Block(In := x, …, Out => y)`
-is the instruction `Block(inst,x,…)` at the head of its rung — every
-unbound BOOL input, or `EN`, is the power-in, and a call with a rung
+is the instruction `Block(inst,x,…)` at the head of its rung — `EN`, or
+the first unbound BOOL input, is the power-in, any other input the call
+leaves out is the instance's own parameter (`inst.In`, which stores its
+value back unchanged; measured on a v38 controller, #1977), and a call with a rung
 condition in front of it moves to a helper rung so the instruction sits
 first — with one copy rung per `=>` binding. `VAR_EXTERNAL` inside a
 block is refused (an AOI sees only its parameters). The L5X reader's

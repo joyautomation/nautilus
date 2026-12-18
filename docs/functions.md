@@ -1068,6 +1068,10 @@ already has its value), an input without one arrives as an open `_` pin
 what it reads), and so does every `VAR_IN_OUT`. EN is never written by the
 picker: unbound, it is TRUE.
 
+On a Logix controller the same holds: the call passes the instance's own
+parameter (`h1.NoFlowTime`) for an input it leaves out, so the controller
+keeps that input's value too.
+
 ### VAR_IN_OUT is a reference pin
 
 A `VAR_IN_OUT` pin is bound at the call site to a **variable**, and what
