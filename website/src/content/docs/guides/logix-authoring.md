@@ -1595,7 +1595,7 @@ only: an `--agent` or `$NAUTILUS_LOGIXD_URL` naming another is refused.
 It also needs `audit.path` in the manifest, where it records its audit
 entry (#1784).
 
-**Breaking (v0.24):** `naut logix deploy --download --yes --confirm NAME`
+**Breaking (#1986, v0.24):** `naut logix deploy --download --yes --confirm NAME`
 without `--plan` no longer downloads. It prints the plan and the command that
 confirms it, sends nothing and exits with status 1. A script that downloaded
 in one command now takes two: `naut logix deploy --download` for the plan,
