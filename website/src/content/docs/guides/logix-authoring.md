@@ -1375,8 +1375,11 @@ It ends with the command that downloads exactly that plan:
 `naut logix deploy --download --yes --program-mode --confirm DemoLine --plan
 2ba33c647617e1b0`. `--confirm` is the controller's name as you type it;
 `--plan` is the plan's token, and `--yes` needs it: without one the command
-prints the plan and the command that confirms it, sends nothing and exits
-with status 1. The download uploads the controller again
+sends nothing and exits with status 1, and, for a one-file project with the
+name right and a plan that is not refused, it prints the plan and the command
+that confirms it. The printed command repeats the project directory,
+`--agent` and `--token-file` you gave; it never holds a `--token`, so add that
+again. The download uploads the controller again
 and refuses, with nothing sent, when the controller no longer matches the
 plan: its logic, I/O modules, tag set (names and types) or identity
 changed, or the project (its source or `nautilus.yaml`), the options

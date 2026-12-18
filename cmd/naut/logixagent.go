@@ -91,11 +91,18 @@ Common flags:
 // argv), --token, or NAUTILUS_LOGIXD_TOKEN (logixd.New's default). --token
 // still works, and warns: any process list shows a command line.
 func agentFlags(fs *flag.FlagSet) (agent, token *string) {
+	agent, token, _ = agentFlagsFile(fs)
+	return
+}
+
+// agentFlagsFile is agentFlags with the --token-file the token was read
+// from, "" when --token gave it.
+func agentFlagsFile(fs *flag.FlagSet) (agent, token, tokenFile *string) {
 	agent = fs.String("agent", "", "logixd base URL")
-	token = new(string)
+	token, tokenFile = new(string), new(string)
 	fs.Func("token", "logixd bearer token: shows in the process list; prefer --token-file or $NAUTILUS_LOGIXD_TOKEN", func(v string) error {
 		fmt.Fprintln(os.Stderr, "naut logix: warning: --token puts the token in the process list (ps, /proc/<pid>/cmdline); use --token-file <file> or NAUTILUS_LOGIXD_TOKEN")
-		*token = v
+		*token, *tokenFile = v, ""
 		return nil
 	})
 	fs.Func("token-file", "a file holding the logixd bearer token (its first line)", func(path string) error {
@@ -107,7 +114,7 @@ func agentFlags(fs *flag.FlagSet) (agent, token *string) {
 		if line = strings.TrimSpace(line); line == "" {
 			return fmt.Errorf("%s holds no token", path)
 		}
-		*token = line
+		*token, *tokenFile = line, path
 		return nil
 	})
 	return

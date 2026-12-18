@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"time"
 
@@ -93,8 +94,9 @@ through logixd, and then — on request — puts it on the controller:
                also needs --program-mode. --plan TOKEN is the plan you
                read: the download is refused if the controller, the
                project or the options changed since. Without --plan,
-               --yes prints the plan and the command that confirms it,
-               and sends nothing (exit 1).
+               --yes sends nothing (exit 1); for a one-file project, with
+               the name right and a plan that is not refused, it prints
+               the plan and the command that confirms it.
                Refused before anything is sent: a controller holding
                another project (name) or another processor, a download
                that would remove an I/O module the project does not list
@@ -369,7 +371,7 @@ func writerMessages(ms []project.LogixMessage) []writer.Message {
 func runLogixDeploy(args []string) (code int) {
 	fs := flag.NewFlagSet("logix deploy", flag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, logixDeployUsage) }
-	agent, token := agentFlags(fs)
+	agent, token, tokenFile := agentFlagsFile(fs)
 	online := fs.Bool("online", false, "online edit of the running program")
 	download := fs.Bool("download", false, "download: stops the controller")
 	yes := fs.Bool("yes", false, "confirm a download")
@@ -400,6 +402,7 @@ func runLogixDeploy(args []string) (code int) {
 	if fs.NArg() == 1 {
 		dir = fs.Arg(0)
 	}
+	typed := typedArgs{dir: fs.Arg(0), agent: *agent, tokenFile: *tokenFile, token: *token != "" && *tokenFile == ""}
 	// A project that records its Logix programs sends one routine of them,
 	// and without --online says which; --download sends all it changed.
 	records := recordsPrograms(dir)
@@ -579,7 +582,7 @@ func runLogixDeploy(args []string) (code int) {
 		} else if err != nil && recordedDownload && (errors.As(err, new(*deploy.ProjectDownloadRefusedError)) || errors.As(err, new(*deploy.BuildRefusedError))) {
 			fmt.Fprintf(os.Stderr, "naut logix deploy: %v\n", err)
 		} else if err != nil {
-			fmt.Fprintf(os.Stderr, "naut logix deploy: could not work out the download's plan: %v\n", err)
+			reportErr("deploy", fmt.Errorf("could not work out the download's plan: %w", err))
 		}
 		if *yes && !p.downloads {
 			fr := &deploy.FlagDownloadsRefusedError{Controller: p.target.Controller, CommPath: p.target.CommPath}
@@ -599,13 +602,13 @@ func runLogixDeploy(args []string) (code int) {
 				}
 				fmt.Fprintf(os.Stderr, "naut logix deploy: %v\n", err)
 				if errors.As(err, new(*deploy.PlanFirstError)) {
-					fmt.Fprint(os.Stderr, confirmingCommand(plan, *programMode))
+					fmt.Fprint(os.Stderr, confirmingCommand(plan, *programMode, typed))
 				}
 			}
 			rec.deployOutcome(rep, err)
 			return 1
 		}
-		refusal := downloadRefusal(p.target.CommPath, plan, *programMode, p.downloads, recordedDownload)
+		refusal := downloadRefusal(p.target.CommPath, plan, *programMode, p.downloads, recordedDownload, typed)
 		if recordedDownload {
 			// The routines named are part of the plan: the command repeats them.
 			var named string
@@ -845,7 +848,7 @@ func sameCommPath(a, b string) bool {
 // recorded is a project that records its Logix programs: its download goes
 // onto the controller's own project, its values as at that upload, and is
 // always confirmed by the plan's token.
-func downloadRefusal(commPath string, p *deploy.DownloadPlan, programMode, allowed, recorded bool) string {
+func downloadRefusal(commPath string, p *deploy.DownloadPlan, programMode, allowed, recorded bool, typed typedArgs) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "naut logix deploy: refusing a download without --yes; nothing sent.\n\n"+
 		"  A download STOPS the controller at %s and replaces its project:\n"+
@@ -871,12 +874,19 @@ func downloadRefusal(commPath string, p *deploy.DownloadPlan, programMode, allow
 		fmt.Fprintf(&b, "\n  This download would be refused: %s\n", p.Refused)
 		return b.String()
 	}
-	b.WriteString(confirmingCommand(p, programMode))
+	b.WriteString(confirmingCommand(p, programMode, typed))
 	return b.String()
 }
 
+// typedArgs are the planning command's arguments the confirming one
+// repeats, so that it runs as printed. A --token is never repeated.
+type typedArgs struct {
+	dir, agent, tokenFile string
+	token                 bool
+}
+
 // confirmingCommand is how to download what the plan just printed says.
-func confirmingCommand(p *deploy.DownloadPlan, programMode bool) string {
+func confirmingCommand(p *deploy.DownloadPlan, programMode bool, typed typedArgs) string {
 	cmd := "naut logix deploy --download --yes"
 	if inRunMode(p.Mode) || programMode {
 		cmd += " --program-mode"
@@ -894,7 +904,36 @@ func confirmingCommand(p *deploy.DownloadPlan, programMode bool) string {
 	if p.RunAfter {
 		cmd += " --run-after"
 	}
-	return fmt.Sprintf("\n  To download what the plan above says, type the controller's name:\n    %s --confirm %s --plan %s\n", cmd, p.Confirmation(), p.Token)
+	cmd += fmt.Sprintf(" --confirm %s --plan %s", p.Confirmation(), p.Token)
+	note := ""
+	if typed.agent != "" {
+		cmd += " --agent " + commandArg(goruntime.GOOS, agentURL(typed.agent))
+		if strings.ContainsAny(typed.agent, "@?") {
+			note += "  Put the credentials back in --agent: they are not printed.\n"
+		}
+	}
+	if typed.tokenFile != "" {
+		cmd += " --token-file " + commandArg(goruntime.GOOS, typed.tokenFile)
+	}
+	if typed.token {
+		note += "  Add the --token you gave again: it is not printed.\n"
+	}
+	if typed.dir != "" {
+		cmd += " " + commandArg(goruntime.GOOS, typed.dir)
+	}
+	return "\n  To download what the plan above says, type the controller's name:\n    " + cmd + "\n" + note
+}
+
+// commandArg quotes s for a command someone pastes: double quotes on
+// Windows, for cmd.exe and PowerShell both, else a POSIX shell's.
+func commandArg(goos, s string) string {
+	plain := strings.ReplaceAll(s, `\`, "/")
+	if goos != "windows" {
+		return shellQuote(s)
+	} else if shellQuote(plain) == plain {
+		return s
+	}
+	return `"` + strings.TrimRight(s, `\`) + `"`
 }
 
 // inRunMode says a controller mode is Run or Remote Run.

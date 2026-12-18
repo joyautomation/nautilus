@@ -403,8 +403,8 @@ type LogixTarget struct {
 	// never touches the user's routine.
 	Side *LogixSide `yaml:"side"`
 	// Downloads says whether a download confirmed by flags (`naut logix
-	// deploy --download --yes --confirm NAME`, a script or a pipeline, not
-	// a name a person types at a prompt) may go to this controller:
+	// deploy --download --yes --confirm NAME --plan TOKEN`, a script or a
+	// pipeline, not a name a person types at a prompt) may go to this controller:
 	// "allowed", or "refused", the default. The editor's download and its
 	// Run button (naut logix serve) need it too (#1795): its HTTP API can
 	// be scripted. Allowed never weakens the download's own checks. Read

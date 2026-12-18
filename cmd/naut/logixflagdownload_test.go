@@ -5,7 +5,10 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -245,6 +248,102 @@ func TestLogixDeployFlagDownloadGate(t *testing.T) {
 				t.Errorf("the loud line went out for a download not sent:\n%s", out)
 			}
 		})
+	}
+}
+
+// The command a plan ends with runs as printed, in a shell and from where
+// the plan was asked for: it repeats the project directory, --agent and
+// --token-file, quoted, and never the --token or a password in --agent.
+func TestLogixDownloadConfirmingCommandRunsAsPrinted(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX shell")
+	}
+	const secret = "secret-token-1986"
+	ask := map[string][]string{
+		"--download alone":     {"--download"},
+		"--yes without --plan": {"--download", "--yes", "--confirm", "Line"},
+	}
+	for name, args := range ask {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("NAUTILUS_LOGIXD_URL", "")
+			t.Setenv("NAUTILUS_LOGIXD_TOKEN", "")
+			f, agent, stop := newFakeLogixd(t)
+			defer stop()
+			f.controllerL5X, f.mode = emptyLine, "Run"
+			takesTheDownload(f, nil)
+			// The manifest names no logixd: without --agent it is another.
+			t.Chdir(t.TempDir())
+			dir := "it's line 1"
+			if err := os.Rename(flagProject(t, "", "allowed"), dir); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile("my token", []byte(secret+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			printed := func(with ...string) (cmd, errOut string) {
+				t.Helper()
+				out, errOut, code := runFlagDeploy(t, dir, append(slices.Clone(args), with...)...)
+				_, cmd, ok := strings.Cut(errOut, "type the controller's name:\n")
+				if cmd, _, _ = strings.Cut(cmd, "\n"); !ok || code == 0 || sent(f) {
+					t.Fatalf("exit %d, sent %v, no command:\n%s%s", code, sent(f), out, errOut)
+				}
+				return strings.TrimSpace(cmd), errOut
+			}
+
+			// A secret on the command line is said in words, not printed.
+			cmd, errOut := printed("--token", secret, "--agent", strings.Replace(agent, "://", "://ci:"+secret+"@", 1))
+			if strings.Contains(errOut, secret) || !strings.Contains(errOut, "Add the --token you gave again") || !strings.Contains(errOut, "Put the credentials back in --agent") {
+				t.Errorf("the token or the password is printed, or not mentioned:\n%s", errOut)
+			}
+			if !strings.Contains(cmd, " --agent "+agent+" ") {
+				t.Errorf("the command does not name the logixd: %s", cmd)
+			}
+
+			cmd, errOut = printed("--agent", agent, "--token-file", "my token")
+			if strings.Contains(errOut, "Add the --token") || strings.Contains(errOut, "Put the credentials") {
+				t.Errorf("asks for a secret the command needs no more:\n%s", errOut)
+			}
+			raw, err := exec.Command(sh, "-c", `naut() { printf '%s\0' "$@"; }; `+cmd).Output()
+			if err != nil {
+				t.Fatalf("the shell does not take %s: %v", cmd, err)
+			}
+			argv := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
+			if len(argv) < 3 || argv[0] != "logix" || argv[1] != "deploy" {
+				t.Fatalf("argv = %q", argv)
+			}
+			f.auth = nil
+			var code int
+			out := captureStdout(t, func() int {
+				errOut, code = captureStderr(t, func() int { return runLogixDeploy(argv[2:]) })
+				return code
+			})
+			if code != 0 || !sent(f) {
+				t.Fatalf("%s\nexit %d, sent %v\nstdout: %s\nstderr: %s", cmd, code, sent(f), out, errOut)
+			}
+			for _, a := range f.auth {
+				if a != "Bearer "+secret {
+					t.Fatalf("a request went without the token file's token: %q", f.auth)
+				}
+			}
+		})
+	}
+}
+
+// Windows has no single quotes in cmd.exe, and a backslash is a plain
+// character there.
+func TestCommandArgQuotesForTheShell(t *testing.T) {
+	for _, c := range []struct{ goos, in, want string }{
+		{"linux", "line", "line"},
+		{"linux", "my line", "'my line'"},
+		{"linux", `a\b`, `'a\b'`},
+		{"windows", `C:\line`, `C:\line`},
+		{"windows", `C:\my line\`, `"C:\my line"`},
+		{"windows", "it's", `"it's"`},
+	} {
+		if got := commandArg(c.goos, c.in); got != c.want {
+			t.Errorf("%s %q = %s, want %s", c.goos, c.in, got, c.want)
+		}
 	}
 }
 

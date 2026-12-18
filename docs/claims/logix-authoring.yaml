@@ -1333,6 +1333,7 @@ claims:
     tests:
       - go ./logix/deploy TestDownloadConfirmedByFlags
       - go ./logix/deploy TestAPlannedTokenConfirmsItsDownload
+      - go ./cmd/naut TestLogixDownloadConfirmingCommandRunsAsPrinted
       - go ./logix/deploy TestFBDDownloadConfirmedByFlags
       - go ./logix/deploy TestDownloadNeedsTheControllersNameTyped
       - go ./cmd/naut TestLogixServeEditorWritesNeedDownloadsAllowed

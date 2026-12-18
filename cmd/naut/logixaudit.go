@@ -17,8 +17,8 @@ import (
 )
 
 // A download confirmed by flags (`naut logix deploy --download --yes
-// --confirm NAME`, `naut logix download --project ... --yes --confirm
-// NAME`: what a script or a pipeline types) to a target whose manifest
+// --confirm NAME --plan TOKEN`, `naut logix download --project ... --yes
+// --confirm NAME`: what a script or a pipeline types) to a target whose manifest
 // allows it leaves an audit entry in the project's journal (#1784): the
 // CLI writes it itself, with or without a runtime around, in the same
 // format and chain `naut run` writes and `naut audit verify` walks.

@@ -222,14 +222,22 @@ func TestLogixDeployFlagDownloadAuditOutcomeUnknown(t *testing.T) {
 // A check refuses it: one refused entry, no intent, nothing sent.
 func TestLogixDeployFlagDownloadAuditRefused(t *testing.T) {
 	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	const wrongName = `the confirmation "line" is not the controller's name "Line"`
 	for _, c := range []struct {
 		name, reason string
 		args         []string
+		plan         bool // with the token of the plan printed first
+		stale        bool // and the controller edited since
+		code         int  // 1 when 0
 	}{
-		{"the wrong name", `the confirmation "line" is not the controller's name "Line"`, []string{"--confirm", "line"}},
-		{"no plan token", "download refused, nothing sent: plan first", []string{"--confirm", "Line"}},
-		{"no plan token, and the plan is refused", "another project", []string{"--confirm", "Boiler"}},
-		{"another comm path", "refusing a download confirmed by flags at --comm-path", []string{"--confirm", "Line", "--comm-path", `AB_ETH-1\10.0.0.6\Backplane\0`}},
+		{name: "the wrong name", reason: wrongName, args: []string{"--confirm", "line"}},
+		{name: "no plan token", reason: "download refused, nothing sent: plan first", args: []string{"--confirm", "Line"}},
+		{name: "no plan token, and the plan is refused", reason: "another project", args: []string{"--confirm", "Boiler"}},
+		{name: "no plan token, and no plan: no logixd answers", reason: "unreachable", args: []string{"--confirm", "Line"}},
+		{name: "another comm path", reason: "refusing a download confirmed by flags at --comm-path", args: []string{"--confirm", "Line", "--comm-path", `AB_ETH-1\10.0.0.6\Backplane\0`}, code: 4},
+		// Refused by the download itself, its plan's token given.
+		{name: "a good token, the wrong name", reason: wrongName, args: []string{"--confirm", "line"}, plan: true},
+		{name: "a stale token", reason: "the controller changed since the plan you confirmed", args: []string{"--confirm", "Line"}, plan: true, stale: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, agent, stop := newFakeLogixd(t)
@@ -238,10 +246,23 @@ func TestLogixDeployFlagDownloadAuditRefused(t *testing.T) {
 			if slices.Contains(c.args, "Boiler") {
 				f.controllerL5X = strings.Replace(emptyLine, `Name="Line"`, `Name="Boiler"`, 1)
 			}
+			if c.reason == "unreachable" {
+				agent = "http://127.0.0.1:1"
+			}
 			dir := flagProject(t, agent, "allowed")
-			out, errOut, code := runFlagDeploy(t, dir, append([]string{"--download", "--yes", "--program-mode"}, c.args...)...)
-			if code == 0 || sent(f) {
+			args := append([]string{"--download", "--yes", "--program-mode"}, c.args...)
+			if c.plan {
+				args = withPlan(t, dir, args...)
+			}
+			if c.stale {
+				f.controllerL5X = strings.Replace(emptyLine, "<Programs/>", `<Tags><Tag Name="Added" TagType="Base" DataType="DINT"/></Tags><Programs/>`, 1)
+			}
+			out, errOut, code := runFlagDeploy(t, dir, args...)
+			if code != max(c.code, 1) || sent(f) {
 				t.Fatalf("exit %d, sent %v\nstdout: %s\nstderr: %s", code, sent(f), out, errOut)
+			}
+			if c.reason == "unreachable" && (!strings.Contains(errOut, "could not work out the download's plan") || !strings.Contains(errOut, "Is logixd running?")) {
+				t.Errorf("stderr does not say why there is no plan:\n%s", errOut)
 			}
 			es := journalOf(t, filepath.Join(dir, "journal"))
 			if len(es) != 1 {
