@@ -88,6 +88,18 @@ nautilus.yaml:4:13: warning: nautilus.yaml declares state "Level", which no prog
 naut check: 1 file(s), 0 with errors, 2 warning(s)`)
 }
 
+// A tag file's unbound tag is declared by the tag file, not by the
+// manifest that lists the tag file: the warning names the file it points at.
+func TestCheckGoldenUnboundTagInTagFile(t *testing.T) {
+	out, code := checkGolden(t, map[string]string{
+		"nautilus.yaml":   "tasks:\n  - program: program.st\ntag-files: [tags/plant.yaml]\ntags:\n  - { name: Out, role: output, type: REAL }\n",
+		"tags/plant.yaml": "- { name: Spare, role: state, init: 0.0 }\n",
+		"program.st":      "PROGRAM Main\nOut := 1.0;\nEND_PROGRAM\n",
+	})
+	assertGolden(t, out, code, 0, `tags/plant.yaml:1:11: warning: tags/plant.yaml declares state "Spare", which no program binds — dead, or a stale generated entry
+naut check: 1 file(s), 0 with errors, 1 warning(s)`)
+}
+
 // An untyped tag says what to do, at the use.
 func TestCheckGoldenUntypedTag(t *testing.T) {
 	out, code := checkGolden(t, map[string]string{

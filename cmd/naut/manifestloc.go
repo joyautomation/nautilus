@@ -99,6 +99,15 @@ func (l manifestLoc) tag(name string) string {
 	return l.file
 }
 
+// tagFile is the tag file (tag-files:) that declares the tag, or "" when
+// the manifest itself does or the name is not placed.
+func (l manifestLoc) tagFile(name string) string {
+	if p, ok := l.tags[ir.NameKey(name)]; ok && name != "" && p.file != l.file {
+		return p.file
+	}
+	return ""
+}
+
 var tagInError = regexp.MustCompile(`^tag (\S+)`)
 
 // tagNamedInError pulls the tag out of a runtime error that begins "tag X",
