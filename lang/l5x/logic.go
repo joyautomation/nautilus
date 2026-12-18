@@ -159,7 +159,7 @@ func logicDiff(a, b *Logic, readBack bool) (out, notes []string) {
 		}
 		n := len(ar.Rungs)
 		if len(br.Rungs) != n {
-			out = append(out, fmt.Sprintf("routine %s: %d rungs vs %d", k, n, len(br.Rungs)))
+			out = append(out, fmt.Sprintf("routine %s: %s vs %d", k, rungCount(n), len(br.Rungs)))
 			if len(br.Rungs) < n {
 				n = len(br.Rungs)
 			}
@@ -214,4 +214,12 @@ func sortedRoutineKeys(a, b map[string]*RoutineLogic) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// rungCount is "1 rung" or "n rungs".
+func rungCount(n int) string {
+	if n == 1 {
+		return "1 rung"
+	}
+	return fmt.Sprintf("%d rungs", n)
 }
