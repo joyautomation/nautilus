@@ -26,6 +26,12 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
   Add-On Instructions no program uses, which `naut logix import` keeps as the controller
   has them) and `target.logix.definitions.tags` (tag data the program files cannot state).
 
+### Changed
+
+- The help text in `nautilus.yaml` on downloads confirmed by flags shows the plan token
+  they now need: `naut logix deploy --download --yes --confirm NAME --plan TOKEN`.
+  Download Project to Logix Controller in the editor is unchanged.
+
 ### Fixed
 
 - Connect to Controller in an untrusted workspace writes nothing, says why, and offers
