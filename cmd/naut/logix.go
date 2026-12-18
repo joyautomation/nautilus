@@ -16,6 +16,7 @@ import (
 	"github.com/joyautomation/nautilus/internal/stproject"
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/logix/importer"
+	"github.com/joyautomation/nautilus/logix/stmap"
 	"github.com/joyautomation/nautilus/logix/writer"
 )
 
@@ -285,6 +286,7 @@ func runLogixImport(args []string) int {
 	programs := fs.String("programs", "", "with --project: comma-separated Logix programs to import (default all)")
 	commPath := fs.String("comm-path", "", "with --project: the FactoryTalk Linx path for the manifest's target")
 	host := fs.String("host", "", "with --project: the controller's EtherNet/IP address for the manifest's target")
+	verbose := fs.Bool("verbose", false, "with --project: list every note, not one line per kind of \"not measured on a controller\" note")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -306,7 +308,7 @@ func runLogixImport(args []string) int {
 		if code := runLogixImportProject(f, *projectDir, importer.Options{
 			Programs: splitPatterns(*programs), CommPath: *commPath, Host: *host, Source: filepath.Base(fs.Arg(0)),
 			KeptTags: keptTagsByImport(raw),
-		}); code != 0 {
+		}, *verbose); code != 0 {
 			return code
 		}
 		writeImportBase(*projectDir, f, raw)
@@ -361,7 +363,7 @@ func runLogixImport(args []string) int {
 }
 
 // runLogixImportProject writes the brownfield import and its report.
-func runLogixImportProject(f *l5x.File, dir string, opts importer.Options) int {
+func runLogixImportProject(f *l5x.File, dir string, opts importer.Options, verbose bool) int {
 	opts.Written = writtenByImport
 	p, err := importer.Import(f, opts)
 	if err != nil {
@@ -427,10 +429,8 @@ func runLogixImportProject(f *l5x.File, dir string, opts importer.Options) int {
 	if fbdTotal > 0 {
 		fmt.Printf("%s, %d complete\n", plural(fbdTotal, "FBD routine"), fbdComplete)
 	}
-	for _, n := range p.Notes {
-		if n.Rung < 0 {
-			fmt.Println("  note:", n)
-		}
+	for _, line := range projectNoteLines(p.Notes, verbose) {
+		fmt.Println(line)
 	}
 	switch n := p.Routines - p.Complete + fbdTotal - fbdComplete; {
 	case n == 1:
@@ -439,6 +439,46 @@ func runLogixImportProject(f *l5x.File, dir string, opts importer.Options) int {
 		fmt.Printf("%d routines are incomplete: their files say so in the header, and `naut logix deploy` of one would leave logic out.\n", n)
 	}
 	return 0
+}
+
+// projectNoteLines are the import's notes that are not about one rung, one
+// line each, except that the "not measured on a controller" ones (#1842) fold
+// into one line per reason, with a count and the places. verbose keeps every
+// note on a line of its own.
+func projectNoteLines(notes []importer.Note, verbose bool) []string {
+	var lines []string
+	var order []string
+	groups := map[string][]importer.Note{}
+	for _, n := range notes {
+		if n.Rung >= 0 {
+			continue
+		}
+		if verbose || !strings.Contains(n.Text, stmap.NotMeasured) {
+			lines = append(lines, "  note: "+n.String())
+			continue
+		}
+		if _, ok := groups[n.Reason]; !ok {
+			order = append(order, n.Reason)
+		}
+		groups[n.Reason] = append(groups[n.Reason], n)
+	}
+	for _, reason := range order {
+		g := groups[reason]
+		var where []string
+		seen := map[string]bool{}
+		for _, n := range g {
+			if n.Owner != "" && !seen[n.Owner] {
+				seen[n.Owner] = true
+				where = append(where, n.Owner)
+			}
+		}
+		at := ""
+		if len(where) > 0 {
+			at = "; in " + strings.Join(where, ", ")
+		}
+		lines = append(lines, fmt.Sprintf("  note: %s (%s): %s%s; --verbose lists each", plural(len(g), "note"), reason, stmap.NotMeasured, at))
+	}
+	return lines
 }
 
 // howKeptGoBack says what sends the kept definitions of the project in dir.
