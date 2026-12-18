@@ -2059,8 +2059,9 @@ claims:
       An input a ladder or ST call of a user FUNCTION_BLOCK leaves out keeps
       its value on the controller: the call passes the instance's own
       parameter, in a program and in a block's ladder body. Imported, such a
-      call leaves the input out again (a BOOL the rung's power would land on
-      stays bound to itself) and carries the value the instance holds.
+      ladder call leaves the input out again (a BOOL the rung's power would
+      land on stays bound to itself) and the instance carries the value it
+      holds.
     source: "#what-the-target-accepts"
     tests:
       - go ./logix/writer TestUnboundInputKeepsItsValue

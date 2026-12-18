@@ -42,6 +42,7 @@ VAR
   a : Hold;
   b : Hold := (Auto := FALSE, Count := 9, Level := 0.0);
   c : Hold;
+  d : Hold := (Auto := FALSE);
   Go : BOOL;
   Y : BOOL;
 END_VAR
@@ -54,12 +55,14 @@ LD
     Go b:Hold(Auto := Go) ( Y )
   RUNG r_go (* under a condition, every input left out *)
     Go c:Hold() ( Y )
+  RUNG r_off (* a BOOL that starts FALSE against its TRUE default *)
+    d:Hold() ( Y )
 END_LD
 END_PROGRAM
 `, heldLib)
 	p := mustImport(t, doc)
 	src := string(p.Files["Main.ld"])
-	for _, want := range []string{"a:Hold(Run := TRUE, Auto := a.Auto)", "b:Hold(Auto := Go)", "Go c:Hold()", "(Count := 9, Level := 0.0)"} {
+	for _, want := range []string{"a:Hold(Run := TRUE, Auto := a.Auto)", "b:Hold(Auto := Go)", "Go c:Hold()", "d:Hold(Run := TRUE, Auto := d.Auto)", ": Hold := (Auto := FALSE);", "(Count := 9, Level := 0.0)"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("the import lacks %q:\n%s", want, src)
 		}
@@ -133,6 +136,9 @@ END_PROGRAM
 			got := writeHeld(t, src, libsOf(p)...)
 			if !strings.Contains(strings.ToLower(string(got)), strings.ToLower(tc.rung)) {
 				t.Errorf("the write-back lacks %s", tc.rung)
+			}
+			if kept := bytes.Contains(got, []byte(`Name="Count" DataType="DINT" Radix="Decimal" Value="9"`)); kept != strings.Contains(tc.init, "9") {
+				t.Errorf("the write-back holds the stored Count 9: %v", kept)
 			}
 		})
 	}

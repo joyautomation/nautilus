@@ -557,7 +557,6 @@ out (#1977). Before its tag:
     yet. After deploying, look at those inputs and set each to the value
     you want, with *Set Live Value…* in VS Code or a POST to `/api/tags`,
     on `naut logix serve --host <controller> --project .` (it needs
-    `target.logix.writes: allowed`). `naut logix deploy --download
-    --reset-values` sets them too, and every other tag with them.
+    `target.logix.writes: allowed`).
 
 After that release, remove this paragraph.
