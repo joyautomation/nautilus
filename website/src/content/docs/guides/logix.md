@@ -112,6 +112,46 @@ with `--host 127.0.0.1`. Like a controller, it refuses to read an Add-On
 Instruction's local tags whose External Access is None, so what you see
 through it is what you would see on the real one.
 
+### A running controller and no file
+
+You do not need an `.ACD` or an L5X to start. If you can reach the controller,
+ask it for its own project, make that a nautilus project, and carry on from
+there. Each step names what it needs; the [`logixd`
+agent](#half-two-driving-a-project--the-logixd-agent) does the upload, so
+you need it and a comm path (`naut logix browse` lists the ones it allows).
+
+```bash
+# 1. Upload what the controller is running, as L5X. Reads only; about 40 s.
+naut logix upload --comm-path 'AB_ETH-1\10.0.0.5\Backplane\0' -o Plant.L5X
+
+# 2. Make it a nautilus project. --comm-path and --host go into the manifest.
+naut logix import --project plant Plant.L5X \
+  --comm-path 'AB_ETH-1\10.0.0.5\Backplane\0' --host 10.0.0.5
+
+# 3. Check it.
+naut check plant
+naut logix diff --project plant Plant.L5X       # nothing should differ yet
+
+# 4. Change a rung in plant/, then see the plan and send it.
+naut logix deploy plant                          # the plan: nothing is sent
+naut logix deploy --online plant                 # the one routine you changed
+```
+
+The import ends by listing the `target.logix` keys a deploy still needs and
+you add by hand in `nautilus.yaml`: the `agent` (the `logixd` URL, or set
+`NAUTILUS_LOGIXD_URL`), and the `comm-path` and `host` if you left the flags
+out. It never sets three others, on purpose. `writes: allowed` lets nautilus
+change a running controller, `downloads: allowed` lets it stop one, and
+`serial` pins which controller a download may go to. Add each when you want
+it; [Writes to a running
+controller](/guides/logix-authoring/#writes-to-a-running-controller) says what
+each allows. The import prints a long list of notes about things Logix does
+at an edge nobody has measured on a controller; it folds them into one line
+per kind, and `--verbose` prints each one.
+
+The rest of the loop, the plan and its checks, and what an import carries, are
+in [Authoring for Logix](/guides/logix-authoring/#the-loop).
+
 ---
 
 The rest of this page is the reference behind those steps. There are two
@@ -491,6 +531,14 @@ Browser, or name it in the agent's `LOGIXD_COMM_ALLOW`, and try again.
 
 ### Online edits
 
+If you have a nautilus project of the controller (see [A running controller
+and no file](#a-running-controller-and-no-file)), edit the project and run
+`naut logix deploy --online` from it. It uploads the controller, plans what
+changed, and sends the one routine you changed, with the checks and the plan
+described in [Authoring for Logix](/guides/logix-authoring/#online-edit-of-one-routine).
+You do not make an L5X by hand.
+
+`push` is the lower level, for when you do have a hand-made L5X of rungs.
 `--finalize` sends the change to the controller and, if it is in Run,
 assembles it, in one step. It requires `--comm-path`: offline the SDK
 **ignores** the option, so without it the edit would land as pending edits
