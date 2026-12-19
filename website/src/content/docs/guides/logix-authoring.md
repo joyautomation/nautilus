@@ -295,7 +295,7 @@ message:
 | `logix/array-init` | no array initializers |
 | `logix/init` | an initial value is a literal the tag can carry; an instance's initializer names the block's inputs and outputs, each with a literal of its type |
 | `logix/global-instance` | a global `READ`/`WRITE` instance: a message is a tag of the program that sends it |
-| `logix/name` | at most 40 characters, no consecutive or trailing underscores; a generated storage bit (`rt_<rung>_<tag>`) is never shared by two instructions |
+| `logix/name` | at most 40 characters, no consecutive or trailing underscores, judged on the name the controller gets: a program tag `Line_Speed` of program `Line` is `Speed` there; a generated storage bit (`rt_<rung>_<tag>`) is never shared by two instructions |
 | `logix/fn` | function contacts are the compares |
 | `logix/operand` | a compare operand is a reference, a literal, or an expression `CMP` can spell |
 | `logix/coil-edge` | an edge coil at the rung's right end may share it with other coils (plain, set, reset, edge) behind a condition, but not with `( RETURN )` and not with a second coil there on its own tag; an edge coil with no condition ahead of it is refused beside other coils |

@@ -186,7 +186,7 @@ d := DINT_TO_STRING(n);
 END_FUNCTION_BLOCK
 `
 	src := "PROGRAM P\nVAR\n  q : Quiet; l : Loud; x : STRING; y : STRING;\nEND_VAR\nLD\n  RUNG r0 (* format *)\n    q:Quiet(a := x, d := y)\n  RUNG r1 (* number *)\n    l:Loud(d := y)\nEND_LD\nEND_PROGRAM\n"
-	diags, warns, err := CheckProgramWarnings("p.ld", src, lib)
+	diags, warns, err := CheckProgramWarnings("p.ld", src, nil, lib)
 	if err != nil || len(diags) > 0 {
 		t.Fatalf("%v %s", err, joinDiags(diags))
 	}
@@ -269,7 +269,7 @@ d := CONCAT(a, a);
 END_FUNCTION_BLOCK
 `
 	src := "PROGRAM P\nVAR\n  f : Fmt; x : STRING; y : STRING;\nEND_VAR\nLD\n  RUNG r0 (* format *)\n    f:Fmt(a := x, d := y)\nEND_LD\nEND_PROGRAM\n"
-	_, warns, err := CheckProgramWarnings("p.ld", src, lib)
+	_, warns, err := CheckProgramWarnings("p.ld", src, nil, lib)
 	if err != nil {
 		t.Fatal(err)
 	}

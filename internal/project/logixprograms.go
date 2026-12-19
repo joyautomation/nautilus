@@ -266,6 +266,28 @@ func ProgramTagName(name, program string) (string, bool) {
 	return name[len(pre):], true
 }
 
+// LogixProgramTag is a manifest tag that is a Logix program's own: Name is
+// its name there.
+type LogixProgramTag struct{ Program, Name string }
+
+// LogixProgramTags are the manifest's tags that are a Logix program's own
+// (logix: { program: P }, named <P>_<Tag>), by lower-case name; nil for none.
+func (m *Manifest) LogixProgramTags() map[string]LogixProgramTag {
+	var out map[string]LogixProgramTag
+	for _, t := range m.Tags {
+		if t.Logix == nil || t.Logix.Program == "" {
+			continue
+		}
+		if own, ok := ProgramTagName(t.Name, t.Logix.Program); ok {
+			if out == nil {
+				out = map[string]LogixProgramTag{}
+			}
+			out[strings.ToLower(t.Name)] = LogixProgramTag{Program: t.Logix.Program, Name: own}
+		}
+	}
+	return out
+}
+
 func (d *LogixDispatcher) sheets() int {
 	if d == nil || d.Sheets <= 0 {
 		return 1

@@ -317,6 +317,16 @@ bit a type's BOOL is (task logix-def-source-faults). Before its tag:
 
 After that release, remove this paragraph.
 
+The first release that judges a Logix name as the controller has it (task
+logix-def-source-faults). Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries this line:**
+  - **A long tag name in a Logix program of several routines is no longer
+    refused.** The import names such a tag `<Program>_<Tag>`, and that name
+    was held to Logix's 40 characters; now the controller's own name is.
+
+After that release, remove this paragraph.
+
 The first release that writes an ST routine as its own text (tasks
 logix-st-comments, logix-diff-st-parens). Before its tag:
 

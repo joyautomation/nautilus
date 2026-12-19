@@ -893,20 +893,19 @@ func manifestAliases(m *project.Manifest) map[string]string {
 	return out
 }
 
-// manifestProgramTags are the manifest tags that are a Logix program's own
-// (logix: { program: P }, named <P>_<Tag>), for writer.Options.ProgramTags.
+// manifestProgramTags are the manifest tags that are a Logix program's own,
+// for writer.Options.ProgramTags.
 func manifestProgramTags(m *project.Manifest) map[string]writer.ProgramTag {
-	out := map[string]writer.ProgramTag{}
-	for _, t := range m.Tags {
-		if t.Logix == nil || t.Logix.Program == "" {
-			continue
-		}
-		if own, ok := project.ProgramTagName(t.Name, t.Logix.Program); ok {
-			out[strings.ToLower(t.Name)] = writer.ProgramTag{Program: t.Logix.Program, Name: own}
-		}
-	}
-	if len(out) == 0 {
+	return writerProgramTags(m.LogixProgramTags())
+}
+
+func writerProgramTags(tags map[string]project.LogixProgramTag) map[string]writer.ProgramTag {
+	if len(tags) == 0 {
 		return nil
+	}
+	out := make(map[string]writer.ProgramTag, len(tags))
+	for k, t := range tags {
+		out[k] = writer.ProgramTag(t)
 	}
 	return out
 }
