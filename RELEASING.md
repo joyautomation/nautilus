@@ -446,6 +446,8 @@ After that release, remove this paragraph.
 
 #1997: A Logix import counts a MOVE that a block rung took as its preset once, as carried: with two timers on one preset, the second kept as Logix text, it is no longer also listed as not imported and the count no longer reads one too low. Remove this line after that release.
 
+PRNUM: `naut logix write` copies a ladder `LOCAL_TIME` call's `PIN => tag` outputs right after its clock read (MOVE, and a DIV by 1000 for MILLISECOND), so a rung that is false leaves the tag alone; it used to write the clock read and drop the copy without a word, and now refuses an output the instance has not, an input and a BOOL target by name. Remove this line after that release.
+
 #1986: the first release where a one-file Logix download confirmed by
 flags needs its plan. Before its tag:
 
