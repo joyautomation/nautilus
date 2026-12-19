@@ -135,6 +135,8 @@ var actionClass = map[string]string{
 	"program.activate":     strict,
 	// A Logix download or online edit through the facade (#709).
 	"logix.deploy": strict,
+	// The controller back in Run after a download, from the editor.
+	"logix.run": strict,
 	// Ending the subscriptions a mass revocation held (#722): phones stop
 	// being paged on a person's word.
 	"push.confirm-revocations": strict,

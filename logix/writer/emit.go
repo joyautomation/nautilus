@@ -62,6 +62,7 @@ func emit(lw *lowered, o Options) []byte {
 				w(`</Description>`)
 			}
 			w(`<Members>`)
+			host := ""
 			for _, m := range u.Members {
 				radix := radixOf(m.DataType)
 				if m.Struct != nil || m.Str {
@@ -80,7 +81,15 @@ func emit(lw *lowered, o Options) []byte {
 				if m.ext != "" {
 					ext = attr(m.ext)
 				}
-				w(`<Member Name="%s" DataType="%s" Dimension="%d" Radix="%s" Hidden="%t" ExternalAccess="%s"%s`, attr(m.Name), m.DataType, m.Dim, radix, m.hidden, ext, end)
+				dataType, overlay := m.DataType, ""
+				if m.host != "" { // a bit of the hidden SINT ahead of its first (hostBits)
+					if m.host != host {
+						w(`<Member Name="%s" DataType="SINT" Dimension="0" Radix="Decimal" Hidden="true" ExternalAccess="Read/Write"/>`, attr(m.host))
+					}
+					dataType, overlay = "BIT", fmt.Sprintf(` Target="%s" BitNumber="%d"`, attr(m.host), m.bit)
+				}
+				host = m.host
+				w(`<Member Name="%s" DataType="%s" Dimension="%d" Radix="%s" Hidden="%t"%s ExternalAccess="%s"%s`, attr(m.Name), dataType, m.Dim, radix, m.hidden, overlay, ext, end)
 				if m.Desc != "" {
 					w(`<Description>`)
 					w(`%s`, cdata(m.Desc))
@@ -1073,7 +1082,7 @@ func WriteSkeleton(path, src string, opts Options) ([]byte, []Diag, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	lw.refuseCarried()
+	lw.refuseUnsendable()
 	if len(lw.diags) > 0 {
 		return nil, lw.diags, nil
 	}

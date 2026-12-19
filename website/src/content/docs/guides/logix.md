@@ -201,7 +201,9 @@ has to leave descriptions empty. Reading the L5X recovers them.
 
 UDTs come across as real IEC types. A Logix UDT has no BOOL members — an
 authored BOOL is exported as a hidden byte host plus `BIT` overlays — so
-nautilus drops the hosts and declares the BOOLs you actually wrote:
+nautilus declares the BOOLs you actually wrote. The import also notes each
+one's bit (`@logix bit`), so a write gives the
+[hidden hosts back](/guides/logix-authoring/#attributes-on-members-parameters-and-blocks-logix):
 
 ```
 Analog_Input : STRUCT
@@ -209,6 +211,7 @@ Analog_Input : STRUCT
   EU : REAL;
   Alarms : Limits;
   History : ARRAY [0..9] OF REAL;
+  (* @logix bit: ZZZZZZZZZZAnalog_In6.0 *)
   Fault : BOOL;
 END_STRUCT;
 ```
@@ -286,6 +289,10 @@ time is in Logix Designer.
   (`--tags` narrows it with globs such as `"Program:MainProgram.*"`).
   Controller-scope tags keep their names. A program-scope tag is served as
   `<Program>_<Tag>`, because two programs may each have a `Sts`.
+- **A name that is an IEC keyword** (`retain`, `of`, `to`) has a `_` after it
+  in a project `naut logix import` writes. Serve shows a tag under the
+  controller's name (`retain`) and a structure's member under the project's
+  (`Motor.retain_`). A set-value and `naut test --target logix` take either.
 - **A struct tag's type is on `/api/meta`.** A UDT or Add-On Instruction
   instance is named by its controller type, so the editor's instance
   picker lists the controller's instances of a block (controller- and
@@ -496,6 +503,10 @@ request starts it and answers `503` with `Retry-After` until it is done,
 then the copy comes back with an `ETag`. `POST /api/logix/l5x/refresh`
 uploads again, and so does every online edit or download from the editor.
 A refresh that fails keeps the last copy and says why in `X-Upload-Error`.
+With an [`auth:` block](/guides/auth/), starting an upload needs the `edit`
+permission, by either route. A `GET` from someone who may only read gets the
+copy the server holds; while no upload has been started it answers `409`,
+saying who has to start one, and starts nothing.
 It needs no nautilus project, so a controller you only want to look at
 works too.
 

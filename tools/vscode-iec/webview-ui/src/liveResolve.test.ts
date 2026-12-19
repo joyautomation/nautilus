@@ -70,6 +70,21 @@ test('an AOI routine in an instance context reads that instance', () => {
 	assert.equal(resolveScoped(v, 'AOI:Scaler@bank[1]', 'Raw'), 11, 'an element of an instance array');
 });
 
+// The controller's member `retain` is served as `retain_`, its name in ST; a
+// Logix routine says `retain`. Nautilus source says what is served.
+test('a Logix name that is an IEC keyword finds its member', () => {
+	const v = { line_m1: { retain_: 7, Id: 1, Sub: [{ of_: 8 }] }, bank: [{ retain_: 9 }] };
+	assert.equal(resolveScoped(v, 'Program:Line', 'm1.retain'), 7);
+	assert.equal(resolveScoped(v, 'Program:Line', 'm1.Retain'), 7);
+	assert.equal(resolveScoped(v, 'Program:Line', 'm1.Sub[0].of'), 8);
+	assert.equal(resolveScoped(v, 'Program:Line', 'm1.keep'), undefined);
+	assert.equal(resolveScoped(v, 'AOI:Keep@line_m1', 'retain'), 7, 'a parameter of the instance');
+	assert.equal(resolveScoped(v, 'AOI:Keep@bank[0]', 'Retain'), 9);
+	assert.equal(resolveScoped(v, 'AOI:Keep@line_m1', 'Sub[0].of'), 8);
+	assert.equal(resolveLabel(v, {}, 'line_m1.retain_'), 7);
+	assert.equal(resolveLabel(v, {}, 'line_m1.retain'), undefined, 'not a name of nautilus source');
+});
+
 test('nautilus source keeps unknown bounds unresolved', () => {
 	assert.equal(resolveLabel(values, {}, 'MainProgram_Recipe[0]'), undefined);
 	assert.equal(resolveLabel(values, { mainprogram_recipe: [1] }, 'MainProgram_Recipe[1]'), 10);

@@ -261,6 +261,23 @@ func typeSource(lines []string, td st.TypeDecl) string {
 	return strings.Join(lines[at:end+1], "\n")
 }
 
+// refuseUnsendable is what a document of the whole project cannot be sent
+// with: the definitions the caller refuses (refuseCarried), and a block that
+// is here without a local tag the controller's has (@logix not-carried),
+// since sending it takes the tag out of the controller's Add-On Instruction.
+// A partial of one routine sends no block and does not ask.
+func (lw *lowered) refuseUnsendable() {
+	lw.refuseCarried()
+	if lw.opts.NeverSentWhole {
+		return
+	}
+	for _, a := range lw.aoiOrder {
+		if a.header.NotCarried != "" {
+			lw.diag(ruleDefinitions, 0, "", "%s is here without its local tag(s) %s: the type is source-protected, so the import has no declaration for it, and sending the block would take them out of the controller's. A project that records its Logix programs (target.logix.programs) still sends its routines, online, with `naut logix write --onto` or by a download, and leaves the controller's %s as it is; for any other, make the change in Studio", a.Name, a.header.NotCarried, a.Name)
+		}
+	}
+}
+
 // refuseCarried is the project's refusals (Carried.Refused) as
 // diagnostics, and a definition both written and carried, or neither, as
 // one: the caller decided on another project than this one, such as the

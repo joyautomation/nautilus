@@ -1777,10 +1777,6 @@ Known limits:
 - `GET /api/audit` is open when no auth token is set, as every read is
   without an `auth:` block. With one it needs a principal (a signed-in
   user, or a token) with the `audit` permission.
-- The program routes `naut logix serve` answers itself (`PUT /api/program`,
-  which edits the Logix project, and `POST /api/logix/deploy`) are not
-  journalled yet, nor are the refusals of the program routes on a Siemens
-  facade.
 
 ### A copy in Postgres
 

@@ -13,8 +13,7 @@ import (
 
 // The types and Add-On Instructions no program uses
 // (target.logix.definitions). The upload is a controller with one routine
-// and two used-by-nothing Add-On Instructions, BatchTotal (a lone CPT, which
-// the writer would give back as another instruction) and LevelWatch (built
+// and two used-by-nothing Add-On Instructions, BatchTotal and LevelWatch (built
 // on Scaler, which the program uses), and the types BatchPlan, listed before
 // the StepData it is made of, ShortText, and StepData, whose member constant
 // is a bit of a hidden one and no name nautilus can write.
@@ -275,14 +274,66 @@ func TestLogixUnusedDefinitionThatBecomesUsed(t *testing.T) {
 	}
 }
 
-// The same definition, not edited, whose source comes out another way: a
-// lone CPT is written as ADD. Refused by name, and the way round it works.
-func TestLogixUnusedDefinitionUsedButNotFaithful(t *testing.T) {
+// A definition a program starts to use whose source does come out as the
+// controller has it: BatchTotal, with a lone CPT, and StepData, with its BOOLs
+// in a hidden SINT. Both go from their source.
+func TestLogixUnusedDefinitionUsedAndFaithful(t *testing.T) {
 	up := filepath.Join(t.TempDir(), "up.L5X")
-	// constant is the one name in the upload nautilus cannot write.
-	if err := os.WriteFile(up, []byte(strings.ReplaceAll(readText(t, defsUpload), "constant", "keep")), 0o644); err != nil {
+	// constant is the one name in the upload nautilus cannot write, and the
+	// writer states no Constant of an InOut parameter.
+	raw := strings.NewReplacer("constant", "keep", ` Constant="false"/>`, "/>").Replace(readText(t, defsUpload))
+	if err := os.WriteFile(up, []byte(raw), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	proj := importOf(t, up)
+	line := filepath.Join(proj, "Line.ld")
+	editOnce(t, line, "    Level : REAL;", "    b1    : BatchTotal;\n    p1    : BatchPlan;\n    Level : REAL;")
+	editOnce(t, line, "( Lamp )\n", "( Lamp )\n\n  RUNG r1\n    b1:BatchTotal(Plan := p1)\n")
+	doc, said, code := writeLine(t, proj)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, said)
+	}
+	if got, want := element(t, doc, "StepData"), element(t, readText(t, up), "StepData"); got != want {
+		t.Errorf("StepData is written as\n%s\nwant\n%s", got, want)
+	}
+	if got := element(t, doc, "BatchTotal"); !strings.Contains(got, "CPT(Total,Total + 1.0)") || strings.Contains(said, "as the controller had it") {
+		t.Errorf("BatchTotal does not go from its source with its CPT:\n%s\n%s", said, got)
+	}
+	out, _ := diffAll(t, proj, up)
+	for _, want := range []string{"aoi BatchTotal", "routine AOI:BatchTotal/Logic", "udt StepData", `udt-member StepData\.Done`, `udt-member StepData\.ZZZZZZZZZZStepData1`} {
+		if !regexp.MustCompile(`SAME\s+` + want + `\n`).MatchString(out) {
+			t.Errorf("the diff does not have %s SAME:\n%s", want, out)
+		}
+	}
+}
+
+// unfaithful is the upload with two definitions whose source does not come
+// out as the controller has them: an XPY, which the writer gives back as a
+// CPT, and BOOLs in a hidden INT, which no @logix bit states.
+func unfaithful(t *testing.T) string {
+	t.Helper()
+	// constant is the one name in the upload nautilus cannot write.
+	doc := strings.ReplaceAll(readText(t, defsUpload), "constant", "keep")
+	for _, r := range [][2]string{
+		{"CPT(Total,Total + 1.0)", "XPY(Total,1.0,Total)"},
+		{`<Member Name="ZZZZZZZZZZStepData1" DataType="SINT"`, `<Member Name="ZZZZZZZZZZStepData1" DataType="INT"`},
+	} {
+		if !strings.Contains(doc, r[0]) {
+			t.Fatalf("the upload has no %s", r[0])
+		}
+		doc = strings.Replace(doc, r[0], r[1], 1)
+	}
+	up := filepath.Join(t.TempDir(), "up.L5X")
+	if err := os.WriteFile(up, []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return up
+}
+
+// The same definition, not edited, whose source comes out another way.
+// Refused by name, and the way round it works.
+func TestLogixUnusedDefinitionUsedButNotFaithful(t *testing.T) {
+	up := unfaithful(t)
 	proj := importOf(t, up)
 	line := filepath.Join(proj, "Line.ld")
 	editOnce(t, line, "    Level : REAL;", "    b1    : BatchTotal;\n    p1    : BatchPlan;\n    Level : REAL;")

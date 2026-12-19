@@ -3,6 +3,7 @@ package importer
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -720,7 +721,7 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 		return
 	}
 	sc.enableOut = eno
-	p := &pou{kind: "FUNCTION_BLOCK", name: l5x.Ident(a.Name), gap: aoiScanGap(a), pragma: aoiPragmaText(a)}
+	p := &pou{kind: "FUNCTION_BLOCK", name: l5x.Ident(a.Name), gap: aoiScanGap(a), pragma: aoiPragmaText(a, im.sealedLocals(a))}
 	if p.gap != "" {
 		im.proj.note(owner, -1, "aoi-scan", p.gap)
 	}
@@ -1464,9 +1465,10 @@ func localPragma(sc *scope, f *found) string {
 
 // aoiPragmaText is the pragma on a block's FUNCTION_BLOCK line: its
 // definition's revision, vendor and class where they differ from the
-// writer's own (1.0, Standard; no Vendor attribute).
-func aoiPragmaText(a *l5x.AddOnInstruction) string {
-	var at pragma.Attrs
+// writer's own (1.0, Standard; no Vendor attribute), and the local tags the
+// block here is without (sealedLocals).
+func aoiPragmaText(a *l5x.AddOnInstruction, notCarried string) string {
+	at := pragma.Attrs{NotCarried: notCarried}
 	if a.Revision != "" && a.Revision != "1.0" {
 		at.Revision = a.Revision
 	}
@@ -1485,4 +1487,18 @@ func aoiPragmaText(a *l5x.AddOnInstruction) string {
 	at.SoftwareRev = a.SoftwareRevision
 	at.Description, at.DescriptionSet, at.HeaderSet = a.Description, true, true
 	return at.Text()
+}
+
+// sealedLocals are a's local tags whose type is a source-protected Add-On
+// Instruction of the export, "H : Sealed1, K : Sealed2[4]": the export holds
+// such a type encoded, so nautilus has nothing to declare the tag with, and
+// the block goes into the project without it.
+func (im *importer) sealedLocals(a *l5x.AddOnInstruction) string {
+	var out []string
+	for _, t := range a.LocalTags {
+		if slices.ContainsFunc(im.file.Controller.EncodedAOIs, func(e *l5x.EncodedAOI) bool { return strings.EqualFold(e.Name, t.DataType) }) {
+			out = append(out, t.Name+" : "+logixTypeOf(t))
+		}
+	}
+	return strings.Join(out, ", ")
 }

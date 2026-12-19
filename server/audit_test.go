@@ -1968,43 +1968,14 @@ func TestJournalDownRefusesElevatedActions(t *testing.T) {
 // purpose: an unclassed one (a new route) fails here, and until it is
 // classed it counts as elevated, refused while the journal is down.
 func TestEveryActionIsClassed(t *testing.T) {
-	fset := token.NewFileSet()
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	n := 0
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") || name == "audit_export.go" { // the exported wrappers take the action as a parameter; the facades' literals are checked in TestFacadeActionsAreClassed
+	for _, c := range auditedCalls(t) {
+		if !c.literal {
+			t.Errorf("%s: an audited action that is not a string literal cannot be classed", c.at)
 			continue
 		}
-		f, err := parser.ParseFile(fset, name, nil, 0)
-		if err != nil {
-			t.Fatal(err)
+		if k := actionClass[c.action]; k != operator && k != recovery && k != strict {
+			t.Errorf("%s: action %q is not classed: add it to actionClass as operator, recovery or strict (until then it is refused while the journal is down)", c.at, c.action)
 		}
-		ast.Inspect(f, func(node ast.Node) bool {
-			call, ok := node.(*ast.CallExpr)
-			if !ok || len(call.Args) == 0 {
-				return true
-			}
-			if sel, ok := call.Fun.(*ast.SelectorExpr); !ok || sel.Sel.Name != "audited" {
-				return true
-			}
-			lit, ok := call.Args[0].(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
-				t.Errorf("%s: an audited action that is not a string literal cannot be classed", fset.Position(call.Pos()))
-				return true
-			}
-			action, _ := strconv.Unquote(lit.Value)
-			n++
-			if c := actionClass[action]; c != operator && c != recovery && c != strict {
-				t.Errorf("%s: action %q is not classed: add it to actionClass as operator, recovery or strict (until then it is refused while the journal is down)", fset.Position(call.Pos()), action)
-			}
-			return true
-		})
-	}
-	if n < 12 {
-		t.Fatalf("found %d audited actions, want at least 12", n)
 	}
 	// Fail closed: an action nobody classed is strict.
 	for _, a := range []string{"config.apply", "substitute.start", ""} {
@@ -2178,19 +2149,18 @@ func TestRecordSystem(t *testing.T) {
 	}
 }
 
-// The actions the facades journal through Audited are classed and mapped
-// to a permission (their literals live outside this package).
-func TestFacadeActionsAreClassed(t *testing.T) {
-	for _, a := range []string{"logix.deploy", "program.edit", "program.rollback", "program.activate"} {
-		if _, ok := actionClass[a]; !ok {
-			t.Errorf("%s is not classed", a)
+// What a Logix facade does to the controller, a download and the mode
+// change back to Run after it, is never unrecorded, and needs the deploy
+// permission in the table itself: the handlers ask for it again, so a
+// wrong row would not show in what they answer.
+func TestControllerChangesAreStrict(t *testing.T) {
+	for _, a := range []string{"logix.deploy", "logix.run"} {
+		if actionClass[a] != strict {
+			t.Errorf("%s is classed %q, want strict: refused while the journal is down", a, actionClass[a])
 		}
-		if _, ok := actionPerm[a]; !ok {
-			t.Errorf("%s has no permission", a)
+		if actionPerm[a] != PermDeploy {
+			t.Errorf("%s needs %q, want %q", a, actionPerm[a], PermDeploy)
 		}
-	}
-	if !journalStrict("logix.deploy") {
-		t.Error("a download through the facade must be refused while the journal is down")
 	}
 }
 

@@ -171,15 +171,15 @@ func TestLogixImportTimerMembersInArithmetic(t *testing.T) {
 		"{ Remain := TIME_TO_DINT(T1.PT) - TIME_TO_DINT(T1.ET) }",
 		"{ RemI := DINT_TO_INT(TIME_TO_DINT(T1.PT) - TIME_TO_DINT(T1.ET)) }",
 		"{ Secs := TIME_TO_REAL(T1.ET) * 0.001 }", // milliseconds beside a REAL (#782)
-		"{ Half := TIME_TO_DINT(T1.ET) / 2 }",
+		"{ Half := TIME_TO_DINT(T1.ET) / 2 (* @logix CPT *) }",
 		// Milliseconds into a timer's ACC or PRE (#793, the mirror case).
 		"{ T2.ET := DINT_TO_TIME(Ms) }",
 		"{ T2.PT := DINT_TO_TIME(250) }",
 		"{ T2.ET := DINT_TO_TIME(TIME_TO_DINT(T2.ET) + 100) }",
 		"{ T2.PT := DINT_TO_TIME(16#EE) }",
-		"{ T2.PT := DINT_TO_TIME(Ms * 2) }",
-		"{ T2.PT := DINT_TO_TIME(TIME_TO_DINT(T1.ET)) }",
-		"{ Neg := -TIME_TO_DINT(T1.ET) }",
+		"{ T2.PT := DINT_TO_TIME(Ms * 2) (* @logix CPT *) }",
+		"{ T2.PT := DINT_TO_TIME(TIME_TO_DINT(T1.ET)) (* @logix CPT *) }",
+		"{ Neg := -TIME_TO_DINT(T1.ET) (* @logix NEG *) }",
 		// A preset the logic writes goes through its DINT preset variable.
 		"{ D4 := T4_PRE }",
 		// A write to a timer a TON runs would be lost: refused.
@@ -260,7 +260,7 @@ func TestLogixImportTimerMembersInArithmetic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"SUB(T1.PRE,T1.ACC,Remain);", "SUB(T1.PRE,T1.ACC,RemI);", "MUL(T1.ACC,0.001,Secs);", "DIV(T1.ACC,2,Half);", "MOVE(Ms,T2.ACC);", "MOVE(250,T2.PRE);", "ADD(T2.ACC,100,T2.ACC);", "MOVE(238,T2.PRE);", "MUL(Ms,2,T2.PRE);", "CPT(T2.PRE,T1.ACC);", "CPT(Neg,-T1.ACC);"} {
+	for _, want := range []string{"SUB(T1.PRE,T1.ACC,Remain);", "SUB(T1.PRE,T1.ACC,RemI);", "MUL(T1.ACC,0.001,Secs);", "CPT(Half,T1.ACC / 2);", "MOVE(Ms,T2.ACC);", "MOVE(250,T2.PRE);", "ADD(T2.ACC,100,T2.ACC);", "MOVE(238,T2.PRE);", "CPT(T2.PRE,Ms * 2);", "CPT(T2.PRE,T1.ACC);", "NEG(T1.ACC,Neg);"} {
 		if !strings.Contains(string(written), want) {
 			t.Errorf("written back without %q", want)
 		}

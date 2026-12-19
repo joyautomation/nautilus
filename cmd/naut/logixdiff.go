@@ -357,6 +357,7 @@ func logixWriterOptions(p *logixProject, program, routine string, up *l5x.File, 
 		wopts.Definitions = p.tags
 	}
 	wopts.TagPrints = p.prints
+	wopts.NeverSentWhole = true // a render: to compare, and to plan one routine's edit from
 	if t.Language == "fbd" && wopts.ProgramTags == nil {
 		wopts.ProgramTags = map[string]writer.ProgramTag{}
 	}

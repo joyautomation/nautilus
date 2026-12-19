@@ -36,7 +36,7 @@ export function scopedValues(
     if (m[2] !== undefined) v = Array.isArray(v) ? v[Number(m[2])] : undefined;
     if (v === null || typeof v !== "object" || Array.isArray(v)) return undefined;
     const out = new Map<string, unknown>();
-    for (const [k, mv] of Object.entries(v as Record<string, unknown>)) out.set(k.toLowerCase(), mv);
+    for (const [k, mv] of Object.entries(v as Record<string, unknown>)) out.set(k.toLowerCase().replace(/_$/, ""), mv); // served `retain_` is Logix's retain
     return out;
   }
   if (/^AOI:/i.test(scope)) return undefined;

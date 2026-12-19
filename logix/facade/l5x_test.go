@@ -304,40 +304,13 @@ func TestL5XEditDuringAnUploadUploadsAgain(t *testing.T) {
 	}
 }
 
-// Under an auth: block the copy is a read: refused without the read
-// permission, served with it; a refresh needs read too. With an upload
-// and no project, the deploy routes still refuse.
-func TestL5XNeedsRead(t *testing.T) {
-	p, err := auth.Compile(auth.Settings{ServiceTokens: map[string][]auth.Grant{"view": {{Role: auth.Viewer}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	u := &fakeUpload{}
-	url, f := startL5X(t, u, nil, server.Options{Auth: p, ServiceTokens: map[string]string{"view": "view-secret"}})
-	bearer := map[string]string{"Authorization": "Bearer view-secret"}
-	for _, c := range []struct {
-		method, path string
-		hdr          map[string]string
-		want         int
-	}{
-		{"GET", "/api/logix/l5x", nil, http.StatusUnauthorized},
-		{"POST", "/api/logix/l5x/refresh", nil, http.StatusUnauthorized},
-		{"POST", "/api/logix/l5x/refresh", bearer, http.StatusAccepted},
-	} {
-		if a := doL5X(t, c.method, url+c.path, c.hdr); a.code != c.want {
-			t.Errorf("%s %s (%v): %d %s, want %d", c.method, c.path, c.hdr, a.code, a.body, c.want)
-		}
-	}
-	f.l5x.wait()
-	if a := doL5X(t, "GET", url+"/api/logix/l5x", bearer); a.code != 200 {
-		t.Errorf("GET with read: %d %s", a.code, a.body)
-	}
-	if n := u.count(); n != 1 {
-		t.Errorf("%d uploads, want only the viewer's refresh", n)
-	}
+// With an upload and no project, the deploy routes still refuse. (Who may
+// read the copy and who may start an upload: permissions_test.go.)
+func TestL5XOnlyServeRefusesADeploy(t *testing.T) {
+	url, _ := startL5X(t, &fakeUpload{}, nil, rolesAuth(t))
 	body, _ := json.Marshal(map[string]any{"mode": "online", "source": ladderA})
 	req, _ := http.NewRequest("POST", url+"/api/logix/deploy", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer view-secret")
+	req.Header.Set("Authorization", "Bearer administrator-secret")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

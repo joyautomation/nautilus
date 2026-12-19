@@ -15,6 +15,13 @@ export function member(v: unknown, key: string): unknown {
 	return hit === undefined ? undefined : obj[hit];
 }
 
+/** A member a Logix routine names. The server serves one whose name is an IEC
+ * keyword (`retain`) with a "_" after it, which no Logix name ends in. */
+function logixMember(v: unknown, key: string): unknown {
+	const hit = member(v, key);
+	return hit === undefined ? member(v, key + '_') : hit;
+}
+
 /** Parse per-dimension lower bounds from a declared type string:
  * "ARRAY[1..4] OF REAL" → [1], "ARRAY[1..2, 0..3] OF T" → [1, 0].
  * undefined for non-array types. */
@@ -36,7 +43,8 @@ export function arrayLowerBounds(typeText: string): number[] | undefined {
  * element [1] at position 0). Unknown bounds — an index below a struct
  * member, an undeclared name — resolve to undefined rather than risk
  * showing the WRONG element's value, unless `defaultLo` says what every
- * array's lower bound is: 0 on Logix, where no other bound exists.
+ * array's lower bound is: 0 on Logix, where no other bound exists. With it,
+ * members are named as Logix names them too (logixMember).
  */
 export function resolveLabel(
 	values: Record<string, unknown>,
@@ -60,7 +68,7 @@ export function resolveLabel(
 		if (rest.startsWith('.')) {
 			const m = /^\.([A-Za-z_][A-Za-z0-9_]*)/.exec(rest);
 			if (!m) return undefined;
-			v = member(v, m[1]);
+			v = defaultLo === undefined ? member(v, m[1]) : logixMember(v, m[1]);
 			rest = rest.slice(m[0].length);
 			path += '.' + m[1].toLowerCase();
 			dims = bounds[path];
@@ -140,7 +148,7 @@ export function resolveScoped(
 		const v = resolveLabel(values, {}, inst[1], 0); // "bank[2]": an element of an instance array
 		if (v === null || typeof v !== 'object' || Array.isArray(v)) return undefined;
 		const members: Record<string, unknown> = {};
-		for (const [k, mv] of Object.entries(v as Record<string, unknown>)) members[k.toLowerCase()] = mv;
+		for (const [k, mv] of Object.entries(v as Record<string, unknown>)) members[k.toLowerCase().replace(/_$/, '')] = mv; // `retain_` is retain: logixMember
 		return resolveLabel(members, {}, label, 0);
 	}
 	if (/^AOI:/i.test(scope)) return undefined;

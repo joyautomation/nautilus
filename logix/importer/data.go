@@ -14,6 +14,58 @@ import (
 // carries its expression with Logix's function names turned into IEC's,
 // CLR(d) is `{ d := 0 }`. A compare with an expression (CMP) is the
 // compare it means, with its sides as IEC expressions.
+//
+// The assignment does not say which instruction it was: ADD(a,b,d) and
+// CPT(d,a+b) are both `{ d := a + b }`, and the writer picks the box from
+// the shape. Where its pick is not the instruction the export had, the
+// assignment names that one: `{ d := a + b (* @logix CPT *) }` (boxMark;
+// logix/writer/box.go reads it).
+
+// boxMark is the pragma that names the instruction of a data box the
+// writer would give back as another one, "" for none. value is what the
+// box computes, before the conversion its store makes. SQR and XPY have
+// none, and come back as the CPT they are: Logix Designer v36 renamed them
+// (SQRT, EXPT), so the name is not the same on every controller.
+func boxMark(m, value string) string {
+	switch m {
+	case "CLR", "NEG", "MOD":
+	case "CPT":
+		// Only a CPT of one operation has the shape of a box of its own.
+		// One marked without need is written as the CPT it is anyway, so
+		// the test leans that way.
+		if e, err := ld.ParseExpr(value); err != nil || !oneOperation(e) {
+			return ""
+		}
+	default:
+		return ""
+	}
+	return " (* @logix " + m + " *)"
+}
+
+// oneOperation reports an expression that is one operand, + - * / of two,
+// or ABS of one: what MOVE, ADD, SUB, MUL, DIV and ABS state.
+func oneOperation(e ld.Expr) bool {
+	operand := func(e ld.Expr) bool {
+		switch x := e.(type) {
+		case *ld.Lit, *ld.Ref:
+			return true
+		case *ld.Call:
+			// A conversion the box makes of an operand (DINT_TO_REAL(a),
+			// TIME_TO_DINT(t.ET)) is the operand to the writer.
+			return len(x.Args) == 1 && strings.Contains(strings.ToUpper(x.Name), "_TO_")
+		}
+		return false
+	}
+	switch x := e.(type) {
+	case *ld.Binary:
+		return strings.Contains("+-*/", x.Op) && operand(x.L) && operand(x.R)
+	case *ld.Call:
+		if strings.EqualFold(x.Name, "ABS") && len(x.Args) == 1 {
+			return operand(x.Args[0])
+		}
+	}
+	return operand(e)
+}
 
 // dataInstr lowers one data instruction to an assignment element, or
 // reports that this one has no mapping.
@@ -26,7 +78,7 @@ func (rt *routine) dataInstr(in *l5x.Instr) (string, *refusal) {
 		}
 	}
 	args := in.Args
-	pragma := "" // a comment the writer reads back (SIZE)
+	pragma := "" // a comment the writer reads back (SIZE, boxMark)
 	need := func(n int) *refusal {
 		if len(args) != n {
 			return refuse(m, "%d operands", len(args))
@@ -157,6 +209,9 @@ func (rt *routine) dataInstr(in *l5x.Instr) (string, *refusal) {
 			return "", refuse("timer", "%s: written while a TON/TOF runs %s; a nautilus timer has no settable elapsed time (ET counts from IN alone), so the write would be lost; to restart it, drop its IN for a scan; to carry time across a stop, keep it in a TIME or DINT variable of your own and compare that", target, baseOf(target))
 		}
 		return "", refuse("timer", "%s: written while a TON/TOF runs %s; nautilus's timer takes PT from its call every scan, so the write would be lost; give the preset through the call (PT := a variable the logic sets)", target, baseOf(target))
+	}
+	if pragma == "" {
+		pragma = boxMark(m, value)
 	}
 	if conv := rt.storeConversion(m, args, target, t); conv != "" {
 		value = conv + "(" + value + ")"
