@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/ld"
-	"github.com/joyautomation/nautilus/logix/pragma"
 )
 
 // A one-shot of a whole condition. Logix puts an ONS anywhere on a rung,
@@ -31,7 +30,7 @@ func (lw *lowered) pulseInstance(v ld.VarDecl) bool {
 		return false
 	}
 	for _, r := range lw.model.Rungs {
-		if strings.EqualFold(r.POU, v.POU) && pulseMarked(r, v.Name) && callsOf(r.Elements, v.Name) > 0 {
+		if strings.EqualFold(r.POU, v.POU) && pulseMarked(r, v.Name) && callsOf(r.Elements, norm(v.Name)) > 0 {
 			return true
 		}
 	}
@@ -40,7 +39,7 @@ func (lw *lowered) pulseInstance(v ld.VarDecl) bool {
 
 // pulseMarked reports whether r's header names a storage bit for inst.
 func pulseMarked(r ld.Rung, inst string) bool {
-	for _, s := range pragma.OneShots(r.Comment) {
+	for _, s := range oneShotsNaming(r.Comment, norm(inst)) {
 		if s.Instr == "ONS" && norm(s.Edge) == norm(inst) {
 			return true
 		}
@@ -48,11 +47,12 @@ func pulseMarked(r ld.Rung, inst string) bool {
 	return false
 }
 
-// callsOf counts the calls of inst among elems, branches included.
+// callsOf counts the calls of inst (as norm gives it) among elems,
+// branches included.
 func callsOf(elems []ld.Element, inst string) int {
 	n := 0
 	for _, e := range elems {
-		if e.Kind == "fb" && norm(e.Inst) == norm(inst) {
+		if e.Kind == "fb" && hasFold(e.Inst, inst) && norm(e.Inst) == inst {
 			n++
 		}
 		for _, leg := range e.Legs {
@@ -135,7 +135,7 @@ func otherOneShot(r ld.Rung, inst string) string {
 // self: a pin read (inst.Q), a second call, a rung kept as Logix text. ""
 // for nowhere.
 func namedBeside(m *ld.Model, self ld.Rung, inst string) string {
-	names := namer(inst)
+	names, key := namer(inst), norm(inst)
 	for _, r := range m.Rungs {
 		if r.POU != self.POU {
 			continue
@@ -147,7 +147,7 @@ func namedBeside(m *ld.Model, self ld.Rung, inst string) string {
 			}
 			continue
 		}
-		calls := callsOf(r.Elements, inst)
+		calls := callsOf(r.Elements, key)
 		if r.Line == self.Line {
 			calls--
 		}

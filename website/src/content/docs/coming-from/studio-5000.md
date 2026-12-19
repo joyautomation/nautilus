@@ -51,8 +51,8 @@ An imported `ONS` behind a whole condition is an `R_TRIG` on the rung:
 `A B Os1_trig:R_TRIG() { N := 1 }`, its header `(* @logix ONS Os1_trig=Os1 *)`.
 Nautilus keeps the edge in `Os1_trig`; the controller has no tag for it and
 gets the `ONS` on `Os1` back. An `ONS` inside a branch leg behind more than
-one contact, a second one-shot on the rung, and one ahead of an Add-On
-Instruction call keep their Logix text for now.
+one contact, a second one-shot on the rung, one behind `S:FS`, and one ahead
+of an Add-On Instruction call keep their Logix text for now.
 
 ## Timers and counters
 

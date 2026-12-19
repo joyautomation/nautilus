@@ -543,9 +543,12 @@ its tag:
     generated storage tags, until it is imported again.
   - **A one-shot of a whole condition now runs in nautilus** (task
     logix-ons-fold-split): importing again turns a mid-rung ONS that drives
-    more than one OTE from Logix text into an R_TRIG on the rung, where the
-    writer gives the rung back exactly. A project imported earlier keeps the
-    text until it is imported again.
+    anything but one OTE (a MOVE, a latch, a timer, a counter) from Logix
+    text into an R_TRIG on the rung, where the writer gives the rung back
+    exactly. A project imported earlier keeps the text until it is imported
+    again. An older `naut` refuses a project imported by this one
+    (`R_TRIG is not in the Logix v1 subset`), so update every machine that
+    works on it first.
 
 After that release, remove this paragraph.
 

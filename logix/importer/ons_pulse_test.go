@@ -237,6 +237,8 @@ func TestONSPulseLookAlikesKeepTheirText(t *testing.T) {
 		{"in a leg that drives", "XIC(a)[XIC(b) ONS(st) MOVE(1,n) ,XIC(c) OTE(y) ];", "a pulse tag and a second rung"},
 		{"nothing ahead of it", "ONS(st)MOVE(1,n);", ""},
 		{"only a box ahead of it", "MOVE(1,m)ONS(st)MOVE(1,n);", "nothing ahead of it that can be false"},
+		{"behind the first-scan bit", "XIC(S:FS)XIC(a)ONS(st)MOVE(1,n);", "behind the first-scan bit S:FS"},
+		{"behind the first-scan bit in a leg", "XIC(b)[XIC(a) ,XIO(s:fs) ]ONS(st)MOVE(1,n);", "behind the first-scan bit S:FS"},
 		{"two on the rung", "XIC(a)XIC(b)ONS(st)XIC(c)ONS(s2)MOVE(1,n);", "beside another one-shot"},
 		{"beside an OSR", "XIC(a)XIC(b)ONS(st)OSR(s2,y);", "beside another one-shot"},
 		{"ends in a condition", "XIC(a)XIC(b)ONS(st)MOVE(1,n)XIC(c);", "ends in a condition"},
@@ -304,6 +306,47 @@ func TestONSPulseName(t *testing.T) {
 	}
 	if _, rungs, _ := pulsePlaces[0].back(t, p); rungs[0] != rung {
 		t.Errorf("written back %v", rungs)
+	}
+	// r_trig is the block's own name, f_trig its twin's
+	p = mustImport(t, miniL5X([]string{"a:BOOL", "b:BOOL", "r:BOOL", "f:BOOL", "n:DINT"}, "XIC(a)XIC(b)ONS(r)MOVE(1,n);", "XIC(a)XIO(b)ONS(f)MOVE(2,n);"))
+	for _, want := range []string{"a b r_trig2:R_TRIG() { n := 1 }", "a /b f_trig2:R_TRIG() { n := 2 }"} {
+		if src := string(p.Files["Main.ld"]); !strings.Contains(src, want) {
+			t.Errorf("want %s:\n%s", want, src)
+		}
+	}
+}
+
+// A name that is no tag is taken too where a rung kept as Logix text goes on
+// naming it: a routine, a label. The instance would be refused beside it.
+func TestONSPulseNameOfARoutineOrLabel(t *testing.T) {
+	const sub = `<Routine Name="%s" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text><![CDATA[%s]]></Text></Rung></RLLContent></Routine>` + "\n</Routines>"
+	rungs := []string{"XIC(a)XIC(b)ONS(st)MOVE(1,n);", "XIC(x)JSR(st_trig,0);", "XIC(a)XIC(x)ONS(s2)MOVE(2,n);", "XIC(x)JMP(s2_trig);", "LBL(s2_trig)XIC(a)OTE(x);"}
+	doc := strings.Replace(string(miniL5X(pulseTags, rungs...)), "</Routines>", fmt.Sprintf(sub, "ST_trig", "XIC(b)OTE(y);"), 1)
+	p := mustImport(t, []byte(doc))
+	src := string(p.Files["Main_MainRoutine.ld"])
+	for _, want := range []string{"a b st_trig2:R_TRIG() { n := 1 }", "a x s2_trig2:R_TRIG() { n := 2 }"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("want %s:\n%s", want, src)
+		}
+	}
+	if out, diags, err := writer.Write(src, writer.Options{Controller: "Mini", Libs: libsOf(p)}); err != nil || len(diags) > 0 {
+		t.Errorf("write-back: %v %v", err, diags)
+	} else if got := writtenRungs(string(out)); got != "<![CDATA["+strings.Join(rungs, "]]>\n<![CDATA[")+"]]>" {
+		t.Errorf("written back:\n%s", got)
+	}
+	// a routine nothing calls here, and a label in another one
+	doc = strings.Replace(string(miniL5X(pulseTags, rungs[0], rungs[2])), "</Routines>", fmt.Sprintf(sub, "st_trig", "XIC(x)JMP(s2_trig);"), 1)
+	src = string(mustImport(t, []byte(doc)).Files["Main_MainRoutine.ld"])
+	if !strings.Contains(src, "st_trig2:R_TRIG()") || !strings.Contains(src, "s2_trig2:R_TRIG()") {
+		t.Errorf("want st_trig2 and s2_trig2:\n%s", src)
+	}
+	// the same in an Add-On Instruction
+	p = mustImport(t, pulseAOI(rungs[2:]...))
+	if src := string(p.Files["lib/Pulser.ld"]); !strings.Contains(src, "a x s2_trig2:R_TRIG()") {
+		t.Errorf("want s2_trig2 in the block:\n%s", src)
+	}
+	if _, got, _ := pulsePlaces[1].back(t, p); !slices.Equal(got, rungs[2:]) {
+		t.Errorf("written back %q", got)
 	}
 }
 
@@ -442,21 +485,78 @@ func TestONSPulseNameAcrossRoutines(t *testing.T) {
 	}
 }
 
+// A program of several routines gives its own tags the program's name in the
+// project: an instance does not take the name one of them gets.
+func TestONSPulseNameBesideAPromotedTag(t *testing.T) {
+	doc := string(miniL5X([]string{"a:BOOL", "b:BOOL", "n:DINT"}, "XIC(a)XIC(b)ONS(st)MOVE(1,n);", "JSR(Other,0);"))
+	doc = strings.Replace(doc, "<Tags/>", `<Tags><Tag Name="st" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read/Write"/><Tag Name="st_trig" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read/Write"/></Tags>`, 1)
+	doc = strings.Replace(doc, "</Routines>", "<Routine Name=\"Other\" Type=\"RLL\"><RLLContent><Rung Number=\"0\" Type=\"N\"><Text><![CDATA[XIC(a)OTE(b);]]></Text></Rung></RLLContent></Routine>\n</Routines>", 1)
+	if src := string(mustImport(t, []byte(doc)).Files["Main_MainRoutine.ld"]); !strings.Contains(src, "a b Main_st_trig2:R_TRIG() { n := 1 }") {
+		t.Errorf("want Main_st_trig2, Main_st_trig being the program's tag st_trig:\n%s", src)
+	}
+}
+
+// The import asks the writer and the compiler about every such rung, and
+// reads and compiles its libraries for that once, not once a rung (a large
+// program took minutes): again only when a block added one.
+func TestONSPulseReadsTheLibrariesOnce(t *testing.T) {
+	const udt = `<DataTypes><DataType Name="Cmd" Family="NoFamily" Class="User"><Members><Member Name="go" DataType="DINT" Dimension="0" Radix="Decimal" Hidden="false" ExternalAccess="Read/Write"/></Members></DataType></DataTypes>`
+	imported := func(n int) *Project {
+		doc := strings.Replace(string(pulseAOI("XIC(a)XIC(b)ONS(st)MOVE(1,cl.go);", "XIC(a)OTE(y);")), "<DataTypes/>", udt, 1)
+		doc = strings.Replace(doc, "<LocalTags>\n", "<LocalTags>\n<LocalTag Name=\"cl\" DataType=\"Cmd\" ExternalAccess=\"None\"/>\n", 1)
+		tags, rungs := "", ""
+		for i := range n {
+			tags += fmt.Sprintf("<Tag Name=\"os%d\" TagType=\"Base\" DataType=\"BOOL\" Constant=\"false\" ExternalAccess=\"Read/Write\"/>\n", i)
+			rungs += fmt.Sprintf("<Rung Number=\"%d\" Type=\"N\"><Text><![CDATA[XIC(i1)XIC(p1.y)ONS(os%d)MOVE(%d,cmd.go);]]></Text></Rung>\n", i+1, i, i)
+		}
+		doc = strings.Replace(doc, "<Tag Name=\"i1\"", "<Tag Name=\"cmd\" TagType=\"Base\" DataType=\"Cmd\" Constant=\"false\" ExternalAccess=\"Read/Write\"/>\n"+tags+"<Tag Name=\"i1\"", 1)
+		p := mustImport(t, []byte(strings.Replace(doc, "</Rung>\n</RLLContent>\n</Routine>\n</Routines>\n</Program>", "</Rung>\n"+rungs+"</RLLContent>\n</Routine>\n</Routines>\n</Program>", 1)))
+		src := string(p.Files["Main.ld"])
+		for i := range n {
+			if want := fmt.Sprintf("i1 p1.y os%d_trig:R_TRIG() { cmd.go := %d }", i, i); !strings.Contains(src, want) {
+				t.Fatalf("want %s:\n%s", want, src)
+			}
+		}
+		return p
+	}
+	// The types for the block's rung; then, with the block's file beside
+	// them, the types and the block for all of the program's.
+	for _, n := range []int{1, 12} {
+		if p := imported(n); p.libReads != 2 || p.libTexts != 3 {
+			t.Errorf("%d rungs: libraries read %d times and compiled %d, want 2 and 3", n, p.libReads, p.libTexts)
+		}
+	}
+}
+
+// A rung that names a block is compiled with what the block names in turn:
+// without the block's own type nothing compiles, and the rung's error would
+// pass for the block's.
+func TestONSPulseCompilesWithTheBlocksTypes(t *testing.T) {
+	doc := strings.Replace(string(pulseAOI("XIC(a)MOVE(1,cl.go);")), "<DataTypes/>", `<DataTypes><DataType Name="Cmd" Family="NoFamily" Class="User"><Members><Member Name="go" DataType="DINT" Dimension="0" Radix="Decimal" Hidden="false" ExternalAccess="Read/Write"/></Members></DataType></DataTypes>`, 1)
+	doc = strings.Replace(doc, "<LocalTags>\n", "<LocalTags>\n<LocalTag Name=\"cl\" DataType=\"Cmd\" ExternalAccess=\"None\"/>\n", 1)
+	doc = strings.Replace(doc, "<Tag Name=\"i1\"", "<Tag Name=\"os\" TagType=\"Base\" DataType=\"BOOL\" Constant=\"false\" ExternalAccess=\"Read/Write\"/>\n<Tag Name=\"num\" TagType=\"Base\" DataType=\"DINT\" Constant=\"false\" ExternalAccess=\"Read/Write\"/>\n<Tag Name=\"i1\"", 1)
+	for _, c := range []struct{ value, want string }{{"1", "i1 p1.y os_trig:R_TRIG() { num := 1 }"}, {"-1", "nautilus does not run as ladder yet"}} {
+		src := string(mustImport(t, []byte(strings.Replace(doc, "Pulser(p1,i1,i1,i1);", "XIC(i1)XIC(p1.y)ONS(os)MOVE("+c.value+",num);", 1))).Files["Main.ld"])
+		if !strings.Contains(src, c.want) {
+			t.Errorf("want %s:\n%s", c.want, src)
+		}
+	}
+}
+
 // An Add-On Instruction the rung does not call has no say in it: not one
 // with a rung kept as Logix text, nor one nautilus does not compile.
 func TestONSPulseIgnoresOtherBlocks(t *testing.T) {
 	const udt = `<DataTypes><DataType Name="Cmd" Family="NoFamily" Class="User"><Members><Member Name="go" DataType="DINT" Dimension="0" Radix="Decimal" Hidden="false" ExternalAccess="Read/Write"/></Members></DataType></DataTypes>`
 	for _, inBlock := range []string{"XIC(a)OTE(y);", "XIC(a)JSR(Sub,0);", "XIC(a)MOVE(-1,n);"} {
-		kept := inBlock == "XIC(a)JSR(Sub,0);"
 		doc := strings.Replace(string(pulseAOI(inBlock)), "<DataTypes/>", udt, 1)
 		doc = strings.Replace(doc, "<Tag Name=\"i1\"", "<Tag Name=\"cmd\" TagType=\"Base\" DataType=\"Cmd\" Constant=\"false\" ExternalAccess=\"Read/Write\"/>\n<Tag Name=\"i2\" TagType=\"Base\" DataType=\"BOOL\" Constant=\"false\" ExternalAccess=\"Read/Write\"/>\n<Tag Name=\"os\" TagType=\"Base\" DataType=\"BOOL\" Constant=\"false\" ExternalAccess=\"Read/Write\"/>\n<Tag Name=\"i1\"", 1)
 		doc = strings.Replace(doc, "Pulser(p1,i1,i1,i1);", "XIC(i1)XIC(i2)ONS(os)MOVE(1,cmd.go);", 1)
 		if src := string(mustImport(t, []byte(doc)).Files["Main.ld"]); !strings.Contains(src, "i1 i2 os_trig:R_TRIG() { cmd.go := 1 }") {
 			t.Errorf("beside a block with %s:\n%s", inBlock, src)
 		}
-		// nor does the block's kept rung hide the rung's own reason
+		// nor does what is wrong with the block hide the rung's own reason
 		doc = strings.Replace(doc, "MOVE(1,cmd.go)", "MOVE(-1,cmd.go)", 1)
-		if src := string(mustImport(t, []byte(doc)).Files["Main.ld"]); kept && !strings.Contains(src, "nautilus does not run as ladder yet") {
+		if src := string(mustImport(t, []byte(doc)).Files["Main.ld"]); !strings.Contains(src, "nautilus does not run as ladder yet") {
 			t.Errorf("a negative constant beside a block with %s:\n%s", inBlock, src)
 		}
 	}

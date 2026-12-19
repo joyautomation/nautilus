@@ -447,8 +447,9 @@ const pulseType = "R_TRIG"
 //
 // The rung is refused, and keeps its Logix text, where the writer would not
 // give the same rung back, or nautilus's block would not do what the ONS
-// does: in a branch leg, with nothing ahead that can stop the power (the
-// prescan sets the bit, so Logix's never fires; nautilus's would, once),
+// does: in a branch leg, with nothing ahead that can stop the power or
+// behind the first-scan bit (the prescan sets the storage bit, so Logix's
+// never fires; nautilus's would, once),
 // beside another one-shot, ahead of an Add-On Instruction call, or on a rung
 // that the import or the writer spells another way (a NOP, a condition that
 // drives nothing, coils in series at the rung's end).
@@ -473,6 +474,11 @@ func (rt *routine) carryPulse(ons *l5x.Instr, terms []l5x.Term, i int, behind bo
 	walkTerms(terms[i+1:], func(in *l5x.Instr) {
 		if why == "" && rt.im.aois[strings.ToLower(in.Mnemonic)] != nil {
 			why = "a one-shot mid-rung ahead of a call of the Add-On Instruction " + in.Mnemonic
+		}
+	})
+	walkTerms(terms[:i], func(in *l5x.Instr) {
+		if why == "" && slices.ContainsFunc(in.Args, func(a string) bool { return strings.Contains(strings.ToUpper(a), "S:FS") }) {
+			why = "a one-shot mid-rung behind the first-scan bit S:FS: the controller sets the storage bit before that scan, and nautilus's would fire on it"
 		}
 	})
 	if why == "" && rt.endsInCondition([][]l5x.Term{terms}) {
@@ -511,19 +517,19 @@ func (rt *routine) pulseBack(bodies [][]string, want string) *refusal {
 	body := strings.Join(bodies[0], " ")
 	marks, pulses := rt.markers(bodies[0])
 	one := &pou{kind: rt.p.kind, name: rt.p.name, rungs: []outRung{{Name: "r0", Body: body, Comment: marks}}}
-	var libs []string
 	named := map[string]bool{}
 	for _, m := range identRe.FindAllStringSubmatch(body+" "+marks, -1) {
 		named[strings.ToLower(m[1])] = true
 	}
+	uses := body // what the libraries it needs are found by
 	for _, d := range rt.p.decls {
 		if named[strings.ToLower(d.Name)] {
 			one.declare(*d)
-			if libs == nil && !plainType(d.Type) {
-				libs = rt.im.libSources()
-			}
+			uses += " " + d.Type
 		}
 	}
+	set := rt.im.librarySet()
+	libs := set.named(namesIn(uses))
 	for _, d := range pulses {
 		one.declare(d)
 	}
@@ -531,15 +537,15 @@ func (rt *routine) pulseBack(bodies [][]string, want string) *refusal {
 	if one.kind == "FUNCTION_BLOCK" {
 		block = one.name
 	}
-	got, err := writer.RungTexts(string(one.source("")), block, libs...)
+	got, err := writer.RungTexts(string(one.source("")), block, sourcesOf(libs)...)
 	if err != nil {
 		return refuse("ONS", "a one-shot mid-rung on a rung the Logix writer refuses once it is ladder (%v)", err)
 	}
 	if !slices.Contains(got, rt.projectNames(strings.TrimSpace(want))) {
 		return refuse("ONS", "a one-shot mid-rung on a rung the Logix writer would spell another way than the controller has it")
 	}
-	err = compiles(string(one.source("")), libs)
-	if one.rungs = nil; err != nil && compiles(string(one.source("")), libs) == nil { // the rung's own, no library's
+	err = set.compiles(string(one.source("")), libs)
+	if one.rungs = nil; err != nil && set.compiles(string(one.source("")), libs) == nil { // the rung's own, no library's
 		return refuse("ONS", "a one-shot mid-rung on a rung nautilus does not run as ladder yet (%s)", srcPosRe.ReplaceAllString(err.Error(), ""))
 	}
 	return nil
@@ -569,41 +575,82 @@ func (rt *routine) projectNames(text string) string {
 var srcPosRe = regexp.MustCompile(`^(?:[a-z]+: )?line \d+(?: col \d+)?: `)
 
 // compiles is why nautilus would not run the ladder source src beside the
-// project's library files libs, nil when it would. naut check passes the rung
+// library files it needs, nil when it would. naut check passes the rung
 // as Logix text, and would fail it as ladder that does not compile. A
-// library's rung kept as Logix text reads as naut check reads it.
-func compiles(src string, libs []string) error {
+// library's rung kept as Logix text reads as naut check reads it. Each
+// library's text is made once and kept for the next rung's check.
+func (s *librarySet) compiles(src string, libs []*library) error {
 	var all strings.Builder
-	for _, s := range append(slices.Clone(libs), src) {
-		if ld.HasBlock(s) {
-			s, _ = ld.AnalysisSource(s)
-			netlist, err := ld.Transpile(s, libs...)
-			if err == nil {
-				s, err = fbd.TranspileLadder(netlist)
-			}
-			if err != nil {
-				return err
-			}
+	for _, l := range libs {
+		if !l.compiled {
+			l.text, l.err = ladderST(l.src, sourcesOf(s.named(l.uses)))
+			l.compiled = true
+			s.proj.libTexts++
 		}
-		all.WriteString(s + "\n")
+		if l.err != nil {
+			return l.err
+		}
+		all.WriteString(l.text + "\n")
 	}
-	ast, err := st.Parse(all.String())
+	text, err := ladderST(src, sourcesOf(libs))
+	if err != nil {
+		return err
+	}
+	ast, err := st.Parse(all.String() + text + "\n")
 	if err == nil {
 		_, err = st.Lower(ast)
 	}
 	return err
 }
 
-// plainType reports a declaration's type that no library declares.
-func plainType(t string) bool {
-	if i := strings.LastIndexByte(t, ' '); i >= 0 { // ARRAY[0..3] OF DINT
-		t = t[i+1:]
+// ladderST is src as ST, for analysis only; a source with no ladder is
+// returned as it is.
+func ladderST(src string, libs []string) (string, error) {
+	if !ld.HasBlock(src) {
+		return src, nil
 	}
-	switch strings.ToUpper(t) {
-	case "BOOL", "SINT", "INT", "DINT", "REAL", "TON", "TOF", "CTU":
-		return true
+	src, _ = ld.AnalysisSource(src)
+	netlist, err := ld.Transpile(src, libs...)
+	if err != nil {
+		return "", err
 	}
-	return false
+	return fbd.TranspileLadder(netlist)
+}
+
+// namesNear is every name a routine of sc's program or Add-On Instruction
+// has or uses, lower-cased: a tag, but also a routine a JSR calls or a
+// label. A rung kept as Logix text goes on naming those, and the writer
+// refuses a one-shot's instance that such a rung names (namedBeside).
+func (im *importer) namesNear(sc *scope) map[string]bool {
+	owner, routines := sc.owner, []*l5x.Routine(nil)
+	if sc.routine != nil {
+		owner = sc.routine.Owner
+	}
+	if names, ok := im.near[owner]; ok {
+		return names
+	}
+	for _, p := range im.file.Controller.Programs {
+		if p.Name == owner {
+			routines = p.Routines
+		}
+	}
+	for _, a := range im.file.Controller.AOIs {
+		if "AOI:"+a.Name == owner {
+			routines = a.Routines
+		}
+	}
+	names := map[string]bool{}
+	for _, r := range routines {
+		names[strings.ToLower(r.Name)] = true
+		for _, n := range namesIn(im.textOf(r)) {
+			names[n] = true
+		}
+	}
+	if im.near == nil {
+		im.near = map[string]map[string]bool{}
+	}
+	im.near[owner] = names
+	return names
 }
 
 // pulseName is the instance of the one-shot on st: <st>_trig, with a number
@@ -611,8 +658,12 @@ func plainType(t string) bool {
 // later import of the same program names it the same when rungs moved.
 func (rt *routine) pulseName(st string) string {
 	base := pragma.SanitizeIdent(st) + "_trig"
+	used := rt.im.namesNear(rt.sc)
 	taken := func(n string) bool {
 		k := strings.ToLower(n)
+		if used[k] || k == "r_trig" || k == "f_trig" {
+			return true
+		}
 		if rt.sc.routine != nil && rt.im.pulses[scopedTag{rt.sc.routine.Owner, k}] {
 			return true // another routine's file declares it
 		}

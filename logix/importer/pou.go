@@ -771,7 +771,7 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 		// all the same: declared, as a ladder instruction's is.
 		im.declareUnused(sc, a.LocalTags, p, "statement")
 		p.markGap()
-		im.proj.Files["lib/"+im.fileName(p.name, ".st")] = p.stSource(logic.Text)
+		im.addLib(im.fileName(p.name, ".st"), p.stSource(logic.Text))
 		return
 	}
 	if logic.Type == "FBD" {
@@ -782,8 +782,7 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 			fl.refused = append(fl.refused, p.gap)
 		}
 		p.markGap()
-		file := "lib/" + im.fileName(p.name, ".fbd")
-		im.proj.Files[file] = im.fbdSource(p, fl)
+		file := im.addLib(im.fileName(p.name, ".fbd"), im.fbdSource(p, fl))
 		// An AOI's body is a routine too: its completeness is reported
 		// like a program routine's (a routine calling the AOI runs it).
 		im.proj.RoutineResults = append(im.proj.RoutineResults, RoutineResult{
@@ -800,7 +799,7 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 	// same: declared, as a program's is (#1877).
 	im.declareUnused(sc, a.LocalTags, p, "rung")
 	p.markGap()
-	im.proj.Files["lib/"+im.fileName(p.name, ".ld")] = p.source(im.ldPragma())
+	im.addLib(im.fileName(p.name, ".ld"), p.source(im.ldPragma()))
 }
 
 // sharedInstance reports an Add-On Instruction instance that routines

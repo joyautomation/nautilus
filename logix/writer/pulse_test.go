@@ -169,3 +169,18 @@ func TestPulseInstanceNeverReachesTheController(t *testing.T) {
 		}
 	}
 }
+
+// hasFold only rules a text out: what holds the name, in any case, is looked
+// at again (namer).
+func TestHasFold(t *testing.T) {
+	for _, c := range []struct {
+		text, name string
+		want       bool
+	}{
+		{"XIC(a)XIC(OS1)", "os1", true}, {"Os1", "os1", true}, {"xOs1", "os1", true}, {"Os", "os1", false}, {"", "os1", false}, {"Os2 := 1", "os1", false}, {"OOs1", "os1", true},
+	} {
+		if got := hasFold(c.text, c.name); got != c.want {
+			t.Errorf("hasFold(%q, %q) = %v", c.text, c.name, got)
+		}
+	}
+}

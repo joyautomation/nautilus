@@ -316,14 +316,14 @@ func paramStorage(vars []ld.VarDecl, pou, st string) string {
 // (pragma.Apart). Only self's own POU is read: the storage bit of a
 // carried ONS is the program's or the block's own.
 func onsNamed(m *ld.Model, self ld.Rung, st string) string {
-	names := namer(st)
+	names, root := namer(st), refRoot(norm(st))
 	ownMarkers := 0
 	for _, r := range m.Rungs {
 		if r.POU != self.POU {
 			continue
 		}
 		where := "rung " + r.Name
-		for _, s := range pragma.OneShots(r.Comment) {
+		for _, s := range oneShotsNaming(r.Comment, root) {
 			if names(s.Storage) {
 				if r.Line == self.Line && s.Instr == "ONS" && ownMarkers == 0 && norm(s.Storage) == norm(st) {
 					ownMarkers++ // the marker being asked about
@@ -363,6 +363,9 @@ func namer(st string) func(string) bool {
 	root := refRoot(norm(st))
 	var names func(text string) bool
 	names = func(text string) bool {
+		if !hasFold(text, root) {
+			return false
+		}
 		for _, ix := range operandRe.FindAllStringIndex(text, -1) {
 			if ix[0] > 0 && strings.ContainsRune(".0123456789_", rune(text[ix[0]-1])) {
 				continue // a member, a bit or part of a longer name
@@ -384,6 +387,34 @@ func namer(st string) func(string) bool {
 		return false
 	}
 	return names
+}
+
+// oneShotsNaming is pragma.OneShots of a header that holds name (in lower
+// case) at all, none of one that does not.
+func oneShotsNaming(header, name string) []pragma.OneShot {
+	if !hasFold(header, name) {
+		return nil
+	}
+	return pragma.OneShots(header)
+}
+
+// hasFold reports whether text holds name, given in lower case, in any case.
+// Every one-shot of a program is looked for on every rung of it, and nearly
+// no rung names it: this says so much sooner than a pattern does.
+func hasFold(text, name string) bool {
+	if name == "" {
+		return true
+	}
+	for i := 0; i+len(name) <= len(text); i++ {
+		c := text[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c == name[0] && strings.EqualFold(text[i:i+len(name)], name) {
+			return true
+		}
+	}
+	return false
 }
 
 // indexRe is one index of a reference, its text inside the brackets.
