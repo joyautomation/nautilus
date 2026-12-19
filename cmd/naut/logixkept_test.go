@@ -112,6 +112,39 @@ func TestLogixKeptTagDataGoesBackAsUploaded(t *testing.T) {
 // of its type. After an edit of either the project's value goes, and the
 // write, check and the diff say which tag and why. Taking its line out
 // sends the project's value without a word.
+// The kept data goes by the controller's names, so it is found again for a
+// tag, a program's tag and a block named like a keyword.
+func TestLogixKeptTagDataOfKeywordNames(t *testing.T) {
+	raw := readText(t, keptUpload)
+	for _, r := range [][2]string{{"Spare", "Type"}, {"s1", "retain"}, {"Scaler", "Return"}} {
+		raw = regexp.MustCompile(`\b`+r[0]+`\b`).ReplaceAllString(raw, r[1])
+	}
+	up := filepath.Join(t.TempDir(), "up.L5X")
+	if err := os.WriteFile(up, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	proj := importOf(t, up)
+	if d := keptManifest(t, proj); len(d.Tags) != 2 || d.Tags["Type"] == "" || d.Tags["Line.retain"] == "" {
+		t.Fatalf("target.logix.definitions.tags = %v, want Type and Line.retain", d.Tags)
+	}
+	if out, code := diffAll(t, proj, up); code != 0 {
+		t.Errorf("diff exit %d:\n%s", code, out)
+	}
+	doc, said, code := writeLine(t, proj)
+	if code != 0 {
+		t.Fatalf("write: exit %d\n%s", code, said)
+	}
+	got, want := tagData(t, doc), tagData(t, raw)
+	for _, label := range []string{"Type", "Line.retain"} {
+		if want[label] == "" || got[label] != want[label] {
+			t.Errorf("%s is written with\n%s\nwant\n%s", label, got[label], want[label])
+		}
+	}
+	if msg, code := checkLogix(t, proj); code != 0 || strings.Contains(msg, writer.TagDataUnkeptRule) {
+		t.Errorf("check exit %d:\n%s", code, msg)
+	}
+}
+
 func TestLogixKeptTagDataGivesWayToAnEdit(t *testing.T) {
 	notKept := func(t *testing.T, proj string, label string, others ...string) {
 		t.Helper()

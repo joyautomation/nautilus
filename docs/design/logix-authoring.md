@@ -119,6 +119,16 @@ Names: Logix tag names are limited to 40 characters and must start with a
 letter or underscore, which nautilus identifiers already satisfy except for length;
 check-time enforcement.
 
+A name that is an IEC keyword is the one case where the project's spelling is
+not the controller's: the import writes `Retain` as `Retain_` (`l5x.Ident`),
+and the writer takes the underscore off (`l5x.LogixName`). It does so once, at
+the end of the lowering (`namesForLogix`, `logix/writer/logixnames.go`): what
+runs before speaks the project's names, which a diagnostic shows and the
+manifest is looked up by, and what runs after speaks the controller's. The FBD
+writer keeps its own tables in the project's names and translates where it
+emits. Logix takes no name that ends in an underscore, so the mapping loses
+nothing. The seven words Logix reads as an operator or a literal stay refused.
+
 ## 5. Verification: the part that makes this maintainable
 
 The objection to the writer was never "it can't be built". It was "it can't

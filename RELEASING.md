@@ -324,6 +324,19 @@ logix-def-source-faults). Before its tag:
   - **A long tag name in a Logix program of several routines is no longer
     refused.** The import names such a tag `<Program>_<Tag>`, and that name
     was held to Logix's 40 characters; now the controller's own name is.
+  - **A name that is an IEC keyword (`Retain`, `Type`, `Constant`) goes
+    back to Logix as the controller has it.** The import puts a `_` after
+    it (`Retain_`). A tag, program or member named that way was refused,
+    and a data type or block went as `Retain_`; both now go as `Retain`.
+    There is no switch: Logix takes no name that ends in `_`, so no
+    controller holds one nautilus sent.
+  - **Two tags that are one on the controller (`retain_` beside a
+    hand-written `retain`) are refused** by `naut check --target logix`
+    and by every write. So is an ST routine that names a tag called like
+    a word of Logix's structured text (`if_`, `to_`).
+  - **A write names the tags it leaves out** (`logix/tag-not-written`, a
+    warning `check: disable:` can silence): tags no program names whose
+    type or name Logix does not take. They were left out in silence.
 
 After that release, remove this paragraph.
 
