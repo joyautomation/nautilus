@@ -597,22 +597,20 @@ func TestRefusalsKeepTheProgramValid(t *testing.T) {
 		"XIC(a)JSR(Sub,0);",
 	)
 	p := mustImport(t, doc)
-	// COP, JSR and the compound one-shot driving a latch are kept as Logix
-	// text (the one-shot would need a pulse tag the controller does not
-	// have); RES names a counter, whose state only a carried rung carries,
-	// so it stays a comment.
+	// COP and JSR are kept as Logix text; RES names a counter, whose state
+	// only a carried rung carries, so it stays a comment.
 	if got := strings.Join(p.Reasons(), " "); got != "RES 1" {
 		t.Errorf("reasons %v, want RES 1", p.Reasons())
 	}
-	if got := strings.Join(p.KeptReasons(), " "); got != "COP 1 JSR 1 ONS 1" || p.Verbatim != 3 {
-		t.Errorf("kept reasons %v (%d kept), want COP 1 JSR 1 ONS 1", p.KeptReasons(), p.Verbatim)
+	if got := strings.Join(p.KeptReasons(), " "); got != "COP 1 JSR 1" || p.Verbatim != 2 {
+		t.Errorf("kept reasons %v (%d kept), want COP 1 JSR 1", p.KeptReasons(), p.Verbatim)
 	}
 	src := string(p.Files["Main.ld"])
 	if !strings.Contains(src, "NOT deployable") || !refusedAs(src, "COP: a copy from DINT to SINT reinterprets bytes; nautilus copies like for like") ||
 		!strings.Contains(src, "// not imported (RES: a reset away from its counter's rung (nautilus binds R := on the CTU); not kept as Logix text: c is a COUNTER instance): XIC(a)RES(c);") {
 		t.Errorf("source should carry the refusals:\n%s", src)
 	}
-	if !strings.Contains(src, "RUNG r1 (* @logix verbatim text: 'XIC(a)XIC(b)ONS(s)OTL(b);'") || strings.Contains(src, "os_r1") {
+	if !strings.Contains(src, "RUNG r1 (* @logix ONS s_trig=s *)\n    a b s_trig:R_TRIG() ( S b )") || strings.Contains(src, "os_r1") {
 		t.Errorf("compound one-shot:\n%s", src)
 	}
 	// Bits of integers keep their spelling.

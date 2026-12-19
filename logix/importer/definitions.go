@@ -95,6 +95,18 @@ func (im *importer) usedByTags(selected map[string]bool, use func(dataType strin
 	}
 }
 
+// libSources is the project's library files so far, in a fixed order.
+func (im *importer) libSources() []string {
+	var libs []string
+	for name, src := range im.proj.Files {
+		if strings.HasPrefix(name, "lib/") {
+			libs = append(libs, string(src))
+		}
+	}
+	sort.Strings(libs)
+	return libs
+}
+
 // addDefinitions writes definitions.L5X and notes what the manifest says of
 // it, when the export has definitions no program here uses.
 func (im *importer) addDefinitions(selected map[string]bool) bool {
@@ -104,14 +116,7 @@ func (im *importer) addDefinitions(selected map[string]bool) bool {
 	}
 	im.defCarried, im.defNeeded = carried, needed
 	raw := definitionsFile(im.file, carried, needed, nil)
-	var libs []string
-	for name, src := range im.proj.Files {
-		if strings.HasPrefix(name, "lib/") {
-			libs = append(libs, string(src))
-		}
-	}
-	sort.Strings(libs)
-	sources := writer.NewDefinitionSources(libs)
+	sources := writer.NewDefinitionSources(im.libSources())
 	im.definitions = &definitionsRecord{sum: writer.DefinitionsSum(raw)}
 	for _, d := range carried {
 		im.definitions.sources = append(im.definitions.sources, [2]string{d.Name, sources.Sum(d)})

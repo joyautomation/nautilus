@@ -31,7 +31,8 @@ is on [Not supported, by design](/languages/not-supported/).
 `ONS` is a one-shot at a position in the rung. nautilus has two spellings.
 If the thing that should fire once is a single tag, put `+Tag` where the
 `ONS` would be. If it is a whole rung condition, end that rung in a pulse
-coil and use the pulse as the contact on the next rung. There are no
+coil and use the pulse as the contact on the next rung, or put an `R_TRIG`
+in the rung and name its storage bit (below). There are no
 storage bits to declare: the compiler generates the edge instance and keeps
 its state stable across unrelated edits. `-Tag` is the falling-edge
 contact.
@@ -43,8 +44,15 @@ rather than on a storage tag of its own, so an online edit needs no new tag.
 You can write the same marker yourself to give an edge a BOOL the
 controller already has. `naut check` refuses a marker that fits no edge
 written as an `ONS` (one at the head of the rung or of a leg, or a lone
-`( P Out )`), and a bit anything else in the program, or in another program file, names. An `ONS` mid-rung
-that drives anything but one output coil keeps its Logix text for now.
+`( P Out )`), and a bit anything else in the program, or in another program file, names.
+
+An imported `ONS` behind a whole condition is an `R_TRIG` on the rung:
+`XIC(A)XIC(B)ONS(Os1)MOVE(1,N)` comes across as
+`A B Os1_trig:R_TRIG() { N := 1 }`, its header `(* @logix ONS Os1_trig=Os1 *)`.
+Nautilus keeps the edge in `Os1_trig`; the controller has no tag for it and
+gets the `ONS` on `Os1` back. An `ONS` inside a branch leg behind more than
+one contact, a second one-shot on the rung, one behind `S:FS`, and one ahead
+of an Add-On Instruction call keep their Logix text for now.
 
 ## Timers and counters
 

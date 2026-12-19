@@ -37,11 +37,18 @@ import (
 //	  +Run ( Out1 )
 //
 // and the writer gives XIC(Run)ONS(Os1)OTE(Out1) back, with no tag of its
-// own.
+// own. An ONS of a whole condition that drives anything else is an R_TRIG on
+// the rung, and the key is its instance:
+//
+//	RUNG r5 (* @logix ONS Os2_trig=Os2 *)
+//	  a b Os2_trig:R_TRIG() { n := 1 }
+//
+// is XIC(a)XIC(b)ONS(Os2)MOVE(1,n). The controller has no tag for it.
 
 // OneShot is one carried one-shot: OSR, OSF or ONS, and its storage bit.
-// Edge is an ONS's key: the tag of the edge +x / -x, or the output of
-// the edge coil ( P y ), whose one-shot it is. "" for OSR and OSF.
+// Edge is an ONS's key: the tag of the edge +x / -x, the output of the
+// edge coil ( P y ) or the R_TRIG instance whose one-shot it is. "" for OSR
+// and OSF.
 type OneShot struct {
 	Instr   string // "OSR", "OSF" or "ONS"
 	Storage string

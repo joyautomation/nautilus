@@ -46,6 +46,12 @@ type routine struct {
 	// onsEdges: the ONSs of the rung being lowered that became edges, in
 	// order, carried or not (carryONS).
 	onsEdges []onsEdge
+	// pulses: the instances of the one-shots of a whole condition the rung
+	// being lowered became, declared once the rung is carried (carryPulse).
+	pulses map[string]bool
+	// onRung and allRung: the rung's own series being lowered (not a branch
+	// leg's), and every instruction that runs on it (carryPulse).
+	onRung, allRung []l5x.Term
 	// enableLimits: the LIMITs of an enable helper's condition, by the call rung they land on.
 	enableLimits map[int][][4]string
 	// realExpr: the CPT being lowered computes in REAL (#782).
@@ -693,6 +699,8 @@ func (rt *routine) lower(i int, pr *parsed) {
 	rt.placed = nil
 	rt.limits = rt.enableLimits[i]
 	rt.oneShots, rt.onsEdges = nil, nil
+	rt.pulses = map[string]bool{}
+	rt.onRung, rt.allRung = pr.terms, slices.Concat(rt.enableTerms[i], pr.terms)
 	rt.elems, rt.instrIdx = map[string]elemSrc{}, map[*l5x.Instr]int{}
 	// The en_ helper rung's conditions ran ahead of this rung.
 	en := termInstrs(rt.enableTerms[i])
@@ -705,6 +713,9 @@ func (rt *routine) lower(i int, pr *parsed) {
 	bodies, err := rt.split(pr.terms, rt.enable[i])
 	if err == nil {
 		err = rt.splitSafe(bodies)
+	}
+	if err == nil && rt.pulsed() {
+		err = rt.pulseBack(bodies, pr.rg.Text)
 	}
 	if err != nil {
 		// What its lowering left behind goes first (#1883): kept as Logix
@@ -750,6 +761,7 @@ func (rt *routine) lower(i int, pr *parsed) {
 		}
 		rt.indexInstrs(next.terms)
 		undo := rt.mark()
+		rt.onRung, rt.allRung = next.terms[1:], slices.Concat(rt.enableTerms[i], ran, next.terms)
 		more, err := rt.split(next.terms[1:], bodies[0])
 		if err == errSplit {
 			// The block's rung keeps a coil in place, and the rest would
@@ -759,6 +771,9 @@ func (rt *routine) lower(i int, pr *parsed) {
 		}
 		if err == nil {
 			err = rt.splitSafe(more)
+		}
+		if err == nil && rt.pulsed() {
+			err = rt.pulseBack(more, next.rg.Text)
 		}
 		if err != nil {
 			undo()
@@ -789,21 +804,35 @@ func (rt *routine) lower(i int, pr *parsed) {
 		if k == 0 {
 			out.Comment, out.Lines = header, lines
 		}
-		if m := pragma.LimitMarker(rt.limits); m != "" {
-			out.Comment = strings.TrimSpace(out.Comment + " " + m)
-		}
-		var shots []pragma.OneShot // the one-shots this rung carries
-		for _, sh := range rt.oneShots {
-			if sh.Instr == "ONS" && onsIn(body, sh.Edge) || sh.Instr != "ONS" && slices.Contains(body, "( "+sh.Storage+" )") {
-				shots = append(shots, sh)
+		marks, pulses := rt.markers(body)
+		out.Comment = strings.TrimSpace(out.Comment + " " + marks)
+		for _, d := range pulses {
+			rt.p.declare(d)
+			if rt.sc.routine != nil {
+				if rt.im.pulses == nil {
+					rt.im.pulses = map[scopedTag]bool{}
+				}
+				rt.im.pulses[scopedTag{rt.sc.routine.Owner, strings.ToLower(d.Name)}] = true
 			}
-		}
-		if m := pragma.OneShotMarker(shots); m != "" {
-			out.Comment = strings.TrimSpace(out.Comment + " " + m)
 		}
 		rt.p.rungs = append(rt.p.rungs, out)
 	}
 	rt.p.imported++
+}
+
+// markers is the @logix markers of the rung body, and the declarations of
+// the instances its one-shots became (carryPulse).
+func (rt *routine) markers(body []string) (marks string, pulses []decl) {
+	var shots []pragma.OneShot
+	for _, sh := range rt.oneShots {
+		if sh.Instr == "ONS" && onsIn(body, sh.Edge) || sh.Instr != "ONS" && slices.Contains(body, "( "+sh.Storage+" )") {
+			shots = append(shots, sh)
+			if rt.pulses[sh.Edge] {
+				pulses = append(pulses, decl{Name: sh.Edge, Type: pulseType, Section: "VAR", Comment: "the Logix one-shot on " + sh.Storage + ": nautilus keeps its edge here, and the controller has no tag for it"})
+			}
+		}
+	}
+	return strings.TrimSpace(pragma.LimitMarker(rt.limits) + " " + pragma.OneShotMarker(shots)), pulses
 }
 
 // foldOutputCopies binds `Out => tag` on the calls in body for the rungs
@@ -1484,8 +1513,8 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 		case m == "ONS":
 			// A one-shot of the condition so far. Driving one OTE, it is
 			// the rising-edge coil ( P x ), its storage bit named in the
-			// header (carryONS). Driving anything else, the rung keeps
-			// its Logix text (splitONS).
+			// header (carryONS). Driving anything else, it is the edge
+			// block on the rung's power, inst:R_TRIG() (carryPulse).
 			if len(parts) == 0 {
 				return nil, refuse("ONS", "a one-shot with nothing ahead of it")
 			}
@@ -1507,10 +1536,11 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 			if i+1 == len(terms) {
 				return nil, refuse("ONS", "a one-shot at the rung's end drives nothing")
 			}
-			// The pulse would need a tag of its own, which the controller
-			// does not have: until the writer folds the two rungs back
-			// into one, the rung keeps its Logix text.
-			return nil, refuse("ONS", "%s", splitONS)
+			inst, err := rt.carryPulse(in, terms, i, len(prefix) > 0)
+			if err != nil {
+				return nil, err
+			}
+			add(inst + ":" + pulseType + "()")
 		case m == "OSR" || m == "OSF":
 			// OSR(st,q): q is TRUE one scan when the rung-in rises; the
 			// rung-in passes on, and st holds it. That is the ( P q )

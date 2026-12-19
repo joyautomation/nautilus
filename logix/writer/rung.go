@@ -43,6 +43,9 @@ type rungCtx struct {
 	// ons are the ONS storage bits the rung's header names (@logix ONS
 	// x=st), each taken by the edge it belongs to (takeONS).
 	ons []onsMark
+	// pulsed: the series so far holds a one-shot of the rung's condition
+	// (pulse.go): the power behind it is its pulse.
+	pulsed bool
 	// onsKind: the kind of edge (+, - or P) that took a marker, by tag
 	onsKind map[string]string
 }
@@ -185,11 +188,24 @@ func (c *rungCtx) series(elems []ld.Element, top bool) string {
 				}
 				continue
 			}
+			if strings.EqualFold(e.Type, pulseType) && pulseMarked(c.r, e.Inst) {
+				// An import's one-shot of the condition so far: an ONS on
+				// the storage bit the header names (pulse.go).
+				if t, ok := c.pulse(e, parts, top, atRail); ok {
+					parts = append(parts, t)
+					c.pulsed = true
+				}
+				continue
+			}
 			if c.lw.blockType(e.Type) == "" && c.lw.blockSourceExists(e.Type) {
 				// A user block: an Add-On Instruction at the head of its
 				// rung, the condition so far on a helper rung (aoi.go).
 				if !top {
 					c.lw.diag(ruleTOFPosition, c.r.Line, c.r.Name, "%s:%s inside a branch: Logix skips an Add-On Instruction whose rung-in is false; put the block on its own rung", e.Inst, e.Type)
+					continue
+				}
+				if c.pulsed {
+					c.lw.diag(ruleONSStorage, c.r.Line, c.r.Name, "%s:%s behind a one-shot of the rung's condition (%s) is not written; end this rung in ( P x ) and call the block on x on the next", e.Inst, e.Type, pulseType)
 					continue
 				}
 				aoi, _ := c.lw.resolveAOI(e.Type, c.r.Line)
@@ -234,6 +250,7 @@ func (c *rungCtx) series(elems []ld.Element, top bool) string {
 				// headed by its done bit.
 				c.segments = append(c.segments, join(parts, top))
 				parts = []string{cont}
+				c.pulsed = false // power from here on is the done bit's
 				continue
 			}
 			parts = append(parts, cont)
@@ -904,7 +921,9 @@ func (c *rungCtx) block(e ld.Element, top, isLast bool) (text, cont string, ok b
 		switch typ {
 		case "TP", "CTD", "CTUD":
 			alt = "its IEC semantics have no equivalent Logix instruction; " + alt
-		case "R_TRIG", "F_TRIG":
+		case "R_TRIG":
+			alt = pulseAlt(e.Inst)
+		case "F_TRIG":
 			alt = "write the edge as +Name / -Name"
 		case "SR", "RS":
 			alt = "write the latch as ( S X ) and ( R X ) coils"
