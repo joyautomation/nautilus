@@ -1,6 +1,7 @@
 package writer
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/l5x"
@@ -32,6 +33,7 @@ const ruleProgramTag = "logix/program-tag"
 // them in the rungs and the ST text. Runs at the end of lowering, after
 // every tag is made, so the emitters see program tags like any other.
 func (lw *lowered) programTagsBack() {
+	lw.refuseProgramTagWords()
 	if len(lw.opts.ProgramTags) == 0 {
 		return
 	}
@@ -90,6 +92,28 @@ func (lw *lowered) programTagsBack() {
 	}
 }
 
+// refuseProgramTagWords is refuseSTWords for the Logix program's own tags an
+// ST routine names (Line_by_ is program Line's By). It runs before the
+// rename: after it the tag's name in the text is the word itself.
+func (lw *lowered) refuseProgramTagWords() {
+	if len(lw.stLines) == 0 {
+		return
+	}
+	for _, t := range lw.ctrlTags {
+		for _, tags := range []map[string]ProgramTag{lw.opts.ProgramTags, lw.opts.checkTags} {
+			pt, ok := tags[strings.ToLower(t.Name)]
+			if ok && logixSTWords[strings.ToUpper(pt.Name)] && namedIn(lw.stLines, t.Name) {
+				lw.diag(ruleName, t.Line, "", "%s", stWordWhy(programTagShown(t.Name, pt), pt.Name, "the routine"))
+			}
+		}
+	}
+}
+
+// programTagShown is a project tag with the program's tag it stands for.
+func programTagShown(name string, pt ProgramTag) string {
+	return fmt.Sprintf("%s (program %s's tag %s)", name, pt.Program, pt.Name)
+}
+
 // recheckST checks the finished ST text against the tree's once both are
 // renamed, and falls back to the tree's where they differ.
 func (lw *lowered) recheckST() {
@@ -116,10 +140,13 @@ func (lw *lowered) namesTag(name string) bool {
 			return true
 		}
 	}
-	if strings.Contains(renameIdents(strings.Join(lw.stLines, "\n"), probe, true), "\x00") {
-		return true
-	}
-	return false
+	return namedIn(lw.stLines, name)
+}
+
+// namedIn reports whether ST text names the tag.
+func namedIn(st []string, name string) bool {
+	probe := map[string]string{strings.ToLower(name): "\x00"}
+	return strings.Contains(renameIdents(strings.Join(st, "\n"), probe, true), "\x00")
 }
 
 // renameIdents is l5x.RenameIdents: the import renames a promoted

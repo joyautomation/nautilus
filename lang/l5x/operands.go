@@ -261,9 +261,16 @@ func mapIdents(text string, st, quoted bool, f func(word string, member bool) st
 			}
 		}
 		if !st && quoted && c == '\'' {
-			if end := strings.IndexByte(text[i+1:], c); end >= 0 {
-				b.WriteString(text[i : i+end+2])
-				i += end + 2
+			j := i + 1
+			for j < len(text) && text[j] != c {
+				if text[j] == '$' { // $' is a quote of the string's own
+					j++
+				}
+				j++
+			}
+			if j < len(text) {
+				b.WriteString(text[i : j+1])
+				i = j + 1
 				continue
 			}
 		}

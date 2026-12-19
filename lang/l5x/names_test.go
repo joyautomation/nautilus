@@ -53,6 +53,7 @@ func TestLogixNamesInText(t *testing.T) {
 		{false, "Retain_(inst,var_,m1.retain)", "Retain(inst,var,m1.retain)"},
 		{false, "[XIC(a) ,XIO(type_) ]MOVE(16#00FF_,x)", "[XIC(a) ,XIO(type) ]MOVE(16#00FF_,x)"},
 		{false, "CONCAT('retain_ it',retain_,d)", "CONCAT('retain_ it',retain,d)"},
+		{false, "MOVE('a$'b retain_ c$$',retain_)", "MOVE('a$'b retain_ c$$',retain)"},
 		{false, "XIC(mod_)OTE(true_)", "XIC(mod_)OTE(true_)"},
 		{true, "retain_ := m.of_; // retain_ here\n(* of_ (* to_ *) by_ *) s := 'to_$' by_'; exit_ := 1;", "retain := m.of; // retain_ here\n(* of_ (* to_ *) by_ *) s := 'to_$' by_'; exit := 1;"},
 	} {

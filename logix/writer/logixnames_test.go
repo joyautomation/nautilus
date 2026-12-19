@@ -362,6 +362,7 @@ func TestNamesLogixDoesNotTake(t *testing.T) {
 		return "FUNCTION_BLOCK " + name + "\nVAR_INPUT x : BOOL; END_VAR\nVAR_OUTPUT y : BOOL; END_VAR\ny := x;\nEND_FUNCTION_BLOCK\n"
 	}
 	const operator = ", which Logix reads as its own operator or literal; give it another name"
+	tags := map[string]ProgramTag{"line_by_": {"Line", "By"}} // in the one row that names it
 	for _, c := range []struct{ name, path, src, lib, want string }{
 		{"an operator, ladder", "p.ld", ladder("Mod_ : BOOL;", "( Mod_ )"), "", "Mod_: on the controller this would be called MOD" + operator},
 		{"an operator, ST", "p.st", text("true_ : BOOL;", "true_ := a;"), "", "true_: on the controller this would be called TRUE" + operator},
@@ -373,6 +374,7 @@ func TestNamesLogixDoesNotTake(t *testing.T) {
 		{"a string type", "p.ld", ladder("t : String_;", "( a )"), "TYPE String_ : STRING; (* @logix STRING 12 *)\nEND_TYPE\n", "type String_: on the controller this would be called STRING, which is a type of Logix's own"},
 		{"a block", "p.ld", ladder("b : For_;", "b:For_()"), block("For_"), "block For_: on the controller this would be called FOR, which is an instruction of Logix's own"},
 		{"a word of ST", "p.st", text("If_ : BOOL;", "If_ := a;\nIf_ := If_;"), "", "If_: on the controller this would be called If, which Logix's structured text reads as a word of its own, and the routine names it in structured text"},
+		{"a word of ST, a program's own tag", "p.st", "PROGRAM P\nVAR_EXTERNAL\n  a : BOOL; Line_by_ : DINT;\nEND_VAR\nIF a THEN Line_by_ := Line_by_ + 1; END_IF;\nEND_PROGRAM\n", "", "Line_by_ (program Line's tag By): on the controller this would be called By, which Logix's structured text reads as a word of its own, and the routine names it in structured text"},
 		{"a word of ST in a block", "p.ld", ladder("b : B;", "b:B()"), strings.ReplaceAll(block("B"), "x", "to_"), "to_: on the controller this would be called to, which Logix's structured text reads as a word of its own, and block B names it in structured text"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -380,11 +382,11 @@ func TestNamesLogixDoesNotTake(t *testing.T) {
 			if c.lib != "" {
 				libs = []string{c.lib}
 			}
-			_, written, err := WriteRoutine(c.path, c.src, Options{Controller: "C", Libs: libs})
+			_, written, err := WriteRoutine(c.path, c.src, Options{Controller: "C", Program: "Line", ProgramTags: tags, Libs: libs})
 			if err != nil {
 				t.Fatal(err)
 			}
-			checked, _, err := CheckProgramWarnings(c.path, c.src, nil, libs...)
+			checked, _, err := CheckProgramWarnings(c.path, c.src, tags, libs...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -403,6 +405,12 @@ func TestNamesLogixDoesNotTake(t *testing.T) {
 				}
 			}
 		})
+	}
+	// A program's own tag only where the text names it: not declared and
+	// unused, nor in a comment, and not beside the statement's own BY.
+	src := "PROGRAM P\nVAR_EXTERNAL\n  i : DINT; Line_by_ : DINT;\nEND_VAR\nFOR i := 0 TO 4 BY 2 DO (* Line_by_ *)\n  i := i;\nEND_FOR;\nEND_PROGRAM\n"
+	if _, diags, err := WriteRoutine("p.st", src, Options{Controller: "C", Program: "Line", ProgramTags: tags}); err != nil || len(diags) > 0 {
+		t.Errorf("a program's tag the text does not name: %v\n%s", err, joinDiags(diags))
 	}
 	// On a rung, and as a member in ST, such a word is a name like any other.
 	for path, src := range map[string]string{"p.ld": ladder("if_ : BOOL;", "( if_ )"), "p.st": text("t : T;", "t.to_ := a;")} {

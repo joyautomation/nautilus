@@ -334,9 +334,25 @@ logix-def-source-faults). Before its tag:
     hand-written `retain`) are refused** by `naut check --target logix`
     and by every write. So is an ST routine that names a tag called like
     a word of Logix's structured text (`if_`, `to_`).
+  - **A type or block the controller would call like one of Logix's own is
+    refused**: `Bool_`, `Int_`, `Dint_`, `Real_`, `Lreal_`, `String_`,
+    `For_`. It went out with the underscore. A function block diagram that
+    names a tag called like one of Logix's operators or literals (`and_`,
+    `mod_`, `true_`) is refused too, as ladder and structured text
+    already were.
   - **A write names the tags it leaves out** (`logix/tag-not-written`, a
     warning `check: disable:` can silence): tags no program names whose
     type or name Logix does not take. They were left out in silence.
+    A tag left out only for a keyword in its name or its type's is
+    written now, so it can be refused for a fault of its own, such as a
+    string that does not start empty.
+  - **Import a project again before its first whole write if one of its
+    blocks is called like a keyword** (`Return_`). The project does not
+    hold what the controller has in the hidden locals of such a block's
+    instances, and its whole write was refused until now. In the file
+    `naut logix write` makes, and in a download with `--reset-values`,
+    those locals start at the block's defaults. Any other download keeps
+    the controller's values of the tags it already has.
 
 After that release, remove this paragraph.
 

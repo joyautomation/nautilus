@@ -193,8 +193,14 @@ func (lw *lowered) refuseSTWords(text, where string, lineOf func(string) int) {
 		if member || was == name || !logixSTWords[strings.ToUpper(was)] {
 			return
 		}
-		lw.diag(ruleName, lineOf(name), "", "%s: on the controller this would be called %s, which Logix's structured text reads as a word of its own, and %s names it in structured text; give it another name", name, was, where)
+		lw.diag(ruleName, lineOf(name), "", "%s", stWordWhy(name, was, where))
 	})
+}
+
+// stWordWhy is why a name that is a word of Logix's structured text is
+// refused where the ST text of a routine or block names it.
+func stWordWhy(shown, word, where string) string {
+	return fmt.Sprintf("%s: on the controller this would be called %s, which Logix's structured text reads as a word of its own, and %s names it in structured text; give it another name", shown, word, where)
 }
 
 func sortedStrTypes(m map[string]*strType) []*strType {

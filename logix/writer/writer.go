@@ -1140,7 +1140,7 @@ func (lw *lowered) checkTagName(name string, external bool, line int) bool {
 	if external {
 		for _, tags := range []map[string]ProgramTag{lw.opts.ProgramTags, lw.opts.checkTags} {
 			if pt, ok := tags[strings.ToLower(name)]; ok {
-				return lw.checkNameAs(fmt.Sprintf("%s (program %s's tag %s)", name, pt.Program, pt.Name), pt.Name, strings.TrimSuffix(name, pt.Name), line, "")
+				return lw.checkNameAs(programTagShown(name, pt), pt.Name, strings.TrimSuffix(name, pt.Name), line, "")
 			}
 		}
 	}
