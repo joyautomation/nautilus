@@ -63,7 +63,7 @@ func Scan(header string) []Decl {
 				closed = true
 			}
 			for _, d := range splitDecls(body) {
-				if dec, ok := parseDecl(d.text); ok {
+				for _, dec := range parseDecls(d.text) {
 					dec.Section = section
 					dec.Constant = constant
 					dec.Line = i + 1
@@ -105,6 +105,28 @@ func splitDecls(text string) []declText {
 			out = append(out, declText{text: text[start:i], start: start, end: i + 1})
 			start = i + 1
 		}
+	}
+	return out
+}
+
+// parseDecls reads `A, B : TYPE [:= init]` as one declaration per name, each
+// with the type and the initial value the list gives (IEC 61131-3's variable
+// list). A single name is the one declaration parseDecl reads.
+func parseDecls(s string) []Decl {
+	colon := strings.Index(s, ":")
+	if colon < 0 || strings.HasPrefix(s[colon:], ":=") || !strings.Contains(s[:colon], ",") {
+		if d, ok := parseDecl(s); ok {
+			return []Decl{d}
+		}
+		return nil
+	}
+	var out []Decl
+	for _, name := range strings.Split(s[:colon], ",") {
+		d, ok := parseDecl(name + s[colon:])
+		if !ok {
+			return nil // a name that is no identifier: not a declaration
+		}
+		out = append(out, d)
 	}
 	return out
 }
