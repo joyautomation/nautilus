@@ -87,3 +87,34 @@ func TestNegativeConstantBehindAOneShot(t *testing.T) {
 		}
 	}
 }
+
+// Logix and nautilus negate after **, so a negative base is in parentheses
+// on the controller and one literal here: -2 ** 2 is -4, and XPY(-2,2) is 4.
+func TestNegativeBaseOfAPower(t *testing.T) {
+	for _, c := range []struct {
+		rung, want, back string
+		value            float64
+	}{
+		{"XPY(-2,2,r);", "{ r := REAL#-2 ** 2 }", "CPT(r,(-2) ** 2);", 4},
+		{"XPY(2,-1,r);", "{ r := 2 ** REAL#-1 }", "CPT(r,2 ** -1);", 0.5},
+		{"CPT(r,XPY(-2,2));", "{ r := REAL#-2 ** 2 }", "CPT(r,(-2) ** 2);", 4},
+		{"CPT(r,(-2) ** 2);", "{ r := REAL#-2 ** 2 }", "CPT(r,(-2) ** 2);", 4},
+		{"CPT(r,-2 ** 2);", "{ r := -2 ** 2 }", "CPT(r,-(2 ** 2));", -4},
+		{"MOVE(-3,r);CPT(r,(-r) ** 2);", "{ r := (-r) ** 2 }", "CPT(r,(-r) ** 2);", 9},
+	} {
+		rungs := strings.SplitAfter(c.rung, ";")
+		rungs = rungs[:len(rungs)-1]
+		pl := pulsePlace{"program", func(rungs ...string) []byte { return miniL5X([]string{"r:REAL"}, rungs...) }, "Main.ld"}
+		p := mustImport(t, pl.doc(rungs...))
+		if src := string(p.Files[pl.file]); !strings.Contains(src, "    "+c.want+"\n") {
+			t.Errorf("%s: want the rung %s:\n%s", c.rung, c.want, src)
+			continue
+		}
+		if v, err := runsClean(t, p).Tags().ReadGlobal("r"); err != nil || v.F != c.value {
+			t.Errorf("%s: r = %v (%v), want %v", c.rung, v.F, err, c.value)
+		}
+		if _, back, _ := pl.back(t, p); back[len(back)-1] != c.back {
+			t.Errorf("%s: written back %v, want %s", c.rung, back, c.back)
+		}
+	}
+}

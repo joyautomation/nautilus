@@ -87,7 +87,7 @@ func (c *rungCtx) logixExpr(e ld.Expr) (string, string) {
 			if bad != "" {
 				return "", bad
 			}
-			return "(" + l + " ** " + r + ")", ""
+			return "(" + powerBase(l) + " ** " + r + ")", ""
 		}
 		to, ok := logixFn[name]
 		if !ok || len(x.Args) != 1 {
@@ -123,10 +123,21 @@ func (c *rungCtx) logixExpr(e ld.Expr) (string, string) {
 		switch op {
 		case "<", ">", "<=", ">=", "=", "<>":
 			// comparisons live in CMP, never in CPT
+		case "**":
+			l = powerBase(l)
 		}
 		return "(" + l + " " + op + " " + r + ")", ""
 	}
 	return "", "an expression"
+}
+
+// powerBase is the base of a ** as Logix reads it: a negative one in
+// parentheses, since Logix negates after it raises (-2 ** 2 is -4).
+func powerBase(s string) string {
+	if strings.HasPrefix(s, "-") {
+		return "(" + s + ")"
+	}
+	return s
 }
 
 func msText(n int64) string { return strconv.FormatInt(n, 10) }

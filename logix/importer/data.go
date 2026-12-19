@@ -102,11 +102,15 @@ func (rt *routine) dataInstr(in *l5x.Instr) (string, *refusal) {
 		if err := need(3); err != nil {
 			return "", err
 		}
-		a, err := rt.arithOperand(args[0], args[1], args[2])
+		ofA, ofB := []string{args[1], args[2]}, []string{args[0], args[2]}
+		if m == "XPY" {
+			ofA, ofB = powerTypes, powerTypes
+		}
+		a, err := rt.arithOperand(args[0], ofA...)
 		if err != nil {
 			return "", err
 		}
-		b, err := rt.arithOperand(args[1], args[0], args[2])
+		b, err := rt.arithOperand(args[1], ofB...)
 		if err != nil {
 			return "", err
 		}
@@ -242,6 +246,7 @@ func (rt *routine) storeConversion(m string, args []string, target, rendered str
 		srcs = args[:1]
 	case "ADD", "SUB", "MUL", "DIV", "MOD":
 		srcs = args[:2]
+	case "CLR": // its 0 needs one only into a timer's PRE
 	case "CPT":
 		// The expression's operands: tags and literals, as they appear.
 		e, err := ld.ParseExpr(args[1])
@@ -564,6 +569,10 @@ func (rt *routine) constOperand(a string, others ...string) (string, *refusal) {
 	return cmpLit(a, typ)
 }
 
+// powerTypes make a negative constant of ** a REAL: an integer one would
+// make nautilus's power an LREAL, which no REAL takes.
+var powerTypes = []string{"0.0"}
+
 // exprOperand renders one instruction operand: a literal as is, a
 // reference rewritten.
 func (rt *routine) exprOperand(a string) (string, *refusal) {
@@ -625,20 +634,24 @@ func (rt *routine) iecExpr(e ld.Expr) (ld.Expr, *refusal) {
 		}
 		return &ld.Unary{Op: x.Op, X: in}, nil
 	case *ld.Binary:
-		l, err := rt.iecExpr(x.L)
+		l, err := rt.iecOperand(x.Op, x.L)
 		if err != nil {
 			return nil, err
 		}
-		r, err := rt.iecExpr(x.R)
+		r, err := rt.iecOperand(x.Op, x.R)
 		if err != nil {
 			return nil, err
 		}
 		return &ld.Binary{Op: x.Op, L: l, R: r}, nil
 	case *ld.Call:
 		name := strings.ToUpper(x.Name)
+		op := ""
+		if name == "XPY" {
+			op = "**"
+		}
 		var args []ld.Expr
 		for _, a := range x.Args {
-			v, err := rt.iecExpr(a)
+			v, err := rt.iecOperand(op, a)
 			if err != nil {
 				return nil, err
 			}
@@ -654,6 +667,15 @@ func (rt *routine) iecExpr(e ld.Expr) (ld.Expr, *refusal) {
 		return &ld.Call{Name: to, Args: args}, nil
 	}
 	return nil, refuse("expr", "unreadable expression")
+}
+
+// iecOperand is iecExpr for an operand of op.
+func (rt *routine) iecOperand(op string, e ld.Expr) (ld.Expr, *refusal) {
+	if _, lit := e.(*ld.Lit); lit && op == "**" {
+		defer func(types []string) { rt.exprTypes = types }(rt.exprTypes)
+		rt.exprTypes = powerTypes
+	}
+	return rt.iecExpr(e)
 }
 
 // cmpInstr lowers CMP(expr): the top-level comparison becomes the
