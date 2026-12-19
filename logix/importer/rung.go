@@ -600,6 +600,16 @@ func (rt *routine) returnMoves(pr *parsed) {
 	})
 }
 
+// keepMoves forgets the MOVE rungs folded into the presets of the instances
+// block rung pr runs: pr lowered, so it carries them.
+func (rt *routine) keepMoves(pr *parsed) {
+	walkTerms(pr.terms, func(in *l5x.Instr) {
+		if blockInstr[strings.ToUpper(in.Mnemonic)] && len(in.Args) > 0 {
+			delete(rt.moveRungs, strings.ToLower(in.Args[0]))
+		}
+	})
+}
+
 // blockRungAfter finds the block instruction that owns inst in the next
 // few rungs (the writer puts the MOVE directly ahead; a person may put a
 // comment rung between).
@@ -736,6 +746,10 @@ func (rt *routine) lower(i int, pr *parsed) {
 		rt.skip(pr, "empty", pr.rg.Text)
 		return
 	}
+	// The block rung took the preset the folded MOVE set: a later rung on
+	// the same instance, kept as Logix text or skipped, must not give the
+	// MOVE back as well (it would be counted twice, carried and not).
+	rt.keepMoves(pr)
 	header, lines := rungComment(pr.rg.Comment)
 	// A continuation rung (XIC(inst.DN) after the block's rung) folds in:
 	// its rest, on the block's rung, with power from Q.
