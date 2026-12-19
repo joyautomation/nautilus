@@ -2150,11 +2150,16 @@ func TestRecordSystem(t *testing.T) {
 }
 
 // What a Logix facade does to the controller, a download and the mode
-// change back to Run after it, is never unrecorded.
+// change back to Run after it, is never unrecorded, and needs the deploy
+// permission in the table itself: the handlers ask for it again, so a
+// wrong row would not show in what they answer.
 func TestControllerChangesAreStrict(t *testing.T) {
 	for _, a := range []string{"logix.deploy", "logix.run"} {
 		if actionClass[a] != strict {
 			t.Errorf("%s is classed %q, want strict: refused while the journal is down", a, actionClass[a])
+		}
+		if actionPerm[a] != PermDeploy {
+			t.Errorf("%s needs %q, want %q", a, actionPerm[a], PermDeploy)
 		}
 	}
 }
