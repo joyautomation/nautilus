@@ -70,6 +70,12 @@ func TestScanLeavesTheOlderMarkersAlone(t *testing.T) {
 	if len(fs) != 0 || len(errs) != 0 {
 		t.Errorf("found %v %v", fs, errs)
 	}
+	// The box an assignment was (logix/writer/box.go).
+	for _, m := range []string{"CPT", "CLR", "NEG", "MOD"} {
+		if fs, errs := Scan("PROGRAM p\nLD\n  RUNG r0\n    { x := -y (* @logix " + m + " *) }\nEND_LD\nEND_PROGRAM\n"); len(fs) != 0 || len(errs) != 0 {
+			t.Errorf("%s: found %v %v", m, fs, errs)
+		}
+	}
 	// A rung kept as Logix text is lang/ld's to read, not an attribute; but
 	// only in a RUNG header's first comment, where lang/ld reads it.
 	for _, misplaced := range []string{

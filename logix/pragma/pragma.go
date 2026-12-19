@@ -217,10 +217,12 @@ func ByLine(fs []Found) map[int]Found {
 }
 
 // olderMarkers are the importer's other @logix comments (STRING 20,
-// COPRANGE 0 4, MSG.Flags, SIZE arr, and a rung kept as Logix text,
+// COPRANGE 0 4, MSG.Flags, SIZE arr, CPT and the other boxes of
+// logix/writer/box.go, and a rung kept as Logix text,
 // `@logix verbatim …`, which lang/ld reads), which are read elsewhere.
 // Anything else after @logix is this pragma, and must parse.
-var olderMarkers = map[string]bool{"STRING": true, "COP": true, "CPS": true, "COPRANGE": true, "CPSRANGE": true, "SIZE": true, "MSG.FLAGS": true, "VERBATIM": true, "LIMIT": true, "OSR": true, "OSF": true, "ONS": true}
+var olderMarkers = map[string]bool{"STRING": true, "COP": true, "CPS": true, "COPRANGE": true, "CPSRANGE": true, "SIZE": true, "MSG.FLAGS": true, "VERBATIM": true, "LIMIT": true, "OSR": true, "OSF": true, "ONS": true,
+	"CPT": true, "CLR": true, "NEG": true, "MOD": true}
 
 func isAttrPragma(body string) bool {
 	first := body

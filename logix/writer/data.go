@@ -182,7 +182,8 @@ func intToRealOperand(x *ld.Call) (ld.Expr, bool) {
 
 // binaryInstr: the arithmetic with an instruction of its own. MOD, NEG,
 // SQR and XPY exist in Logix too, but no export in the corpus carries
-// them (mnemonics_test.go), so those shapes go through CPT, which does.
+// them (mnemonics_test.go), so those shapes go through CPT, which does;
+// an import's own NEG or MOD is marked, and comes back as it was (box.go).
 var binaryInstr = map[string]string{"+": "ADD", "-": "SUB", "*": "MUL", "/": "DIV"}
 
 // assign lowers `{ y := expr; … }` to one instruction per assignment.
@@ -260,6 +261,10 @@ func (c *rungCtx) assign(e ld.Element) ([]string, bool) {
 					return nil, false
 				}
 				if text != "" {
+					if box, ok := c.markedPreset(a, text, target); ok {
+						out = append(out, box)
+						continue
+					}
 					out = append(out, "MOVE("+text+","+target+")") // nautilus's value
 					continue
 				}
@@ -268,6 +273,11 @@ func (c *rungCtx) assign(e ld.Element) ([]string, bool) {
 		if c.realQuotient(a.Target, a.Value.IEC()) {
 			c.lw.diag(ruleConversion, c.r.Line, c.r.Name, "{ %s := %s }: %s", a.Target, a.Value.IEC(), realQuotientMsg)
 			return nil, false
+		}
+		// The instruction an import says it was (box.go).
+		if box, ok := c.markedBox(a, target); ok {
+			out = append(out, box)
+			continue
 		}
 		switch v := a.Value.(type) {
 		case *ld.Lit, *ld.Ref:
