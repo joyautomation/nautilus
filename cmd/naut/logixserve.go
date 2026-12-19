@@ -98,7 +98,10 @@ Flags:
               kept (about 40 s an upload; the first GET answers 503 with
               Retry-After while it runs). POST /api/logix/l5x/refresh
               uploads again, as does every online edit or download from
-              the editor. Reads only; needs no --project.
+              the editor. With an auth: block, starting an upload needs
+              the edit permission; a GET by a caller who may only read
+              gets the copy kept, or 409 while no upload has been
+              started. Reads only; needs no --project.
   --agent     logixd base URL (default $NAUTILUS_LOGIXD_URL, then
               target.logix.agent, then http://127.0.0.1:8188)
   --token-file A file holding the logixd bearer token (default

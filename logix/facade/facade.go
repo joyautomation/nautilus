@@ -315,9 +315,18 @@ func (f *Facade) Handler() http.Handler {
 		mux.Handle("POST /api/logix/run", f.srv.Audited("logix.run", nil, noProject))
 	}
 	if f.l5x != nil {
-		// The GET is a read: the server's read gate (GuardHost) decides it.
-		mux.HandleFunc("GET /api/logix/l5x", f.l5x.get)
-		mux.HandleFunc("POST /api/logix/l5x/refresh", f.l5x.refreshRoute(func(r *http.Request, perm string) (int, string) { return f.srv.Authorize(r, perm, "") }))
+		// The copy is a read: the server's read gate (GuardHost) decides
+		// it. Starting an upload takes the edit permission, by either route.
+		mayUpload := func(r *http.Request) (int, string) { return f.srv.Authorize(r, server.PermEdit, "") }
+		// Without an auth: block there are no permissions: whoever may
+		// read starts the first upload. Authorize would apply the write
+		// rule there, which asks a GET for NAUTILUS_TOKEN.
+		getMayUpload := mayUpload
+		if f.opts.Server.Auth == nil {
+			getMayUpload = func(*http.Request) (int, string) { return 0, "" }
+		}
+		mux.HandleFunc("GET /api/logix/l5x", f.l5x.getRoute(getMayUpload))
+		mux.HandleFunc("POST /api/logix/l5x/refresh", f.l5x.refreshRoute(mayUpload))
 	} else {
 		mux.HandleFunc("GET /api/logix/l5x", noL5X)
 		mux.HandleFunc("POST /api/logix/l5x/refresh", noL5X)

@@ -73,6 +73,7 @@ var actionPerm = map[string]string{
 	"program.rollback":         PermEdit,
 	"program.activate":         PermActivate,
 	"logix.deploy":             PermDeploy,
+	"logix.run":                PermDeploy, // back in Run after a download
 	"push.confirm-revocations": PermConfig,
 	"checkout.begin":           PermCheckout,
 	"checkout.result":          PermCheckout,

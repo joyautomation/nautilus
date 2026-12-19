@@ -218,8 +218,9 @@ in the HTTP API guide. The ones that matter most for an audit:
   starting a substitute. The `audit` card on the drivers block says so,
   and so does a system alarm when the project has alarms.
 - **A deploy from a workstation has no journal.** The program routes that
-  `naut logix serve` answers (`PUT /api/program`, `POST /api/logix/deploy`)
-  are journalled, as `program.edit` and `logix.deploy`, one entry each,
+  `naut logix serve` answers (`PUT /api/program`, `POST /api/logix/deploy`,
+  `POST /api/logix/run`) are journalled, as `program.edit`, `logix.deploy`
+  and `logix.run`, one entry each,
   with the result the deploy itself reached even if the client hung up
   (a write to the controller, once begun, runs to its end). A deploy that
   failed after that write began is journalled `unknown`: the controller

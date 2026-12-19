@@ -7,10 +7,10 @@ import (
 	"encoding/hex"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
-	"github.com/joyautomation/nautilus/auth"
 	"github.com/joyautomation/nautilus/server"
 )
 
@@ -29,6 +29,9 @@ import (
 //     refresh. A GET never retries a failed upload by itself: a client
 //     polling every Retry-After would otherwise upload from the
 //     controller every 30 s for as long as the agent is down.
+//   - No copy, none ever tried, and a caller who may read and not edit
+//     (with an auth: block): 409 saying who starts the upload. Nothing is
+//     started, and there is no Retry-After: nothing is coming.
 //   - A copy, and the last refresh failed: 200 with the copy, and
 //     X-Upload-Error saying why it is not newer.
 //   - A copy and a refresh under way: 200 with the copy, and
@@ -36,9 +39,13 @@ import (
 //
 // POST /api/logix/l5x/refresh starts an upload and answers 202; asked
 // during one, it queues one more after it (one, however many ask), since
-// the one under way may have read the controller before the change. It reads the controller and changes nothing, so it
-// needs the read permission; a successful deploy from the editor starts
-// one too, since the copy no longer shows what runs.
+// the one under way may have read the controller before the change. A
+// successful deploy from the editor starts one too, since the copy no
+// longer shows what runs.
+//
+// An upload changes nothing in the controller, but it takes the agent and
+// the controller's time, so starting one needs the edit permission, by
+// either route; the copy itself needs read. An upload is not journalled.
 //
 // Each upload's bytes differ even when the logic does not (the export is
 // stamped with its date, and carries the tag values of the moment), so the
@@ -148,10 +155,35 @@ func (c *l5xCache) wait() {
 	}
 }
 
-func (c *l5xCache) get(w http.ResponseWriter, r *http.Request) {
+// getRoute is GET /api/logix/l5x. mayUpload says whether the request may
+// start an upload (0) or why not; the read itself is the server's gate.
+func (c *l5xCache) getRoute(mayUpload func(*http.Request) (int, string)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		code, msg := mayUpload(r)
+		c.get(w, r, code, msg)
+	}
+}
+
+// get answers the copy, or why there is none. refused is 0 for a caller
+// who may start an upload, else the status and reason a route that needs
+// it would refuse with.
+func (c *l5xCache) get(w http.ResponseWriter, r *http.Request, refused int, why string) {
 	c.mu.Lock()
 	if c.data == nil {
 		switch {
+		case !c.tried && refused != 0:
+			c.mu.Unlock()
+			w.Header().Set("Cache-Control", "no-store")
+			if strings.HasPrefix(why, server.ElevationNeeded) || strings.HasPrefix(why, server.ElevationAtProvider) {
+				// They may edit, once they confirm their password: say that.
+				server.WriteRefusal(w, refused, why)
+				return
+			}
+			writeAny(w, http.StatusConflict, map[string]any{
+				"uploading": false,
+				"error": "there is no copy of the project in " + c.where() + " yet: somebody with the edit permission has to start the upload" +
+					" (POST /api/logix/l5x/refresh, or this GET)",
+			})
 		case !c.tried || c.running:
 			since := c.joinLocked()
 			c.mu.Unlock()
@@ -164,10 +196,13 @@ func (c *l5xCache) get(w http.ResponseWriter, r *http.Request) {
 		default:
 			msg := c.lastErr
 			c.mu.Unlock()
+			again := " (POST /api/logix/l5x/refresh tries again)"
+			if refused != 0 {
+				again = " (somebody with the edit permission can try again: POST /api/logix/l5x/refresh)"
+			}
 			w.Header().Set("Cache-Control", "no-store")
 			writeAny(w, http.StatusBadGateway, map[string]any{
-				"error": "the upload from " + c.where() + " failed: " + msg +
-					" (POST /api/logix/l5x/refresh tries again)",
+				"error": "the upload from " + c.where() + " failed: " + msg + again,
 			})
 		}
 		return
@@ -211,11 +246,11 @@ func headerSafe(s string) string {
 	return s
 }
 
-// refreshRoute is POST /api/logix/l5x/refresh. authorize is the server's
-// authorization: an upload reads the controller, so it needs read.
-func (c *l5xCache) refreshRoute(authorize func(*http.Request, string) (int, string)) http.HandlerFunc {
+// refreshRoute is POST /api/logix/l5x/refresh, refused as every other
+// route is when mayUpload says so.
+func (c *l5xCache) refreshRoute(mayUpload func(*http.Request) (int, string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if code, msg := authorize(r, auth.Read); code != 0 {
+		if code, msg := mayUpload(r); code != 0 {
 			server.WriteRefusal(w, code, msg)
 			return
 		}

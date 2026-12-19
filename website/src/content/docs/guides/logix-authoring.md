@@ -2017,7 +2017,8 @@ name to `confirm`, and sends nothing. A `download` must carry `confirm`
 older extension's `"yes": true` alone is refused, saying to update the
 extension. A download's `done` event carries `valuesKept` and the
 `resets`. `POST /api/logix/run` puts the controller back in Run, only
-right after a verified download that found it in Run. The answer is a stream of JSON lines (`progress` events, then
+right after a verified download that found it in Run; with an `auth:` block
+it needs the `deploy` permission, as the download does. The deploy answer is a stream of JSON lines (`progress` events, then
 `done` or `error`; an `error` with `"outcome": "unknown"` failed after
 the write to the controller began, and is journalled `unknown`). Only
 one deploy runs at a time. The server needs
