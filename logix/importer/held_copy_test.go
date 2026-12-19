@@ -28,9 +28,16 @@ func heldTrip(t *testing.T, rungs ...string) (p *Project, program string, back [
 <Tag Name="i" TagType="Base" DataType="DINT" Constant="false" ExternalAccess="Read/Write"/>
 <Tag Name="Arr" TagType="Base" DataType="DINT" Dimensions="4" Constant="false" ExternalAccess="Read/Write"/>
 <Tag Name="Inst" `, 1)
+	if strings.Contains(doc, "MSG(Rd)") {
+		doc = strings.Replace(doc, `<Tag Name="A" `, `<Tag Name="Rd" TagType="Base" DataType="MESSAGE" ExternalAccess="Read/Write"><Data Format="Message">
+<MessageParameters MessageType="CIP Data Table Read" RemoteElement="Remote" RequestedLength="1" ConnectedFlag="2" ConnectionPath="2, 192.0.2.12" CommTypeCode="0" LocalIndex="0" LocalElement="Far"/></Data></Tag>
+<Tag Name="Far" TagType="Base" DataType="DINT" Constant="false" ExternalAccess="Read/Write"/>
+<Tag Name="A" `, 1)
+	}
 	p = mustImport(t, []byte(doc))
 	program = string(p.Files["Fill.ld"])
-	out, diags, err := writer.Write(program, writer.Options{Controller: "Tank", Libs: libsOf(p), ExportDate: "(pinned)"})
+	out, diags, err := writer.Write(program, writer.Options{Controller: "Tank", Libs: libsOf(p), ExportDate: "(pinned)",
+		Channels: []writer.Channel{{Name: "cip_192_0_2_12", Type: "cip", Host: "192.0.2.12"}}})
 	if err != nil || len(diags) > 0 {
 		t.Fatalf("write-back: %v %v\n%s", err, diags, program)
 	}
@@ -63,6 +70,8 @@ func TestAOIHeldCopyRoundTrip(t *testing.T) {
 		{"two calls", []string{"Tally(Inst,2)Tally(Two,3)OTE(Y);", "MOVE(Inst.N,Cnt);", "XIC(Two.EnableIn)MOVE(Two.N,i);"}, "Inst:Tally(Limit := 2, N => Cnt) Two:Tally(Limit := 3, N => i) ( Y )"},
 		{"after a timer", []string{"XIC(A)TOF(T1,?,?);", "XIC(T1.DN)Tally(Inst,2)OTE(Y);", heldCnt}, "Inst:Tally(Limit := 2, N => Cnt) ( Y )"},
 		{"the last of two calls of it", []string{"XIC(A)Tally(Inst,2)Tally(Inst,3)OTE(Y);", heldCnt}, "A Inst:Tally(Limit := 2) Inst:Tally(Limit := 3, N => Cnt) ( Y )"},
+		{"behind a contact and a message", []string{"XIC(A)MSG(Rd)Tally(Inst,2)OTE(Y);", heldCnt}, "Inst:Tally(Limit := 2, N => Cnt) ( Y )"},
+		{"a branch that can stop power in every leg", []string{"[XIC(A) ,MOVE(2,i) XIC(X) ]Tally(Inst,2)OTE(Y);", heldCnt}, "Inst:Tally(Limit := 2, N => Cnt) ( Y )"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p, program, back := heldTrip(t, c.rungs...)
@@ -104,6 +113,13 @@ func TestAOICopyThatIsNotTheWritersStays(t *testing.T) {
 		{"the target read on the rung", []string{"XIC(A)Tally(Inst,2)GT(Cnt,1)OTE(Y);", heldCnt}, 1},
 		{"the target's index written on the rung", []string{"XIC(A)Tally(Inst,2)MOVE(1,i);", "XIC(Inst.EnableIn)MOVE(Inst.N,Arr[i]);"}, 1},
 		{"the instance called again", []string{"XIC(A)Tally(Inst,2)Tally(Inst,3)OTE(Y);", heldCnt, "MOVE(Inst.N,i);", heldX}, 1},
+		{"the instance called again, both copied", []string{"Tally(Inst,2)Tally(Inst,3);", "MOVE(Inst.N,Cnt);", "XIC(Inst.EnableIn)MOVE(Inst.N,i);"}, 1},
+		{"the second call's copy first", []string{"XIC(A)Tally(Inst,2)Tally(Two,3)OTE(Y);", "XIC(Two.EnableIn)MOVE(Two.N,i);", heldCnt}, 1},
+		{"a TND on the rung", []string{"XIC(A)Tally(Inst,2)TND();", heldCnt}, 1},
+		{"a TND on the rung that carries on from a timer", []string{"XIC(A)TOF(T1,?,?);", "XIC(T1.DN)Tally(Inst,2)TND();", heldCnt}, 1},
+		{"a jump on the rung", []string{"XIC(A)Tally(Inst,2)JMP(Done);", heldCnt, "LBL(Done)XIC(A)OTE(X);"}, 3},
+		{"a held copy behind a message", []string{"MSG(Rd)Tally(Inst,2)OTE(Y);", heldCnt}, 1},
+		{"a held copy behind a branch that always passes power", []string{"[XIC(A) ,MOVE(2,i) ]Tally(Inst,2)OTE(Y);", heldCnt}, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p, program, back := heldTrip(t, c.rungs...)
@@ -148,5 +164,94 @@ func TestAOIHeldCopyRuns(t *testing.T) {
 		if h["X"].B != s.x || h["Y"].B != s.y || h["Cnt"].I != s.cnt {
 			t.Fatalf("scan %d (A=%v): X=%v Y=%v Cnt=%d, want %v %v %d", i, s.a, h["X"].B, h["Y"].B, h["Cnt"].I, s.x, s.y, s.cnt)
 		}
+	}
+}
+
+// The writer and the importer agree on which copies hold: what nautilus
+// writes is imported and written again as the same rungs, in a program and in
+// a block's body, and the held copies are the call's `=>` again.
+func TestAOIHeldCopyWriterAndImporterAgree(t *testing.T) {
+	const libs = `FUNCTION_BLOCK Tally
+VAR_INPUT Limit : DINT; END_VAR
+VAR_OUTPUT
+  N : DINT;
+  ENO : BOOL; (* @logix enable-out: true *)
+END_VAR
+LD
+  RUNG eno ( ENO )
+  RUNG a { N := N + 1 }
+END_LD
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK Outer
+VAR_INPUT Go : BOOL; END_VAR
+VAR_OUTPUT
+  Sum : DINT;
+  ENO : BOOL; (* @logix enable-out: true *)
+END_VAR
+VAR in1 : Tally; END_VAR
+LD
+  RUNG eno ( ENO )
+  RUNG a Go in1:Tally(Limit := 2, N => Sum)
+END_LD
+END_FUNCTION_BLOCK
+`
+	opts := writer.Options{Controller: "Tank", ExportDate: "(pinned)", Channels: []writer.Channel{{Name: "cip_192_0_2_12", Type: "cip", Host: "192.0.2.12"}}}
+	write := func(t *testing.T, src string, libs ...string) (*l5x.File, string) {
+		o := opts
+		o.Libs = libs
+		out, diags, err := writer.Write(src, o)
+		if err != nil || len(diags) > 0 {
+			t.Fatalf("%v %v\n%s", err, diags, src)
+		}
+		f, err := l5x.Parse(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var b strings.Builder
+		for _, a := range f.Controller.AOIs {
+			for _, rg := range a.Routines[0].Rungs {
+				b.WriteString(a.Name + ": " + strings.TrimSpace(rg.Text) + "\n")
+			}
+		}
+		for _, rg := range f.Controller.Programs[0].Routines[0].Rungs {
+			b.WriteString(strings.TrimSpace(rg.Text) + "\n")
+		}
+		return f, b.String()
+	}
+	const read = "rd:READ(ID := 'cip_192_0_2_12', VAR_1 := 'Remote', RD_1 := D) "
+	for _, c := range []struct {
+		ahead string
+		held  bool
+	}{
+		{"", false}, {"{ D := 1 } ", false}, {read, false}, {"[ A | { D := 1 } ] ", false}, {"( Y ) ", false},
+		{"A ", true}, {"GT(D, 1) ", true}, {"A " + read, true}, {"[ A | { D := 1 } B ] ", true}, {"[ A | B ] { D := 1 } ", true},
+		{"t:TON(PT := T#1S) ", true}, {"o:Outer(Go := B, Sum => D) ", true},
+	} {
+		t.Run(c.ahead, func(t *testing.T) {
+			vars := "q : Tally; o : Outer; t : TON;"
+			if strings.Contains(c.ahead, "rd:") {
+				vars += " rd : READ;"
+			}
+			f, first := write(t, "PROGRAM Fill\nVAR A : BOOL; B : BOOL; Y : BOOL; C : DINT; D : DINT; "+vars+" END_VAR\nLD\n  RUNG r\n    "+
+				c.ahead+"q:Tally(Limit := 2, N => C)\n  RUNG r2 o:Outer(Go := B)\nEND_LD\nEND_PROGRAM\n", libs)
+			if got := strings.Contains(first, "XIC(q.EnableIn)MOVE(q.N,C);"); got != c.held {
+				t.Errorf("held %v, want %v:\n%s", got, c.held, first)
+			}
+			p, err := Import(f, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			program := string(p.Files["Fill.ld"])
+			if strings.Contains(program, "N => C") != c.held || strings.Contains(program, "verbatim") {
+				t.Errorf("want N => C on the call only where the copy is held, and no Logix text:\n%s", program)
+			}
+			if outer := string(p.Files["lib/Outer.ld"]); !strings.Contains(outer, "Go in1:Tally(Limit := 2, N => Sum)") {
+				t.Errorf("want the call in the block's body with its =>:\n%s", outer)
+			}
+			if _, second := write(t, program, libsOf(p)...); second != first {
+				t.Errorf("written again as\n%s\nwant\n%s", second, first)
+			}
+		})
 	}
 }

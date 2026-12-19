@@ -38,6 +38,8 @@ type rungCtx struct {
 	// midWrites are the tags this rung's mid-rung coils write, in scan
 	// order, as the Logix operand spells them.
 	midWrites []midWrite
+	// copies are the outputs the rungs in post copy (copyAfter).
+	copies []outCopy
 	// ons are the ONS storage bits the rung's header names (@logix ONS
 	// x=st), each taken by the edge it belongs to (takeONS).
 	ons []onsMark
@@ -48,6 +50,9 @@ type rungCtx struct {
 // midWrite is one coil ahead of other elements or in a branch leg: the
 // source reference, as the diagnostics name it, and the Logix operand.
 type midWrite struct{ src, logix string }
+
+// outCopy is one `Out => tag` of a call, copied on a rung after the call's.
+type outCopy struct{ inst, out, target string }
 
 func (lw *lowered) rung(r ld.Rung, notes string) {
 	// A rung kept as Logix text goes back as that text, unchanged, never
@@ -150,6 +155,9 @@ func (c *rungCtx) series(elems []ld.Element, top bool) string {
 			c.rail = rail
 			parts = append(parts, "["+strings.Join(legs, " ,")+" ]")
 		case "fb":
+			if c.calledAgain(e) {
+				continue
+			}
 			if isLocalTime(e.Type) {
 				// The import's copy right after the call folds into the GSV;
 				// when the instance is read elsewhere too, the call fills
@@ -199,7 +207,7 @@ func (c *rungCtx) series(elems []ld.Element, top bool) string {
 				if (aoi == nil || !aoi.enableOut) && midCoil() {
 					continue
 				}
-				t, cont, bare, ok := c.aoiCall(e, elems[:i], elems[i+1:], parts, top, atRail)
+				t, cont, bare, ok := c.aoiCall(e, parts, top, atRail)
 				if !ok || (!bare && midCoil()) {
 					continue
 				}
@@ -920,7 +928,7 @@ func (c *rungCtx) block(e ld.Element, top, isLast bool) (text, cont string, ok b
 		return "", "", false
 	}
 	var preset, reset string
-	var captures []rungOut // output copies, after the reset
+	var captures [][3]string // output copies, after the reset: pin, target, rung
 	for _, a := range splitArgs(e.Args) {
 		pin, val, isOut, ok := splitBinding(a)
 		if !ok {
@@ -943,9 +951,9 @@ func (c *rungCtx) block(e ld.Element, top, isLast bool) (text, cont string, ok b
 				return "", "", false
 			}
 			if up == "Q" {
-				captures = append(captures, rungOut{Text: "XIC(" + e.Inst + "." + member + ")OTE(" + target + ")", Source: c.r.Name, Line: c.r.Line})
+				captures = append(captures, [3]string{pin, target, "XIC(" + e.Inst + "." + member + ")OTE(" + target + ")"})
 			} else {
-				captures = append(captures, rungOut{Text: "MOVE(" + e.Inst + "." + member + "," + target + ")", Source: c.r.Name, Line: c.r.Line})
+				captures = append(captures, [3]string{pin, target, "MOVE(" + e.Inst + "." + member + "," + target + ")"})
 			}
 		case up == "PT" && st == "TIMER", up == "PV" && st == "COUNTER":
 			preset = val
@@ -990,7 +998,11 @@ func (c *rungCtx) block(e ld.Element, top, isLast bool) (text, cont string, ok b
 	}
 	// Captures copy the block's state as the IEC call leaves it: after
 	// the reset has had its say.
-	c.post = append(c.post, captures...)
+	for _, cp := range captures {
+		if !c.copyAfter(e, cp[0], cp[1], cp[2]) {
+			return "", "", false
+		}
+	}
 	instr := typ
 	if typ == "TONR" {
 		instr = "TON"

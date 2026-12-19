@@ -613,8 +613,18 @@ skipped (task logix-copy-rung-false). Before its tag:
     rungs of their own** (`{ n := p1.Total }`), which run on every scan in
     nautilus too. Move them into the call as `Total => n` where the tag should
     hold instead.
-  - **A call with such an `=>` is refused when the same instance is called
-    again later on its rung.** The copy runs after both calls, so it took the
-    last call's value. Give the second call its own instance or its own rung.
+  - **Two ladder rungs that used to be written are refused by name**, for a
+    call with any `Out => tag` that Logix copies on a rung after the call (a
+    Required output is stored by the call itself), and for any
+    `=>` of a timer or counter. The copy runs after the whole rung, so:
+    - the same instance called again later on the rung made the controller copy
+      the last call's value. Give the second call its own instance or its own
+      rung.
+    - a `( RETURN )` at the rung's end skipped the copy. Put the `( RETURN )` on
+      a rung of its own.
+  - **A hand-written Logix rung that reads `inst.EnableIn` now imports as Logix
+    text with a note.** Before, it came in as code that did not compile. A
+    copy rung whose target the call's own rung reads later stays such text
+    too, and nautilus does not run it.
 
 After that release, remove this paragraph.

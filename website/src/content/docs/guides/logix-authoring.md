@@ -172,9 +172,11 @@ ladder call
   as nautilus does: it reads the call's own `EnableIn`,
   `XIC(p1.EnableIn)MOVE(p1.Total,n)`, and a BOOL target holds itself,
   `[XIC(p1.EnableIn) XIC(p1.Done) ,XIO(p1.EnableIn) XIC(d) ]OTE(d)`. An import
-  reads both back as the `=>`. The copy rungs run after the whole rung, so
-  such a call cannot share its rung with a later call of the same instance:
-  `naut check --target logix` refuses that by name;
+  reads both back as the `=>`, unless the call's own rung reads the target
+  later. The copy rungs run after the whole rung, so a call with such an `=>`
+  cannot share its rung with a later call of the same instance or with a
+  `( RETURN )`. The same holds for any `=>` of a timer or counter.
+  `naut check --target logix` refuses both by name;
 - cannot bind an input that is not Required. `naut check --target logix`
   refuses it by name. Set the input on a rung ahead of the call,
   `{ m.N := 7 }`, or with a coil for a BOOL, `Go ( m.NB )`, or mark it

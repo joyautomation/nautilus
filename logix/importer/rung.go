@@ -813,8 +813,12 @@ func (rt *routine) lower(i int, pr *parsed) {
 // its target is the writer's for certain: a plain copy is folded where a
 // holding one comes after it, and is a rung of its own anywhere else, as it
 // was. A copy whose target is named on the rung after the call stays too:
-// the controller copies after the rung, and nautilus at the call.
+// the controller copies after the rung, and nautilus at the call. So does one
+// after a TND, which skips it.
 func (rt *routine) foldOutputCopies(i int, terms []l5x.Term, body []string) {
+	if slices.ContainsFunc(termInstrs(terms), func(in *l5x.Instr) bool { return strings.EqualFold(in.Mnemonic, "TND") }) {
+		return
+	}
 	binds, sure, at := []func(){}, 0, 0
 	for _, next := range rt.rungs[i+1:] {
 		if next.drop || strings.TrimSpace(next.rg.Comment) != "" {
@@ -1655,10 +1659,12 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 				return nil, err
 			}
 			if !eno && !slices.ContainsFunc(in.Args, genEn.MatchString) &&
-				(slices.ContainsFunc(prefix, func(p string) bool { return !strings.HasPrefix(p, "{ ") }) || rt.im.stopsPower(terms[:i])) {
+				(slices.ContainsFunc(prefix, func(p string) bool { return !strings.HasPrefix(p, "{ ") }) || slices.ContainsFunc(termInstrs(terms[:i]), rt.im.stops)) {
 				// Logix skips the call while the condition is false; a BOOL
 				// operand 1 is not the condition, and nautilus would give the
-				// input that. The writer's own shape passes an en_ tag.
+				// input that. The writer's own shape passes an en_ tag. A
+				// condition in one leg of a branch is enough: the writer has
+				// no pin for the branch's power.
 				return nil, refuse("AOI", "%s is called behind a condition (or another call's output), and without an ENO nautilus cannot skip the call while it is false", in.Mnemonic)
 			}
 			if rt.holdsCoil(parts) && powerBound {
@@ -1776,27 +1782,26 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 // hoistable are the instructions hoistBlocks gives a rung of their own.
 var hoistable = map[string]bool{"TON": true, "TOF": true, "CTU": true, "MSG": true}
 
-// stopsPower reports an element of terms that can stop the rung's power: a
-// contact, a compare, a branch holding one, and whatever is not known to
-// pass it on. A coil, a timer, a data box and a message pass it on. So does
-// a call, when nautilus continues from no output of the block (it has no ENO
-// and no BOOL output) and its logic does not name EnableOut, which Logix
-// continues from.
-func (im *importer) stopsPower(terms []l5x.Term) bool {
-	return slices.ContainsFunc(terms, func(t l5x.Term) bool {
-		if t.Instr == nil {
-			return slices.ContainsFunc(t.Legs, im.stopsPower)
-		}
-		m := strings.ToUpper(t.Instr.Mnemonic)
-		if a := im.aois[strings.ToLower(m)]; a != nil {
-			return aoiEnableOut(a) || slices.ContainsFunc(a.Parameters, func(p l5x.Parameter) bool {
-				return p.Usage == "Output" && strings.EqualFold(p.DataType, "BOOL") && !strings.EqualFold(p.Name, "EnableOut")
-			}) || slices.ContainsFunc(a.Routines, func(r *l5x.Routine) bool {
-				return bytes.Contains(bytes.ToLower(r.Raw), []byte("enableout"))
-			})
-		}
-		return !isBox(m) && !isCoil(t.Instr) && !hoistable[m] && m != "NOP" && m != "GSV" && m != "SSV"
-	})
+// stopsPower reports that terms can stop the rung's power (l5x.StopsPower).
+func (im *importer) stopsPower(terms []l5x.Term) bool { return l5x.StopsPower(terms, im.callStops) }
+
+// stops is stopsPower of one instruction.
+func (im *importer) stops(in *l5x.Instr) bool { return im.stopsPower([]l5x.Term{{Instr: in}}) }
+
+// callStops answers for a call of an Add-On Instruction (l5x.StopsPower). It
+// passes power on when nautilus continues from no output of the block (it
+// has no ENO and no BOOL output) and its logic does not name EnableOut, which
+// Logix continues from.
+func (im *importer) callStops(in *l5x.Instr) (stops, isCall bool) {
+	a := im.aois[strings.ToLower(in.Mnemonic)]
+	if a == nil {
+		return false, false
+	}
+	return aoiEnableOut(a) || slices.ContainsFunc(a.Parameters, func(p l5x.Parameter) bool {
+		return p.Usage == "Output" && strings.EqualFold(p.DataType, "BOOL") && !strings.EqualFold(p.Name, "EnableOut")
+	}) || slices.ContainsFunc(a.Routines, func(r *l5x.Routine) bool {
+		return bytes.Contains(bytes.ToLower(r.Raw), []byte("enableout"))
+	}), true
 }
 
 // isBox reports a data box: an instruction that writes an operand

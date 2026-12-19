@@ -2,6 +2,7 @@ package l5x
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -66,4 +67,28 @@ func ReadOutputCopy(a *AddOnInstruction, inst string, rung []Term, held bool) (o
 		}
 	}
 	return "", "", false
+}
+
+// passesPower are the instructions that hand the power they get on: coils,
+// timers and counters, a message, the clock, and the data instructions
+// nautilus has a form for.
+var passesPower = strings.Fields("OTE OTL OTU OSR OSF TND TON TOF CTU MSG NOP GSV SSV COP CPS " +
+	"MOVE MOV ADD SUB MUL DIV MOD NEG ABS SQR XPY CPT CLR SIZE")
+
+// StopsPower reports that a series can keep the rung's power from what
+// follows it: it holds a contact, a compare or anything else not known to
+// pass power on, or a branch that can stop it in every leg. call answers for
+// an Add-On Instruction call (isCall false for any other instruction). The
+// writer and the importer both ask it, so a copy one writes as held
+// (OutputCopy) the other reads as held.
+func StopsPower(terms []Term, call func(in *Instr) (stops, isCall bool)) bool {
+	return slices.ContainsFunc(terms, func(t Term) bool {
+		if t.Instr == nil {
+			return !slices.ContainsFunc(t.Legs, func(leg []Term) bool { return !StopsPower(leg, call) })
+		}
+		if stops, isCall := call(t.Instr); isCall {
+			return stops
+		}
+		return !slices.Contains(passesPower, strings.ToUpper(t.Instr.Mnemonic))
+	})
 }
