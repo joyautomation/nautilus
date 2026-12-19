@@ -54,12 +54,8 @@ func (c *rungCtx) markedBox(a ld.Assignment, target string) (string, bool) {
 }
 
 // markedPreset is markedBox for a constant written into a preset, which the
-// writer spells as the value nautilus runs with (presetConst). Only a
-// plain literal keeps its box: a constant expression is written folded.
+// writer spells as the value nautilus runs with (presetConst).
 func (c *rungCtx) markedPreset(a ld.Assignment, value, target string) (string, bool) {
-	if _, ok := a.Value.(*ld.Lit); !ok {
-		return "", false
-	}
 	a.Value = &ld.Lit{Text: value}
 	return c.markedBox(a, target)
 }
