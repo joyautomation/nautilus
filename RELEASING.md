@@ -540,9 +540,12 @@ its tag:
     `(* @logix ONS Run=Os1 *)`, and the Logix writer writes the ONS on that
     bit, so a routine with one-shots no longer needs a new tag, which an
     online edit refuses. A project imported earlier reads as before, with
-    generated storage tags, until it is imported again. Importing again
-    also turns a mid-rung one-shot that drives anything but one OTE back
-    into Logix text, which nautilus does not simulate.
+    generated storage tags, until it is imported again.
+  - **A one-shot of a whole condition now runs in nautilus** (task
+    logix-ons-fold-split): importing again turns a mid-rung ONS that drives
+    more than one OTE from Logix text into an R_TRIG on the rung, where the
+    writer gives the rung back exactly. A project imported earlier keeps the
+    text until it is imported again.
 
 After that release, remove this paragraph.
 

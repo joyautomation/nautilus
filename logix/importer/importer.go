@@ -851,6 +851,9 @@ type importer struct {
 	record  bool
 	// unstarted: the alias inputs the logic reads, for the manifest's driver stub (#1754).
 	unstarted []string
+	// pulses are the instances of one-shots declared in each Logix
+	// program's files so far, lower-cased: the program has one scope.
+	pulses map[scopedTag]bool
 	// texts caches each routine's lower-cased logic text (textOf).
 	texts map[*l5x.Routine]string
 	// aliasIdx caches the export's alias links (aliases).

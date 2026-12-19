@@ -199,7 +199,8 @@ func onsMarks(header string) []onsMark {
 // the edge gets a storage tag of its own, as an edge with no marker does.
 // Only an edge the writer writes as an ONS asks: +x / -x at the head of
 // the rung or of a leg the rail feeds (kind + or -), and a lone trailing
-// ( P y ) (kind P). Every edge on a tag that has a marker is of one kind,
+// ( P y ) (kind P), and the block of a one-shot of the whole condition
+// (kind R_TRIG, keyed by its instance, pulse.go). Every edge on a tag that has a marker is of one kind,
 // whether a marker is left for it or not: the order alone hands the
 // markers out, so with two kinds a reorder of the legs would move a bit
 // from a rising to a falling edge.
@@ -258,8 +259,8 @@ func (c *rungCtx) checkONS() {
 	}
 	for _, m := range c.ons {
 		if !m.used {
-			c.lw.diag(ruleONSStorage, c.r.Line, c.r.Name, "@logix ONS %s=%s fits no edge on this rung: it names the storage bit of an edge +%s or -%s at the head of the rung or of a branch leg the rail feeds, or of a lone edge coil ( P %s ) at the rung's end, which are what the writer writes as an ONS; drop the marker, or put the edge back there",
-				m.Edge, m.Storage, m.Edge, m.Edge, m.Edge)
+			c.lw.diag(ruleONSStorage, c.r.Line, c.r.Name, "@logix ONS %s=%s fits no edge on this rung: it names the storage bit of an edge +%s or -%s at the head of the rung or of a branch leg the rail feeds, of a lone edge coil ( P %s ) at the rung's end, or of a one-shot block %s:R_TRIG() on the rung, which are what the writer writes as an ONS; drop the marker, or put the edge back there",
+				m.Edge, m.Storage, m.Edge, m.Edge, m.Edge, m.Edge)
 		}
 	}
 }

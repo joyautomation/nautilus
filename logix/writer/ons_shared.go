@@ -53,7 +53,7 @@ func ONSStorageShared(files map[string]string, aliases map[string]string, libs m
 				if s.Instr != "ONS" || local(m.Vars, s.Storage) {
 					continue
 				}
-				if why := aliasStorage(aliases, s.Storage); why != "" {
+				if why := AliasedStorage(aliases, s.Storage); why != "" {
 					out[p] = append(out[p], Diag{Rule: ruleONSStorage, Line: r.Line, Rung: r.Name,
 						Message: "@logix ONS " + s.Edge + "=" + s.Storage + ": " + why + ": nautilus never writes an ONS's storage bit, so the controller and nautilus would part; give the one-shot a bit nothing else names, or drop the marker"})
 					continue
@@ -74,10 +74,10 @@ func ONSStorageShared(files map[string]string, aliases map[string]string, libs m
 	return out
 }
 
-// aliasStorage says why an alias stands in the way of st, "" when none
+// AliasedStorage says why an alias stands in the way of st, "" when none
 // does: st's tag is an alias (the ONS would write what it names), or an
 // alias names st (a reader of the alias reads the bit).
-func aliasStorage(aliases map[string]string, st string) string {
+func AliasedStorage(aliases map[string]string, st string) string {
 	root := refRoot(norm(st))
 	names := namer(st)
 	for _, a := range slices.Sorted(maps.Keys(aliases)) {

@@ -100,17 +100,15 @@ func TestONSCarriesItsStorageBitInAnAOI(t *testing.T) {
 	}
 }
 
-// A one-shot mid-rung that drives anything but a lone OTE would need a pulse
-// tag and a second rung the controller does not have: it keeps its Logix
-// text, written back unchanged, until the writer can fold the two rungs
-// back into one.
+// A one-shot mid-rung inside a leg would need a pulse tag and a second rung
+// the controller does not have, and one of two kinds on a tag could swap
+// them: the rung keeps its Logix text, written back unchanged.
 func TestONSPulseKeepsItsText(t *testing.T) {
 	tags := []string{"a:BOOL", "b:BOOL", "y:BOOL", "st:BOOL", "s2:BOOL", "n:DINT"}
 	for _, rung := range []string{
 		// a rising and a falling edge of one tag: matched by order alone
 		"[XIC(a) ONS(st) ,XIO(a) ONS(s2) ]OTE(y);",
-		"XIC(a)XIC(b)ONS(st)MOVE(1,n);",
-		"XIC(a)XIC(b)ONS(st)OTE(y)MOVE(1,n);",
+		// the pulse of a and b, inside a leg
 		"XIC(a)[XIC(b) ONS(st) ,XIC(y) ]MOVE(1,n);",
 	} {
 		t.Run(rung, func(t *testing.T) {

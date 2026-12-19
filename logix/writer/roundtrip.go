@@ -636,6 +636,13 @@ func (c *cmp) series(r ld.Rung, elems []ld.Element, top, noCoils bool) {
 				return
 			}
 			typ := strings.ToUpper(e.Type)
+			if typ == pulseType {
+				// an import's one-shot: an ONS on the header's storage bit
+				if st, ok := c.takeONS(e.Inst); !ok || g.Kind != "fn" || g.Fn != "ONS" || g.Args != st {
+					c.problemf(r.Name, "element %+v, want ONS(%s) for %s:%s", g, st, e.Inst, e.Type)
+				}
+				continue
+			}
 			if typ == setClockType {
 				if src, why := setClockSource(e.Args); why != "" {
 					c.problemf(r.Name, "SET_CLOCK %s: %s", e.Inst, why)
@@ -736,6 +743,12 @@ func (c *cmp) tags() {
 		}
 		expected[scope+"/"+v.Name] = true
 		t := byScope[scope][v.Name]
+		if strings.EqualFold(strings.TrimSpace(v.Type), pulseType) {
+			if t != nil {
+				c.problemf("", "R_TRIG %s has a tag; its call is an ONS on the storage bit the header names", v.Name)
+			}
+			continue
+		}
 		if strings.EqualFold(strings.TrimSpace(v.Type), setClockType) {
 			if t != nil {
 				c.problemf("", "SET_CLOCK %s has a tag; every call is an SSV", v.Name)
