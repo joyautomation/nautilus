@@ -722,6 +722,7 @@ func (rt *routine) lower(i int, pr *parsed) {
 	header, lines := rungComment(pr.rg.Comment)
 	// A continuation rung (XIC(inst.DN) after the block's rung) folds in:
 	// its rest, on the block's rung, with power from Q.
+	last, ran := i, pr.terms // the last rung folded in, and what they all run
 	for j, next := range rt.rungs {
 		if next.cont != pr || next.drop {
 			continue
@@ -774,6 +775,10 @@ func (rt *routine) lower(i int, pr *parsed) {
 		}
 		next.drop = true
 		rt.p.imported++
+		last, ran = j, slices.Concat(ran, next.terms)
+	}
+	if len(bodies) == 1 {
+		rt.foldOutputCopies(last, ran, bodies[0])
 	}
 	for k, body := range bodies {
 		name := fmt.Sprintf("r%d", pr.rg.Number)
@@ -800,6 +805,92 @@ func (rt *routine) lower(i int, pr *parsed) {
 	}
 	rt.p.imported++
 }
+
+// foldOutputCopies binds `Out => tag` on the calls in body for the rungs
+// right after rung i that the writer wrote for such a binding
+// (l5x.OutputCopy), in the writer's order, so the trip back gives the same
+// rungs. terms is what the body was lowered from. Only the form that holds
+// its target is the writer's for certain: a plain copy is folded where a
+// holding one comes after it, and is a rung of its own anywhere else, as it
+// was. A copy whose target is named on the rung after the call stays too:
+// the controller copies after the rung, and nautilus at the call. So does one
+// after a TND, which skips it.
+func (rt *routine) foldOutputCopies(i int, terms []l5x.Term, body []string) {
+	if slices.ContainsFunc(termInstrs(terms), func(in *l5x.Instr) bool { return strings.EqualFold(in.Mnemonic, "TND") }) {
+		return
+	}
+	binds, sure, at := []func(){}, 0, 0
+	for _, next := range rt.rungs[i+1:] {
+		if next.drop || strings.TrimSpace(next.rg.Comment) != "" {
+			break
+		}
+		k, held, bind := rt.outputCopy(at, terms, body, next.terms)
+		if bind == nil {
+			break
+		}
+		at = k
+		binds = append(binds, func() { bind(); next.drop = true; rt.p.imported++ })
+		if held {
+			sure = len(binds)
+		}
+	}
+	for _, bind := range binds[:sure] {
+		bind()
+	}
+}
+
+// outputCopy finds the call in terms[from:] that rung copy copies an output
+// of, whether that copy holds its target, and what binds it (nil for none).
+func (rt *routine) outputCopy(from int, terms []l5x.Term, body []string, copy []l5x.Term) (at int, held bool, bind func()) {
+	for k := from; k < len(terms); k++ {
+		in := terms[k].Instr
+		if in == nil || len(in.Args) == 0 {
+			continue
+		}
+		a, f := rt.im.aois[strings.ToLower(in.Mnemonic)], rt.sc.lookup(in.Args[0])
+		if a == nil || f == nil {
+			continue
+		}
+		held := aoiEnableOut(a) && rt.im.stopsPower(terms[:k])
+		out, target, ok := l5x.ReadOutputCopy(a, in.Args[0], copy, held)
+		if !ok || rt.copiedLate(terms[k+1:], in, target) {
+			continue
+		}
+		ref, err := rt.ref(target, "")
+		for e := len(body) - 1; err == nil && e >= 0; e-- {
+			if head, isCall := strings.CutSuffix(body[e], ")"); isCall && strings.HasPrefix(head, f.name+":") {
+				return k, held, func() {
+					head = strings.TrimSuffix(body[e], ")")
+					if !strings.HasSuffix(head, "(") {
+						head += ", "
+					}
+					body[e] = head + l5x.Ident(out) + " => " + ref + ")"
+					rt.markWritten(target)
+				}
+			}
+		}
+	}
+	return 0, false, nil
+}
+
+// copiedLate reports that a copy made after the rung is not one made at the
+// call: what follows the call on the rung names the target (or the index in
+// it), or calls the same instance again.
+func (rt *routine) copiedLate(after []l5x.Term, call *l5x.Instr, target string) bool {
+	bases := append(rt.aliasNames(baseOf(target)), strings.ToLower(baseOf(target)))
+	if m := indexTagRe.FindStringSubmatch(target); m != nil {
+		bases = append(bases, strings.ToLower(m[1]))
+	}
+	late := false
+	walkTerms(after, func(in *l5x.Instr) {
+		late = late || strings.EqualFold(in.Mnemonic, call.Mnemonic) && len(in.Args) > 0 && strings.EqualFold(in.Args[0], call.Args[0]) ||
+			slices.ContainsFunc(in.Args, func(a string) bool { return slices.Contains(bases, strings.ToLower(baseOf(a))) })
+	})
+	return late
+}
+
+// indexTagRe finds the tag that indexes an operand, Level[i].
+var indexTagRe = regexp.MustCompile(`\[\s*([A-Za-z_][A-Za-z0-9_:]*)`)
 
 // keepCallOrSkip is keepOrSkip for rung i, which may be an Add-On
 // Instruction call the pre-pass folded its en_ helper rung into. Kept as
@@ -1568,10 +1659,12 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 				return nil, err
 			}
 			if !eno && !slices.ContainsFunc(in.Args, genEn.MatchString) &&
-				(slices.ContainsFunc(prefix, func(p string) bool { return !strings.HasPrefix(p, "{ ") }) || rt.im.stopsPower(terms[:i])) {
+				(slices.ContainsFunc(prefix, func(p string) bool { return !strings.HasPrefix(p, "{ ") }) || slices.ContainsFunc(termInstrs(terms[:i]), rt.im.stops)) {
 				// Logix skips the call while the condition is false; a BOOL
 				// operand 1 is not the condition, and nautilus would give the
-				// input that. The writer's own shape passes an en_ tag.
+				// input that. The writer's own shape passes an en_ tag. A
+				// condition in one leg of a branch is enough: the writer has
+				// no pin for the branch's power.
 				return nil, refuse("AOI", "%s is called behind a condition (or another call's output), and without an ENO nautilus cannot skip the call while it is false", in.Mnemonic)
 			}
 			if rt.holdsCoil(parts) && powerBound {
@@ -1689,27 +1782,26 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 // hoistable are the instructions hoistBlocks gives a rung of their own.
 var hoistable = map[string]bool{"TON": true, "TOF": true, "CTU": true, "MSG": true}
 
-// stopsPower reports an element of terms that can stop the rung's power: a
-// contact, a compare, a branch holding one, and whatever is not known to
-// pass it on. A coil, a timer, a data box and a message pass it on. So does
-// a call, when nautilus continues from no output of the block (it has no ENO
-// and no BOOL output) and its logic does not name EnableOut, which Logix
-// continues from.
-func (im *importer) stopsPower(terms []l5x.Term) bool {
-	return slices.ContainsFunc(terms, func(t l5x.Term) bool {
-		if t.Instr == nil {
-			return slices.ContainsFunc(t.Legs, im.stopsPower)
-		}
-		m := strings.ToUpper(t.Instr.Mnemonic)
-		if a := im.aois[strings.ToLower(m)]; a != nil {
-			return aoiEnableOut(a) || slices.ContainsFunc(a.Parameters, func(p l5x.Parameter) bool {
-				return p.Usage == "Output" && strings.EqualFold(p.DataType, "BOOL") && !strings.EqualFold(p.Name, "EnableOut")
-			}) || slices.ContainsFunc(a.Routines, func(r *l5x.Routine) bool {
-				return bytes.Contains(bytes.ToLower(r.Raw), []byte("enableout"))
-			})
-		}
-		return !isBox(m) && !isCoil(t.Instr) && !hoistable[m] && m != "NOP" && m != "GSV" && m != "SSV"
-	})
+// stopsPower reports that terms can stop the rung's power (l5x.StopsPower).
+func (im *importer) stopsPower(terms []l5x.Term) bool { return l5x.StopsPower(terms, im.callStops) }
+
+// stops is stopsPower of one instruction.
+func (im *importer) stops(in *l5x.Instr) bool { return im.stopsPower([]l5x.Term{{Instr: in}}) }
+
+// callStops answers for a call of an Add-On Instruction (l5x.StopsPower). It
+// passes power on when nautilus continues from no output of the block (it
+// has no ENO and no BOOL output) and its logic does not name EnableOut, which
+// Logix continues from.
+func (im *importer) callStops(in *l5x.Instr) (stops, isCall bool) {
+	a := im.aois[strings.ToLower(in.Mnemonic)]
+	if a == nil {
+		return false, false
+	}
+	return aoiEnableOut(a) || slices.ContainsFunc(a.Parameters, func(p l5x.Parameter) bool {
+		return p.Usage == "Output" && strings.EqualFold(p.DataType, "BOOL") && !strings.EqualFold(p.Name, "EnableOut")
+	}) || slices.ContainsFunc(a.Routines, func(r *l5x.Routine) bool {
+		return bytes.Contains(bytes.ToLower(r.Raw), []byte("enableout"))
+	}), true
 }
 
 // isBox reports a data box: an instruction that writes an operand
@@ -2230,6 +2322,9 @@ func (rt *routine) ref(a string, blockType string) (string, *refusal) {
 	}
 	if m := rt.stringMember(a); m != "" {
 		return "", refuse("string", "%s: a string's %s has no form outside ST yet (#1842)", a, m)
+	}
+	if strings.EqualFold(rest, ".EnableIn") && rt.im.aois[strings.ToLower(f.dtype)] != nil {
+		return "", refuse("AOI", "%s is the rung-in of the last call of %s, which a nautilus block has no member for", a, base)
 	}
 	out, err := rt.accessors(rest)
 	if err != nil {

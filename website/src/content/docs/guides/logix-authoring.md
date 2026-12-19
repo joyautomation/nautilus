@@ -166,11 +166,17 @@ ladder call
 - passes the instance's own parameter for a Required input it leaves out,
   which keeps its value;
 - must name one tag for a Required output (`Total => n`): the call stores it.
-  Any other `=>` is a copy rung after the call. A known difference, when the
-  call is behind a condition and the block has an `ENO` marked
-  `@logix enable-out: true`: while the condition is false, the controller still
-  runs that copy rung every scan, and nautilus's own run leaves the target
-  alone. It shows only when something else writes the target too;
+  Any other `=>` is a copy rung after the call. The controller skips the call
+  of a block whose `ENO` is marked `@logix enable-out: true` while the
+  condition ahead of it is false. The copy rung then leaves its target alone,
+  as nautilus does: it reads the call's own `EnableIn`,
+  `XIC(p1.EnableIn)MOVE(p1.Total,n)`, and a BOOL target holds itself,
+  `[XIC(p1.EnableIn) XIC(p1.Done) ,XIO(p1.EnableIn) XIC(d) ]OTE(d)`. An import
+  reads both back as the `=>`, unless the call's own rung reads the target
+  later. The copy rungs run after the whole rung, so a call with such an `=>`
+  cannot share its rung with a later call of the same instance or with a
+  `( RETURN )`. The same holds for any `=>` of a timer or counter.
+  `naut check --target logix` refuses both by name;
 - cannot bind an input that is not Required. `naut check --target logix`
   refuses it by name. Set the input on a rung ahead of the call,
   `{ m.N := 7 }`, or with a coil for a BOOL, `Go ( m.NB )`, or mark it

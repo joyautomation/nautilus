@@ -35,7 +35,10 @@ import (
 //     BOOL VAR_OUTPUT) as XIC(inst.Out), or from the condition tag when
 //     the block has no BOOL output.
 //   - `Out => tag` is a copy rung after the call (OTE for a BOOL, MOVE
-//     otherwise).
+//     otherwise). Logix skips a bare call (an ENO marked enable-out) while
+//     its rung-in is false, and nautilus then leaves the tag alone: the
+//     copy rung holds it too (l5x.OutputCopy). A copy that could not copy
+//     this call is refused (copyAfter, calledAgain).
 //   - VAR_EXTERNAL inside a block has no Logix equivalent (an AOI cannot
 //     reach a controller tag) and is refused; promote it to a parameter.
 //
@@ -682,7 +685,7 @@ func powerPins(params []aoiParam) (in, out string) {
 // aoiCall lowers a ladder call of a user block: a helper rung for the
 // condition when the block takes power, the instruction with its
 // operands, copy rungs for output bindings. It returns the instruction
-// text and the continuation contact.
+// text and the continuation contact. partsBefore is the rung's text so far.
 func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool) (text, cont string, bare, ok bool) {
 	a, ok := c.lw.resolveAOI(e.Type, c.r.Line)
 	if !ok {
@@ -702,7 +705,11 @@ func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool)
 		return "", "", false, false
 	}
 	bound := map[string]string{} // own value for an input with no operand
-	var captures []rungOut
+	type capture struct {
+		p      *aoiParam
+		target string
+	}
+	var captures []capture
 	for _, arg := range splitArgs(e.Args) {
 		pin, val, isOut, ok := splitBinding(arg)
 		if !ok {
@@ -731,11 +738,7 @@ func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool)
 				bound[strings.ToLower(p.Name)] = target // the call stores it
 				continue
 			}
-			if p.DataType == "BOOL" {
-				captures = append(captures, rungOut{Text: "XIC(" + e.Inst + "." + p.Name + ")OTE(" + target + ")", Source: c.r.Name, Line: c.r.Line})
-			} else {
-				captures = append(captures, rungOut{Text: "MOVE(" + e.Inst + "." + p.Name + "," + target + ")", Source: c.r.Name, Line: c.r.Line})
-			}
+			captures = append(captures, capture{p, target})
 			continue
 		}
 		if p.Usage == "Output" {
@@ -839,7 +842,13 @@ func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool)
 			operands = append(operands, v)
 		}
 	}
-	c.post = append(c.post, captures...)
+	bare = a.enableOut && powerIn == ""
+	held := bare && c.stopsPower(partsBefore)
+	for _, cp := range captures {
+		if !c.copyAfter(e, cp.p.Name, cp.target, l5x.OutputCopy(e.Inst, cp.p.Name, cp.target, cp.p.DataType == "BOOL", held)) {
+			return "", "", false, false
+		}
+	}
 	text = e.Type + "(" + strings.Join(operands, ",") + ")"
 	switch {
 	case a.enableOut:
@@ -850,7 +859,43 @@ func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool)
 	case enable != "" && enable != "1":
 		cont = "XIC(" + enable + ")"
 	}
-	return text, cont, a.enableOut && powerIn == "", true
+	return text, cont, bare, true
+}
+
+// stopsPower reports that the Logix text of a rung so far can keep its power
+// from what follows (l5x.StopsPower, which the importer asks too).
+func (c *rungCtx) stopsPower(parts []string) bool {
+	terms, err := l5x.ParseRung(join(parts, true) + ";")
+	return err != nil || l5x.StopsPower(terms, func(in *l5x.Instr) (stops, isCall bool) {
+		a := c.lw.aois[strings.ToLower(in.Mnemonic)]
+		return a != nil && (a.enableOut || a.powerOut != ""), a != nil
+	})
+}
+
+// copyAfter adds the rung that copies e's output out to target. Those rungs
+// run after the whole rung (post), so a ( RETURN ) on it would skip them.
+func (c *rungCtx) copyAfter(e ld.Element, out, target, text string) bool {
+	returns := false
+	c.r.EachCoil(func(e ld.Element) { returns = returns || e.Mode == "RETURN" })
+	if returns {
+		c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:%s: the rung that copies %s to %s runs after this one, and this one ends in ( RETURN ), so the controller would not copy it on the scan that returns; put the ( RETURN ) on a rung of its own", e.Inst, e.Type, out, target)
+		return false
+	}
+	c.copies = append(c.copies, outCopy{e.Inst, out, target})
+	c.post = append(c.post, rungOut{Text: text, Source: c.r.Name, Line: c.r.Line})
+	return true
+}
+
+// calledAgain refuses a second call of an instance whose output the rung
+// already copies: the copy runs after both calls.
+func (c *rungCtx) calledAgain(e ld.Element) bool {
+	for _, cp := range c.copies {
+		if strings.EqualFold(cp.inst, e.Inst) {
+			c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:%s is called again later on this rung, and the rung that copies %s to %s runs after both calls, so it would copy the last call's value; give the second call an instance of its own, or a rung of its own", e.Inst, e.Type, cp.out, cp.target)
+			return true
+		}
+	}
+	return false
 }
 
 func (lw *lowered) blockSourceMissing(name string) bool {

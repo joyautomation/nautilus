@@ -596,3 +596,35 @@ parameters (task logix-required-false-ladder). Before its tag:
     before, but no Logix build accepts the rung it wrote.
 
 After that release, remove this paragraph.
+
+The first release whose Logix copy rungs hold their target while the call is
+skipped (task logix-copy-rung-false). Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries these lines:**
+  - **`Out => tag` on a ladder call behind a condition no longer writes its
+    tag on a Logix controller while the condition is false**, when the block's
+    `ENO` is marked `@logix enable-out: true`. nautilus always left the tag
+    alone then; the controller copied the output on every scan, over
+    anything else that wrote the tag. The copy rung now reads the call's
+    `EnableIn`, so the next diff, online edit or download shows those rungs as
+    changed. Every other copy rung keeps its text. An online edit takes the
+    change in a program; inside another block's body it needs a download.
+  - **A project imported from such a controller still has the old copies as
+    rungs of their own** (`{ n := p1.Total }`), which run on every scan in
+    nautilus too. Move them into the call as `Total => n` where the tag should
+    hold instead.
+  - **Two ladder rungs that used to be written are refused by name**, for a
+    call with any `Out => tag` that Logix copies on a rung after the call (a
+    Required output is stored by the call itself), and for any
+    `=>` of a timer or counter. The copy runs after the whole rung, so:
+    - the same instance called again later on the rung made the controller copy
+      the last call's value. Give the second call its own instance or its own
+      rung.
+    - a `( RETURN )` at the rung's end skipped the copy. Put the `( RETURN )` on
+      a rung of its own.
+  - **A hand-written Logix rung that reads `inst.EnableIn` now imports as Logix
+    text with a note.** Before, it came in as code that did not compile. A
+    copy rung whose target the call's own rung reads later stays such text
+    too, and nautilus does not run it.
+
+After that release, remove this paragraph.

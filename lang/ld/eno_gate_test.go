@@ -71,3 +71,48 @@ END_PROGRAM`
 		t.Fatalf("Y is false: the power that entered the block was read again after it wrote Go\n%s", got)
 	}
 }
+
+// While the rung is off, a `=>` target keeps what something else wrote to
+// it, a BOOL like a number, wherever the call sits in the rung; on the scan
+// the body clears ENO the targets are still written. The Logix writer's
+// copy rungs have to do the same (logix/writer/aoi.go).
+func TestENOBlockHoldsItsTargetsWhileTheRungIsOff(t *testing.T) {
+	lib := `FUNCTION_BLOCK Count
+VAR_INPUT  Limit : DINT; END_VAR
+VAR_OUTPUT N : DINT; First : BOOL; ENO : BOOL; END_VAR
+ENO := TRUE;
+N := N + 1;
+First := N = 1;
+IF N > Limit THEN ENO := FALSE; END_IF;
+END_FUNCTION_BLOCK`
+	const call = "c1:Count(Limit := 1, N => Cnt, First => F)"
+	for _, c := range []struct{ name, rung string }{
+		{"at the end", "A " + call},
+		{"mid-rung", "A " + call + " ( Y )"},
+		{"behind a branch", "[ A | B ] " + call + " ( Y )"},
+		{"after another block", "A c0:Count(Limit := 99) " + call + " ( Y )"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := toST(t, "PROGRAM p\nVAR_EXTERNAL A : BOOL; B : BOOL; Y : BOOL; F : BOOL; Cnt : DINT; END_VAR\n"+
+				"VAR c0 : Count; c1 : Count; END_VAR\nLD\n  RUNG r  "+c.rung+"\nEND_LD\nEND_PROGRAM", lib)
+			h, scan := cScanner(t, lib+"\n"+got)
+			for i, s := range []struct {
+				a, before bool
+				cnt       int64
+				f         bool
+			}{
+				{false, true, 99, true}, {false, false, 99, false},
+				{true, false, 1, true},
+				{false, false, 99, false}, {false, true, 99, true},
+				{true, true, 2, false}, // the body clears ENO
+			} {
+				h.vals["A"], h.vals["B"] = ir.BoolVal(s.a), ir.BoolVal(false)
+				h.vals["Cnt"], h.vals["F"] = ir.IntVal(99), ir.BoolVal(s.before) // another writer
+				scan()
+				if h.vals["Cnt"].I != s.cnt || h.vals["F"].B != s.f {
+					t.Fatalf("scan %d A=%v: Cnt=%d F=%v, want %d %v\n%s", i, s.a, h.vals["Cnt"].I, h.vals["F"].B, s.cnt, s.f, got)
+				}
+			}
+		})
+	}
+}
