@@ -575,6 +575,9 @@ func (s *librarySet) compiles(src string, libs []*library) error {
 		return err
 	}
 	own := ast.FBDecls // a block's own file is a library too
+	if slices.Contains(namesIn(text), "tonr") {
+		libs = append(slices.Clone(libs), tonrLib)
+	}
 	for _, l := range libs {
 		d, err := s.declares(l)
 		if err != nil {
@@ -592,12 +595,30 @@ func (s *librarySet) compiles(src string, libs []*library) error {
 	return err
 }
 
+// tonrLib is what the logix dialect's TONR declares (internal/dialect, which
+// this package does not import): no library file of the project has it.
+var tonrLib = &library{src: `FUNCTION_BLOCK TONR
+VAR_INPUT
+    IN    : BOOL;
+    PT    : TIME;
+    Reset : BOOL;
+END_VAR
+VAR_OUTPUT
+    Q  : BOOL;
+    ET : TIME;
+END_VAR
+END_FUNCTION_BLOCK
+`}
+
 // libraryError is a library file that does not parse: nothing can be said of
 // the source that needs it.
 type libraryError struct{ error }
 
 // declares is what library l declares, read once and kept.
 func (s *librarySet) declares(l *library) (*st.Program, error) {
+	if l == tonrLib {
+		return st.Parse(l.src) // shared by every import: nothing is kept in it
+	}
 	if l.decls == nil && l.err == nil {
 		s.proj.libTexts++
 		l.decls, l.err = st.Parse(netBodyRe.ReplaceAllString(fbcatalog.StripComments(l.src), ""))

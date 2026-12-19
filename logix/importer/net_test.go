@@ -2,12 +2,15 @@ package importer
 
 import (
 	"bytes"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/joyautomation/nautilus/internal/dialect"
 	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/lang/st"
 )
 
 // checks fails the test unless every ladder file of the import compiles with
@@ -81,6 +84,51 @@ func TestImportRefusesOnlyTheFoldThatDoesNotCompile(t *testing.T) {
 		t.Errorf("written back %v", back)
 	}
 	checks(t, p)
+}
+
+// A timer with a reset is the logix dialect's TONR, which no file of the
+// project declares: its routine compiles, and a rung beside it is judged.
+func TestImportKnowsTheDialectsTimer(t *testing.T) {
+	tags := []string{"a:BOOL", "c:BOOL", "n:DINT", "t:TIMER=1000"}
+	rungs := []string{"XIC(c)RES(t);", "XIC(a)TON(t,?,?);"}
+	p := mustImport(t, miniL5X(tags, rungs...))
+	if src := string(p.Files["Main.ld"]); !strings.Contains(src, "t:TONR(") || p.Complete != 1 || !p.RoutineResults[0].Complete {
+		t.Errorf("%v %+v\n%s", p.Notes, p.RoutineResults, src)
+	}
+	p = mustImport(t, miniL5X(tags, append(rungs, "XIC(a)MOVE(c,n);")...))
+	if src := string(p.Files["Main.ld"]); !strings.Contains(src, "t:TONR(") || !strings.Contains(src, "@logix verbatim text: 'XIC(a)MOVE(c,n);'") || !p.RoutineResults[0].Complete {
+		t.Errorf("%v %+v\n%s", p.Notes, p.RoutineResults, src)
+	}
+	checks(t, p)
+	// the declaration is the dialect's
+	libs, err := dialect.Sources("logix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range libs {
+		real, err := st.Parse(l.ST)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ours, err := st.Parse(tonrLib.src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pins := func(p *st.Program) string {
+			s := ""
+			for _, b := range p.FBDecls[0].VarBlocks {
+				for _, d := range b.Variables {
+					if b.Kind != "VAR" {
+						s += fmt.Sprintf("%s %s %s;", b.Kind, d.Name, d.Datatype)
+					}
+				}
+			}
+			return p.FBDecls[0].Name + s
+		}
+		if len(real.FBDecls) != 1 || pins(real) != pins(ours) {
+			t.Errorf("the dialect has %s, the import thinks %s", pins(real), pins(ours))
+		}
+	}
 }
 
 // A rung that does not compile in an Add-On Instruction is refused there, and
