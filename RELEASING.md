@@ -446,6 +446,8 @@ After that release, remove this paragraph.
 
 #1997: A Logix import counts a MOVE that a block rung took as its preset once, as carried: with two timers on one preset, the second kept as Logix text, it is no longer also listed as not imported and the count no longer reads one too low. Remove this line after that release.
 
+PRNUM: `naut logix write` gives a tag to every name in a ladder or diagram program's variable list (`VAR A, B : BOOL; END_VAR`, in a program, a block's parameters and locals), with the declaration's type and initial value; it used to write neither and say nothing. Remove this line after that release.
+
 #1986: the first release where a one-file Logix download confirmed by
 flags needs its plan. Before its tag:
 
