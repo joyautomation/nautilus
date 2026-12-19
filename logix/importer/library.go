@@ -32,7 +32,7 @@ type library struct {
 	uses []string // every name in it, lower-cased
 	// text is src as ST for librarySet.compiles alone, or err why it is
 	// none, once compiled: a rung kept as Logix text is not in it as what
-	// it does (ld.AnalysisSource), so nothing else may read it.
+	// it does (see ladderST), so nothing else may read it.
 	text     string
 	err      error
 	compiled bool
