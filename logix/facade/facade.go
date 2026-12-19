@@ -85,7 +85,8 @@ type Options struct {
 // TagWrite is one tag-value write, as Options.TagWrites and TagWritten
 // see it.
 type TagWrite struct {
-	// Name and Value are what the write asked for.
+	// Name is the tag or member, as served whichever of its names the write
+	// used (Facade.Served), and Value what the write asked for.
 	Name  string
 	Value any
 	// Before is the tag's value as last polled (nil when it has none).
@@ -205,7 +206,7 @@ func New(ctx context.Context, o Options) (*Facade, error) {
 		Program: emptyProgram,
 		Driver:  drv,
 		Inputs:  drv.InputNames(),
-		Meta:    o.Meta,
+		Meta:    newNames(m).meta(o.Meta),
 	})
 	if err != nil {
 		return nil, err
@@ -430,8 +431,7 @@ func (f *Facade) driverStatus() []server.DriverStatus {
 // as sending it once.
 type writer struct {
 	o     Options
-	byTag map[string]eip.TagBinding // nautilus name → binding
-	types map[string]eip.TypeDef
+	names names
 	idle  time.Duration // replace the connection after this long unused
 	// who is who asks for the write of name, and its value before
 	// (what tagRoute put on ctx, the store); nil for none.
@@ -448,14 +448,7 @@ type writer struct {
 const writerIdle = 20 * time.Second
 
 func newWriter(o Options, m eip.Manifest) *writer {
-	w := &writer{o: o, byTag: map[string]eip.TagBinding{}, types: map[string]eip.TypeDef{}, idle: writerIdle}
-	for _, b := range m.Tags {
-		w.byTag[b.Name] = b
-	}
-	for _, t := range m.Types {
-		w.types[t.Name] = t
-	}
-	return w
+	return &writer{o: o, names: newNames(m), idle: writerIdle}
 }
 
 // badRequest is a write that could never succeed, as opposed to one the
@@ -466,6 +459,9 @@ func (e badRequest) Error() string   { return string(e) }
 func (e badRequest) HTTPStatus() int { return http.StatusBadRequest }
 
 func (w *writer) write(ctx context.Context, name string, value any) error {
+	// One name from here on, the served one: what it held before, the gate,
+	// the journal and the refusals all speak of the same tag.
+	name, _ = w.names.of(name)
 	tw := TagWrite{Name: name, Value: value}
 	if w.who != nil {
 		who := w.who(ctx, name)
@@ -555,13 +551,13 @@ func (w *writer) redial(ctx context.Context) error {
 	return nil
 }
 
-// resolve maps a nautilus tag name, optionally with a dotted member path
+// resolve maps a tag's served name, optionally with a dotted member path
 // and array indexes ("TRS.Header.Valid", "Recipe.Steps[3]"), to the device
 // path and the elementary type the controller expects.
 func (w *writer) resolve(name string) (string, uint16, error) {
 	root, rest, _ := strings.Cut(name, ".")
 	rootName, rootIdx := splitIndex(root)
-	b, ok := w.byTag[rootName]
+	b, ok := w.names.served[rootName]
 	if !ok {
 		return "", 0, badRequest(fmt.Sprintf("no tag named %s on this controller", rootName))
 	}
@@ -574,14 +570,14 @@ func (w *writer) resolve(name string) (string, uint16, error) {
 		var seg string
 		seg, rest, _ = strings.Cut(rest, ".")
 		field, idx := splitIndex(seg)
-		f, ok := fieldOf(w.types[typ], field)
+		f, ok := fieldOf(w.names.types[typ], field)
 		if !ok {
 			return "", 0, badRequest(fmt.Sprintf("%s has no member %s", typ, field))
 		}
 		if f.ArrayLen > 0 && idx == "" {
 			return "", 0, badRequest(fmt.Sprintf("%s is an array: write one element", field))
 		}
-		device += "." + f.Name + idx
+		device += "." + f.DeviceName() + idx
 		typ = f.Type
 	}
 	if typ == "STRING" {
@@ -594,10 +590,11 @@ func (w *writer) resolve(name string) (string, uint16, error) {
 	return device, ti.Code, nil
 }
 
-// fieldOf finds a member case-insensitively — Logix names are.
+// fieldOf finds a member by its served name or the controller's own
+// (`retain_` and `retain`), case-insensitively — Logix names are.
 func fieldOf(td eip.TypeDef, name string) (eip.FieldDef, bool) {
 	for _, f := range td.Fields {
-		if strings.EqualFold(f.Name, name) {
+		if strings.EqualFold(f.Name, name) || strings.EqualFold(f.DeviceName(), name) {
 			return f, true
 		}
 	}

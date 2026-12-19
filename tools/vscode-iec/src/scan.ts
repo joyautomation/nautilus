@@ -19,11 +19,14 @@ const NOT_FOUND = Symbol("not-found");
  * (`.Field`) and index (`[3]`, `[2,3]`) accessors — resolving each to the
  * value it names. Skips `//` and `(* *)` comments and string literals.
  * Base-tag matching is case-insensitive (IEC identifiers are); member keys
- * match case-insensitively against the struct's fields.
+ * match case-insensitively against the struct's fields. `logix` says the text
+ * is a Logix routine's, whose member `retain` is served as `retain_` (an IEC
+ * keyword with a "_" after it, which no Logix name ends in).
  */
 export function scanIdentifiers(
   text: string,
-  values: ReadonlyMap<string, unknown>
+  values: ReadonlyMap<string, unknown>,
+  logix = false
 ): Site[] {
   const out: Site[] = [];
   const n = text.length;
@@ -73,7 +76,8 @@ export function scanIdentifiers(
           const ms = k;
           k++;
           while (k < n && isIdentPart(text[k])) k++;
-          const resolved = resolveMember(value, text.slice(ms, k));
+          let resolved = resolveMember(value, text.slice(ms, k));
+          if (resolved === NOT_FOUND && logix) resolved = resolveMember(value, text.slice(ms, k) + "_");
           if (resolved === NOT_FOUND) break;
           value = resolved;
           j = k;

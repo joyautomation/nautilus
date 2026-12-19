@@ -3,7 +3,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { scopedValues } from "./logixScope";
-import { cursorWritable, pillWritable } from "./scan";
+import { cursorWritable, pillWritable, scanIdentifiers } from "./scan";
 
 const values = new Map<string, unknown>([
   ["count", 99],
@@ -42,6 +42,16 @@ test("an AOI routine reads the picked instance's members, and nothing without on
   assert.equal(scopedValues(values, "AOI:Scaler"), undefined, "no instance: no values");
   assert.equal(scopedValues(values, "AOI:Scaler@Ghost"), undefined, "an instance not served");
   assert.equal(scopedValues(values, "AOI:Scaler@Bank[9]"), undefined);
+});
+
+// The controller's `retain` is served as `retain_` inside a structure.
+test("a Logix routine's text finds a member whose name is an IEC keyword", () => {
+  const w = new Map<string, unknown>([["line_m1", { retain_: 7, Id: 1 }]]);
+  const inst = scopedValues(w, "AOI:Keep@Line_m1")!;
+  assert.deepEqual(scanIdentifiers("N := retain + Id;", inst, true).map((s) => [s.path, s.value]), [["retain", 7], ["Id", 1]]);
+  const prog = scopedValues(w, "Program:Line", ["m1"])!;
+  assert.deepEqual(scanIdentifiers("N := m1.Retain;", prog, true).map((s) => [s.path, s.value]), [["m1.Retain", 7]]);
+  assert.equal(scanIdentifiers("N := m1.retain;", prog)[0].path, "m1", "nautilus source names what is served");
 });
 
 // A pill in a Logix routine offers no live write: Set value / Force by the

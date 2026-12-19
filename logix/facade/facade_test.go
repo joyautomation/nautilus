@@ -52,7 +52,12 @@ func spec() *logixserver.TagSurfaceSpec {
 
 func startController(t *testing.T) (int, *logixserver.TagStore) {
 	t.Helper()
-	schema, tags, name, err := logixserver.CompileSurface(spec())
+	return startControllerOn(t, spec())
+}
+
+func startControllerOn(t *testing.T, s *logixserver.TagSurfaceSpec) (int, *logixserver.TagStore) {
+	t.Helper()
+	schema, tags, name, err := logixserver.CompileSurface(s)
 	if err != nil {
 		t.Fatal(err)
 	}

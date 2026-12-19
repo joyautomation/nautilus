@@ -270,8 +270,8 @@ func runLogixServe(args []string) int {
 	return 0
 }
 
-// l5xMeta reads tag descriptions from an export, named the way the facade
-// names tags: controller scope bare, program scope "<Program>_<Tag>".
+// l5xMeta reads tag descriptions from an export, named as an import names
+// tags ("<Program>_<Tag>"); the facade finds the tag each one means.
 func l5xMeta(path string) (map[string]runtime.TagMeta, error) {
 	f, err := l5x.ParseFile(path)
 	if err != nil {

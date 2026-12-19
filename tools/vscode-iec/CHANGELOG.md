@@ -28,6 +28,9 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- A Logix routine's view and text show the live value of a member whose name is an IEC
+  keyword (`Motor.retain`), in a program and in an Add-On Instruction's instance. They
+  were blank.
 - Connect to Controller in an untrusted workspace writes nothing, says why, and offers
   Manage Workspace Trust. It used to save a workspace value that VS Code ignores there.
 - The status bar no longer says "program differs" for every Logix project that has

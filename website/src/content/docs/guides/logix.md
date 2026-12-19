@@ -286,6 +286,10 @@ time is in Logix Designer.
   (`--tags` narrows it with globs such as `"Program:MainProgram.*"`).
   Controller-scope tags keep their names. A program-scope tag is served as
   `<Program>_<Tag>`, because two programs may each have a `Sts`.
+- **A name that is an IEC keyword** (`retain`, `of`, `to`) has a `_` after it
+  in a project `naut logix import` writes. Serve shows a tag under the
+  controller's name (`retain`) and a structure's member under the project's
+  (`Motor.retain_`). A set-value and `naut test --target logix` take either.
 - **A struct tag's type is on `/api/meta`.** A UDT or Add-On Instruction
   instance is named by its controller type, so the editor's instance
   picker lists the controller's instances of a block (controller- and
