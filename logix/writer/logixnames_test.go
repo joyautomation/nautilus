@@ -69,8 +69,9 @@ const kwLadderBlock = `FUNCTION_BLOCK «Retain»
 VAR_INPUT «until» : BOOL; «Var_input» : REAL := 4.5; END_VAR
 VAR_OUTPUT «exit» : BOOL; END_VAR
 VAR_IN_OUT «type» : «Type»; END_VAR
-VAR «return» : TON; «end_if» : DINT := 3; «Else» : «Struct»; END_VAR
+VAR «return» : TON; «end_if» : DINT := 3; «Else» : «Struct»; «end_case» : CTU; END_VAR
 LD
+  RUNG none «until» «end_case»:CTU(PV := «end_if») ( «exit» )
   RUNG one «until» «return»:TON(PT := T#3S) ( «exit» )
   RUNG two «type».Sub.«while» { «end_if» := «type».«function» }
 END_LD
@@ -104,6 +105,7 @@ LD
   RUNG r3 «return».Q +«var» { «until» := «constant».«case»[1].Plain }
   RUNG r4 «var» «function»:READ(ID := 'line2', VAR_1 := '«retain»', RD_1 := «until») ( Line_Plain )
   RUNG r5 «var» «end_repeat»[«end_while»]:TON(PT := T#4S) ( «then» )
+  RUNG r5b «var» «end_repeat»[1]:TON(PT := T#5S) ( «then» )
   RUNG r6 «KEEP»
   RUNG r7 «repeat»:«Continue»(«constant» := «case»)
   RUNG r8 { Line_«else» := «repeat».«struct» * «case» }
@@ -363,9 +365,10 @@ func TestNamesLogixDoesNotTake(t *testing.T) {
 		{"a member", "p.ld", ladder("t : T;", "( t.not_ )"), "TYPE T : STRUCT\n not_ : BOOL;\nEND_STRUCT;\nEND_TYPE\n", "not_: on the controller this would be called NOT" + operator},
 		{"a type", "p.ld", ladder("t : Dint_;", "( t.x )"), "TYPE Dint_ : STRUCT\n x : BOOL;\nEND_STRUCT;\nEND_TYPE\n", "type Dint_: on the controller this would be called DINT, which is a type of Logix's own"},
 		{"a type, FBD", "p.fbd", chart("t : Real_;", "t.x := a"), "TYPE Real_ : STRUCT\n x : BOOL;\nEND_STRUCT;\nEND_TYPE\n", "t: type Real_: on the controller this would be called REAL, which is a type of Logix's own"},
+		{"an array's type, FBD", "p.fbd", chart("t : ARRAY[0..3] OF Real_;", "t[1].x := a"), "TYPE Real_ : STRUCT\n x : BOOL;\nEND_STRUCT;\nEND_TYPE\n", "t: type Real_: on the controller this would be called REAL, which is a type of Logix's own"},
 		{"a string type", "p.ld", ladder("t : String_;", "( a )"), "TYPE String_ : STRING; (* @logix STRING 12 *)\nEND_TYPE\n", "type String_: on the controller this would be called STRING, which is a type of Logix's own"},
 		{"a block", "p.ld", ladder("b : For_;", "b:For_()"), block("For_"), "block For_: on the controller this would be called FOR, which is an instruction of Logix's own"},
-		{"a word of ST", "p.st", text("If_ : BOOL;", "If_ := a;"), "", "If_: on the controller this would be called If, which Logix's structured text reads as a word of its own, and the routine names it in structured text"},
+		{"a word of ST", "p.st", text("If_ : BOOL;", "If_ := a;\nIf_ := If_;"), "", "If_: on the controller this would be called If, which Logix's structured text reads as a word of its own, and the routine names it in structured text"},
 		{"a word of ST in a block", "p.ld", ladder("b : B;", "b:B()"), strings.ReplaceAll(block("B"), "x", "to_"), "to_: on the controller this would be called to, which Logix's structured text reads as a word of its own, and block B names it in structured text"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -402,6 +405,30 @@ func TestNamesLogixDoesNotTake(t *testing.T) {
 		if _, diags, err := WriteRoutine(path, src, Options{Controller: "C", Libs: []string{"TYPE T : STRUCT\n to_ : BOOL;\nEND_STRUCT;\nEND_TYPE\n"}}); err != nil || len(diags) > 0 {
 			t.Errorf("%s: %v\n%s", path, err, joinDiags(diags))
 		}
+	}
+}
+
+// A Logix program's own tag is judged by its name there, in every language.
+func TestProgramTagOfALogixOperator(t *testing.T) {
+	opts := Options{Controller: "C", Program: "Line", ProgramTags: map[string]ProgramTag{"line_mod_": {"Line", "mod_"}}}
+	for path, body := range map[string]string{
+		"p.ld": "LD\n  RUNG r ( Line_mod_ )\nEND_LD", "p.st": "Line_mod_ := TRUE;", "p.fbd": "FBD\n  NETWORK\n  Line_mod_ := TRUE\nEND_FBD",
+	} {
+		_, diags, err := WriteRoutine(path, "PROGRAM P\nVAR_EXTERNAL\n  Line_mod_ : BOOL;\nEND_VAR\n"+body+"\nEND_PROGRAM\n", opts)
+		if err != nil || len(diags) != 1 || diags[0].Rule != ruleName || !strings.Contains(diags[0].Message, "on the controller this would be called MOD") {
+			t.Errorf("%s: %v\n%s", path, err, joinDiags(diags))
+		}
+	}
+}
+
+// Two of the manifest's tags that are one on the controller, which a caller
+// that does not check the project (an emulation) would otherwise write as
+// two tags of one name.
+func TestTwoTagsOfOneControllerName(t *testing.T) {
+	src := "PROGRAM P\nVAR_EXTERNAL\n  retain_ : BOOL;\nEND_VAR\nLD\n  RUNG r ( retain_ )\nEND_LD\nEND_PROGRAM\n"
+	_, diags, err := Write(src, Options{Controller: "C", AllTags: true, Tags: map[string]string{"retain_": "BOOL", "Retain": "BOOL"}})
+	if err != nil || len(diags) != 1 || diags[0].Rule != ruleName || !strings.Contains(diags[0].Message, "tags Retain and retain_ are both the controller's") {
+		t.Errorf("%v\n%s", err, joinDiags(diags))
 	}
 }
 

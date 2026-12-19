@@ -90,6 +90,10 @@ func TestLogixProgramTagMarks(t *testing.T) {
 			t.Errorf("%s: want %q, got %q", c.tg.Name, c.wants, probs)
 		}
 	}
+	// One tag twice is the manifest's own problem, not two names of one.
+	if probs := l.ProgramProblems(tasks, []TagConfig{{Name: "Run"}, {Name: "run"}}); len(probs) != 0 {
+		t.Errorf("a tag listed twice is reported as two names: %v", probs)
+	}
 	// Without a record, a mark has nothing to name.
 	var none *LogixTarget
 	if probs := none.ProgramProblems(tasks, []TagConfig{tag("Line_Shared", "Line")}); len(probs) != 1 {

@@ -68,7 +68,7 @@ func (lw *lowered) namesForLogix() {
 		u.Name = l5x.LogixName(u.Name)
 		for i := range u.Members {
 			m := &u.Members[i]
-			m.Name, m.DataType, m.host = l5x.LogixName(m.Name), l5x.LogixName(m.DataType), l5x.LogixName(m.host)
+			m.Name, m.DataType = l5x.LogixName(m.Name), l5x.LogixName(m.DataType)
 			typ(m.Struct)
 		}
 	}
@@ -188,13 +188,11 @@ func (lw *lowered) refuseLogixNames() {
 // reads as a word of its own (if_ would be IF). A member is none: it stands
 // after a dot.
 func (lw *lowered) refuseSTWords(text, where string, lineOf func(string) int) {
-	said := map[string]bool{}
 	l5x.EachIdent(text, true, func(name string, member bool) {
 		was := l5x.LogixName(name)
-		if member || was == name || said[strings.ToLower(name)] || !logixSTWords[strings.ToUpper(was)] {
+		if member || was == name || !logixSTWords[strings.ToUpper(was)] {
 			return
 		}
-		said[strings.ToLower(name)] = true
 		lw.diag(ruleName, lineOf(name), "", "%s: on the controller this would be called %s, which Logix's structured text reads as a word of its own, and %s names it in structured text; give it another name", name, was, where)
 	})
 }
