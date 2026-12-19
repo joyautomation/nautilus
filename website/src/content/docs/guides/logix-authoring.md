@@ -475,7 +475,7 @@ END_TYPE
 | `vendor` | `FUNCTION_BLOCK` | text, `""` for an empty one | none: no Vendor attribute is written | its vendor |
 | `class` | `FUNCTION_BLOCK` | `Standard`, `Safety`, `none` | `Standard` | its class; `none` is an export that states no Class attribute |
 | `created-by`, `created-date`, `edited-by`, `edited-date`, `software-revision` | `FUNCTION_BLOCK` | text | the writer's own (`nautilus`, `2026-01-01T00:00:00.000Z`, the target's version) | the definition's header as an import carried it |
-| `not-carried` | `FUNCTION_BLOCK` | the local tags and their types, like `"H : Sealed1"` | none | local tags of the controller's Add-On Instruction that the import could not declare, because their type is [source-protected](#definitions-no-program-uses). `naut logix write` of the whole project and a download that would send the block are refused: they would take the tags off the controller. Delete the key to send the block without them all the same |
+| `not-carried` | `FUNCTION_BLOCK` | the local tags and their types, like `"H : Sealed1"` | none | local tags of the controller's Add-On Instruction that the import could not declare, because their type is [source-protected](#definitions-no-program-uses). `naut logix write` of the whole project and a download that would send the block are refused: they would take the tags off the controller. Deleting the key says you want the block without those tags: a download then removes them on the controller, and `naut logix diff` shows them as CHANGED |
 | `description` | `FUNCTION_BLOCK` | text, `$` escapes a quote (`$"`), a line break (`$N`) and `$$` | a generated line | the definition's Description; `""` writes none |
 
 `naut logix import` writes the pragma wherever the upload is not at the
