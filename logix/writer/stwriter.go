@@ -93,7 +93,7 @@ func WriteST(src string, opts Options) ([]byte, []Diag, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	lw.refuseCarried()
+	lw.refuseUnsendable()
 	if len(lw.diags) > 0 {
 		return nil, lw.diags, nil
 	}

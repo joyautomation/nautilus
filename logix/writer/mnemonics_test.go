@@ -52,6 +52,15 @@ func TestMnemonicsAreCorpusVocabulary(t *testing.T) {
 			t.Errorf("writer emits %s, which no surveyed export contains", m)
 		}
 	}
+	// What only an import's mark names is the controller's own; the writer
+	// must not pick it by itself.
+	for _, m := range MarkedMnemonics {
+		for _, own := range Mnemonics {
+			if m == own {
+				t.Errorf("%s is written only where an import's mark names it, and Mnemonics lists it too", m)
+			}
+		}
+	}
 	// The editor captions that are NOT neutral text must never creep in.
 	for _, caption := range []string{"GEQ", "GRT", "LEQ", "LES", "EQU", "NEQ", "MOV", "LIM"} {
 		for _, m := range Mnemonics {

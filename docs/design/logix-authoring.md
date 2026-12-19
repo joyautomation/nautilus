@@ -1081,7 +1081,12 @@ in Logix's expression spelling (`SQRT`→`SQR`, `TRUNC`→`TRN`, `EXPT`→`**`,
 TIME literals as milliseconds); a compare with an expression operand is a
 `CMP`. `MOD`, `NEG`, `SQR`, `XPY` exist as instructions too, but no export
 in the corpus carries them, so those shapes go through `CPT`, which the
-corpus does (the mnemonic allowlist rule from Phase A). Refused by rule
+corpus does (the mnemonic allowlist rule from Phase A). An import marks the
+box it read where the shape names another one (`(* @logix CPT *)`, `CLR`,
+`NEG`, `MOD`; 2026-12-19), and the writer gives that one back while it states
+the value: the mark is the controller's own mnemonic, so it needs no entry in
+the corpus. `SQR` and `XPY` are not marked: Logix Designer v36 renamed them
+(`SQRT`, `EXPT`), so the name depends on the version. Refused by rule
 (`logix/data-op`): an assignment of a comparison or boolean (drive the
 BOOL with a coil), and functions Logix cannot spell (MIN, MAX, LIMIT, SEL,
 MUX, strings, shifts). The round-trip comparator checks both.
@@ -2071,8 +2076,9 @@ in `definitions.L5X` (`target.logix.definitions`), and the writer puts it
 back.
 
 - **Why not from source.** Their source is in `lib/` too, but it is not
-  always faithful: a lone `CPT` comes back as `ADD`, and a type's hidden
-  `BIT` host member is lost. Nothing would show that on a definition nobody
+  always faithful: an `XPY` comes back as a `CPT`, and a BOOL in a host that
+  is no hidden SINT loses it. (A lone `CPT` and a type's usual hidden hosts
+  are carried since 2026-12-19, `@logix CPT` and `@logix bit`.) Nothing would show that on a definition nobody
   runs, so the bytes go back instead.
 - **One decision.** `cmd/naut` (`decideDefinitions`) compares what the
   writer makes from source with the file and gives every write and the diff

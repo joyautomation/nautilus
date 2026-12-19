@@ -70,6 +70,12 @@ func TestScanLeavesTheOlderMarkersAlone(t *testing.T) {
 	if len(fs) != 0 || len(errs) != 0 {
 		t.Errorf("found %v %v", fs, errs)
 	}
+	// The box an assignment was (logix/writer/box.go).
+	for _, m := range []string{"CPT", "CLR", "NEG", "MOD"} {
+		if fs, errs := Scan("PROGRAM p\nLD\n  RUNG r0\n    { x := -y (* @logix " + m + " *) }\nEND_LD\nEND_PROGRAM\n"); len(fs) != 0 || len(errs) != 0 {
+			t.Errorf("%s: found %v %v", m, fs, errs)
+		}
+	}
 	// A rung kept as Logix text is lang/ld's to read, not an attribute; but
 	// only in a RUNG header's first comment, where lang/ld reads it.
 	for _, misplaced := range []string{
@@ -236,6 +242,47 @@ func TestEscapeRoundTrips(t *testing.T) {
 		}
 		if got := Unescape(e); got != s {
 			t.Errorf("%q -> %q -> %q", s, e, got)
+		}
+	}
+}
+
+// bit: on a member of a type, the host and the bit; nowhere else.
+func TestScanBit(t *testing.T) {
+	member := func(p string) string {
+		return "TYPE\n  T : STRUCT\n    (* @logix " + p + " *)\n    A : BOOL;\n  END_STRUCT;\nEND_TYPE\n"
+	}
+	fs, errs := Scan(member(`external-access: "Read Only", bit: ZZZZZZZZZZT_1.7`))
+	if len(errs) != 0 || len(fs) != 1 || fs[0].Bit != "ZZZZZZZZZZT_1.7" {
+		t.Fatalf("found %v %v", fs, errs)
+	}
+	if got := fs[0].Text(); got != `@logix external-access: "Read Only", bit: ZZZZZZZZZZT_1.7` {
+		t.Errorf("printed back as %s", got)
+	}
+	for _, bad := range []string{"Host.8", "Host", "Host.", ".1", "Host.12", "Ho st.1", "1Host.1"} {
+		if _, errs := Scan(member("bit: " + bad)); len(errs) != 1 || !strings.Contains(errs[0].Msg, "use the host and the bit") {
+			t.Errorf("bit: %s: %v", bad, errs)
+		}
+	}
+	if _, errs := Scan("PROGRAM p\nVAR\n  a : BOOL; (* @logix bit: Host.1 *)\nEND_VAR\nEND_PROGRAM\n"); len(errs) != 1 || !strings.Contains(errs[0].Msg, "@logix bit does not apply to a program tag") {
+		t.Errorf("on a program's tag: %v", errs)
+	}
+}
+
+// not-carried: on a block, text as it stands; nowhere else, and not empty.
+func TestScanNotCarried(t *testing.T) {
+	fs, errs := Scan("(* @logix not-carried: \"H : Sealed1, K : Sealed2[4]\" *)\nFUNCTION_BLOCK B\nEND_FUNCTION_BLOCK\n")
+	if len(errs) != 0 || len(fs) != 1 || fs[0].NotCarried != "H : Sealed1, K : Sealed2[4]" {
+		t.Fatalf("found %v %v", fs, errs)
+	}
+	if got := fs[0].Text(); got != `@logix not-carried: "H : Sealed1, K : Sealed2[4]"` {
+		t.Errorf("printed back as %s", got)
+	}
+	for src, want := range map[string]string{
+		"(* @logix not-carried: \"\" *)\nFUNCTION_BLOCK B\nEND_FUNCTION_BLOCK\n":          "name the local tags",
+		"PROGRAM p\nVAR\n  a : BOOL; (* @logix not-carried: H *)\nEND_VAR\nEND_PROGRAM\n": "does not apply to a program tag",
+	} {
+		if _, errs := Scan(src); len(errs) != 1 || !strings.Contains(errs[0].Msg, want) {
+			t.Errorf("want %q: %v", want, errs)
 		}
 	}
 }

@@ -76,6 +76,12 @@ type Options struct {
 	// check: disable:, lower-case IDs). Warn is not called for them.
 	// Another rule named here (an error) is not switched off.
 	Quiet map[string]bool
+	// NeverSentWhole says no whole project written with these options is
+	// ever sent: it is rendered for the diff, and for the plans that send
+	// single routines by it. A block the project holds in part (@logix
+	// not-carried) is then written as it is, so the rest can be compared.
+	// Left out, such a block refuses the write.
+	NeverSentWhole bool
 	// Controller is the Logix controller (project) name. Default: the
 	// nautilus PROGRAM name.
 	Controller string
@@ -467,7 +473,7 @@ func Write(src string, opts Options) ([]byte, []Diag, error) {
 		return nil, nil, err
 	}
 	lw := lowerSrc(m, src, opts)
-	lw.refuseCarried()
+	lw.refuseUnsendable()
 	if len(lw.diags) > 0 {
 		return nil, lw.diags, nil
 	}

@@ -217,7 +217,7 @@ func (lw *lowered) resolveAOI(name string, line int) (*aoiDef, bool) {
 		return nil, false
 	}
 	if pf, has := lw.aoiPragma(src, name); has {
-		if !lw.checkPragmaFor(pf, "", "block "+name, true, false, "revision", "vendor", "class", "description", "created-by", "created-date", "edited-by", "edited-date", "software-revision") {
+		if !lw.checkPragmaFor(pf, "", "block "+name, true, false, "revision", "vendor", "class", "description", "created-by", "created-date", "edited-by", "edited-date", "software-revision", "not-carried") {
 			return nil, false
 		}
 		a.revision, a.vendor, a.class = pf.Revision, pf.Vendor, pf.Class

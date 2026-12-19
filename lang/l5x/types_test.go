@@ -1,6 +1,7 @@
 package l5x
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -26,8 +27,8 @@ func TestTypesRendersUserUDTs(t *testing.T) {
 		}
 	}
 	// The hidden SINT that hosts the BOOLs is Logix's storage detail, not
-	// a member of the type anyone authored.
-	if strings.Contains(src, "ZZZZZZZZZZ") {
+	// a member of the type anyone authored: only a pragma names it.
+	if regexp.MustCompile(`(?m)^\s*ZZZZZZZZZZ`).MatchString(src) {
 		t.Errorf("hidden bit host leaked into the type:\n%s", src)
 	}
 	// Class="IO" shapes are not project code and stay out unless asked for.

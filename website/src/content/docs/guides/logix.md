@@ -201,7 +201,9 @@ has to leave descriptions empty. Reading the L5X recovers them.
 
 UDTs come across as real IEC types. A Logix UDT has no BOOL members — an
 authored BOOL is exported as a hidden byte host plus `BIT` overlays — so
-nautilus drops the hosts and declares the BOOLs you actually wrote:
+nautilus declares the BOOLs you actually wrote. The import also notes each
+one's bit (`@logix bit`), so a write gives the
+[hidden hosts back](/guides/logix-authoring/#attributes-on-members-parameters-and-blocks-logix):
 
 ```
 Analog_Input : STRUCT
@@ -209,6 +211,7 @@ Analog_Input : STRUCT
   EU : REAL;
   Alarms : Limits;
   History : ARRAY [0..9] OF REAL;
+  (* @logix bit: ZZZZZZZZZZAnalog_In6.0 *)
   Fault : BOOL;
 END_STRUCT;
 ```

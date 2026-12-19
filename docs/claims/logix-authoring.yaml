@@ -120,7 +120,8 @@ claims:
       becomes `CMP`), and `{ y := expr }` becomes `MOVE`, `ADD`, `SUB`,
       `MUL` or `DIV` for one operation on plain operands, `ABS` for
       `ABS(x)`, and `CPT` for anything else (`MOD`, unary `-`, `SQRT` as
-      `SQR`, `**` or `EXPT`, nested expressions).
+      `SQR`, `**` or `EXPT`, nested expressions). An imported box that was
+      another instruction than its shape names says so (LGA-092).
     source: "#what-the-target-accepts"
     tests:
       - go ./logix/writer TestAssignmentsAndExpressionCompares
@@ -2128,3 +2129,61 @@ claims:
     note: >-
       The order was measured with v38 SDK builds (every other order and count
       tried is refused) and read back on an Echo, not in CI.
+
+  - id: LGA-092
+    claim: >-
+      A lone CPT, a CLR, a NEG and a MOD of an import go back to the
+      controller as the instruction they were, named on the assignment
+      (`(* @logix CPT *)`), for as long as that box states the value. An
+      assignment without the name is written by its shape, as before. SQR and
+      XPY go back as a CPT.
+    source: "#the-instruction-a-box-was"
+    tests:
+      - go ./logix/importer TestDataBoxesGoBackAsTheInstructionTheyWere
+      - go ./logix/importer TestPresetBoxesGoBackAsTheInstructionTheyWere
+      - go ./logix/importer TestPresetBoxesOfATimerNothingRuns
+      - go ./logix/importer TestDataBoxMarkOnlyWhereTheShapeNamesAnother
+      - go ./logix/importer TestDataBoxesWithoutMarksAreWrittenByShape
+      - go ./logix/importer TestDataBoxMarkAfterAnEdit
+
+  - id: LGA-093
+    claim: >-
+      A type's BOOLs go back as the bits of the hidden SINTs Studio keeps them
+      in (`@logix bit`), the type's members as the upload has them, attribute
+      for attribute, and a tag's values on the same bits. Once an edit has
+      made another shape of them they are plain BOOLs. An import names a type
+      whose bits it cannot state (a host that is no hidden Decimal SINT, bits
+      out of order).
+    source: "#attributes-on-members-parameters-and-blocks-logix"
+    tests:
+      - go ./cmd/naut TestLogixTypeGoesBackWithItsBitHosts
+      - go ./cmd/naut TestLogixDownloadValuesOfATypeWithBitHosts
+      - go ./cmd/naut TestLogixKeptDataOfATypeWithBitHosts
+      - go ./cmd/naut TestLogixTypeWithBitHostsEdited
+      - go ./cmd/naut TestLogixTypeImportedWithoutBits
+      - go ./cmd/naut TestLogixImportNamesBitsItCannotState
+      - go ./cmd/naut TestLogixUnusedDefinitionUsedAndFaithful
+      - go ./logix/pragma TestScanBit
+    note: >-
+      Offline. The same definition went to an Echo as the upload's own bytes
+      (LGA-085), not as the writer's text.
+
+  - id: LGA-094
+    claim: >-
+      An Add-On Instruction with a local tag of a source-protected type says so
+      after an import (`@logix not-carried`), and every write or download of
+      the whole project that would send the block without the tag is refused,
+      by flag and from the editor, naming the block, the tag and its type.
+      Routines of a recorded project still go, online, with --onto and by a
+      download, and the controller's block stays.
+    source: "#definitions-no-program-uses"
+    tests:
+      - go ./cmd/naut TestLogixBlockWithoutItsSealedLocalIsNotSent
+      - go ./cmd/naut TestLogixServeBlockWithoutItsSealedLocal
+      - go ./cmd/naut TestLogixSealedLocalStaysWhereRoutinesAreSent
+      - go ./cmd/naut TestLogixImportNamesTheSealedLocals
+      - go ./cmd/naut TestLogixNeverSentWholeIsSaidByTheDiffAlone
+      - go ./logix/writer TestBlockWithoutALocalOfTheControllers
+      - go ./logix/pragma TestScanNotCarried
+    note: >-
+      In CI against a stand-in for logixd and the controller.

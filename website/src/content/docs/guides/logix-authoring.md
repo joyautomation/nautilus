@@ -124,7 +124,7 @@ below). SFC is not in the subset yet.
 | coils `( X )` `( S X )` `( R X )`, at the right end, mid-rung or in a branch leg | `OTE` `OTL` `OTU`, where the coil sits |
 | edges `+X` `-X`, edge coils `( P X )` `( N X )` | `ONS` `OSF` with generated storage bits; an edge coil mid-rung or in a leg is `OSR` `OSF`, which pass the power on as the coil does |
 | compares `GT GE LT LE EQ NE` | the compare instructions; an expression operand becomes `CMP` |
-| `{ y := expr }` | `MOVE`, `ADD`, `SUB`, `MUL` or `DIV` for one operation on plain operands, `ABS` for `ABS(x)`, and `CPT` for anything else: `MOD`, unary `-`, `SQRT` (as `SQR`), `**` or `EXPT`, and nested expressions |
+| `{ y := expr }` | `MOVE`, `ADD`, `SUB`, `MUL` or `DIV` for one operation on plain operands, `ABS` for `ABS(x)`, and `CPT` for anything else: `MOD`, unary `-`, `SQRT` (as `SQR`), `**` or `EXPT`, and nested expressions. An imported box that was another instruction [says so](#the-instruction-a-box-was) |
 | `t:TON` `t:TOF`, `c:CTU` | ladder: `TON` `TOF` `CTU` on `TIMER` / `COUNTER` tags. ST: `TONR(t)` (with `t.Reset := NOT IN`, so it clears when `IN` drops, as a TON does), `TOFR(t)` and `CTUD(c)` on `FBD_TIMER` / `FBD_COUNTER` tags. Both: `t.Q`→`t.DN`, `t.ET`→`t.ACC`, `c.CV`→`c.ACC` |
 | `t:TONR` (with `dialect: logix`) | ladder: a `TON` with a `RES(t)` rung ahead of it; ST: `TONR(t);` on an `FBD_TIMER` |
 | `FIRST_SCAN()`, `/FIRST_SCAN()` | `XIC(S:FS)`, `XIO(S:FS)`; `S:FS` in ST |
@@ -468,12 +468,14 @@ END_TYPE
 | `required` | block parameter | `true`, `false` | Input and InOut `true`, Output `false` | whether a call must wire it |
 | `visible` | block parameter | `true`, `false` | `true` | whether the instruction shows the pin |
 | `hidden` | UDT member | `true`, `false` | `false` | whether Studio hides the member |
+| `bit` | UDT member (a `BOOL`) | a host and a bit, like `ZZZZZZZZZZPanel1.0` | none | the bit it is of a SINT that Studio adds to the type and hides. The import writes it for every BOOL of a type, and the writer puts the same hosts back. Once an edit has made another shape (a BOOL added without one, a bit used twice), they are all written as plain BOOLs, and Studio packs them itself |
 | `constant` | program tag (a program's `VAR`) | `true`, `false` | `false` | a Logix Constant tag: logic may not write it |
 | `pre-of` | block local, program tag (a `DINT`) | a timer or counter instance, `t` or `Ts[2]` | none | the variable stands for that block's `.PRE`: no tag is written, every use is spelled `t.PRE`, and its value is the PRE in the tag's data. The import writes it for a box that writes `t.PRE` |
 | `revision` | `FUNCTION_BLOCK` | `major.minor`, like `2.1` | `1.0` | the Add-On Instruction's revision |
 | `vendor` | `FUNCTION_BLOCK` | text, `""` for an empty one | none: no Vendor attribute is written | its vendor |
 | `class` | `FUNCTION_BLOCK` | `Standard`, `Safety`, `none` | `Standard` | its class; `none` is an export that states no Class attribute |
 | `created-by`, `created-date`, `edited-by`, `edited-date`, `software-revision` | `FUNCTION_BLOCK` | text | the writer's own (`nautilus`, `2026-01-01T00:00:00.000Z`, the target's version) | the definition's header as an import carried it |
+| `not-carried` | `FUNCTION_BLOCK` | the local tags and their types, like `"H : Sealed1"` | none | local tags of the controller's Add-On Instruction that the import could not declare, because their type is [source-protected](#definitions-no-program-uses). `naut logix write` of the whole project and a download that would send the block are refused: they would take the tags off the controller. Deleting the key says you want the block without those tags: a download then removes them on the controller, and `naut logix diff` shows them as CHANGED |
 | `description` | `FUNCTION_BLOCK` | text, `$` escapes a quote (`$"`), a line break (`$N`) and `$$` | a generated line | the definition's Description; `""` writes none |
 
 `naut logix import` writes the pragma wherever the upload is not at the
@@ -636,6 +638,22 @@ name. A rung with no nautilus form is never guessed at:
 A ladder `TND` comes in as the `( RETURN )` coil and goes back out as `TND`:
 both end only the routine they are in (a main routine, a called routine or an
 Add-On Instruction's logic). It must be the last element of its rung.
+
+### The instruction a box was
+
+`{ d := a + b }` is what both `ADD(a,b,d)` and `CPT(d,a + b)` compute. Where
+the controller's instruction is not the one the writer picks for that shape,
+the import names it on the assignment, and it goes back as it was:
+
+```
+{ d := a + b (* @logix CPT *) }    { n := 0 (* @logix CLR *) }
+{ d := -a (* @logix NEG *) }       { n := a MOD 3 (* @logix MOD *) }
+```
+
+The name says which box, and nothing about the value. Change the value to one
+that box can't state, and the writer picks the instruction from the shape
+again; delete the comment for the same. An `SQR` and an `XPY` have no such name
+and go back as a `CPT`: Logix Designer 36 renamed both (`SQRT`, `EXPT`).
 
 An ST routine comes in as written, but for what Logix spells otherwise
 (each a fixed mapping, on the line the export has it): a string
@@ -871,7 +889,12 @@ A missing or edited `definitions.L5X` is an error
 in `naut check`, so it stops every command that checks the project first.
 
 A source-protected Add-On Instruction is kept the same way. Whether Logix
-Designer takes it back from such a file has not been measured.
+Designer takes it back from such a file has not been measured. A block with a
+local tag of such a type is [marked `not-carried`](#attributes-on-members-parameters-and-blocks-logix),
+and is not sent without it: a project that records its Logix programs still
+sends its routines (online, `--onto`, a download) and leaves the controller's
+block as it is. A project of one ladder or ST routine can't: make the change in
+Logix Designer. The import's notes name such a tag; `naut check` doesn't.
 
 A download is refused before anything is sent, with the same words as the
 write. After it, the check of what the controller holds also looks for each
