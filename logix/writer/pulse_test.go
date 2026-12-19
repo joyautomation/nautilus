@@ -121,18 +121,18 @@ func TestPulseRefused(t *testing.T) {
 
 // RungTexts gives each rung of a program or block as the writer spells it.
 func TestRungTexts(t *testing.T) {
-	prog, err := RungTexts(dropUnused(strings.Replace(pulseProg(pulseRung+"{ N := 1 }"), " g : Gate;", "", 1)), "")
+	prog, err := RungTexts(dropUnused(strings.Replace(pulseProg(pulseRung+"{ N := 1 }"), " g : Gate;", "", 1)), "", "", nil)
 	if err != nil || strings.Join(prog, "|") != "XIC(A)XIC(B)ONS(Os1)MOVE(1,N);" {
 		t.Errorf("program: %q %v", prog, err)
 	}
-	block, err := RungTexts(pulseLib, "Gate")
+	block, err := RungTexts(pulseLib, "Gate", "", nil)
 	if err != nil || strings.Join(block, "|") != "XIC(Open)GT(Level,1)OTE(Pass);" {
 		t.Errorf("block: %q %v", block, err)
 	}
-	if _, err := RungTexts(onsProg("RUNG r\n  A X:R_TRIG() ( Y )"), ""); err == nil {
+	if _, err := RungTexts(onsProg("RUNG r\n  A X:R_TRIG() ( Y )"), "", "", nil); err == nil {
 		t.Error("want the writer's refusal")
 	}
-	if _, err := RungTexts(strings.Replace(pulseLib, "Level : DINT", "Level : LINT", 1), "Gate"); err == nil {
+	if _, err := RungTexts(strings.Replace(pulseLib, "Level : DINT", "Level : LINT", 1), "Gate", "", nil); err == nil {
 		t.Error("want the writer's refusal of the block")
 	}
 }

@@ -95,6 +95,7 @@ END_VAR
 VAR
   «return» : TON; «exit» : «Retain»;
   «while» : BOOL; (* @logix radix: Binary *)
+  «end_for» : BOOL; «END_FUNCTION» : BOOL; «end_case» : BOOL; «end_type» : R_TRIG;
   «case» : REAL; Cnt : CTU; «function» : READ; «end_while» : DINT; «end_repeat» : ARRAY[0..2] OF TON;
   «repeat» : «Continue» := («constant» := 9.5);
 END_VAR
@@ -108,6 +109,9 @@ LD
   RUNG r5b «var» «end_repeat»[1]:TON(PT := T#5S) ( «then» )
   RUNG r6 «KEEP»
   RUNG r7 «repeat»:«Continue»(«constant» := «case»)
+  RUNG r9 (* @logix ONS «var»=«end_for» *) +«var» ( «then» )
+  RUNG r10 (* @logix ONS «end_type»=«END_FUNCTION» *) «var» «then» «end_type»:R_TRIG() { «until» := 4 }
+  RUNG r11 (* @logix OSR «end_case» *) «var» ( P «then» ) ( «end_case» )
   RUNG r8 { Line_«else» := «repeat».«struct» * «case» }
 END_LD
 END_PROGRAM

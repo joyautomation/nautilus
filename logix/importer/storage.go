@@ -537,11 +537,11 @@ func (rt *routine) pulseBack(bodies [][]string, want string) *refusal {
 	if one.kind == "FUNCTION_BLOCK" {
 		block = one.name
 	}
-	got, err := writer.RungTexts(string(one.source("")), block, sourcesOf(libs)...)
+	got, err := writer.RungTexts(string(one.source("")), block, rt.sc.promoted, rt.programTags(want), sourcesOf(libs)...)
 	if err != nil {
 		return refuse("ONS", "a one-shot mid-rung on a rung the Logix writer refuses once it is ladder (%v)", err)
 	}
-	if !slices.Contains(got, rt.projectNames(strings.TrimSpace(want))) {
+	if !slices.Contains(got, strings.TrimSpace(want)) {
 		return refuse("ONS", "a one-shot mid-rung on a rung the Logix writer would spell another way than the controller has it")
 	}
 	err = set.compiles(string(one.source("")), libs)
@@ -551,24 +551,21 @@ func (rt *routine) pulseBack(bodies [][]string, want string) *refusal {
 	return nil
 }
 
-// projectNames is rung text with a split program's own tags as the project
-// names them, <Program>_<Tag>: a project write gives them their names back.
-func (rt *routine) projectNames(text string) string {
-	if rt.sc.promoted == "" {
-		return text
-	}
+// programTags is the split program's own tags that the rung text names, by
+// the names the project has for them, <Program>_<Tag>: the writer gives them
+// their own back.
+func (rt *routine) programTags(text string) map[string]writer.ProgramTag {
 	refs, err := l5x.RungOperands(text)
-	if err != nil {
-		return text
+	if rt.sc.promoted == "" || err != nil {
+		return nil
 	}
-	rename := map[string]string{}
+	own := map[string]writer.ProgramTag{}
 	for _, base := range refs.Tags {
-		own := l5x.Ident(rt.sc.promoted) + "_" + base
-		if f := rt.sc.lookup(base); f != nil && strings.EqualFold(f.name, own) {
-			rename[strings.ToLower(base)] = own
+		if f := rt.sc.lookup(base); f != nil && f.tag != nil && f.tag.Scope != "" {
+			own[strings.ToLower(f.name)] = writer.ProgramTag{Program: rt.sc.promoted, Name: f.tag.Name}
 		}
 	}
-	return l5x.RenameIdents(text, rename, false)
+	return own
 }
 
 // srcPosRe is an error's place in the source compiles made up.
