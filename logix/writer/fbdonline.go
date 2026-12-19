@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/ir"
+	"github.com/joyautomation/nautilus/lang/l5x"
 )
 
 // The FBD routine's online edit (logix/deploy).
@@ -49,7 +50,7 @@ func WriteFBDOnline(src string, opts Options) ([]byte, []CodeValue, []Diag, erro
 			if wired[k+"."+strings.ToLower(s.member)] {
 				continue
 			}
-			vals = append(vals, CodeValue{Scope: t.scope, Tag: t.name, Member: s.member, Value: s.value, Kind: SettingKind, Pin: s.pin, Time: s.time, Call: s.call})
+			vals = append(vals, CodeValue{Scope: t.scope, Tag: l5x.LogixName(t.name), Member: l5x.LogixName(s.member), Value: s.value, Kind: SettingKind, Pin: s.pin, Time: s.time, Call: s.call})
 		}
 	}
 	return w.routine(true), vals, nil, nil
@@ -121,7 +122,7 @@ func FBDTimerPresets(src string, opts Options) ([]CodeValue, error) {
 		if t.dataType != "FBD_TIMER" {
 			continue
 		}
-		v := CodeValue{Scope: t.scope, Tag: t.name, Member: "PRE", Kind: "TIMER"}
+		v := CodeValue{Scope: t.scope, Tag: l5x.LogixName(t.name), Member: "PRE", Kind: "TIMER"}
 		switch from := wired[strings.ToLower(t.name)]; {
 		case len(from) == 1 && from[0].kind == "IRef" && isInt(from[0].operand):
 			v.Value = from[0].operand

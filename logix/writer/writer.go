@@ -59,6 +59,7 @@ import (
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/ir"
+	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/lang/ld"
 	"github.com/joyautomation/nautilus/lang/lint"
 	"github.com/joyautomation/nautilus/lang/st"
@@ -218,6 +219,7 @@ func (o Options) withDefaults(program string) Options {
 			*p = v
 		}
 	}
+	program = l5x.LogixName(program) // PROGRAM Retain_ is the controller's Retain
 	def(&o.Controller, program)
 	def(&o.Program, program)
 	def(&o.Routine, "MainRoutine")
@@ -719,6 +721,7 @@ func lowerSrc(m *ld.Model, src string, opts Options) *lowered {
 	lw.checkCarriedMessages()
 	lw.programTagsBack()
 	lw.side()
+	lw.namesForLogix()
 	return lw
 }
 
@@ -1137,6 +1140,11 @@ func (lw *lowered) checkTagName(name string, external bool, line int) bool {
 // checkNameAs judges name, the one Logix gets, and reports it as shown.
 // prefix is what nautilus's name has ahead of it.
 func (lw *lowered) checkNameAs(shown, name, prefix string, line int, rung string) bool {
+	if word, ok := l5x.OperatorName(name); ok {
+		lw.diag(ruleName, line, rung, "%s", operatorWhy(shown, word))
+		return false
+	}
+	name = l5x.LogixName(name)
 	switch {
 	case !nameRe.MatchString(name):
 		lw.diag(ruleName, line, rung, "%s: a Logix tag name is letters, digits and underscores, starting with a letter or underscore; rename it", shown)

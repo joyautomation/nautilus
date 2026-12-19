@@ -11,6 +11,7 @@ import (
 	"github.com/joyautomation/nautilus/lang/fbcatalog"
 	"github.com/joyautomation/nautilus/lang/fbd"
 	"github.com/joyautomation/nautilus/lang/ir"
+	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/lang/lint"
 	"github.com/joyautomation/nautilus/lang/st"
 	"github.com/joyautomation/nautilus/logix/fbdmap"
@@ -1638,7 +1639,7 @@ func (el *fbdEl) visiblePins() string {
 		return strings.Join(out, " ")
 	}
 	for p := range show {
-		out = append(out, p)
+		out = append(out, l5x.LogixName(p))
 	}
 	sort.Strings(out)
 	return strings.Join(out, " ")
@@ -1683,7 +1684,7 @@ func (w *fbdWriter) emit(b *strings.Builder) {
 				case "Block":
 					wr(`<Block Type="%s" ID="%d" X="%d" Y="%d" Operand="%s" VisiblePins="%s" HideDesc="false"/>`, el.typ, el.id, el.x, el.y, attr(w.logixOperand(el.operand)), el.visiblePins())
 				case "AddOnInstruction":
-					wr(`<AddOnInstruction Name="%s" ID="%d" X="%d" Y="%d" Operand="%s" VisiblePins="%s" HideDesc="false"/>`, attr(el.name), el.id, el.x, el.y, attr(w.logixOperand(el.operand)), el.visiblePins())
+					wr(`<AddOnInstruction Name="%s" ID="%d" X="%d" Y="%d" Operand="%s" VisiblePins="%s" HideDesc="false"/>`, attr(l5x.LogixName(el.name)), el.id, el.x, el.y, attr(w.logixOperand(el.operand)), el.visiblePins())
 				}
 			}
 		}
@@ -1698,11 +1699,11 @@ func (w *fbdWriter) emit(b *strings.Builder) {
 				}
 				s := fmt.Sprintf(`<%s FromID="%d"`, tag, l.from.id)
 				if l.fromParam != "" {
-					s += fmt.Sprintf(` FromParam="%s"`, attr(l.fromParam))
+					s += fmt.Sprintf(` FromParam="%s"`, attr(l5x.LogixName(l.fromParam)))
 				}
 				s += fmt.Sprintf(` ToID="%d"`, l.to.id)
 				if l.toParam != "" {
-					s += fmt.Sprintf(` ToParam="%s"`, attr(l.toParam))
+					s += fmt.Sprintf(` ToParam="%s"`, attr(l5x.LogixName(l.toParam)))
 				}
 				wr(`%s/>`, s)
 			}
@@ -1729,8 +1730,9 @@ func (w *fbdWriter) emitTags(b *strings.Builder, scope string, online bool) {
 		b.WriteByte('\n')
 	}
 	wr(`<Tags Use="Context">`)
-	for _, t := range list {
-		ext, rx, cst := w.tagAttrs(t)
+	for _, project := range list {
+		ext, rx, cst := w.tagAttrs(project)
+		t := project.forLogix()
 		rdx := radixOrDecimal(t.dataType)
 		if rx != "" {
 			rdx = rx
@@ -1878,6 +1880,18 @@ func fbdTimerData(dataType string, data []fbdMember) (l5k string, full []fbdMemb
 		{"Status", "DINT", "16#0000_0000"}, {"InstructFault", "BOOL", "0"}, {"PresetInv", "BOOL", "0"},
 	}
 	return "[1,0," + pre + ",0,0,0,0,0,0,4,0,0]", full, true
+}
+
+// forLogix is the tag under the controller's names (l5x.LogixName); the
+// writer's own table keeps the project's.
+func (t *fbdTag) forLogix() *fbdTag {
+	out := *t
+	out.name, out.dataType = l5x.LogixName(t.name), l5x.LogixName(t.dataType)
+	out.aoi = append([]aoiMember(nil), t.aoi...)
+	for i := range out.aoi {
+		out.aoi[i].Name = l5x.LogixName(out.aoi[i].Name)
+	}
+	return &out
 }
 
 // routine is the Routine-target partial export of the lowered routine;

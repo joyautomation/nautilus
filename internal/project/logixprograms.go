@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"path"
 	"strings"
+
+	"github.com/joyautomation/nautilus/lang/l5x"
 )
 
 // One Logix program, several nautilus programs (target.logix.programs).
@@ -256,14 +258,10 @@ func (t *LogixTarget) programTagProblems(tags []TagConfig) []string {
 }
 
 // ProgramTagName is the Logix program tag a nautilus tag named
-// <program>_<Tag> stands for: Tag, and false when the name does not start
-// with the program's name and an underscore.
+// <program>_<Tag> stands for: Tag as the controller has it, and false when
+// the name does not start with the program's name and an underscore.
 func ProgramTagName(name, program string) (string, bool) {
-	pre := program + "_"
-	if len(name) <= len(pre) || !strings.EqualFold(name[:len(pre)], pre) {
-		return "", false
-	}
-	return name[len(pre):], true
+	return l5x.ProgramTagName(name, program)
 }
 
 // LogixProgramTag is a manifest tag that is a Logix program's own: Name is
