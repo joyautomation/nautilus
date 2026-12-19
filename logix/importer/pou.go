@@ -133,7 +133,8 @@ type pou struct {
 	decls    []*decl
 	declIdx  map[string]*decl
 	rungs    []outRung
-	stText   string // an ST routine's text, identifiers mapped
+	lowered  []lowered // what each rung carried as ladder became (net.go)
+	stText   string    // an ST routine's text, identifiers mapped
 	complete bool
 	// gap says why an Add-On Instruction is not carried whole (a scan hook
 	// the import drops), "" when nothing is lost that way.
@@ -497,6 +498,7 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile
 			im.lowerRoutine(sc, r, p)
 			file, lang = im.fileName(name, ".ld"), "ld"
 			im.proj.Files[file] = p.source(im.ldPragma())
+			im.ladders = append(im.ladders, ladderFile{file, sc.owner, p})
 			if !p.complete {
 				reasons = []string{fmt.Sprintf("%d of %d rungs carried", p.imported, p.total)}
 			}
@@ -800,7 +802,8 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 	// same: declared, as a program's is (#1877).
 	im.declareUnused(sc, a.LocalTags, p, "rung")
 	p.markGap()
-	im.addLib(im.fileName(p.name, ".ld"), p.source(im.ldPragma()))
+	file := im.addLib(im.fileName(p.name, ".ld"), p.source(im.ldPragma()))
+	im.ladders = append(im.ladders, ladderFile{file, sc.owner, p})
 }
 
 // sharedInstance reports an Add-On Instruction instance that routines

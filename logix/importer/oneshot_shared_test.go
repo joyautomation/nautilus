@@ -33,8 +33,9 @@ func TestOneShotUserEdgeNamesKeepTheirBits(t *testing.T) {
 	for _, c := range []struct{ name, rung, other, want string }{
 		// I1: a user's storage bit named rt_ read in another routine
 		{"user name read elsewhere", "XIC(a)OSR(RT_Latch,pulse);", "XIC(RT_Latch)OTE(b);", "a ( P pulse ) ( RT_Latch )"},
-		// the writer's shape, but another routine reads the bit
-		{"writer's name read elsewhere", "XIC(a)OSR(rt_r0_pulse,pulse);", "XIC(rt_r0_pulse)OTE(b);", "a ( P pulse ) ( rt_r0_pulse )"},
+		// the writer's shape, but another routine reads the bit: nautilus's
+		// own name for the edge, so the rung is text (net.go)
+		{"writer's name read elsewhere", "XIC(a)OSR(rt_r0_pulse,pulse);", "XIC(rt_r0_pulse)OTE(b);", "@logix verbatim text: 'XIC(a)OSR(rt_r0_pulse,pulse);'"},
 		// a user helper-shaped pair is the program's own
 		{"user helper names", "XIC(x)OSR(RT_Latch,RT_Latch_Q);", "XIC(RT_Latch)OTE(b);", "x ( P RT_Latch_Q ) ( RT_Latch )"},
 		// the writer's helper names, but another routine reads its storage

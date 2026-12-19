@@ -606,6 +606,11 @@ its tag:
     again. An older `naut` refuses a project imported by this one
     (`R_TRIG is not in the Logix v1 subset`), so update every machine that
     works on it first.
+  - **What an import calls carried now passes `naut check`** (task
+    logix-negative-constant): importing again carries a negative constant
+    in a data box (`MOVE(-1,n)`) as a typed literal, `DINT#-1`, and keeps any
+    rung nautilus cannot compile, such as a BOOL moved into a number, as its
+    Logix text with the reason, where it used to break the whole program.
 
 After that release, remove this paragraph.
 

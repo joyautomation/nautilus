@@ -55,6 +55,9 @@ func (c *rungCtx) logixExpr(e ld.Expr) (string, string) {
 			case "16", "2", "8":
 				return t, "" // Logix reads 16#FF, 2#1010, 8#17
 			}
+			if m := typedNumRe.FindStringSubmatch(t); m != nil {
+				return m[1], "" // REAL#-1.5: the importer's negative constant
+			}
 			if _, ok := parseInt(t[i+1:]); ok {
 				return t[i+1:], "" // INT#5
 			}
@@ -84,7 +87,7 @@ func (c *rungCtx) logixExpr(e ld.Expr) (string, string) {
 			if bad != "" {
 				return "", bad
 			}
-			return "(" + l + " ** " + r + ")", ""
+			return "(" + powerBase(l) + " ** " + r + ")", ""
 		}
 		to, ok := logixFn[name]
 		if !ok || len(x.Args) != 1 {
@@ -120,10 +123,21 @@ func (c *rungCtx) logixExpr(e ld.Expr) (string, string) {
 		switch op {
 		case "<", ">", "<=", ">=", "=", "<>":
 			// comparisons live in CMP, never in CPT
+		case "**":
+			l = powerBase(l)
 		}
 		return "(" + l + " " + op + " " + r + ")", ""
 	}
 	return "", "an expression"
+}
+
+// powerBase is the base of a ** as Logix reads it: a negative one in
+// parentheses, since Logix negates after it raises (-2 ** 2 is -4).
+func powerBase(s string) string {
+	if strings.HasPrefix(s, "-") {
+		return "(" + s + ")"
+	}
+	return s
 }
 
 func msText(n int64) string { return strconv.FormatInt(n, 10) }

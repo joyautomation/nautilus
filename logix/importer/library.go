@@ -30,12 +30,10 @@ type librarySet struct {
 type library struct {
 	src  string
 	uses []string // every name in it, lower-cased
-	// text is src as ST for librarySet.compiles alone, or err why it is
-	// none, once compiled: a rung kept as Logix text is not in it as what
-	// it does (see ladderST), so nothing else may read it.
-	text     string
-	err      error
-	compiled bool
+	// decls is what it declares, for librarySet.compiles alone, or err why
+	// it does not parse, once asked for (declares).
+	decls *st.Program
+	err   error
 }
 
 // librarySet is the set as of now.

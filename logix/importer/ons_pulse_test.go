@@ -258,7 +258,7 @@ func TestONSPulseLookAlikesKeepTheirText(t *testing.T) {
 		{"CPT", "XIC(a)XIC(b)ONS(st)CPT(n,m*2);", "another way than the controller has it"},
 		{"a space", "XIC(a)XIC(b)ONS(st)MOVE( 1,n);", "another way than the controller has it"},
 		{"an integer quotient into a REAL", "XIC(a)XIC(b)ONS(st)DIV(n,m,r);", "the Logix writer refuses once it is ladder (logix/conversion)"},
-		{"a negative constant", "XIC(a)XIC(b)ONS(st)MOVE(-1,n);", "nautilus does not run as ladder yet (FBD has no operators"},
+		{"a BOOL into a number", "XIC(a)XIC(b)ONS(st)MOVE(c,n);", "SEL inputs must share a type"},
 		{"its bit read on the rung", "XIC(a)XIC(b)ONS(st)XIO(st)MOVE(1,n);", "its storage bit st is also named by XIO"},
 	} {
 		for _, pl := range pulsePlaces {
@@ -545,7 +545,7 @@ func TestONSPulseCompilesWithTheBlocksTypes(t *testing.T) {
 	doc := strings.Replace(string(pulseAOI("XIC(a)MOVE(1,cl.go);")), "<DataTypes/>", `<DataTypes><DataType Name="Cmd" Family="NoFamily" Class="User"><Members><Member Name="go" DataType="DINT" Dimension="0" Radix="Decimal" Hidden="false" ExternalAccess="Read/Write"/></Members></DataType></DataTypes>`, 1)
 	doc = strings.Replace(doc, "<LocalTags>\n", "<LocalTags>\n<LocalTag Name=\"cl\" DataType=\"Cmd\" ExternalAccess=\"None\"/>\n", 1)
 	doc = strings.Replace(doc, "<Tag Name=\"i1\"", "<Tag Name=\"os\" TagType=\"Base\" DataType=\"BOOL\" Constant=\"false\" ExternalAccess=\"Read/Write\"/>\n<Tag Name=\"num\" TagType=\"Base\" DataType=\"DINT\" Constant=\"false\" ExternalAccess=\"Read/Write\"/>\n<Tag Name=\"i1\"", 1)
-	for _, c := range []struct{ value, want string }{{"1", "i1 p1.y os_trig:R_TRIG() { num := 1 }"}, {"-1", "nautilus does not run as ladder yet"}} {
+	for _, c := range []struct{ value, want string }{{"1", "i1 p1.y os_trig:R_TRIG() { num := 1 }"}, {"i1", "nautilus does not run as ladder yet"}} {
 		src := string(mustImport(t, []byte(strings.Replace(doc, "Pulser(p1,i1,i1,i1);", "XIC(i1)XIC(p1.y)ONS(os)MOVE("+c.value+",num);", 1))).Files["Main.ld"])
 		if !strings.Contains(src, c.want) {
 			t.Errorf("want %s:\n%s", c.want, src)
@@ -557,7 +557,7 @@ func TestONSPulseCompilesWithTheBlocksTypes(t *testing.T) {
 // with a rung kept as Logix text, nor one nautilus does not compile.
 func TestONSPulseIgnoresOtherBlocks(t *testing.T) {
 	const udt = `<DataTypes><DataType Name="Cmd" Family="NoFamily" Class="User"><Members><Member Name="go" DataType="DINT" Dimension="0" Radix="Decimal" Hidden="false" ExternalAccess="Read/Write"/></Members></DataType></DataTypes>`
-	for _, inBlock := range []string{"XIC(a)OTE(y);", "XIC(a)JSR(Sub,0);", "XIC(a)MOVE(-1,n);"} {
+	for _, inBlock := range []string{"XIC(a)OTE(y);", "XIC(a)JSR(Sub,0);", "XIC(a)MOVE(a,n);"} {
 		doc := strings.Replace(string(pulseAOI(inBlock)), "<DataTypes/>", udt, 1)
 		doc = strings.Replace(doc, "<Tag Name=\"i1\"", "<Tag Name=\"cmd\" TagType=\"Base\" DataType=\"Cmd\" Constant=\"false\" ExternalAccess=\"Read/Write\"/>\n<Tag Name=\"i2\" TagType=\"Base\" DataType=\"BOOL\" Constant=\"false\" ExternalAccess=\"Read/Write\"/>\n<Tag Name=\"os\" TagType=\"Base\" DataType=\"BOOL\" Constant=\"false\" ExternalAccess=\"Read/Write\"/>\n<Tag Name=\"i1\"", 1)
 		doc = strings.Replace(doc, "Pulser(p1,i1,i1,i1);", "XIC(i1)XIC(i2)ONS(os)MOVE(1,cmd.go);", 1)
@@ -565,9 +565,9 @@ func TestONSPulseIgnoresOtherBlocks(t *testing.T) {
 			t.Errorf("beside a block with %s:\n%s", inBlock, src)
 		}
 		// nor does what is wrong with the block hide the rung's own reason
-		doc = strings.Replace(doc, "MOVE(1,cmd.go)", "MOVE(-1,cmd.go)", 1)
+		doc = strings.Replace(doc, "MOVE(1,cmd.go)", "MOVE(i1,cmd.go)", 1)
 		if src := string(mustImport(t, []byte(doc)).Files["Main.ld"]); !strings.Contains(src, "nautilus does not run as ladder yet") {
-			t.Errorf("a negative constant beside a block with %s:\n%s", inBlock, src)
+			t.Errorf("a BOOL into a number beside a block with %s:\n%s", inBlock, src)
 		}
 	}
 }
