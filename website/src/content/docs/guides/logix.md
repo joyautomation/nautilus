@@ -496,6 +496,10 @@ request starts it and answers `503` with `Retry-After` until it is done,
 then the copy comes back with an `ETag`. `POST /api/logix/l5x/refresh`
 uploads again, and so does every online edit or download from the editor.
 A refresh that fails keeps the last copy and says why in `X-Upload-Error`.
+With an [`auth:` block](/guides/auth/), starting an upload needs the `edit`
+permission, by either route. A `GET` from someone who may only read gets the
+copy the server holds; while there is none it answers `409`, saying who has
+to start the upload, and starts nothing.
 It needs no nautilus project, so a controller you only want to look at
 works too.
 

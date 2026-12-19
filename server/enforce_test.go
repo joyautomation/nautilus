@@ -1,15 +1,19 @@
 package server
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -33,42 +37,95 @@ func TestPermsMatchAuth(t *testing.T) {
 	}
 }
 
-// Every action the seam journals needs a permission (actionPerm): with an
-// auth: block, one without is refused to everyone.
-func TestEveryActionHasAPermission(t *testing.T) {
+// auditedCall is one route registered through the audit seam, as the source
+// says it.
+type auditedCall struct {
+	at, action string
+	literal    bool // the action is a string literal, so it can be checked
+}
+
+// auditedCalls finds every call of audited, Audited and AuditedStream in
+// the repo's Go code outside tests: the server's routes and the facades'
+// (logix.run was registered in logix/facade and mapped nowhere, so it was
+// refused to everyone under an auth: block). The exported wrappers
+// themselves (audit_export.go) pass on the action they are given.
+func auditedCalls(t *testing.T) []auditedCall {
+	t.Helper()
 	fset := token.NewFileSet()
-	files, _ := filepath.Glob("*.go")
-	n := 0
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(fset, name, nil, 0)
+	var calls []auditedCall
+	root := ".."
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			t.Fatal(err)
+			return err
+		}
+		if d.IsDir() {
+			// What the go command ignores, and what npm puts there.
+			if n := d.Name(); path != root && (strings.HasPrefix(n, ".") || strings.HasPrefix(n, "_") || n == "testdata" || n == "node_modules") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || path == filepath.Join(root, "server", "audit_export.go") {
+			return nil
+		}
+		src, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if !bytes.Contains(src, []byte("udited")) {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, path, src, 0)
+		if err != nil {
+			return err
 		}
 		ast.Inspect(f, func(node ast.Node) bool {
 			call, ok := node.(*ast.CallExpr)
 			if !ok || len(call.Args) == 0 {
 				return true
 			}
-			if sel, ok := call.Fun.(*ast.SelectorExpr); !ok || sel.Sel.Name != "audited" {
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "audited" && sel.Sel.Name != "Audited" && sel.Sel.Name != "AuditedStream" {
 				return true
 			}
-			lit, ok := call.Args[0].(*ast.BasicLit)
-			if !ok {
-				return true // TestEveryActionIsClassed refuses it
+			c := auditedCall{at: fset.Position(call.Pos()).String()}
+			if lit, ok := call.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				c.action, _ = strconv.Unquote(lit.Value)
+				c.literal = true
 			}
-			action, _ := strconv.Unquote(lit.Value)
-			n++
-			if perm := actionPerm[action]; !auth.IsPermission(perm) {
-				t.Errorf("%s: action %q has no permission in actionPerm", fset.Position(call.Pos()), action)
-			}
+			calls = append(calls, c)
 			return true
 		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if n < 12 {
-		t.Fatalf("found %d audited actions", n)
+	// The scan reads the server's own routes and both facades', through
+	// either wrapper: one that finds none of them proves nothing.
+	for _, want := range []struct{ dir, action string }{
+		{"server", "tag.write"}, {"logix/facade", "logix.deploy"}, {"logix/facade", "logix.run"}, {"siemens/facade", "program.edit"},
+	} {
+		if !slices.ContainsFunc(calls, func(c auditedCall) bool {
+			return c.action == want.action && strings.HasPrefix(filepath.ToSlash(c.at), "../"+want.dir+"/")
+		}) {
+			t.Fatalf("the scan did not find %s's %q among %d audited routes", want.dir, want.action, len(calls))
+		}
+	}
+	return calls
+}
+
+// Every action the seam journals needs a permission (actionPerm), whichever
+// package registers it: with an auth: block, one without is refused to
+// everyone.
+func TestEveryActionHasAPermission(t *testing.T) {
+	for _, c := range auditedCalls(t) {
+		if !c.literal {
+			continue // TestEveryActionIsClassed refuses it
+		}
+		if perm := actionPerm[c.action]; !auth.IsPermission(perm) {
+			t.Errorf("%s: action %q has no permission in actionPerm: with an auth: block everyone is refused it", c.at, c.action)
+		}
 	}
 }
 
