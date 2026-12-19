@@ -2,6 +2,7 @@ package writer
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/l5x"
@@ -601,7 +602,7 @@ func (c *cmp) series(r ld.Rung, elems []ld.Element, top, noCoils bool) {
 					return
 				}
 				target := c.logixRef(a.Target)
-				if g.Kind != "fn" || !dataInstr[g.Fn] || !containsOperand(g.Args, target) {
+				if g.Kind != "fn" || !assigns(a, g.Fn) || !containsOperand(g.Args, target) {
 					c.problemf(r.Name, "element %+v, want a data instruction writing %s", g, target)
 				}
 			}
@@ -902,6 +903,13 @@ func roundTripAgainst(src string, opts Options, doc []byte) ([]byte, []string, e
 }
 
 var dataInstr = map[string]bool{"MOVE": true, "ADD": true, "SUB": true, "MUL": true, "DIV": true, "ABS": true, "CPT": true, "COP": true, "CPS": true}
+
+// assigns reports whether fn is an instruction the writer may write a as:
+// one it picks by itself, or the one an import's mark on a names
+// (MarkedMnemonics).
+func assigns(a ld.Assignment, fn string) bool {
+	return dataInstr[fn] || slices.Contains(MarkedMnemonics, fn) && a.Pragma("logix "+fn)
+}
 
 // containsOperand reports whether a comma-separated operand list names
 // target as one operand.

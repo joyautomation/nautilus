@@ -175,6 +175,12 @@ func TestONSPulseFolds(t *testing.T) {
 		{"a bit of an element", []string{"XIC(a)XIC(b)ONS(arr[1].2)OTL(y);"}, "a b arr_1_2_trig:R_TRIG() ( S y )"},
 		{"one on each of two rungs", []string{"XIC(a)XIC(b)ONS(st)OTL(y);", "XIC(a)XIC(c)ONS(s2)OTU(y);"}, "a b st_trig:R_TRIG() ( S y )"},
 		{"a limit test ahead", []string{"XIC(a)LIMIT(1,n,5)ONS(st)ADD(n,1,n);"}, "a GE(n, 1) LE(n, 5) st_trig:R_TRIG() { n := n + 1 }"},
+		{"a CLR", []string{"XIC(a)XIC(b)ONS(st)CLR(n);"}, "a b st_trig:R_TRIG() { n := 0 (* @logix CLR *) }"},
+		{"a CLR and a counter", []string{"XIC(a)XIC(b)ONS(st)CLR(n)CTU(k,?,?);"}, "a b st_trig:R_TRIG() { n := 0 (* @logix CLR *) } k:CTU(PV := 5)"},
+		{"a CLR on the rung after an off-delay timer", []string{"XIC(a)TOF(t,?,?);", "XIC(t.DN)XIC(c)ONS(st)CLR(n);"}, "a t:TOF(PT := T#1S) c st_trig:R_TRIG() { n := 0 (* @logix CLR *) }"},
+		{"a NEG", []string{"XIC(a)XIC(b)ONS(st)NEG(n,m);"}, "a b st_trig:R_TRIG() { m := -n (* @logix NEG *) }"},
+		{"a MOD", []string{"XIC(a)XIC(b)ONS(st)MOD(n,3,m);"}, "a b st_trig:R_TRIG() { m := n MOD 3 (* @logix MOD *) }"},
+		{"a CPT spelled as the writer does", []string{"XIC(a)XIC(b)ONS(st)CPT(n,m * 2);"}, "a b st_trig:R_TRIG() { n := m * 2 (* @logix CPT *) }"},
 	} {
 		for _, pl := range pulsePlaces {
 			t.Run(c.name+"/"+pl.name, func(t *testing.T) {
@@ -244,7 +250,7 @@ func TestONSPulseLookAlikesKeepTheirText(t *testing.T) {
 		{"ends in a condition", "XIC(a)XIC(b)ONS(st)MOVE(1,n)XIC(c);", "ends in a condition"},
 		{"a NOP", "XIC(a)XIC(b)ONS(st)NOP()MOVE(1,n);", "another way than the controller has it"},
 		{"coils in series", "XIC(a)XIC(b)ONS(st)OTU(x)OTE(y);", "another way than the controller has it"},
-		{"CLR", "XIC(a)XIC(b)ONS(st)CLR(n);", "another way than the controller has it"},
+		{"XPY", "XIC(a)XIC(b)ONS(st)XPY(r,2.0,r);", "another way than the controller has it"},
 		{"CPT", "XIC(a)XIC(b)ONS(st)CPT(n,m*2);", "another way than the controller has it"},
 		{"a space", "XIC(a)XIC(b)ONS(st)MOVE( 1,n);", "another way than the controller has it"},
 		{"an integer quotient into a REAL", "XIC(a)XIC(b)ONS(st)DIV(n,m,r);", "the Logix writer refuses once it is ladder (logix/conversion)"},
@@ -274,8 +280,8 @@ func TestONSPulseRefusalSaysWhy(t *testing.T) {
 		{"MOVE(1,m)ONS(st)CTU(k,?,?);", "nothing ahead of it that can be false"},
 		{"XIC(a)XIC(b)ONS(st)XIC(c)ONS(s2)CTU(k,?,?);", "beside another one-shot"},
 		{"XIC(a)CTU(k,?,?)XIC(b)ONS(st)OTL(y);", "it would be more than the one rung the controller has"},
-		{"XIC(a)XIC(b)ONS(st)CLR(n)CTU(k,?,?);", "another way than the controller has it"},
-		{"XIC(a)TOF(t,?,?);\nXIC(t.DN)XIC(c)ONS(st)CLR(n);", "another way than the controller has it"},
+		{"XIC(a)XIC(b)ONS(st)CPT(n,m*2)CTU(k,?,?);", "another way than the controller has it"},
+		{"XIC(a)TOF(t,?,?);\nXIC(t.DN)XIC(c)ONS(st)CPT(n,m*2);", "another way than the controller has it"},
 		{"XIC(a)XIC(b)ONS(st)XIC(t.TT)MOVE(1,n);", "another way than the controller has it"},
 	} {
 		for _, pl := range pulsePlaces {
