@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"time"
 
@@ -76,12 +77,12 @@ through logixd, and then — on request — puts it on the controller:
                state) and any the download would remove, the tag values
                kept and reset, the logic differences, and a plan token.
                --yes goes, with the controller's name typed (--confirm
-               NAME), and only to a target whose manifest says
-               target.logix.downloads: allowed: --yes is a download
-               confirmed by flags (a script, a pipeline, a shell
-               history), and the default is refused. Allowed, a loud line
-               (DOWNLOAD CONFIRMED BY FLAGS) goes before anything is
-               sent, naming the controller, its path and the logixd,
+               NAME) and that token (--plan TOKEN), and only to a target
+               whose manifest says target.logix.downloads: allowed:
+               --yes is a download confirmed by flags (a script, a
+               pipeline, a shell history), and the default is refused.
+               Allowed, a loud line (DOWNLOAD CONFIRMED BY FLAGS) goes
+               before anything is sent, naming the controller, its path and the logixd,
                and every check below still applies. It leaves an audit
                entry in the project's journal (audit.path, which it
                needs: without one, or with a journal it cannot write,
@@ -90,11 +91,12 @@ through logixd, and then — on request — puts it on the controller:
                --comm-path that is not the target's, and, when the
                manifest sets target.logix.agent, a logixd (--agent or
                $NAUTILUS_LOGIXD_URL) that is not that one. A controller in Run
-               also needs --program-mode. --plan TOKEN refuses
-               the download if the controller, the project or the
-               options changed since that plan. Without --plan, --yes
-               downloads on the plan this same run makes and prints
-               (nothing reviewed earlier is checked).
+               also needs --program-mode. --plan TOKEN is the plan you
+               read: the download is refused if the controller, the
+               project or the options changed since. Without --plan,
+               --yes sends nothing (exit 1); for a one-file project, with
+               the name right and a plan that is not refused, it prints
+               the plan and the command that confirms it.
                Refused before anything is sent: a controller holding
                another project (name) or another processor, a download
                that would remove an I/O module the project does not list
@@ -136,10 +138,11 @@ through logixd, and then — on request — puts it on the controller:
 Every path ends with a verification: the controller's program is uploaded
 again and its logic compared with what was sent (naut logix drift --logic).
 
-Exit status: 0 done; 1 refused or failed; 2 usage, or --download without
---yes; 4 a download confirmed by flags that target.logix.downloads does
-not allow, or aimed by --comm-path at another controller or by --agent
-or $NAUTILUS_LOGIXD_URL at another logixd (nothing sent).
+Exit status: 0 done; 1 refused or failed, --yes without --plan included;
+2 usage, or --download without --yes; 4 a download confirmed by flags that
+target.logix.downloads does not allow, or aimed by --comm-path at another
+controller or by --agent or $NAUTILUS_LOGIXD_URL at another logixd (nothing
+sent).
 
 Flags:
   --online, --download, --yes, --confirm, --plan, --program-mode,
@@ -368,12 +371,12 @@ func writerMessages(ms []project.LogixMessage) []writer.Message {
 func runLogixDeploy(args []string) (code int) {
 	fs := flag.NewFlagSet("logix deploy", flag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, logixDeployUsage) }
-	agent, token := agentFlags(fs)
+	agent, token, tokenFile := agentFlagsFile(fs)
 	online := fs.Bool("online", false, "online edit of the running program")
 	download := fs.Bool("download", false, "download: stops the controller")
 	yes := fs.Bool("yes", false, "confirm a download")
 	confirm := fs.String("confirm", "", "the controller's name, typed to confirm a download that stops it")
-	planToken := fs.String("plan", "", "the token of the plan a download was reviewed on: refused if the controller changed since")
+	planToken := fs.String("plan", "", "the token of the plan a download was reviewed on, which --yes needs: refused if the controller changed since")
 	programMode := fs.Bool("program-mode", false, "put the controller in Program mode before a download")
 	resetValues := fs.Bool("reset-values", false, "a download starts every tag at the project's value instead of keeping the controller's")
 	removeModules := fs.Bool("remove-modules", false, "let a download remove I/O modules the project does not list")
@@ -399,6 +402,7 @@ func runLogixDeploy(args []string) (code int) {
 	if fs.NArg() == 1 {
 		dir = fs.Arg(0)
 	}
+	typed := typedArgs{dir: fs.Arg(0), agent: *agent, tokenFile: *tokenFile, token: *token != "" && *tokenFile == ""}
 	// A project that records its Logix programs sends one routine of them,
 	// and without --online says which; --download sends all it changed.
 	records := recordsPrograms(dir)
@@ -549,12 +553,16 @@ func runLogixDeploy(args []string) (code int) {
 			return rec.Intent()
 		}
 	}
-	if *download && (!*yes || !p.downloads) {
+	// A recorded project's download refuses the missing token itself,
+	// before its upload.
+	noPlan := byFlags && *planToken == "" && !recordedDownload
+	if *download && (!*yes || !p.downloads || noPlan) {
 		// The plan first: what the download would do, built and compared,
 		// nothing sent. Then the refusal, saying how to go on: without
-		// --yes, or confirmed by flags to a target that does not allow it
-		// (exit 4, whatever else the plan would refuse; deploy.Run's own
-		// gate is the backstop).
+		// --yes, confirmed by flags to a target that does not allow it
+		// (exit 4, whatever else the plan would refuse), or confirmed by
+		// flags without the token of a plan (exit 1). deploy.Run's own
+		// gate is the backstop.
 		opts.Mode, opts.Log = deploy.BuildOnly, func(string, ...any) {}
 		opts.PresetBase = nil // a download sends the project's presets
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
@@ -574,9 +582,9 @@ func runLogixDeploy(args []string) (code int) {
 		} else if err != nil && recordedDownload && (errors.As(err, new(*deploy.ProjectDownloadRefusedError)) || errors.As(err, new(*deploy.BuildRefusedError))) {
 			fmt.Fprintf(os.Stderr, "naut logix deploy: %v\n", err)
 		} else if err != nil {
-			fmt.Fprintf(os.Stderr, "naut logix deploy: could not work out the download's plan: %v\n", err)
+			reportErr("deploy", fmt.Errorf("could not work out the download's plan: %w", err))
 		}
-		if *yes {
+		if *yes && !p.downloads {
 			fr := &deploy.FlagDownloadsRefusedError{Controller: p.target.Controller, CommPath: p.target.CommPath}
 			if plan != nil {
 				fr.Controller = plan.Confirmation()
@@ -587,7 +595,20 @@ func runLogixDeploy(args []string) (code int) {
 			fmt.Fprintf(os.Stderr, "naut logix deploy: %v\n", fr)
 			return 4
 		}
-		refusal := downloadRefusal(p.target.CommPath, plan, *programMode, p.downloads, recordedDownload)
+		if noPlan {
+			if plan != nil {
+				if err = plan.CheckConfirmation(opts); plan.Refused != "" {
+					err = errors.New(plan.Refused)
+				}
+				fmt.Fprintf(os.Stderr, "naut logix deploy: %v\n", err)
+				if errors.As(err, new(*deploy.PlanFirstError)) {
+					fmt.Fprint(os.Stderr, confirmingCommand(plan, *programMode, typed))
+				}
+			}
+			rec.deployOutcome(rep, err)
+			return 1
+		}
+		refusal := downloadRefusal(p.target.CommPath, plan, *programMode, p.downloads, recordedDownload, typed)
 		if recordedDownload {
 			// The routines named are part of the plan: the command repeats them.
 			var named string
@@ -685,7 +706,7 @@ func runLogixDeploy(args []string) (code int) {
 			return 1
 		}
 		if errors.As(err, &nd) {
-			fmt.Fprintf(os.Stderr, "naut logix deploy: %v; use --download --yes%s\n", err, downloadsHint(p.downloads))
+			fmt.Fprintf(os.Stderr, "naut logix deploy: %v; naut logix deploy --download prints the plan of a download, and the command that confirms it%s\n", err, downloadsHint(p.downloads))
 			return 1
 		}
 		return reportErr("deploy", err)
@@ -827,7 +848,7 @@ func sameCommPath(a, b string) bool {
 // recorded is a project that records its Logix programs: its download goes
 // onto the controller's own project, its values as at that upload, and is
 // always confirmed by the plan's token.
-func downloadRefusal(commPath string, p *deploy.DownloadPlan, programMode, allowed, recorded bool) string {
+func downloadRefusal(commPath string, p *deploy.DownloadPlan, programMode, allowed, recorded bool, typed typedArgs) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "naut logix deploy: refusing a download without --yes; nothing sent.\n\n"+
 		"  A download STOPS the controller at %s and replaces its project:\n"+
@@ -846,13 +867,26 @@ func downloadRefusal(commPath string, p *deploy.DownloadPlan, programMode, allow
 		return b.String()
 	}
 	if p == nil {
-		b.WriteString("  Re-run with --yes --confirm <controller name> when you mean it; use\n  --online for a change that keeps it running.\n")
+		b.WriteString("  Once the plan can be worked out, this command ends with the one that\n  confirms it (--confirm NAME --plan TOKEN); use --online for a change that\n  keeps it running.\n")
 		return b.String()
 	}
 	if p.Refused != "" {
 		fmt.Fprintf(&b, "\n  This download would be refused: %s\n", p.Refused)
 		return b.String()
 	}
+	b.WriteString(confirmingCommand(p, programMode, typed))
+	return b.String()
+}
+
+// typedArgs are the planning command's arguments the confirming one
+// repeats, so that it runs as printed. A --token is never repeated.
+type typedArgs struct {
+	dir, agent, tokenFile string
+	token                 bool
+}
+
+// confirmingCommand is how to download what the plan just printed says.
+func confirmingCommand(p *deploy.DownloadPlan, programMode bool, typed typedArgs) string {
 	cmd := "naut logix deploy --download --yes"
 	if inRunMode(p.Mode) || programMode {
 		cmd += " --program-mode"
@@ -870,8 +904,36 @@ func downloadRefusal(commPath string, p *deploy.DownloadPlan, programMode, allow
 	if p.RunAfter {
 		cmd += " --run-after"
 	}
-	fmt.Fprintf(&b, "\n  To download what the plan above says, type the controller's name:\n    %s --confirm %s --plan %s\n", cmd, p.Confirmation(), p.Token)
-	return b.String()
+	cmd += fmt.Sprintf(" --confirm %s --plan %s", p.Confirmation(), p.Token)
+	note := ""
+	if typed.agent != "" {
+		cmd += " --agent " + commandArg(goruntime.GOOS, agentURL(typed.agent))
+		if strings.ContainsAny(typed.agent, "@?") {
+			note += "  Put the credentials back in --agent: they are not printed.\n"
+		}
+	}
+	if typed.tokenFile != "" {
+		cmd += " --token-file " + commandArg(goruntime.GOOS, typed.tokenFile)
+	}
+	if typed.token {
+		note += "  Add the --token you gave again: it is not printed.\n"
+	}
+	if typed.dir != "" {
+		cmd += " " + commandArg(goruntime.GOOS, typed.dir)
+	}
+	return "\n  To download what the plan above says, type the controller's name:\n    " + cmd + "\n" + note
+}
+
+// commandArg quotes s for a command someone pastes: double quotes on
+// Windows, for cmd.exe and PowerShell both, else a POSIX shell's.
+func commandArg(goos, s string) string {
+	plain := strings.ReplaceAll(s, `\`, "/")
+	if goos != "windows" {
+		return shellQuote(s)
+	} else if shellQuote(plain) == plain {
+		return s
+	}
+	return `"` + strings.TrimRight(s, `\`) + `"`
 }
 
 // inRunMode says a controller mode is Run or Remote Run.

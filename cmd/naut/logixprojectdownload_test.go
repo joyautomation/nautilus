@@ -402,8 +402,11 @@ func TestLogixDownloadProjectRefusals(t *testing.T) {
 				t.Errorf("exit %d (want %d), %d download(s):\n%s%s", code, c.code, d.downloads, out, stderr)
 			}
 			wantAll(t, out+stderr, c.says...)
+			if name == "no plan token" && d.uploads != 0 {
+				t.Errorf("%d upload(s) before a refusal that needs none", d.uploads)
+			}
 			// The one-file download's advice is not this download's.
-			for _, no := range []string{"Tag values are kept where the tag is unchanged", "--reset-values resets them all", "Re-run with --yes --confirm"} {
+			for _, no := range []string{"Tag values are kept where the tag is unchanged", "--reset-values resets them all", "Once the plan can be worked out"} {
 				if strings.Contains(out+stderr, no) {
 					t.Errorf("it says %q:\n%s", no, stderr)
 				}
@@ -540,6 +543,34 @@ func TestLogixDownloadProjectKeptDefinitions(t *testing.T) {
 	wantAll(t, out+stderr, "definitions.L5X is not the file naut logix import wrote") // naut check, before any upload
 }
 
+// A kept definition built on one the project now sends with another shape
+// (its stored data may not fit) refuses the download too, by name.
+func TestLogixDownloadProjectKeptDefinitionBuiltOnAReshapedOne(t *testing.T) {
+	up := splitAOIUpload(t)
+	watch := strings.ReplaceAll(element(t, readText(t, defsUpload), "LevelWatch"), "Scaler(Inner,Value)GT(Inner.Out,50.0)", "Pulse(Inner,High)XIC(Inner.Q)")
+	watch = strings.ReplaceAll(watch, "Scaler", "Pulse")
+	watch = strings.Replace(watch, "[1,0.00000000e+000,0.00000000e+000,2.00000000e+000]", "[1]", 1)
+	watch = regexp.MustCompile(`<DataValueMember Name="(Raw|Out)" DataType="REAL" Radix="Float" Value="0.0"/>`).ReplaceAllStringFunc(watch, func(m string) string {
+		return map[bool]string{true: `<DataValueMember Name="Go" DataType="BOOL" Value="0"/>`, false: `<DataValueMember Name="Q" DataType="BOOL" Value="0"/>`}[strings.Contains(m, "Raw")]
+	})
+	editFile(t, up, func(s string) string {
+		return strings.Replace(s, "</AddOnInstructionDefinitions>", watch+"\n</AddOnInstructionDefinitions>", 1)
+	})
+	proj := downloadProject(t, up)
+	d := newLineDownloader(t, up)
+	editProject(t, proj, "Line_Ladder.ld", "GT(", "GE(")
+	if _, _, out := d.plan(proj); strings.Contains(out, "LevelWatch") {
+		t.Fatalf("refused, or named, with Pulse as it was:\n%s", out)
+	}
+	editOnce(t, filepath.Join(proj, "lib", "Pulse.ld"), "END_VAR", "    Spare : REAL;\nEND_VAR")
+	d.partials = nil
+	out, stderr, code := d.deploy(proj, "--download")
+	if code == 0 || planTokenRe.MatchString(stderr) || len(d.partials) != 0 {
+		t.Fatalf("exit %d, %d import(s):\n%s%s", code, len(d.partials), out, stderr)
+	}
+	wantAll(t, out+stderr, "download refused, nothing sent", "LevelWatch goes back as the controller had it, and is built on Pulse, which the project now sends with another shape")
+}
+
 // A routine that names an alias tag is refused by name, with the true
 // reason: what an overwrite import does to an alias is not measured yet.
 func TestLogixDownloadProjectAliasRefused(t *testing.T) {
@@ -559,7 +590,10 @@ func TestLogixDownloadProjectAliasRefused(t *testing.T) {
 	if code != 2 || planTokenRe.MatchString(stderr) || len(d.partials) != 0 {
 		t.Fatalf("exit %d, %d import(s):\n%s%s", code, len(d.partials), out, stderr)
 	}
-	wantAll(t, out+stderr, "download refused, nothing sent", "alias tag RunA: routine Line/Manual names it, and what an overwrite import does to an alias is not measured yet")
+	wantAll(t, out+stderr, "download refused, nothing sent", "alias tag RunA: routine Line/Manual names it, and what an overwrite import does to an alias is not measured yet, so such a routine is not downloaded; change it in Studio")
+	if strings.Contains(stderr, "online edit") {
+		t.Errorf("the refusal advises an online edit of it, which is not measured either:\n%s", stderr)
+	}
 	if strings.Contains(stderr, "carries no data") {
 		t.Errorf("the refusal gives the wrong reason:\n%s", stderr)
 	}
@@ -674,8 +708,8 @@ func TestLogixDownloadProjectUnreadableBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, stderr, code := d.deploy(proj, "--download", "--yes", "--program-mode", "--confirm", "Mini", "--plan", "0123456789abcdef")
-	if code == 0 || d.downloads != 0 || len(d.partials) != 0 {
-		t.Fatalf("exit %d, %d download(s):\n%s%s", code, d.downloads, out, stderr)
+	if code == 0 || d.downloads != 0 || len(d.partials) != 0 || d.uploads != 0 {
+		t.Fatalf("exit %d, %d download(s), %d upload(s):\n%s%s", code, d.downloads, d.uploads, out, stderr)
 	}
 	wantAll(t, out+stderr, deploy.BaseName)
 	if now, _ := os.ReadFile(base); string(now) != "{not json" {

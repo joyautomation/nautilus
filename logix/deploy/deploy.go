@@ -201,8 +201,8 @@ type Options struct {
 	// read) and is asked into Program mode.
 	Confirm string
 	// ByFlags is set by a caller whose download is confirmed by flags
-	// (`naut logix deploy --download --yes --confirm NAME`: a script, a
-	// pipeline or a shell history) rather than by a name a person types at
+	// (`naut logix deploy --download --yes --confirm NAME --plan TOKEN`: a
+	// script, a pipeline or a shell history) rather than by a name a person types at
 	// a prompt (the editor), and says what target.logix.downloads allows.
 	// ByFlagsRefused refuses the download once the plan is printed, nothing
 	// sent (FlagDownloadsRefusedError); ByFlagsAllowed lets it go with a

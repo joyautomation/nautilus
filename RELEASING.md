@@ -444,6 +444,21 @@ configuration. Before its tag:
 
 After that release, remove this paragraph.
 
+#1986: the first release where a one-file Logix download confirmed by
+flags needs its plan. Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries this line:**
+  - **BREAKING: `naut logix deploy --download --yes --confirm NAME` without
+    `--plan` no longer downloads** (#1986). Scripts and pipelines that download in
+    one command are affected: they now get the plan and the command that
+    confirms it, nothing sent, exit status 1. Run `naut logix deploy
+    --download` first, read the plan, then run the command it ends with
+    (`--confirm NAME --plan TOKEN`). `naut logix download` of an ACD shows
+    no plan and still goes in one command; `naut logix deploy --download`
+    is the reviewed way. VS Code's Download Project is unchanged.
+
+After that release, remove this paragraph.
+
 #1894: the first release where a tag-value write to a running Logix
 controller needs `target.logix.writes`. Before its tag:
 

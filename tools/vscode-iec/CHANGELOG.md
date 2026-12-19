@@ -28,6 +28,12 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 - `nautilus.yaml` completes and validates `logix/tag-not-written` in `check: disable:`, the
   warning for a tag that no program names and that cannot be written to the controller.
 
+### Changed
+
+- The help text in `nautilus.yaml` on downloads confirmed by flags shows the plan token
+  they now need: `naut logix deploy --download --yes --confirm NAME --plan TOKEN`.
+  Download Project to Logix Controller in the editor is unchanged.
+
 ### Fixed
 
 - A Logix routine's view and text show the live value of a member whose name is an IEC

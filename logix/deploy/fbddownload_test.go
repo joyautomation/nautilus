@@ -194,11 +194,17 @@ func TestFBDDownloadKeepsValuesAndChangesTheStatedSetting(t *testing.T) {
 // one (#1758): refused, nothing written, unless target.logix.downloads
 // allows it; allowed, the loud line goes out just before the download.
 func TestFBDDownloadConfirmedByFlags(t *testing.T) {
-	for _, by := range []FlagDownloads{ByFlagsRefused, ByFlagsAllowed} {
+	_, pc := newFakeAgent(t, fbdLive(t, fbdSrc))
+	token := plannedToken(t, fbdPT2to5, Options{Client: pc, Target: fbdTarget()})
+	for _, tc := range []struct {
+		by    FlagDownloads
+		token string
+	}{{ByFlagsRefused, token}, {ByFlagsAllowed, ""}, {ByFlagsAllowed, token}} {
+		by := tc.by
 		f, c := newFakeAgent(t, fbdLive(t, fbdSrc))
 		f.fbdOverwrite = true
 		var lines []string
-		rep, err := Run(context.Background(), fbdPT2to5, Options{Client: c, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant", ByFlags: by,
+		rep, err := Run(context.Background(), fbdPT2to5, Options{Client: c, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant", ByFlags: by, Plan: tc.token,
 			Log: func(format string, a ...any) { lines = append(lines, fmt.Sprintf(format, a...)) }})
 		all := strings.Join(lines, "\n")
 		loud := strings.Contains(all, "DOWNLOAD CONFIRMED BY FLAGS of Plant at ")
@@ -209,6 +215,12 @@ func TestFBDDownloadConfirmedByFlags(t *testing.T) {
 				t.Errorf("refused: err %v, loud %v, writes %v", err, loud, writes(f))
 			}
 		case ByFlagsAllowed:
+			if tc.token == "" {
+				if !errors.As(err, new(*PlanFirstError)) || loud || len(writes(f)) > 0 {
+					t.Errorf("no plan: err %v, loud %v, writes %v", err, loud, writes(f))
+				}
+				continue
+			}
 			if err != nil || !rep.Verified || !loud {
 				t.Errorf("allowed: err %v, loud %v\n%s", err, loud, all)
 			}

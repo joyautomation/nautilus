@@ -151,14 +151,7 @@ func TestLogixDeployVerifyMismatchIsOutcomeUnknown(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "Fill.ld"), []byte(fillLadder), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	var out string
-	var code int
-	stdout := captureStdout(t, func() int {
-		out, code = captureStderr(t, func() int {
-			return runLogixDeploy([]string{"--download", "--yes", "--program-mode", "--confirm", "Line", dir})
-		})
-		return code
-	})
+	stdout, out, code := runFlagDeploy(t, dir, withPlan(t, dir, "--download", "--yes", "--program-mode", "--confirm", "Line")...)
 	if code != 1 || !strings.Contains(out, "OUTCOME UNKNOWN") || !strings.Contains(out, "may hold the new program") ||
 		!strings.Contains(out, "routine Fill/MainRoutine") || strings.Contains(stdout, "VERIFY FAILED") {
 		t.Fatalf("exit %d\nstderr: %s\nstdout: %s", code, out, stdout)

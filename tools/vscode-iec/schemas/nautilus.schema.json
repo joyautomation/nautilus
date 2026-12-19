@@ -1021,7 +1021,7 @@
                 "refused"
               ],
               "default": "refused",
-              "description": "Whether a download confirmed by flags (`naut logix deploy --download --yes --confirm NAME`, `naut logix download --project`: what a script or pipeline can type) may go to this controller. Default refused: the plan is printed and the download refused, nothing sent. Allowed never weakens the download's own checks. The editor's download and its Run button (naut logix serve) need it too."
+              "description": "Whether a download confirmed by flags (`naut logix deploy --download --yes --confirm NAME --plan TOKEN`, `naut logix download --project`: what a script or pipeline can type) may go to this controller. Default refused: the plan is printed and the download refused, nothing sent. Allowed never weakens the download's own checks. The editor's download and its Run button (naut logix serve) need it too."
             },
             "writes": {
               "type": "string",
