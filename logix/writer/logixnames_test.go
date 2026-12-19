@@ -339,3 +339,109 @@ func kwCode(s string) []string {
 	}
 	return out
 }
+
+// The names with no place on the controller are refused by name, as the
+// project spells them, by the check as by the write.
+func TestNamesLogixDoesNotTake(t *testing.T) {
+	ladder := func(decl, rung string) string {
+		return "PROGRAM P\nVAR\n  a : BOOL; " + decl + "\nEND_VAR\nLD\n  RUNG r a " + rung + "\nEND_LD\nEND_PROGRAM\n"
+	}
+	text := func(decl, body string) string {
+		return "PROGRAM P\nVAR\n  a : BOOL; " + decl + "\nEND_VAR\n" + body + "\nEND_PROGRAM\n"
+	}
+	chart := func(decl, body string) string {
+		return "PROGRAM P\nVAR\n  a : BOOL; " + decl + "\nEND_VAR\nFBD\n  NETWORK\n  " + body + "\nEND_FBD\nEND_PROGRAM\n"
+	}
+	block := func(name string) string {
+		return "FUNCTION_BLOCK " + name + "\nVAR_INPUT x : BOOL; END_VAR\nVAR_OUTPUT y : BOOL; END_VAR\ny := x;\nEND_FUNCTION_BLOCK\n"
+	}
+	const operator = ", which Logix reads as its own operator or literal; give it another name"
+	for _, c := range []struct{ name, path, src, lib, want string }{
+		{"an operator, ladder", "p.ld", ladder("Mod_ : BOOL;", "( Mod_ )"), "", "Mod_: on the controller this would be called MOD" + operator},
+		{"an operator, ST", "p.st", text("true_ : BOOL;", "true_ := a;"), "", "true_: on the controller this would be called TRUE" + operator},
+		{"an operator, FBD", "p.fbd", chart("and_ : BOOL;", "and_ := a"), "", "and_: on the controller this would be called AND" + operator},
+		{"a member", "p.ld", ladder("t : T;", "( t.not_ )"), "TYPE T : STRUCT\n not_ : BOOL;\nEND_STRUCT;\nEND_TYPE\n", "not_: on the controller this would be called NOT" + operator},
+		{"a type", "p.ld", ladder("t : Dint_;", "( t.x )"), "TYPE Dint_ : STRUCT\n x : BOOL;\nEND_STRUCT;\nEND_TYPE\n", "type Dint_: on the controller this would be called DINT, which is a type of Logix's own"},
+		{"a type, FBD", "p.fbd", chart("t : Real_;", "t.x := a"), "TYPE Real_ : STRUCT\n x : BOOL;\nEND_STRUCT;\nEND_TYPE\n", "t: type Real_: on the controller this would be called REAL, which is a type of Logix's own"},
+		{"a string type", "p.ld", ladder("t : String_;", "( a )"), "TYPE String_ : STRING; (* @logix STRING 12 *)\nEND_TYPE\n", "type String_: on the controller this would be called STRING, which is a type of Logix's own"},
+		{"a block", "p.ld", ladder("b : For_;", "b:For_()"), block("For_"), "block For_: on the controller this would be called FOR, which is an instruction of Logix's own"},
+		{"a word of ST", "p.st", text("If_ : BOOL;", "If_ := a;"), "", "If_: on the controller this would be called If, which Logix's structured text reads as a word of its own, and the routine names it in structured text"},
+		{"a word of ST in a block", "p.ld", ladder("b : B;", "b:B()"), strings.ReplaceAll(block("B"), "x", "to_"), "to_: on the controller this would be called to, which Logix's structured text reads as a word of its own, and block B names it in structured text"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var libs []string
+			if c.lib != "" {
+				libs = []string{c.lib}
+			}
+			_, written, err := WriteRoutine(c.path, c.src, Options{Controller: "C", Libs: libs})
+			if err != nil {
+				t.Fatal(err)
+			}
+			checked, _, err := CheckProgramWarnings(c.path, c.src, nil, libs...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for how, diags := range map[string][]Diag{"write": written, "check": checked} {
+				n, others := 0, 0
+				for _, d := range diags {
+					if d.Rule != ruleName && d.Rule != ruleMember { // the use of a refused type's member
+						others++
+					}
+					if d.Rule == ruleName && strings.Contains(d.Message, c.want) {
+						n++
+					}
+				}
+				if n != 1 || others > 0 {
+					t.Errorf("%s: want one %s saying %q, got:\n%s", how, ruleName, c.want, joinDiags(diags))
+				}
+			}
+		})
+	}
+	// On a rung, and as a member in ST, such a word is a name like any other.
+	for path, src := range map[string]string{"p.ld": ladder("if_ : BOOL;", "( if_ )"), "p.st": text("t : T;", "t.to_ := a;")} {
+		if _, diags, err := WriteRoutine(path, src, Options{Controller: "C", Libs: []string{"TYPE T : STRUCT\n to_ : BOOL;\nEND_STRUCT;\nEND_TYPE\n"}}); err != nil || len(diags) > 0 {
+			t.Errorf("%s: %v\n%s", path, err, joinDiags(diags))
+		}
+	}
+}
+
+// A routine that names a controller tag and its program's tag of the same
+// name would name the program's twice: refused, keyword or not.
+func TestProgramTagHidesAControllerTagOfItsName(t *testing.T) {
+	src := "PROGRAM P\nVAR_EXTERNAL\n  retain_ : BOOL; Line_retain_ : BOOL;\nEND_VAR\nLD\n  RUNG r retain_ ( Line_retain_ )\nEND_LD\nEND_PROGRAM\n"
+	opts := Options{Controller: "C", Program: "Line", ProgramTags: map[string]ProgramTag{"line_retain_": {"Line", "retain"}}}
+	_, diags, err := Write(src, opts)
+	if err != nil || len(diags) != 1 || diags[0].Rule != ruleProgramTag || !strings.Contains(diags[0].Message, "the routine names controller tag retain_ and Line_retain_, which is program Line's tag retain") {
+		t.Errorf("%v\n%s", err, joinDiags(diags))
+	}
+	src = strings.Replace(src, "VAR_EXTERNAL\n  retain_ : BOOL;", "VAR retain_ : BOOL; END_VAR\nVAR_EXTERNAL\n ", 1)
+	_, diags, err = Write(src, opts)
+	if err != nil || len(diags) != 1 || diags[0].Rule != ruleProgramTag || !strings.Contains(diags[0].Message, "which the routine also declares as retain_") {
+		t.Errorf("a VAR: %v\n%s", err, joinDiags(diags))
+	}
+	fbd := "PROGRAM P\nVAR_EXTERNAL\n  Line_retain_ : BOOL;\nEND_VAR\nVAR retain_ : BOOL; END_VAR\nFBD\n  NETWORK\n  retain_ := Line_retain_\nEND_FBD\nEND_PROGRAM\n"
+	_, diags, err = WriteRoutine("p.fbd", fbd, opts)
+	if err != nil || len(diags) != 1 || !strings.Contains(diags[0].Message, "which the routine also declares as retain_") {
+		t.Errorf("FBD: %v\n%s", err, joinDiags(diags))
+	}
+}
+
+// The round-trip comparator reads the controller's names, and still sees a
+// tag left under the project's.
+func TestRoundTripOfKeywordNames(t *testing.T) {
+	src := "PROGRAM P\nVAR_EXTERNAL\n  type_ : BOOL; Out : BOOL;\nEND_VAR\nVAR\n  retain_ : TON; var_ : DINT; struct_ : TONR; by_ : CTU;\nEND_VAR\nLD\n" +
+		"  RUNG a type_ retain_:TON(PT := T#2S) ( Out )\n  RUNG b retain_.Q GT(var_, 3) ( S Out )\n  RUNG c type_ struct_:TONR(PT := T#3S, RESET := Out) ( Out )\n  RUNG d type_ by_:CTU(PV := var_, R := type_) ( Out )\nEND_LD\nEND_PROGRAM\n"
+	doc, probs, err := RoundTrip(src, Options{})
+	if err != nil || len(probs) > 0 {
+		t.Fatalf("%v\n%s\n%s", err, strings.Join(probs, "\n"), doc)
+	}
+	for _, r := range [][2]string{{`Name="var"`, `Name="var_"`}, {"XIC(type)", "XIC(type_)"}} {
+		bad := strings.Replace(string(doc), r[0], r[1], 1)
+		if bad == string(doc) {
+			t.Fatalf("no %s in\n%s", r[0], doc)
+		}
+		if _, probs, err := roundTripAgainst(src, Options{}, []byte(bad)); err != nil || len(probs) == 0 {
+			t.Errorf("%s passes as %s (%v)", r[1], r[0], err)
+		}
+	}
+}

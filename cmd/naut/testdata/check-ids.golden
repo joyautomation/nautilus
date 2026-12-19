@@ -120,6 +120,7 @@ logix/st-source
 logix/string-unmeasured
 logix/system-tag
 logix/tag-data-unkept
+logix/tag-not-written
 logix/time
 logix/type
 logix/var-section

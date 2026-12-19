@@ -55,6 +55,9 @@ const (
 	// and that a download would start at the project's value instead.
 	TagDataUnkeptRule     = "logix/tag-data-unkept"
 	DownloadsNoSerialRule = "logix/downloads-no-serial"
+	// TagNotWrittenRule: a tag no program names that the Logix subset
+	// cannot carry, left out of a write of every tag (Options.AllTags).
+	TagNotWrittenRule = "logix/tag-not-written"
 	// AliasSharedInputRule: two tags alias one rack input point, which
 	// Logix allows and existing controllers have (AliasProblems).
 	AliasSharedInputRule = "logix/alias-shared-input"
@@ -106,7 +109,8 @@ var Rules = []struct{ ID, Description string }{
 	{RestartRule, "a warning: a memory member nautilus starts from its initial value on every restart keeps its value across a power cycle on Logix, as every Logix tag does"},
 	{DownloadsNoAgentRule, "a warning: target.logix.downloads is allowed but target.logix.agent is not set, so a download confirmed by flags goes to whichever logixd --agent or NAUTILUS_LOGIXD_URL names"},
 	{DownloadsNoSerialRule, "a warning: target.logix.downloads is allowed but target.logix.serial is not set, so any controller with the right name at the path takes the download"},
-	{ruleName, "tag names: at most 40 characters, no consecutive or trailing underscores; a generated storage bit is never shared by two instructions"},
+	{ruleName, "names, as the controller has them (retain_ is its retain, Line_Speed program Line's Speed): at most 40 characters, no consecutive or trailing underscores, no operator or literal of Logix (AND, MOD, TRUE), no type of its own (INT), in structured text no word of it (IF), and no two tags of one name; a generated storage bit is never shared by two instructions"},
+	{TagNotWrittenRule, "a warning: with target.logix.all-tags, a tag of the tag file that no program names and the Logix subset cannot carry (a LINT, a name Logix does not take) is not written, so a download leaves it out of the controller"},
 	{ruleFB, "TP, CTD, CTUD and R_TRIG/F_TRIG instances are not in the v1 subset; user blocks are, as AOIs"},
 	{ruleMessage, "a READ or WRITE is an MSG on a ladder rung: ID a channel of type cip, VAR_1 a constant tag path, RD_1 / SD_1 a tag, one call per instance"},
 	{ruleGlobalInstance, "a global READ/WRITE instance: a message is a tag of the program that sends it"},

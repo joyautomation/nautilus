@@ -51,6 +51,15 @@ func ProgramTagName(name, program string) (string, bool) {
 	return "", false
 }
 
+// SameName is why two tags of a project cannot both be written: the
+// controller has one name for them, logix.
+func SameName(a, b, logix string) string {
+	if b < a {
+		a, b = b, a
+	}
+	return "tags " + a + " and " + b + " are both the controller's " + logix + ": rename one of them, or remove it"
+}
+
 // LogixNames is Logix rung or ST text with every name in it, a member's
 // too, as the controller has it (LogixName). String literals and, in ST,
 // comments stay as they are.

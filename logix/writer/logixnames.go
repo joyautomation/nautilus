@@ -53,15 +53,6 @@ func typeNameWhy(name string) string {
 	return ""
 }
 
-// SameLogixName is why two of a project's tags cannot both be written: they
-// are one tag on the controller.
-func SameLogixName(a, b, logix string) string {
-	if b < a {
-		a, b = b, a
-	}
-	return fmt.Sprintf("tags %s and %s are both the controller's %s: rename one of them, or remove it", a, b, logix)
-}
-
 // namesForLogix gives everything lowered its name on the controller. It runs
 // once, on the program's lowering, after every tag is made and the program
 // tags are back under their own names.
@@ -185,7 +176,7 @@ func (lw *lowered) refuseLogixNames() {
 		for _, t := range tags {
 			k := strings.ToLower(l5x.LogixName(t.Name))
 			if prev, dup := by[k]; dup && !strings.EqualFold(prev.Name, t.Name) {
-				lw.diag(ruleName, t.Line, "", "%s", SameLogixName(prev.Name, t.Name, l5x.LogixName(t.Name)))
+				lw.diag(ruleName, t.Line, "", "%s", l5x.SameName(prev.Name, t.Name, l5x.LogixName(t.Name)))
 				continue
 			}
 			by[k] = t

@@ -380,6 +380,7 @@ func (w *fbdWriter) declare() {
 		}
 	}
 	for _, v := range w.m.Vars {
+		w.refuseLogixName(v)
 		typ := strings.ToUpper(strings.TrimSpace(v.Type))
 		scope := w.opts.Program
 		if pf, has := w.prag[v.Line]; has && pf.Kind == "tag" {
@@ -493,6 +494,25 @@ func (w *fbdWriter) declare() {
 			}
 			w.addTag(v.Name, strings.TrimSpace(v.Type), scope)
 		}
+	}
+}
+
+// refuseLogixName refuses a tag or a type whose name is no name on the
+// controller, as the ladder and ST writer does (logixnames.go).
+func (w *fbdWriter) refuseLogixName(v fbd.VarDecl) {
+	name := v.Name
+	if pt, ok := w.opts.ProgramTags[strings.ToLower(name)]; ok {
+		name = pt.Name
+	}
+	if word, ok := l5x.OperatorName(name); ok {
+		w.diagRule(ruleName, v.Line, "%s", operatorWhy(v.Name, word))
+	}
+	typ := strings.TrimSpace(v.Type)
+	if m := arrayRe.FindStringSubmatch(typ); m != nil {
+		typ = m[4]
+	}
+	if why := typeNameWhy(typ); why != "" {
+		w.diagRule(ruleName, v.Line, "%s: type %s", v.Name, why)
 	}
 }
 

@@ -138,8 +138,11 @@ func (c *cmp) take(rung string) (ld.Rung, bool) {
 	return r, true
 }
 
-// logixRef is the operand spelling the rewrites call for.
-func (c *cmp) logixRef(ref string) string {
+// logixRef is the operand spelling the rewrites call for, under the
+// controller's names.
+func (c *cmp) logixRef(ref string) string { return l5x.LogixNames(c.rewritten(ref), false) }
+
+func (c *cmp) rewritten(ref string) string {
 	base, rest := splitRef(ref)
 	if rest == "" || rest[0] == '[' {
 		return ref
@@ -405,13 +408,13 @@ func (c *cmp) helpers(r ld.Rung, elems []ld.Element, top bool) {
 						if !ok {
 							return
 						}
-						want := val + ", " + e.Inst + ".PRE"
+						want := c.logixRef(val) + ", " + l5x.LogixName(e.Inst) + ".PRE"
 						if len(hr.Elements) != 1 || len(hr.Coils) != 0 || hr.Elements[0].Kind != "fn" || hr.Elements[0].Fn != "MOVE" || hr.Elements[0].Args != want {
 							c.problemf(r.Name, "expected the preset helper MOVE(%s), got %+v / %+v", want, hr.Elements, hr.Coils)
 						}
 					}
 				case "R":
-					c.resets = append(c.resets, val+"|"+e.Inst)
+					c.resets = append(c.resets, c.logixRef(val)+"|"+l5x.LogixName(e.Inst))
 				case "RESET":
 					// TONR: the RES rung runs ahead of the timer's rung.
 					hr, ok := c.take(r.Name)
@@ -419,7 +422,7 @@ func (c *cmp) helpers(r ld.Rung, elems []ld.Element, top bool) {
 						return
 					}
 					n := len(hr.Elements)
-					if n == 0 || hr.Elements[n-1].Kind != "fn" || hr.Elements[n-1].Fn != "RES" || hr.Elements[n-1].Args != e.Inst {
+					if n == 0 || hr.Elements[n-1].Kind != "fn" || hr.Elements[n-1].Fn != "RES" || hr.Elements[n-1].Args != l5x.LogixName(e.Inst) {
 						c.problemf(r.Name, "expected the reset rung …RES(%s) ahead of the TONR, got %+v", e.Inst, hr.Elements)
 					}
 				}
@@ -680,8 +683,8 @@ func (c *cmp) series(r ld.Rung, elems []ld.Element, top, noCoils bool) {
 			if typ == "TONR" {
 				typ = "TON"
 			}
-			if g.Kind != "fb" || g.Inst != e.Inst || g.Type != typ || g.Args != "?, ?" {
-				c.problemf(r.Name, "element %+v, want %s(%s,?,?)", g, typ, e.Inst)
+			if g.Kind != "fb" || g.Inst != l5x.LogixName(e.Inst) || g.Type != typ || g.Args != "?, ?" {
+				c.problemf(r.Name, "element %+v, want %s(%s,?,?)", g, typ, l5x.LogixName(e.Inst))
 			}
 			if last && noCoils {
 				continue
@@ -707,8 +710,8 @@ func (c *cmp) series(r ld.Rung, elems []ld.Element, top, noCoils bool) {
 			if !ok {
 				return
 			}
-			if d.Kind != "contact" || d.Ref != e.Inst+".DN" || d.Neg {
-				c.problemf(r.Name, "element %+v after %s, want XIC(%s.DN)", d, e.Inst, e.Inst)
+			if dn := l5x.LogixName(e.Inst) + ".DN"; d.Kind != "contact" || d.Ref != dn || d.Neg {
+				c.problemf(r.Name, "element %+v after %s, want XIC(%s)", d, e.Inst, dn)
 			}
 		}
 	}
@@ -734,8 +737,9 @@ func (c *cmp) tags() {
 		if strings.EqualFold(v.Section, "VAR") {
 			scope = c.opts.Program
 		}
-		expected[scope+"/"+v.Name] = true
-		t := byScope[scope][v.Name]
+		name := l5x.LogixName(v.Name)
+		expected[scope+"/"+name] = true
+		t := byScope[scope][name]
 		if strings.EqualFold(strings.TrimSpace(v.Type), setClockType) {
 			if t != nil {
 				c.problemf("", "SET_CLOCK %s has a tag; every call is an SSV", v.Name)

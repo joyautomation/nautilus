@@ -78,8 +78,8 @@ func TestAllTagsWritesTagsNoProgramNames(t *testing.T) {
 }
 
 // An unnamed manifest tag the Logix subset cannot carry is not written,
-// and refuses nothing: the program does not use it (an import reports
-// each such tag). Named, the same tag is still refused by name.
+// and refuses nothing: the program does not use it, and one warning names
+// each. Named, the same tag is still refused by name.
 func TestAllTagsSkipsWhatLogixCannotCarry(t *testing.T) {
 	src := "PROGRAM P\nVAR_EXTERNAL\n  Run : BOOL;\nEND_VAR\nLD\n  RUNG r Run ( Run )\nEND_LD\nEND_PROGRAM\n"
 	opts := Options{AllTags: true, Tags: map[string]string{"Run": "BOOL", "Label": "WSTRING", "Big": "LINT", "N": "DINT"}}

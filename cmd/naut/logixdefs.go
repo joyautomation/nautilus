@@ -294,10 +294,6 @@ func decideDefinitions(d *project.LogixDefinitions, raw []byte, defs []writer.De
 			out.carried.Written = append(out.carried.Written, def.Name)
 			continue
 		}
-		if as, ok := writtenAs(def, byName, written); ok {
-			refuse(def, "is used by a program now, and can only be written as %s, since nautilus does not take its name: the controller would get a second definition under that name. Take its line out of target.logix.definitions.sources to send it as %s all the same", as, as)
-			continue
-		}
 		if edited {
 			what := "was edited since the import"
 			if now == "" {
@@ -357,9 +353,6 @@ func unfit(def writer.Definition, byName map[string]writer.Definition, listed ma
 			case written[k].Name != "" && reshaped[k] != "":
 				return need.Name, "the project now sends with another shape or default (" + reshaped[k] + ")"
 			case written[k].Name == "" && !carried:
-				if as, ok := writtenAs(need, byName, written); ok {
-					return need.Name, "the project writes as " + as + ", since nautilus does not take its name"
-				}
 				return need.Name, "is no longer sent: no program here uses it, and target.logix.definitions.sources does not list it"
 			}
 			if n, why := walk(need); n != "" {
@@ -369,16 +362,6 @@ func unfit(def writer.Definition, byName map[string]writer.Definition, listed ma
 		return "", ""
 	}
 	return walk(def)
-}
-
-// writtenAs is the name the project writes def under from source, when that
-// is not its own: nautilus respells a name IEC 61131-3 does not take (Var).
-func writtenAs(def writer.Definition, byName, written map[string]writer.Definition) (string, bool) {
-	as := strings.ToLower(l5x.Ident(def.Name))
-	if as == strings.ToLower(def.Name) || byName[as].Name != "" || written[as].Name == "" {
-		return "", false
-	}
-	return written[as].Name, true
 }
 
 // definitionOf is the type or Add-On Instruction an item of a comparison is

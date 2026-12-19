@@ -83,6 +83,7 @@ func TestLogixProgramTagMarks(t *testing.T) {
 		{tag("Line_Shared", "Other"), "not a program of target.logix.programs"},
 		{tag("Shared", "Line"), "is named Line_<Tag>"},
 		{tag("Line_", "Line"), "is named Line_<Tag>"},
+		{tag("Line_Shared", "Lin"), "not a program"},
 	} {
 		probs := strings.Join(l.ProgramProblems(tasks, []TagConfig{c.tg}), "\n")
 		if !strings.Contains(probs, c.wants) {
@@ -93,5 +94,27 @@ func TestLogixProgramTagMarks(t *testing.T) {
 	var none *LogixTarget
 	if probs := none.ProgramProblems(tasks, []TagConfig{tag("Line_Shared", "Line")}); len(probs) != 1 {
 		t.Errorf("a mark with no record should be one problem, got %v", probs)
+	}
+}
+
+// A program's tag is named as the controller has it: the program's own name
+// may be a keyword too, and the import then writes it Retain_.
+func TestProgramTagName(t *testing.T) {
+	for _, c := range []struct{ name, program, want string }{
+		{"Line_Speed", "Line", "Speed"},
+		{"line_Speed", "Line", "Speed"},
+		{"Line_retain_", "Line", "retain"},
+		{"Line__spare", "Line", "_spare"},
+		{"Line_mod_", "Line", "mod_"},
+		{"Retain__Speed", "Retain", "Speed"},
+		{"Retain__Type_", "Retain", "Type"},
+		{"Retain_Speed", "Retain", "Speed"},
+		{"Speed", "Line", ""},
+		{"Line_", "Line", ""},
+	} {
+		got, ok := ProgramTagName(c.name, c.program)
+		if got != c.want || ok != (c.want != "") {
+			t.Errorf("ProgramTagName(%s, %s) = %q, %v, want %q", c.name, c.program, got, ok, c.want)
+		}
 	}
 }

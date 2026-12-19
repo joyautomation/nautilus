@@ -113,10 +113,14 @@ func (t *LogixTarget) ProgramOf(file string) (*LogixProgram, *LogixRoutine) {
 // project with any (loading stays lenient, so an editor keeps the tags
 // while the record is being typed).
 func (t *LogixTarget) ProgramProblems(tasks []TaskConfig, tags []TagConfig) []string {
-	if t == nil || len(t.Programs) == 0 {
-		return t.programTagProblems(tags)
+	out := t.programTagProblems(tags)
+	if t == nil {
+		return out
 	}
-	var out []string
+	out = append(out, sameTagProblems(tags)...)
+	if len(t.Programs) == 0 {
+		return out
+	}
 	add := func(f string, a ...any) { out = append(out, "target.logix.programs: "+fmt.Sprintf(f, a...)) }
 	if t.Program != "" || t.Routine != "" {
 		add("give the program's names in programs: only; program: and routine: are for a project of one routine")
@@ -227,7 +231,41 @@ func (t *LogixTarget) ProgramProblems(tasks []TaskConfig, tags []TagConfig) []st
 			break
 		}
 	}
-	return append(out, t.programTagProblems(tags)...)
+	return out
+}
+
+// sameTagProblems are the tags that are two here and one on the controller:
+// retain_, the import's name for a tag retain, beside a retain written by
+// hand, at controller scope or inside one Logix program's tags.
+func sameTagProblems(tags []TagConfig) []string {
+	var out []string
+	by := map[string]string{} // program and the controller's name, folded -> tag
+	for _, tg := range tags {
+		name, program := tg.Name, ""
+		if tg.Logix != nil && tg.Logix.Program != "" {
+			program = tg.Logix.Program
+			own, ok := ProgramTagName(tg.Name, program)
+			if !ok {
+				continue // reported on its own
+			}
+			name = own
+		}
+		logix := l5x.LogixName(name)
+		k := strings.ToLower(program + "." + logix)
+		prev, dup := by[k]
+		if !dup {
+			by[k] = tg.Name
+			continue
+		}
+		if strings.EqualFold(prev, tg.Name) {
+			continue // one name twice: a duplicate tag anywhere
+		}
+		if program != "" {
+			logix = "program " + program + "'s tag " + logix
+		}
+		out = append(out, l5x.SameName(prev, tg.Name, logix))
+	}
+	return out
 }
 
 // programTagProblems checks each tag that says it is a Logix program's

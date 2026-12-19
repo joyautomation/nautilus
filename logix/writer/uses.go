@@ -199,9 +199,8 @@ func (u *useWalker) expr(e st.Expression) {
 // neither declares nor names becomes a controller tag too, typed, seeded
 // and described from the manifest exactly as a named one is, in name
 // order (#370). One the Logix subset cannot carry (a STRING, a LINT) is
-// not written and refuses nothing: the program does not use it, and an
-// imported project, whose tag file holds every controller tag, reports
-// each such tag at import. The side code's heartbeat is the side code's
+// not written and refuses nothing, since the program does not use it; one
+// warning names them all, with why (TagNotWrittenRule). The side code's heartbeat is the side code's
 // to declare.
 func (lw *lowered) declareUnnamed() {
 	if !lw.opts.AllTags {
@@ -213,6 +212,7 @@ func (lw *lowered) declareUnnamed() {
 	}
 	sort.Strings(names)
 	hb := strings.ToLower(strings.TrimSpace(lw.opts.Side.Heartbeat))
+	var left []string // why each tag left out is
 	for _, name := range names {
 		k := strings.ToLower(name)
 		if _, declared := lw.vars[k]; declared || k == hb || lw.opts.Tags[name] == "" {
@@ -230,10 +230,19 @@ func (lw *lowered) declareUnnamed() {
 			if lw.blockSourceExists(v.Type) && hasRule(lw.diags[n:], ruleInit) || lw.strInits > strs {
 				continue
 			}
+			left = append(left, lw.diags[n].Message)
 			lw.diags, lw.ctrlTags = lw.diags[:n], lw.ctrlTags[:tags]
 			continue
 		}
 		lw.vars[k] = v
+	}
+	if len(left) == 0 || lw.opts.Quiet[TagNotWrittenRule] {
+		return
+	}
+	msg := fmt.Sprintf("%d of the tag file's tags, named by no program, cannot be written, so a download leaves them out of the controller: %s", len(left), strings.Join(left, "; "))
+	lw.warns = append(lw.warns, Diag{Rule: TagNotWrittenRule, Message: msg})
+	if lw.opts.Warn != nil {
+		lw.opts.Warn(tagged(TagNotWrittenRule, msg))
 	}
 }
 

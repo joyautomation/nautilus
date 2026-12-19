@@ -23,6 +23,8 @@ var warningRules = map[string]bool{
 	DownloadsNoSerialRule:  true,
 	DefinitionsRefusedRule: true,
 	TagDataUnkeptRule:      true,
+	// A tag left out of a write of every tag, the project's as a whole.
+	TagNotWrittenRule: true,
 	// Two aliases of one input point: legal on Logix, and in imported
 	// controllers; two of one output point is logix/alias-shared, an error.
 	AliasSharedInputRule: true,

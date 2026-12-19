@@ -105,7 +105,7 @@ func (c *Carried) insteadOf(name string) (Definition, bool) {
 		return Definition{}, false
 	}
 	for _, d := range c.Instead {
-		if strings.EqualFold(d.Name, name) || strings.EqualFold(l5x.Ident(d.Name), name) {
+		if strings.EqualFold(d.Name, name) {
 			return d, true
 		}
 	}
