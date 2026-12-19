@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/joyautomation/nautilus/lang/fbcatalog"
 	"github.com/joyautomation/nautilus/lang/fbd"
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/lang/ld"
@@ -516,20 +517,8 @@ func (rt *routine) pulseBack(bodies [][]string, want string) *refusal {
 	}
 	body := strings.Join(bodies[0], " ")
 	marks, pulses := rt.markers(bodies[0])
-	one := &pou{kind: rt.p.kind, name: rt.p.name, rungs: []outRung{{Name: "r0", Body: body, Comment: marks}}}
-	named := map[string]bool{}
-	for _, m := range identRe.FindAllStringSubmatch(body+" "+marks, -1) {
-		named[strings.ToLower(m[1])] = true
-	}
-	uses := body // what the libraries it needs are found by
-	for _, d := range rt.p.decls {
-		if named[strings.ToLower(d.Name)] {
-			one.declare(*d)
-			uses += " " + d.Type
-		}
-	}
 	set := rt.im.librarySet()
-	libs := set.named(namesIn(uses))
+	one, libs := set.alone(rt.p, outRung{Name: "r0", Body: body, Comment: marks})
 	for _, d := range pulses {
 		one.declare(d)
 	}
@@ -576,31 +565,66 @@ var srcPosRe = regexp.MustCompile(`^(?:[a-z]+: )?line \d+(?: col \d+)?: `)
 
 // compiles is why nautilus would not run the ladder source src beside the
 // library files it needs, nil when it would. naut check passes the rung
-// as Logix text, and would fail it as ladder that does not compile. A
-// library's rung kept as Logix text reads as naut check reads it. Each
-// library's text is made once and kept for the next rung's check.
+// as Logix text, and would fail it as ladder that does not compile. Only
+// what a library declares counts: what is wrong in a block's body is the
+// block's own.
 func (s *librarySet) compiles(src string, libs []*library) error {
-	var all strings.Builder
-	for _, l := range libs {
-		if !l.compiled {
-			l.text, l.err = ladderST(l.src, sourcesOf(s.named(l.uses)))
-			l.compiled = true
-			s.proj.libTexts++
-		}
-		if l.err != nil {
-			return l.err
-		}
-		all.WriteString(l.text + "\n")
-	}
 	text, err := ladderST(src, sourcesOf(libs))
 	if err != nil {
 		return err
 	}
-	ast, err := st.Parse(all.String() + text + "\n")
-	if err == nil {
-		_, err = st.Lower(ast)
+	ast, err := st.Parse(text + "\n")
+	if err != nil {
+		return err
 	}
+	own := ast.FBDecls // a block's own file is a library too
+	for _, l := range libs {
+		d, err := s.declares(l)
+		if err != nil {
+			return err
+		}
+		ast.TypeDecls = append(ast.TypeDecls, d.TypeDecls...)
+		for _, fb := range d.FBDecls {
+			if slices.ContainsFunc(own, func(o *st.FunctionBlockDecl) bool { return strings.EqualFold(o.Name, fb.Name) }) {
+				continue
+			}
+			ast.FBDecls = append(ast.FBDecls, &st.FunctionBlockDecl{Name: fb.Name, VarBlocks: fb.VarBlocks, Pos: fb.Pos})
+		}
+	}
+	_, err = st.Lower(ast)
 	return err
+}
+
+// declares is what library l declares, read once and kept.
+func (s *librarySet) declares(l *library) (*st.Program, error) {
+	if l.decls == nil && l.err == nil {
+		s.proj.libTexts++
+		l.decls, l.err = st.Parse(netBodyRe.ReplaceAllString(fbcatalog.StripComments(l.src), ""))
+	}
+	return l.decls, l.err
+}
+
+// netBodyRe is a ladder or function block diagram body in a source with no
+// comments.
+var netBodyRe = regexp.MustCompile(`(?ims)^[ \t]*(?:LD|FBD)[ \t]*$.*?^[ \t]*END_(?:LD|FBD)[ \t]*$`)
+
+// alone is a POU of p's with the given rungs alone, the declarations they
+// name, and the libraries those need.
+func (s *librarySet) alone(p *pou, rungs ...outRung) (*pou, []*library) {
+	one := &pou{kind: p.kind, name: p.name, rungs: rungs}
+	uses, marks := "", ""
+	for _, r := range rungs {
+		uses += " " + r.Body
+		marks += " " + r.Comment
+	}
+	named := namesIn(uses + marks)
+	for _, d := range p.decls {
+		if _, ok := slices.BinarySearch(named, strings.ToLower(d.Name)); ok {
+			one.declare(*d)
+			uses += " " + d.Type // what the libraries it needs are found by
+		}
+	}
+	return one, s.named(namesIn(uses))
 }
 
 // ladderST is src as ST, for analysis only; a source with no ladder is

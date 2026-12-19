@@ -22,6 +22,7 @@ package importer
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"sort"
 	"strings"
@@ -159,9 +160,28 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 	if f == nil || f.Controller == nil {
 		return nil, fmt.Errorf("importer: no controller in the export")
 	}
+	// Lowered again while a rung it carried turns out not to compile (net.go).
+	refused := map[rungAt]*refusal{}
+	for {
+		im, err := lowerExport(f, opts, refused)
+		if err != nil {
+			return nil, err
+		}
+		bad, broken := im.notCompiling()
+		if len(bad) == 0 {
+			im.noteBroken(broken)
+			return im.finish()
+		}
+		maps.Copy(refused, bad)
+	}
+}
+
+// lowerExport lowers the export's types, Add-On Instructions and programs.
+// The rungs in refused keep their Logix text, each for its reason.
+func lowerExport(f *l5x.File, opts Options, refused map[rungAt]*refusal) (*importer, error) {
 	c := f.Controller
 	p := &Project{Files: map[string][]byte{}}
-	im := &importer{file: f, opts: opts, proj: p, aois: map[string]*l5x.AddOnInstruction{}, ctrl: map[string]*l5x.Tag{},
+	im := &importer{file: f, opts: opts, proj: p, refused: refused, aois: map[string]*l5x.AddOnInstruction{}, ctrl: map[string]*l5x.Tag{},
 		moved: map[string]bool{}, external: map[string]bool{}, aoiDeclared: map[string]bool{},
 		msgs: map[*l5x.Tag]*msgInfo{}, chanByKey: map[string]string{}, msgExtras: map[string]msgExtra{},
 		extraOwner: map[string]*l5x.Tag{}, timerRun: timersRun(f)}
@@ -211,6 +231,7 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 
 	// Programs: a PROGRAM per routine.
 	selected := map[string]bool{}
+	im.selected = selected
 	for _, n := range opts.Programs {
 		selected[strings.ToLower(n)] = true
 	}
@@ -241,7 +262,6 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 			ordered = append(ordered, prog)
 		}
 	}
-	var tasks []manifestTask
 	for _, prog := range ordered {
 		if len(selected) > 0 && !selected[strings.ToLower(prog.Name)] {
 			continue
@@ -253,7 +273,7 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 		files, rec := im.importProgram(prog, task)
 		for _, pf := range files {
 			if !pf.Unscheduled {
-				tasks = append(tasks, manifestTask{progFile: pf, Task: task})
+				im.tasks = append(im.tasks, manifestTask{progFile: pf, Task: task})
 			}
 		}
 		im.records = append(im.records, recordTask{rec, task})
@@ -266,6 +286,14 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 			}
 		}
 	}
+	return im, nil
+}
+
+// finish writes what goes with the lowered files: the tags, the hardware,
+// the manifest and the definitions.
+func (im *importer) finish() (*Project, error) {
+	f, p, tasks, selected := im.file, im.proj, im.tasks, im.selected
+	c := f.Controller
 
 	// Controller tags: the generated tag file, with roles refined by what
 	// the imported logic writes.
@@ -856,6 +884,14 @@ func (p *Project) reasons(kept bool) []string {
 }
 
 type importer struct {
+	// refused are the rungs an earlier lowering carried as ladder that does
+	// not compile; ladders the ladder files written, for that check (net.go).
+	refused map[rungAt]*refusal
+	ladders []ladderFile
+	// selected are the programs asked for, lower-cased, none for all; tasks
+	// the program files a task runs.
+	selected map[string]bool
+	tasks    []manifestTask
 	// records is each imported program's target.logix.programs entry and
 	// its Logix task; record is set when the manifest carries them
 	// (decideRecord).

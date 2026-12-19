@@ -62,6 +62,7 @@ type routine struct {
 	im        *importer
 	sc        *scope
 	p         *pou
+	src       *l5x.Routine
 	rungs     []*parsed
 	// edges maps a one-shot's output tag to the edge contact it folds to
 	// (+Name / -Name); the helper rung itself is dropped.
@@ -128,7 +129,7 @@ var (
 
 // lowerRoutine imports one ladder routine into p.
 func (im *importer) lowerRoutine(sc *scope, r *l5x.Routine, p *pou) {
-	rt := &routine{im: im, sc: sc, p: p, edges: map[string]string{}, presetVar: map[string]string{}, resetCond: map[string]string{}, resetRung: map[string]int{}, presetLit: map[string]int64{}, timerReset: map[string]string{}, enable: map[int][]string{}, refs: map[string]int{}}
+	rt := &routine{im: im, sc: sc, p: p, src: r, edges: map[string]string{}, presetVar: map[string]string{}, resetCond: map[string]string{}, resetRung: map[string]int{}, presetLit: map[string]int64{}, timerReset: map[string]string{}, enable: map[int][]string{}, refs: map[string]int{}}
 	for _, rg := range r.Rungs {
 		pr := &parsed{rg: rg}
 		terms, err := l5x.ParseRung(rg.Text)
@@ -148,8 +149,10 @@ func (im *importer) lowerRoutine(sc *scope, r *l5x.Routine, p *pou) {
 	p.total = len(r.Rungs)
 	rt.noteHeld()
 	first := len(p.rungs)
-	for _, pr := range rt.rungs {
-		pr.refused = rt.sharedONS(pr.terms)
+	for i, pr := range rt.rungs {
+		if pr.refused = rt.sharedONS(pr.terms); pr.refused == nil {
+			pr.refused = im.refused[rungAt{r, i}]
+		}
 	}
 	rt.prepass()
 	rt.scanPresetWrites()
@@ -737,6 +740,7 @@ func (rt *routine) lower(i int, pr *parsed) {
 	// A continuation rung (XIC(inst.DN) after the block's rung) folds in:
 	// its rest, on the block's rung, with power from Q.
 	last, ran := i, pr.terms // the last rung folded in, and what they all run
+	made := lowered{{[]rungAt{{rt.src, i}}, ladderOf(pr, bodies)}}
 	for j, next := range rt.rungs {
 		if next.cont != pr || next.drop {
 			continue
@@ -757,6 +761,7 @@ func (rt *routine) lower(i int, pr *parsed) {
 						bodies[0][len(bodies[0])-1] = strings.TrimSuffix(blk, ")") + ", Q => " + target + ")"
 						next.drop = true
 						rt.p.imported++
+						made = append(made, fold{[]rungAt{{rt.src, j}}, ladderOf(pr, bodies)})
 						break
 					}
 				}
@@ -785,6 +790,7 @@ func (rt *routine) lower(i int, pr *parsed) {
 			break
 		}
 		bodies = more
+		made = append(made, fold{[]rungAt{{rt.src, j}}, ladderOf(pr, bodies)})
 		if h, l := rungComment(next.rg.Comment); h != "" || len(l) > 0 {
 			lines = append(lines, l...)
 			if h != "" {
@@ -796,14 +802,17 @@ func (rt *routine) lower(i int, pr *parsed) {
 		last, ran = j, slices.Concat(ran, next.terms)
 	}
 	if len(bodies) == 1 {
-		rt.foldOutputCopies(last, ran, bodies[0])
-	}
-	for k, body := range bodies {
-		name := fmt.Sprintf("r%d", pr.rg.Number)
-		if k > 0 {
-			name += string(rune('a' + k))
+		if n := rt.foldOutputCopies(last, ran, bodies[0]); n > 0 {
+			copies := fold{ladder: ladderOf(pr, bodies)}
+			for j := last + 1; j <= last+n; j++ {
+				copies.rungs = append(copies.rungs, rungAt{rt.src, j})
+			}
+			made = append(made, copies)
 		}
-		out := outRung{Name: name, Body: strings.Join(body, " ")}
+	}
+	rt.p.lowered = append(rt.p.lowered, made)
+	for k, out := range ladderOf(pr, bodies) {
+		body := bodies[k]
 		if k == 0 {
 			out.Comment, out.Lines = header, lines
 		}
@@ -821,6 +830,19 @@ func (rt *routine) lower(i int, pr *parsed) {
 		rt.p.rungs = append(rt.p.rungs, out)
 	}
 	rt.p.imported++
+}
+
+// ladderOf is the rungs the bodies pr became are, named for it.
+func ladderOf(pr *parsed, bodies [][]string) []outRung {
+	var out []outRung
+	for k, body := range bodies {
+		name := fmt.Sprintf("r%d", pr.rg.Number)
+		if k > 0 {
+			name += string(rune('a' + k))
+		}
+		out = append(out, outRung{Name: name, Body: strings.Join(body, " ")})
+	}
+	return out
 }
 
 // markers is the @logix markers of the rung body, and the declarations of
@@ -846,10 +868,10 @@ func (rt *routine) markers(body []string) (marks string, pulses []decl) {
 // holding one comes after it, and is a rung of its own anywhere else, as it
 // was. A copy whose target is named on the rung after the call stays too:
 // the controller copies after the rung, and nautilus at the call. So does one
-// after a TND, which skips it.
-func (rt *routine) foldOutputCopies(i int, terms []l5x.Term, body []string) {
+// after a TND, which skips it. It returns how many rungs it folded.
+func (rt *routine) foldOutputCopies(i int, terms []l5x.Term, body []string) int {
 	if slices.ContainsFunc(termInstrs(terms), func(in *l5x.Instr) bool { return strings.EqualFold(in.Mnemonic, "TND") }) {
-		return
+		return 0
 	}
 	binds, sure, at := []func(){}, 0, 0
 	for _, next := range rt.rungs[i+1:] {
@@ -869,6 +891,7 @@ func (rt *routine) foldOutputCopies(i int, terms []l5x.Term, body []string) {
 	for _, bind := range binds[:sure] {
 		bind()
 	}
+	return sure
 }
 
 // outputCopy finds the call in terms[from:] that rung copy copies an output

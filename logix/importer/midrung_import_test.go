@@ -272,7 +272,7 @@ func TestMidRungCoilAheadOfAnAOICall(t *testing.T) {
 // as it came. A storage bit a person named, or one anything else names,
 // carries as its own rung, as before; a tag written twice does not fold.
 func TestEdgeCoilBesideCoilsImportsAsOneRung(t *testing.T) {
-	tags := append([]string{"rt_r0_x:BOOL", "ft_r0_f:BOOL", "rt_r0_z:BOOL", "rt_r0_words_i:BOOL", "s:BOOL", "i:DINT", "words:DINT[4]"}, midrungTags...)
+	tags := append([]string{"rt_r0_x:BOOL", "ft_r0_f:BOOL", "rt_r0_z:BOOL", "rt_r0_words_i:BOOL", "s:BOOL", "i:DINT", "words:BOOL[32]"}, midrungTags...)
 	for _, c := range []struct{ rung, want string }{
 		{"XIC(a)[OSR(rt_r0_x,x) ,OTE(y) ];", "a ( P x ) ( y )"},
 		{"XIC(a)[OTE(y) ,OSR(rt_r0_x,x) ];", "a ( y ) ( P x )"},
@@ -305,7 +305,7 @@ func TestEdgeCoilBesideCoilsImportsAsOneRung(t *testing.T) {
 		{"nothing ahead of the branch", []string{"[OSR(rt_r0_x,x) ,OTE(y) ];"}, "RUNG r0 (* @logix verbatim text: '[OSR(rt_r0_x,x) ,OTE(y) ];'"},
 		{"a leg with two coils", []string{"XIC(a)[OSR(rt_r0_x,x) ,OTE(y) OTE(z) ];"}, "RUNG r0\n    a ( P x )\n\n  RUNG r0b\n    a ( y ) ( z )"},
 		{"conditions after the branch", []string{"XIC(a)[OSR(rt_r0_x,x) ,OTE(y) ]XIC(b)OTE(z);"}, "RUNG r0 (* @logix verbatim text: 'XIC(a)[OSR(rt_r0_x,x) ,OTE(y) ]XIC(b)OTE(z);'"},
-		{"a contact reads the storage bit", []string{"XIC(a)[OSR(rt_r0_x,x) ,OTE(y) ];", "XIC(rt_r0_x)OTE(z);"}, "RUNG r0 (* @logix OSR rt_r0_x *)\n    a ( P x ) ( rt_r0_x )"},
+		{"a contact reads the storage bit", []string{"XIC(a)[OSR(rt_r0_x,x) ,OTE(y) ];", "XIC(rt_r0_x)OTE(z);"}, "RUNG r0 (* @logix verbatim text: 'XIC(a)[OSR(rt_r0_x,x) ,OTE(y) ];'"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := mustImport(t, miniL5X(tags, c.rungs...))
