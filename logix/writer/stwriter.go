@@ -578,6 +578,10 @@ func (w *stWriter) call(c *st.CallExpr, depth int) {
 			w.diag(ruleFBPin, w.line, "%s: LOCAL_TIME takes no inputs", c.Name)
 			return
 		}
+		if len(c.OutputBindings) > 0 {
+			w.diag(ruleFBPin, w.line, "%s: LOCAL_TIME's output binding %s => is not copied in an ST routine; assign it after the call (target := %s.%s;)", c.Name, c.OutputBindings[0].Name, c.Name, c.OutputBindings[0].Name)
+			return
+		}
 		w.lw.clockUsed[strings.ToLower(c.Name)] = true
 		w.emitf(depth, "%s;", gsvLocalTime(c.Name+"[0]"))
 		return

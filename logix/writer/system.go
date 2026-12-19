@@ -202,7 +202,7 @@ func foldableClocks(rungs []ld.Rung, clocks map[string]bool, pou string) map[str
 			e := elems[i]
 			if e.Kind == "fb" && isLocalTime(e.Type) {
 				k := strings.ToLower(e.Inst)
-				if i+1 < len(elems) && elems[i+1].Kind == "assign" && strings.TrimSpace(e.Args) == "" {
+				if i+1 < len(elems) && elems[i+1].Kind == "assign" {
 					if _, ok := localTimeCopy(e.Inst, elems[i+1].Text); ok {
 						if _, seen := fold[k]; !seen {
 							fold[k] = true
