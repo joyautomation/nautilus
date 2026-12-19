@@ -85,29 +85,29 @@ func (w *fbdWriter) mapPromoted() error {
 		return nil
 	}
 	prog := w.opts.Program
-	prefix := strings.ToLower(prog) + "_"
 	progTags := u.programs[strings.ToLower(prog)]
 	var problems []string
 	w.promoted = map[string]string{}
 	for _, k := range w.tagOrder {
 		t := w.tags[k]
-		if t.scope != "" || !strings.HasPrefix(k, prefix) || len(k) == len(prefix) {
+		tag, named := l5x.ProgramTagName(t.name, prog)
+		if t.scope != "" || !named {
 			continue
 		}
-		ctrl, inCtrl := u.controller[k]
-		own, inProg := progTags[k[len(prefix):]]
+		ctrl, inCtrl := u.controller[strings.ToLower(l5x.LogixName(t.name))]
+		own, inProg := progTags[strings.ToLower(tag)]
 		switch {
 		case inCtrl && inProg:
 			problems = append(problems, fmt.Sprintf("%s could be controller tag %s or program %s's tag %s, which the controller both has", t.name, ctrl, prog, own))
 		case inProg:
-			if other, taken := w.tags[strings.ToLower(own)]; taken && other != t {
+			if other := w.tagCalled(own); other != nil && other != t {
 				problems = append(problems, fmt.Sprintf("%s is program %s's tag %s, which the routine also declares as %s", t.name, prog, own, other.name))
 				continue
 			}
 			w.promoted[k] = own
 			w.names[strings.ToLower(own)] = true
 		case !inCtrl:
-			problems = append(problems, fmt.Sprintf("%s is neither a controller tag nor program %s's tag %s on the controller", t.name, prog, t.name[len(prefix):]))
+			problems = append(problems, fmt.Sprintf("%s is neither a controller tag nor program %s's tag %s on the controller", t.name, prog, tag))
 		}
 	}
 	if len(problems) > 0 {
@@ -121,18 +121,25 @@ func (w *fbdWriter) mapPromoted() error {
 	return nil
 }
 
-// logixOperand is an element's operand as written: a promoted name
-// (mapPromoted) as its program tag, the member or index after it kept.
-func (w *fbdWriter) logixOperand(op string) string {
-	if len(w.promoted) == 0 {
-		return op
+// tagCalled is the declared tag that the controller knows by this name, nil
+// for none.
+func (w *fbdWriter) tagCalled(name string) *fbdTag {
+	if t := w.tags[strings.ToLower(name)]; t != nil {
+		return t
 	}
+	return w.tags[strings.ToLower(l5x.Ident(name))]
+}
+
+// logixOperand is an element's operand as written: a promoted name
+// (mapPromoted) as its program tag, the member or index after it kept, and
+// each under the controller's name (l5x.LogixName).
+func (w *fbdWriter) logixOperand(op string) string {
 	end := strings.IndexAny(op, ".[")
 	if end < 0 {
 		end = len(op)
 	}
 	if own, ok := w.promoted[strings.ToLower(op[:end])]; ok {
-		return own + op[end:]
+		op = own + op[end:]
 	}
-	return op
+	return l5x.LogixNames(op, false)
 }

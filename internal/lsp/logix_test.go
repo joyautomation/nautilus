@@ -177,3 +177,21 @@ func TestLogixWarningSwitchedOffByTheProject(t *testing.T) {
 		}
 	}
 }
+
+// A Logix program's own tag is judged by its name there, as naut check does:
+// <Program>_<Tag> may be longer than a Logix name.
+func TestLogixProgramTagNameInTheEditor(t *testing.T) {
+	const tag = "Conveyor_Discharge_Speed_Setpoint_Shift2" // 40 characters
+	src := "PROGRAM Line_Main\nVAR_EXTERNAL\n    Line_" + tag + " : DINT;\nEND_VAR\nLine_" + tag + " := 1;\nEND_PROGRAM\n"
+	for attrs, want := range map[string]int{`, logix: { program: "Line" }`: 0, "": 1} {
+		m := strings.Replace(logixManifest, "tags:\n", "tags:\n  - { name: Line_"+tag+", role: output, type: DINT"+attrs+" }\n", 1)
+		if m == logixManifest {
+			t.Fatal("the manifest has no tags: to add to")
+		}
+		root := writeLogixProject(t, m+logixTargetSection, map[string]string{"Main.st": src})
+		_, diags := startSession(t).openAndDiagnose(filepath.Join(root, "Main.st"), "nautilus-st")
+		if got := logixOnly(diags); len(got) != want || (want == 1 && got[0].Code != "logix/name") {
+			t.Errorf("logix key %q: got %+v, want %d logix/name", attrs, got, want)
+		}
+	}
+}

@@ -28,7 +28,7 @@ func ruled(ds []writer.Diag, rule string) []writer.Diag {
 func TestAllowOnALogixErrorDoesNothingAndSaysSo(t *testing.T) {
 	// FBD: a TIME initializer that is no TIME literal is a logix/init error.
 	src := "PROGRAM P\n(* @allow logix/init logix/nope: imported *)\n" + reviewVars + "VAR d : TIME := 5; END_VAR\nFBD\n  R := L\nEND_FBD\nEND_PROGRAM"
-	diags, warns, err := writer.CheckProgramWarnings("P.fbd", src)
+	diags, warns, err := writer.CheckProgramWarnings("P.fbd", src, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestAllowOnALogixErrorDoesNothingAndSaysSo(t *testing.T) {
 	}
 	// ST: the same note from check, and the error stands.
 	st := "PROGRAM P\n(* @allow logix/function-block: kept *)\nVAR x : INT := 1; END_VAR\nx := x + 1;\nEND_PROGRAM"
-	diags, warns, err = writer.CheckProgramWarnings("P.st", st)
+	diags, warns, err = writer.CheckProgramWarnings("P.st", st, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

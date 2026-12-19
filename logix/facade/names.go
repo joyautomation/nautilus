@@ -34,7 +34,7 @@ func newNames(m eip.Manifest) names {
 		n.types[t.Name] = t
 	}
 	add := func(name, served string) {
-		k := strings.ToLower(name)
+		k := fold(name)
 		if was, taken := n.other[k]; taken && was != served {
 			served = ""
 		}
@@ -47,11 +47,24 @@ func newNames(m eip.Manifest) names {
 	taken := maps.Clone(n.other)
 	for _, b := range m.Tags {
 		// A name serve has for another tag stays that tag's.
-		if name := projectName(b.Device); taken[strings.ToLower(name)] == "" {
+		if name := projectName(b.Device); taken[fold(name)] == "" {
 			add(name, b.Name)
 		}
 	}
 	return n
+}
+
+// fold is a name as the controller compares it: without case, and in ASCII
+// alone, as its names are. A Unicode fold would take a Kelvin sign for a K
+// and write the tag the caller did not name.
+func fold(name string) string {
+	b := []byte(name)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
 }
 
 // projectName is the name `naut logix import` gives the controller's tag.
@@ -72,7 +85,7 @@ func (n names) of(path string) (string, bool) {
 	tag, idx := splitIndex(root)
 	b, ok := n.served[tag]
 	if !ok {
-		if b, ok = n.served[n.other[strings.ToLower(tag)]]; !ok {
+		if b, ok = n.served[n.other[fold(tag)]]; !ok {
 			return path, false
 		}
 	}

@@ -118,9 +118,11 @@ func TestServedNames(t *testing.T) {
 		Types: []eip.TypeDef{
 			{Name: "Mail", Fields: []eip.FieldDef{{Name: "of_", Device: "of", Type: "Sub", ArrayLen: 4}}},
 			{Name: "Sub", Fields: []eip.FieldDef{{Name: "to_", Device: "to", Type: "DINT"}}},
+			{Name: "Kept", Fields: []eip.FieldDef{{Name: "Kind", Device: "Kind", Type: "DINT"}}},
 		},
 		Tags: []eip.TagBinding{
 			{Name: "Type", Device: "Type", Type: "Mail", ArrayLen: 3},
+			{Name: "Keep", Device: "Keep", Type: "Kept"},
 			// A controller tag _A_X and tag X of a program _A.
 			{Name: "A_X", Device: "_A_X", Type: "DINT"},
 			{Name: "A_X_2", Device: "Program:_A.X", Type: "DINT"},
@@ -142,6 +144,11 @@ func TestServedNames(t *testing.T) {
 		{"Line_X", "Line_X", true},
 		{"line_x", "Line_X", true},
 		{"Nope.of", "Nope.of", false},
+		// Only ASCII letters have a case in a Logix name: a Kelvin sign is
+		// no K, in a tag or in a member.
+		{"KEEP.KIND", "Keep.Kind", true},
+		{"\u212Aeep", "\u212Aeep", false},
+		{"Keep.\u212Aind", "Keep.\u212Aind", true},
 		{"", "", false},
 	} {
 		if got, ok := n.of(c.path); got != c.want || ok != c.ok {

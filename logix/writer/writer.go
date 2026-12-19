@@ -59,6 +59,7 @@ import (
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/ir"
+	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/lang/ld"
 	"github.com/joyautomation/nautilus/lang/lint"
 	"github.com/joyautomation/nautilus/lang/st"
@@ -189,6 +190,10 @@ type Options struct {
 	// ladder or ST routine of Program gives each back as its program tag,
 	// and leaves another program's out (progtags.go).
 	ProgramTags map[string]ProgramTag
+	// checkTags is ProgramTags for a rules check (CheckProgramWarnings),
+	// which reads one file and does not know its Logix program: a name is
+	// judged by it, and nothing is moved to a program.
+	checkTags map[string]ProgramTag
 	// Side is the side code: logic nautilus adds beside the user's
 	// program, in its own Logix program scheduled after it, for testing,
 	// verification and metrics. Nothing of it touches the user's routine.
@@ -214,6 +219,7 @@ func (o Options) withDefaults(program string) Options {
 			*p = v
 		}
 	}
+	program = l5x.LogixName(program) // PROGRAM Retain_ is the controller's Retain
 	def(&o.Controller, program)
 	def(&o.Program, program)
 	def(&o.Routine, "MainRoutine")
@@ -443,12 +449,12 @@ func Check(src string, libs ...string) ([]Diag, error) {
 }
 
 // checkLD lowers ladder source as Check does, for its warnings too.
-func checkLD(src string, libs ...string) (*lowered, error) {
+func checkLD(src string, tags map[string]ProgramTag, libs ...string) (*lowered, error) {
 	m, err := ld.Graph(src, libs...)
 	if err != nil {
 		return nil, err
 	}
-	return lowerSrc(m, src, Options{Libs: libs, check: true}.withDefaults(m.Name)), nil
+	return lowerSrc(m, src, Options{Libs: libs, check: true, checkTags: tags}.withDefaults(m.Name)), nil
 }
 
 // Write lowers ladder source to an L5X controller export. Diagnostics are
@@ -715,6 +721,7 @@ func lowerSrc(m *ld.Model, src string, opts Options) *lowered {
 	lw.checkCarriedMessages()
 	lw.programTagsBack()
 	lw.side()
+	lw.namesForLogix()
 	return lw
 }
 
@@ -827,7 +834,7 @@ func (lw *lowered) declare(v ld.VarDecl) {
 		}
 		return
 	}
-	if !lw.checkName(v.Name, v.Line, "") {
+	if !lw.checkTagName(v.Name, external, v.Line) {
 		return
 	}
 	typ := strings.TrimSpace(v.Type)
@@ -1123,13 +1130,38 @@ func (lw *lowered) addTag(t tagDef) {
 // checkName enforces Logix tag naming: 40 characters at most, a letter or
 // underscore first, and no consecutive or trailing underscores.
 func (lw *lowered) checkName(name string, line int, rung string) bool {
+	return lw.checkNameAs(name, name, "", line, rung)
+}
+
+// checkTagName is checkName for a tag the program declares. A tag that is a
+// Logix program's own (Options.ProgramTags) is judged by its name there:
+// <Program>_<Tag> is nautilus's name for it, and never reaches Logix.
+func (lw *lowered) checkTagName(name string, external bool, line int) bool {
+	if external {
+		for _, tags := range []map[string]ProgramTag{lw.opts.ProgramTags, lw.opts.checkTags} {
+			if pt, ok := tags[strings.ToLower(name)]; ok {
+				return lw.checkNameAs(programTagShown(name, pt), pt.Name, strings.TrimSuffix(name, pt.Name), line, "")
+			}
+		}
+	}
+	return lw.checkName(name, line, "")
+}
+
+// checkNameAs judges name, the one Logix gets, and reports it as shown.
+// prefix is what nautilus's name has ahead of it.
+func (lw *lowered) checkNameAs(shown, name, prefix string, line int, rung string) bool {
+	if word, ok := l5x.OperatorName(name); ok {
+		lw.diag(ruleName, line, rung, "%s", operatorWhy(shown, word))
+		return false
+	}
+	name = l5x.LogixName(name)
 	switch {
 	case !nameRe.MatchString(name):
-		lw.diag(ruleName, line, rung, "%s: a Logix tag name is letters, digits and underscores, starting with a letter or underscore; rename it", name)
+		lw.diag(ruleName, line, rung, "%s: a Logix tag name is letters, digits and underscores, starting with a letter or underscore; rename it", shown)
 	case len(name) > 40:
-		lw.diag(ruleName, line, rung, "%s: a Logix tag name is at most 40 characters, this one is %d; rename it shorter", name, len(name))
+		lw.diag(ruleName, line, rung, "%s: a Logix tag name is at most 40 characters, this one is %d; rename it shorter", shown, len(name))
 	case strings.Contains(name, "__") || strings.HasSuffix(name, "_"):
-		lw.diag(ruleName, line, rung, "%s: a Logix tag name cannot have consecutive or trailing underscores; rename it, e.g. %s", name, tidyUnderscores(name))
+		lw.diag(ruleName, line, rung, "%s: a Logix tag name cannot have consecutive or trailing underscores; rename it, e.g. %s", shown, prefix+tidyUnderscores(name))
 	default:
 		return true
 	}
@@ -1348,7 +1380,7 @@ func WriteProgram(path, src string, opts Options) ([]byte, []Diag, error) {
 // CheckProgramWarnings is CheckProgram plus the warnings a write would give
 // (Options.Warn), each on its line: what the writer writes on purpose but
 // not as nautilus would. A warning refuses nothing.
-func CheckProgramWarnings(path, src string, libs ...string) (diags, warnings []Diag, err error) {
+func CheckProgramWarnings(path, src string, tags map[string]ProgramTag, libs ...string) (diags, warnings []Diag, err error) {
 	if Language(path) == "fbd" {
 		w, err := lowerFBD(src, Options{Libs: libs})
 		if err != nil {
@@ -1357,7 +1389,7 @@ func CheckProgramWarnings(path, src string, libs ...string) (diags, warnings []D
 		return w.diags, w.warns, nil
 	}
 	if Language(path) == "st" {
-		lw, err := lowerST(src, Options{Libs: libs})
+		lw, err := lowerST(src, Options{Libs: libs, checkTags: tags})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1368,7 +1400,7 @@ func CheckProgramWarnings(path, src string, libs ...string) (diags, warnings []D
 		// A ladder program's own rules do not warn; the blocks it calls
 		// do (strings.go). A pragma that names one of the target's
 		// errors, or no rule, still says so.
-		lw, err := checkLD(src, libs...)
+		lw, err := checkLD(src, tags, libs...)
 		if err != nil {
 			return nil, nil, err
 		}

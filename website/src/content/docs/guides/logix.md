@@ -290,7 +290,8 @@ time is in Logix Designer.
   Controller-scope tags keep their names. A program-scope tag is served as
   `<Program>_<Tag>`, because two programs may each have a `Sts`.
 - **A name that is an IEC keyword** (`retain`, `of`, `to`) has a `_` after it
-  in a project `naut logix import` writes. Serve shows a tag under the
+  in a project `naut logix import` writes, and
+  [goes back without it](/guides/logix-authoring/#names-that-are-iec-keywords). Serve shows a tag under the
   controller's name (`retain`) and a structure's member under the project's
   (`Motor.retain_`). A set-value and `naut test --target logix` take either.
 - **A struct tag's type is on `/api/meta`.** A UDT or Add-On Instruction

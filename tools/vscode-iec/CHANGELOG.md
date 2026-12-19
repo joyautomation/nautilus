@@ -25,6 +25,8 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 - `nautilus.yaml` completes and validates `target.logix.definitions` (the data types and
   Add-On Instructions no program uses, which `naut logix import` keeps as the controller
   has them) and `target.logix.definitions.tags` (tag data the program files cannot state).
+- `nautilus.yaml` completes and validates `logix/tag-not-written` in `check: disable:`, the
+  warning for a tag that no program names and that cannot be written to the controller.
 
 ### Fixed
 

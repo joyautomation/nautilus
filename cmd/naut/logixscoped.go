@@ -13,6 +13,7 @@ import (
 
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/internal/stproject"
+	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/logix/writer"
 )
 
@@ -115,11 +116,12 @@ func logixRecordProblems(dir string, m *project.Manifest) []string {
 			}
 			sort.Strings(names)
 			for _, name := range names {
-				if prev, taken := owner[name]; taken {
+				key := strings.ToLower(l5x.LogixName(name)) // retain_ is the controller's retain
+				if prev, taken := owner[key]; taken {
 					out = append(out, fmt.Sprintf("target.logix.programs: program %s: %s declares VAR %s, which %s already gives the program: one Logix program has one scope, so rename one of them", rp.Name, rr.File, name, prev))
 					continue
 				}
-				owner[name] = rr.File
+				owner[key] = rr.File
 			}
 		}
 	}

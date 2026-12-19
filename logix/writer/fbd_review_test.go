@@ -208,7 +208,7 @@ func TestFBDWritesAnAOIInitializerAsData(t *testing.T) {
 		t.Errorf("routine:\n%s\nwarnings %q; want x's data and no warning", out, warned)
 	}
 	// naut check and the editor: nothing to say.
-	diags, warnings, err := writer.CheckProgramWarnings("P.fbd", src, lib)
+	diags, warnings, err := writer.CheckProgramWarnings("P.fbd", src, nil, lib)
 	if err != nil || len(diags) > 0 || len(warnings) > 0 {
 		t.Errorf("CheckProgramWarnings: %v %v %v, want nothing", diags, warnings, err)
 	}

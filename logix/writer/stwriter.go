@@ -209,6 +209,7 @@ func lowerST(src string, opts Options) (*lowered, error) {
 	lw.checkCarriedMessages()
 	lw.programTagsBack()
 	lw.side()
+	lw.namesForLogix()
 	return lw, nil
 }
 
