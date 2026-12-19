@@ -55,6 +55,9 @@ func (c *rungCtx) logixExpr(e ld.Expr) (string, string) {
 			case "16", "2", "8":
 				return t, "" // Logix reads 16#FF, 2#1010, 8#17
 			}
+			if m := typedNumRe.FindStringSubmatch(t); m != nil {
+				return m[1], "" // REAL#-1.5: the importer's negative constant
+			}
 			if _, ok := parseInt(t[i+1:]); ok {
 				return t[i+1:], "" // INT#5
 			}

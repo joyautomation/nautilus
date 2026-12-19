@@ -56,10 +56,13 @@ type routine struct {
 	enableLimits map[int][][4]string
 	// realExpr: the CPT being lowered computes in REAL (#782).
 	realExpr bool
-	im       *importer
-	sc       *scope
-	p        *pou
-	rungs    []*parsed
+	// exprTypes: the operands a negative constant in the expression being
+	// lowered takes its type from (constOperand).
+	exprTypes []string
+	im        *importer
+	sc        *scope
+	p         *pou
+	rungs     []*parsed
 	// edges maps a one-shot's output tag to the edge contact it folds to
 	// (+Name / -Name); the helper rung itself is dropped.
 	edges map[string]string
