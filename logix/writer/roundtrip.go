@@ -657,7 +657,7 @@ func (c *cmp) series(r ld.Rung, elems []ld.Element, top, noCoils bool) {
 			}
 			if typ == localTimeType {
 				dest, copyTo := e.Inst+"[0]", ""
-				if i+1 < len(elems) && elems[i+1].Kind == "assign" {
+				if i+1 < len(elems) && elems[i+1].Kind == "assign" && strings.TrimSpace(e.Args) == "" {
 					if d, ok := localTimeCopy(e.Inst, elems[i+1].Text); ok {
 						skip = 1
 						if c.clockFold[strings.ToLower(e.Inst)] {
@@ -672,6 +672,20 @@ func (c *cmp) series(r ld.Rung, elems []ld.Element, top, noCoils bool) {
 				}
 				if want := "WallClockTime, , LocalDateTime, " + dest; g.Kind != "fn" || g.Fn != "GSV" || g.Args != want {
 					c.problemf(r.Name, "element %+v, want GSV(%s)", g, want)
+				}
+				if outs, why := localTimeOuts(e.Args); why != "" {
+					c.problemf(r.Name, "LOCAL_TIME %s: %s", e.Inst, why)
+				} else {
+					for _, o := range outs {
+						mv, ok := c.next(r)
+						if !ok {
+							return
+						}
+						fn, args := localTimeOutCopy(e.Inst, o, c.logixRef(o.target))
+						if mv.Kind != "fn" || mv.Fn != fn || mv.Args != args {
+							c.problemf(r.Name, "element %+v, want %s(%s)", mv, fn, args)
+						}
+					}
 				}
 				if copyTo != "" {
 					m := localTimeElemRe.FindStringSubmatch(copyTo)

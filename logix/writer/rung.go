@@ -165,7 +165,7 @@ func (c *rungCtx) series(elems []ld.Element, top bool) string {
 				// The import's copy right after the call folds into the GSV;
 				// when the instance is read elsewhere too, the call fills
 				// it and the copy is element for element.
-				if i+1 < len(elems) && elems[i+1].Kind == "assign" {
+				if i+1 < len(elems) && elems[i+1].Kind == "assign" && strings.TrimSpace(e.Args) == "" {
 					if dest, ok := localTimeCopy(e.Inst, elems[i+1].Text); ok {
 						skip = 1
 						if c.lw.clockFold[strings.ToLower(e.Inst)] {
@@ -180,6 +180,7 @@ func (c *rungCtx) series(elems []ld.Element, top bool) string {
 				}
 				c.lw.clockUsed[strings.ToLower(e.Inst)] = true
 				parts = append(parts, gsvLocalTime(e.Inst+"[0]"))
+				parts = append(parts, c.localTimeCopies(e)...)
 				continue
 			}
 			if strings.EqualFold(e.Type, setClockType) {
@@ -308,6 +309,31 @@ func elemText(e ld.Element) string {
 		return n + e.Fn + "(" + e.Args + ")"
 	}
 	return e.Kind
+}
+
+// localTimeCopies writes a LOCAL_TIME call's `PIN => target` bindings as a
+// copy each, after the call's GSV in the same rung, as nautilus copies an
+// output only when the call ran. A binding Logix has no copy for is refused.
+func (c *rungCtx) localTimeCopies(e ld.Element) []string {
+	outs, why := localTimeOuts(e.Args)
+	if why != "" {
+		c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:LOCAL_TIME: %s", e.Inst, why)
+		return nil
+	}
+	var texts []string
+	for _, o := range outs {
+		target, ok := c.ref(o.target)
+		if !ok {
+			continue
+		}
+		if c.boolTarget(o.target) {
+			c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:LOCAL_TIME: %s => %s is a BOOL, and the clock's output is a number", e.Inst, o.pin, o.target)
+			continue
+		}
+		fn, args := localTimeOutCopy(e.Inst, o, target)
+		texts = append(texts, fn+"("+strings.ReplaceAll(args, ", ", ",")+")")
+	}
+	return texts
 }
 
 // midCoil lowers a coil ahead of other elements or in a branch leg: it
