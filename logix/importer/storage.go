@@ -578,7 +578,7 @@ func (s *librarySet) compiles(src string, libs []*library) error {
 	for _, l := range libs {
 		d, err := s.declares(l)
 		if err != nil {
-			return err
+			return libraryError{err}
 		}
 		ast.TypeDecls = append(ast.TypeDecls, d.TypeDecls...)
 		for _, fb := range d.FBDecls {
@@ -591,6 +591,10 @@ func (s *librarySet) compiles(src string, libs []*library) error {
 	_, err = st.Lower(ast)
 	return err
 }
+
+// libraryError is a library file that does not parse: nothing can be said of
+// the source that needs it.
+type libraryError struct{ error }
 
 // declares is what library l declares, read once and kept.
 func (s *librarySet) declares(l *library) (*st.Program, error) {

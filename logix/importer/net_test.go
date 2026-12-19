@@ -97,10 +97,11 @@ func TestImportKeepsTheCallsOfABlockThatDoesNotCompile(t *testing.T) {
 	// A block in ST that nautilus does not compile is the block's own trouble.
 	doc := string(pulseAOI("XIC(b)OTE(y);"))
 	from, to := strings.Index(doc, `<Routine Name="Logic"`), strings.Index(doc, "</Routine>")
-	doc = doc[:from] + `<Routine Name="Logic" Type="ST"><STContent><Line Number="0"><![CDATA[n := a;]]></Line></STContent>` + doc[to:]
-	p = mustImport(t, []byte(doc))
-	if !strings.Contains(string(p.Files["lib/Pulser.st"]), "n := a;") || slices.ContainsFunc(p.Notes, func(n Note) bool { return n.Reason == "compile" }) {
-		t.Errorf("the caller is blamed for its block: %v", p.Notes)
+	for _, body := range []string{"n := a;", "IF a THEN n := ; END_IF;"} { // the second does not even parse
+		p = mustImport(t, []byte(doc[:from]+`<Routine Name="Logic" Type="ST"><STContent><Line Number="0"><![CDATA[`+body+`]]></Line></STContent>`+doc[to:]))
+		if !strings.Contains(string(p.Files["lib/Pulser.st"]), body) || slices.ContainsFunc(p.Notes, func(n Note) bool { return n.Reason == "compile" }) || !p.RoutineResults[0].Complete {
+			t.Errorf("the caller is blamed for its block, %s: %v %+v", body, p.Notes, p.RoutineResults)
+		}
 	}
 }
 

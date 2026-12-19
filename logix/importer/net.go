@@ -44,7 +44,9 @@ type brokenFile struct {
 }
 
 // notCompiling is the rungs lowered to ladder that does not compile, each
-// with its refusal, and the files that do not compile without one.
+// with its refusal, and the files that do not compile without one. A file
+// that needs a library that does not parse is neither: the library's own
+// trouble is the block's.
 func (im *importer) notCompiling() (bad map[rungAt]*refusal, broken []brokenFile) {
 	bad = map[rungAt]*refusal{}
 	set := im.librarySet()
@@ -59,7 +61,7 @@ func (im *importer) notCompiling() (bad map[rungAt]*refusal, broken []brokenFile
 		for _, made := range l.p.lowered {
 			im.judge(set, l.p, made, bad)
 		}
-		if len(bad) == before {
+		if _, unknown := err.(libraryError); !unknown && len(bad) == before {
 			broken = append(broken, brokenFile{l, err})
 		}
 	}
