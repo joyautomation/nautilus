@@ -69,6 +69,21 @@ func TestPresetBoxesGoBackAsTheInstructionTheyWere(t *testing.T) {
 	}
 }
 
+// The same for a timer and a counter no block of the project runs, whose
+// preset is written as the member itself.
+func TestPresetBoxesOfATimerNothingRuns(t *testing.T) {
+	rungs := []string{
+		"XIC(a)CPT(t.PRE,5000);", "XIC(a)MOVE(5000,t.PRE);", "XIC(a)CLR(t.PRE);", "XIC(a)MOVE(0,t.PRE);",
+		"XIC(a)CPT(c.PRE,5);", "XIC(a)MOVE(5,c.PRE);", "XIC(a)CLR(c.PRE);", "XIC(a)CPT(t.PRE,n);", "XIC(a)MOVE(n,t.PRE);",
+	}
+	p := mustImport(t, miniL5X(boxTags, rungs...))
+	for i, got := range rungTexts(writeBackL5X(t, p), "Main", "MainRoutine") {
+		if got != rungs[i] {
+			t.Errorf("rung %d written back as %s, want %s", i, got, rungs[i])
+		}
+	}
+}
+
 // The import marks only the box the writer would not pick itself.
 func TestDataBoxMarkOnlyWhereTheShapeNamesAnother(t *testing.T) {
 	for rung, want := range map[string]string{
@@ -98,18 +113,18 @@ func TestDataBoxesWithoutMarksAreWrittenByShape(t *testing.T) {
 // An edit the marked box cannot state is written by its shape; one it can
 // state keeps the box.
 func TestDataBoxMarkAfterAnEdit(t *testing.T) {
-	p := mustImport(t, miniL5X(boxTags, "CPT(d,r+q);", "CLR(n);", "NEG(m,n);", "MOD(m,3,n);", "CPT(d,r);", "CLR(m);", "NEG(n,m);"))
+	p := mustImport(t, miniL5X(boxTags, "CPT(d,r+q);", "CLR(n);", "NEG(m,n);", "MOD(m,3,n);", "CPT(d,r);", "CLR(m);", "NEG(n,m);", "MOD(n,5,i);"))
 	src := string(p.Files["Main.ld"])
 	for _, e := range [][2]string{
 		{"d := r + q ", "d := r * 2.0 "}, {"{ n := 0 ", "{ n := 7 "}, {"n := -m ", "n := m + 1 "}, {"n := m MOD 3 ", "n := (m + 1) MOD 3 "},
-		{"d := r ", "d := SQRT(r) "}, {"{ m := 0 ", "{ m := n "}, {"m := -n ", "m := -(n + 1) "},
+		{"d := r ", "d := SQRT(r) "}, {"{ m := 0 ", "{ m := n "}, {"m := -n ", "m := -(n + 1) "}, {"n MOD 5) ", "n / 5) "},
 	} {
 		if strings.Count(src, e[0]+"(*") != 1 {
 			t.Fatalf("%q is not there once:\n%s", e[0], src)
 		}
 		src = strings.Replace(src, e[0]+"(*", e[1]+"(*", 1)
 	}
-	wantBoxes(t, src, "CPT(d,r * 2.0);", "MOVE(7,n);", "ADD(m,1,n);", "CPT(n,(m + 1) MOD 3);", "CPT(d,SQR(r));", "MOVE(n,m);", "CPT(m,-(n + 1));")
+	wantBoxes(t, src, "CPT(d,r * 2.0);", "MOVE(7,n);", "ADD(m,1,n);", "CPT(n,(m + 1) MOD 3);", "CPT(d,SQR(r));", "MOVE(n,m);", "CPT(m,-(n + 1));", "DIV(n,5,i);")
 }
 
 func wantBoxes(t *testing.T, src string, want ...string) {
