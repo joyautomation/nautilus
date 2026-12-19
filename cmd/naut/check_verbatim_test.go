@@ -106,13 +106,15 @@ END_FUNCTION_BLOCK
 // .AllowVerbatim). Neither is ever a program that runs, is written to
 // disk, or is deployed, so only these files may use them: check, in
 // memory; the editor's analysis on a Logix target (diagnostics and
-// references, through stproject.AnalysisOverlay); and the Logix writer's
-// lowering that finds the tags a program names. Anything new is a
+// references, through stproject.AnalysisOverlay); the Logix writer's
+// lowering that finds the tags a program names; and the importer asking
+// whether a rung would pass check beside the project's blocks, which keeps
+// only the error (storage.go, compiles). Anything new is a
 // reviewed change to this list.
 func TestVerbatimAnalysisStaysInCheck(t *testing.T) {
 	allowed := map[string][]string{
 		"AnalysisSource": {"lang/ld/verbatim.go", "cmd/naut/check.go", "cmd/naut/check_analysisfs.go",
-			"internal/stproject/analysis.go", "internal/lsp/analysis.go", "internal/lsp/references.go"},
+			"internal/stproject/analysis.go", "internal/lsp/analysis.go", "internal/lsp/references.go", "logix/importer/storage.go"},
 		"AnalysisOverlay": {"internal/stproject/analysis.go", "cmd/naut/check_analysisfs.go", "internal/lsp/server.go"},
 		"AllowVerbatim":   {"lang/ld/ld.go", "cmd/naut/check.go", "logix/writer/uses.go"},
 		// check's own wrappers, in the package naut run and naut test

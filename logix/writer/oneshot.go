@@ -199,7 +199,8 @@ func onsMarks(header string) []onsMark {
 // the edge gets a storage tag of its own, as an edge with no marker does.
 // Only an edge the writer writes as an ONS asks: +x / -x at the head of
 // the rung or of a leg the rail feeds (kind + or -), and a lone trailing
-// ( P y ) (kind P). Every edge on a tag that has a marker is of one kind,
+// ( P y ) (kind P), and the block of a one-shot of the whole condition
+// (kind R_TRIG, keyed by its instance, pulse.go). Every edge on a tag that has a marker is of one kind,
 // whether a marker is left for it or not: the order alone hands the
 // markers out, so with two kinds a reorder of the legs would move a bit
 // from a rising to a falling edge.
@@ -258,8 +259,8 @@ func (c *rungCtx) checkONS() {
 	}
 	for _, m := range c.ons {
 		if !m.used {
-			c.lw.diag(ruleONSStorage, c.r.Line, c.r.Name, "@logix ONS %s=%s fits no edge on this rung: it names the storage bit of an edge +%s or -%s at the head of the rung or of a branch leg the rail feeds, or of a lone edge coil ( P %s ) at the rung's end, which are what the writer writes as an ONS; drop the marker, or put the edge back there",
-				m.Edge, m.Storage, m.Edge, m.Edge, m.Edge)
+			c.lw.diag(ruleONSStorage, c.r.Line, c.r.Name, "@logix ONS %s=%s fits no edge on this rung: it names the storage bit of an edge +%s or -%s at the head of the rung or of a branch leg the rail feeds, of a lone edge coil ( P %s ) at the rung's end, or of a one-shot block %s:R_TRIG() on the rung, which are what the writer writes as an ONS; drop the marker, or put the edge back there",
+				m.Edge, m.Storage, m.Edge, m.Edge, m.Edge, m.Edge)
 		}
 	}
 }
@@ -315,14 +316,14 @@ func paramStorage(vars []ld.VarDecl, pou, st string) string {
 // (pragma.Apart). Only self's own POU is read: the storage bit of a
 // carried ONS is the program's or the block's own.
 func onsNamed(m *ld.Model, self ld.Rung, st string) string {
-	names := namer(st)
+	names, root := namer(st), refRoot(norm(st))
 	ownMarkers := 0
 	for _, r := range m.Rungs {
 		if r.POU != self.POU {
 			continue
 		}
 		where := "rung " + r.Name
-		for _, s := range pragma.OneShots(r.Comment) {
+		for _, s := range oneShotsNaming(r.Comment, root) {
 			if names(s.Storage) {
 				if r.Line == self.Line && s.Instr == "ONS" && ownMarkers == 0 && norm(s.Storage) == norm(st) {
 					ownMarkers++ // the marker being asked about
@@ -362,6 +363,9 @@ func namer(st string) func(string) bool {
 	root := refRoot(norm(st))
 	var names func(text string) bool
 	names = func(text string) bool {
+		if !hasFold(text, root) {
+			return false
+		}
 		for _, ix := range operandRe.FindAllStringIndex(text, -1) {
 			if ix[0] > 0 && strings.ContainsRune(".0123456789_", rune(text[ix[0]-1])) {
 				continue // a member, a bit or part of a longer name
@@ -383,6 +387,34 @@ func namer(st string) func(string) bool {
 		return false
 	}
 	return names
+}
+
+// oneShotsNaming is pragma.OneShots of a header that holds name (in lower
+// case) at all, none of one that does not.
+func oneShotsNaming(header, name string) []pragma.OneShot {
+	if !hasFold(header, name) {
+		return nil
+	}
+	return pragma.OneShots(header)
+}
+
+// hasFold reports whether text holds name, given in lower case, in any case.
+// Every one-shot of a program is looked for on every rung of it, and nearly
+// no rung names it: this says so much sooner than a pattern does.
+func hasFold(text, name string) bool {
+	if name == "" {
+		return true
+	}
+	for i := 0; i+len(name) <= len(text); i++ {
+		c := text[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c == name[0] && strings.EqualFold(text[i:i+len(name)], name) {
+			return true
+		}
+	}
+	return false
 }
 
 // indexRe is one index of a reference, its text inside the brackets.

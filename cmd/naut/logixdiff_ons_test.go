@@ -32,10 +32,13 @@ func TestLogixDiffONSCarried(t *testing.T) {
 		}
 		files.Write(b)
 	}
-	// five in the program's routine, four in the block's; the sixth ONS of
-	// the routine drives a MOVE mid-rung, and that rung keeps its text
-	if regexp.MustCompile(`\b(rt|ft|os)_`).MatchString(files.String()) || strings.Count(files.String(), "@logix ONS ") != 9 {
-		t.Errorf("want 9 ONS markers and no generated tag:\n%s", files.String())
+	// six in the program's routine, the last a one-shot of two contacts
+	// (R_TRIG), and four in the block's
+	if regexp.MustCompile(`\b(rt|ft|os)_`).MatchString(files.String()) || strings.Count(files.String(), "@logix ONS ") != 10 {
+		t.Errorf("want 10 ONS markers and no generated tag:\n%s", files.String())
+	}
+	if !strings.Contains(files.String(), "Line_Shots_2_trig:R_TRIG() { Line_Count := 1 }") {
+		t.Errorf("want the one-shot of two contacts as an R_TRIG:\n%s", files.String())
 	}
 
 	rep, out, _ := diffJSON(t, dir, up)
@@ -48,7 +51,7 @@ func TestLogixDiffONSCarried(t *testing.T) {
 		if (it.Kind == "routine" || storage) && it.Verdict != "SAME" {
 			t.Errorf("%s %s is %s: %v", it.Kind, it.Name, it.Verdict, it.Details)
 		}
-		if regexp.MustCompile(`\b(rt|ft|os)_`).MatchString(it.Name) {
+		if regexp.MustCompile(`\b(rt|ft|os)_|_trig`).MatchString(it.Name) {
 			t.Errorf("a generated tag: %s %s %s", it.Verdict, it.Kind, it.Name)
 		}
 	}

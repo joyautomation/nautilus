@@ -826,6 +826,14 @@ func (lw *lowered) declare(v ld.VarDecl) {
 	// The manifest seeds a controller tag the program declares
 	// VAR_EXTERNAL, never a program variable written at controller scope.
 	external := strings.EqualFold(v.Section, "VAR_EXTERNAL")
+	if lw.pulseInstance(v) {
+		// Not a tag, so no tag name either: its call is an ONS on the
+		// storage bit its rung's header names (pulse.go).
+		if v.Init != "" {
+			lw.diag(ruleInit, v.Line, "", "%s: an R_TRIG written as an ONS takes no initializer; its storage bit is the header's", v.Name)
+		}
+		return
+	}
 	if !lw.checkTagName(v.Name, external, v.Line) {
 		return
 	}
@@ -1059,7 +1067,9 @@ func (lw *lowered) declare(v ld.VarDecl) {
 		switch u {
 		case "TP", "CTD", "CTUD":
 			alt = "its IEC load/reset semantics differ from the Logix instruction; " + alt
-		case "R_TRIG", "F_TRIG":
+		case "R_TRIG":
+			alt = pulseAlt(v.Name)
+		case "F_TRIG":
 			alt = "use an edge contact (+Name / -Name) in the rung instead"
 		case "WORD", "DWORD", "LWORD", "BYTE", "UINT", "UDINT", "USINT", "ULINT", "LINT":
 			alt = "Logix has no unsigned or bit-string atomics; declare the signed width (SINT, INT, DINT)"

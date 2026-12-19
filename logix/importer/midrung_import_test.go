@@ -191,15 +191,14 @@ func TestMidRungEdgeCoilLowersAsBefore(t *testing.T) {
 	}
 }
 
-// A coil right ahead of a compound one-shot: the one-shot drives more
-// than a lone OTE, which nautilus would split into a pulse rung and a pulse
-// tag the controller does not have, so the rung keeps its Logix text and
-// goes back as it came; the tried lowering declares nothing.
+// A coil right ahead of a compound one-shot that drives more than a lone
+// OTE: the coil stays in place and the one-shot is an R_TRIG behind it, with
+// no pulse tag and no second rung.
 func TestMidRungCoilAheadOfAOneShot(t *testing.T) {
 	const rung = "XIC(a)OTE(x)ONS(keep1)OTE(y)MOVE(1,m);"
 	p := mustImport(t, miniL5X(midrungTags, rung))
 	src := string(p.Files["Main.ld"])
-	if got := strings.TrimSpace(ldBody(src)); !strings.HasPrefix(got, "RUNG r0 (* @logix verbatim") || strings.Contains(src, "one-shot of a rung condition") || strings.Contains(src, "os_r0") {
+	if got := strings.TrimSpace(ldBody(src)); got != "RUNG r0 (* @logix ONS keep1_trig=keep1 *)\n    a ( x ) keep1_trig:R_TRIG() ( y ) { m := 1 }" {
 		t.Errorf("got\n%s", src)
 	}
 	doc, diags, err := writer.Write(src, writer.Options{Controller: "Mini", Libs: libsOf(p)})

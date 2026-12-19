@@ -124,6 +124,7 @@ below). SFC is not in the subset yet.
 | contacts `X` `/X`, branches `[ a \| b ]` | `XIC` `XIO`, `[ , ]`, nesting kept |
 | coils `( X )` `( S X )` `( R X )`, at the right end, mid-rung or in a branch leg | `OTE` `OTL` `OTU`, where the coil sits |
 | edges `+X` `-X`, edge coils `( P X )` `( N X )` | `ONS` `OSF` with generated storage bits; an edge coil mid-rung or in a leg is `OSR` `OSF`, which pass the power on as the coil does |
+| `a b inst:R_TRIG() …` with `(* @logix ONS inst=st *)` on the rung's header | `XIC(a)XIC(b)ONS(st)…`: a one-shot of the rung's whole condition, on the storage bit the header names. `inst` is nautilus's alone and has no tag on the controller |
 | compares `GT GE LT LE EQ NE` | the compare instructions; an expression operand becomes `CMP` |
 | `{ y := expr }` | `MOVE`, `ADD`, `SUB`, `MUL` or `DIV` for one operation on plain operands, `ABS` for `ABS(x)`, and `CPT` for anything else: `MOD`, unary `-`, `SQRT` (as `SQR`), `**` or `EXPT`, and nested expressions. An imported box that was another instruction [says so](#the-instruction-a-box-was) |
 | `t:TON` `t:TOF`, `c:CTU` | ladder: `TON` `TOF` `CTU` on `TIMER` / `COUNTER` tags. ST: `TONR(t)` (with `t.Reset := NOT IN`, so it clears when `IN` drops, as a TON does), `TOFR(t)` and `CTUD(c)` on `FBD_TIMER` / `FBD_COUNTER` tags. Both: `t.Q`→`t.DN`, `t.ET`→`t.ACC`, `c.CV`→`c.ACC` |
@@ -150,6 +151,13 @@ to Run, its prescan sets the storage bit of every `ONS` and `OSR`. So
 an edge whose input is already TRUE at that moment does not fire on the
 first scan, where nautilus's edge (`+X`, `( P X )`, R_TRIG) does, as IEC
 61131-3 has it. After the first scan the two agree.
+
+An import writes `inst:R_TRIG()` for an `ONS` behind more than one contact,
+named from the storage bit (`Os1_trig`). It has the same first-scan
+difference: where the whole condition is already TRUE when the controller
+goes to Run, nautilus fires once and the controller does not. The rung is
+imported this way only when the writer gives it back exactly as the
+controller has it; otherwise it keeps its Logix text, and the import says why.
 
 The language features in that table are documented with the rest of the
 language: [the assignment element, bit access, arrays of instances and
@@ -281,7 +289,7 @@ message:
 | Rule | What it enforces |
 |---|---|
 | `logix/type` | the types in the table above; an AOI takes structures, arrays and another AOI's instance only as `VAR_IN_OUT` |
-| `logix/fb` | no `TP`, `CTD`, `CTUD`, `R_TRIG`/`F_TRIG` instances (IEC and Logix semantics differ) |
+| `logix/fb` | no `TP`, `CTD`, `CTUD`, `R_TRIG`/`F_TRIG` instances (IEC and Logix semantics differ), except an `R_TRIG` whose storage bit the rung's header names (`logix/ons-storage`) |
 | `logix/fb-pin` | timers bind `PT` (TONR also `Reset`), counters `PV` and `R`; the rung's power drives `IN`; in an ST call to a user block each input is a tag, a member or element of one, or a literal (`p(x := a / b)` does not build on Logix; compute it into a tag first) |
 | `logix/fb-no-output` | a rung must not end on a call of a user block with no `VAR_OUTPUT` (the Logix build wants an output instruction at the right rail); give the block a `VAR_OUTPUT`, which can stay unwired, or put a coil after the call |
 | `logix/verbatim-operands` | a rung kept as Logix text (`@logix verbatim`) names exactly its `operands`: the tags its text names are those, each a declared variable, and no rack point |
@@ -300,7 +308,7 @@ message:
 | `logix/fn` | function contacts are the compares |
 | `logix/operand` | a compare operand is a reference, a literal, or an expression `CMP` can spell |
 | `logix/coil-edge` | an edge coil at the rung's right end may share it with other coils (plain, set, reset, edge) behind a condition, but not with `( RETURN )` and not with a second coil there on its own tag; an edge coil with no condition ahead of it is refused beside other coils |
-| `logix/ons-storage` | a rung header's `@logix ONS x=st`, which an import writes for each one-shot (`ONS`), names the storage bit of an edge the writer writes as an `ONS`: `+x` or `-x` at the head of the rung or of a branch leg the rail feeds, or a lone `( P x )` at the rung's end. `st` is a `BOOL` (or a bit) that nothing else in the program or block names, nor, for a project tag, any other program file (`naut check` reads them all) or an alias, not even a contact or an index (`Tab[st's word]`), and no other one-shot uses. In a block, `st` is a `VAR` of the block, never a parameter a caller writes. Every edge on a tag that a marker names is of one kind (`+x`, `-x` or `( P x )`), whether a marker is left for it or not: only their order matches the markers to their edges |
+| `logix/ons-storage` | a rung header's `@logix ONS x=st`, which an import writes for each one-shot (`ONS`), names the storage bit of an edge the writer writes as an `ONS`: `+x` or `-x` at the head of the rung or of a branch leg the rail feeds, or a lone `( P x )` at the rung's end. With `@logix ONS inst=st` it is the storage bit of `inst:R_TRIG()`, a one-shot of the rung's whole condition: on the rung itself (not in a leg), no pin bound, behind a condition and ahead of an output, the only one-shot on the rung, no block of your own called behind it, and `inst` named nowhere else. `st` is a `BOOL` (or a bit) that nothing else in the program or block names, nor, for a project tag, any other program file (`naut check` reads them all) or an alias, not even a contact or an index (`Tab[st's word]`), and no other one-shot uses. In a block, `st` is a `VAR` of the block, never a parameter a caller writes. Every edge on a tag that a marker names is of one kind (`+x`, `-x` or `( P x )`), whether a marker is left for it or not: only their order matches the markers to their edges |
 | `logix/coil-position` | a coil mid-rung or in a branch leg is not ahead of an Add-On Instruction call, nor on a tag a helper rung names (an edge contact's one-shot, a counter reset, an output copy), which runs before or after the rung |
 | `logix/rail` | a rung, and every leg of a branch at its right end, ends in a coil, a block or an assignment: Logix builds no rung with a contact or a compare at the right rail |
 | `logix/member` | member access only into timers, counters, user blocks and STRUCTs |
