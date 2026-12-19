@@ -56,6 +56,10 @@ type Attrs struct {
 	// from a data instruction that writes t.PRE (#700), and the writer
 	// writes t.PRE again where the variable is used, and no tag for it.
 	PreOf string
+	// Bit, on a BOOL member of a type, is the bit of the hidden SINT host
+	// Studio keeps it in: ZZZZZZZZZZPanel1.0. The importer states it
+	// (lang/l5x, BitHosts), and the writer puts the host back.
+	Bit string
 }
 
 // Found is one pragma, bound.
@@ -234,7 +238,7 @@ func isAttrPragma(body string) bool {
 
 var allowedKeys = map[string][]string{
 	"fb":     {"revision", "vendor", "class", "description", "created-by", "created-date", "edited-by", "edited-date", "software-revision"},
-	"member": {"external-access", "radix", "hidden"},
+	"member": {"external-access", "radix", "hidden", "bit"},
 	"param":  {"external-access", "radix", "required", "visible", "enable-out"},
 	"local":  {"external-access", "radix", "pre-of"},
 	"tag":    {"external-access", "radix", "constant", "pre-of"},
@@ -396,6 +400,11 @@ func parseBody(body string, f *Found) string {
 				return fmt.Sprintf("pre-of %q: use a timer or counter instance, t or Ts[2]", v)
 			}
 			f.PreOf = v
+		case "bit":
+			if !bitRe.MatchString(v) {
+				return fmt.Sprintf("bit %q: use the host and the bit, like ZZZZZZZZZZPanel1.0 (bits 0 to 7)", v)
+			}
+			f.Bit = v
 		case "vendor":
 			f.Vendor, f.VendorSet = v, true
 		case "class":
@@ -413,6 +422,9 @@ func parseBody(body string, f *Found) string {
 // preOfRe is an instance a variable can stand for the preset of: a name,
 // or a name at a literal index.
 var preOfRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\[[0-9]+\])?$`)
+
+// bitRe is a bit of a hidden SINT host.
+var bitRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,39}\.[0-7]$`)
 
 func parseBool(v string) (bool, bool) {
 	switch strings.ToLower(v) {
@@ -578,6 +590,9 @@ func (a Attrs) Text() string {
 	}
 	if a.EnableOut {
 		parts = append(parts, "enable-out: true")
+	}
+	if a.Bit != "" {
+		parts = append(parts, "bit: "+q(a.Bit))
 	}
 	if a.PreOf != "" {
 		parts = append(parts, "pre-of: "+q(a.PreOf))

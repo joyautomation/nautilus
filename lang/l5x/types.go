@@ -164,11 +164,16 @@ func Types(f *File, opts TypesOptions) (src string, unresolved []string, err err
 				hosts[strings.ToLower(m.Target)] = true
 			}
 		}
+		var bits map[string]string
+		if dt.User() {
+			bits, _ = BitHosts(dt)
+		}
 		for _, m := range dt.Members {
 			// Hidden members are the byte hosts Logix generates to carry
 			// a UDT's BOOLs. The authored type has no such member, and
 			// emitting one would both misname the type and double-count
-			// the bits that overlay it.
+			// the bits that overlay it. Each BOOL's pragma says which bit
+			// of which host it is (BitHosts).
 			if m.Hidden && hosts[strings.ToLower(m.Name)] {
 				continue
 			}
@@ -184,7 +189,7 @@ func Types(f *File, opts TypesOptions) (src string, unresolved []string, err err
 			// comment, where the Logix writer reads it back (#373).
 			f := stgen.Field(ident(m.Name), t)
 			f.Comment = m.Description
-			f.Pragma = memberPragma(m)
+			f.Pragma = memberPragma(m, bits[strings.ToLower(m.Name)])
 			b.fields = append(b.fields, f)
 			b.refs = append(b.refs, ref)
 		}
@@ -348,11 +353,56 @@ func ident(name string) string {
 	return st.EscapeKeyword(b.String())
 }
 
+// BitHosts says which bit of which host each BOOL member of a data type is,
+// by its folded name: "ZZZZZZZZZZPanel1.0". Studio stores a type's BOOLs as
+// BIT members that overlay SINTs it adds and hides, one ahead of each run of
+// up to eight, and the writer puts the same hosts back from this.
+//
+// It states the shape Studio makes and no other. why names what is of
+// another shape (a host that is no hidden Decimal SINT, bits that do not
+// follow their host in order); no member is stated then, and the writer
+// makes BOOLs of them all. Both are empty for a type with no such member.
+func BitHosts(dt *DataType) (bits map[string]string, why string) {
+	overlaid := map[string]bool{}
+	for _, m := range dt.Members {
+		if m.Target != "" {
+			overlaid[strings.ToLower(m.Target)] = true
+		}
+	}
+	if len(overlaid) == 0 {
+		return nil, ""
+	}
+	bits = map[string]string{}
+	host, next := "", 0
+	for _, m := range dt.Members {
+		isHost := overlaid[strings.ToLower(m.Name)]
+		isBit := m.Dimension == 0 && (strings.EqualFold(m.DataType, "BIT") || strings.EqualFold(m.DataType, "BOOL"))
+		switch {
+		case isHost && (!m.Hidden || !strings.EqualFold(m.DataType, "SINT") || m.Dimension != 0 || m.Radix != "Decimal" || m.ExternalAccess != "Read/Write" || m.Description != ""):
+			return nil, m.Name + " holds bits of it and is not the hidden SINT Studio adds"
+		case isHost:
+			host, next = m.Name, 0
+		case isBit && m.Target == "":
+			return nil, m.Name + " is a BOOL of no host, beside others that have one"
+		case m.Target != "" && !isBit:
+			return nil, m.Name + " lies over " + m.Target + " and is no BOOL"
+		case isBit && (!strings.EqualFold(m.Target, host) || m.BitNumber < next || m.BitNumber > 7):
+			return nil, fmt.Sprintf("%s is bit %d of %s, and does not follow it in the order of the bits", m.Name, m.BitNumber, m.Target)
+		case isBit:
+			bits[strings.ToLower(m.Name)] = fmt.Sprintf("%s.%d", host, m.BitNumber)
+			next = m.BitNumber + 1
+		default:
+			host = "" // a member between ends the run
+		}
+	}
+	return bits, ""
+}
+
 // memberPragma is the @logix pragma a UDT member needs to be written back as
-// it was: its ExternalAccess and Radix where they are not Logix's default.
-// "" for a member with neither. The text is logix/pragma's format (that
+// it was: its ExternalAccess and Radix where they are not Logix's default,
+// and the bit it is (BitHosts; "" for none). "" for a member with none. The text is logix/pragma's format (that
 // package is the Logix target's, which the language kernel may not import).
-func memberPragma(m Member) string {
+func memberPragma(m Member, bit string) string {
 	var parts []string
 	if m.ExternalAccess != "" && m.ExternalAccess != "Read/Write" {
 		v := m.ExternalAccess
@@ -370,6 +420,9 @@ func memberPragma(m Member) string {
 	}
 	if m.Hidden {
 		parts = append(parts, "hidden: true")
+	}
+	if bit != "" {
+		parts = append(parts, "bit: "+bit)
 	}
 	if len(parts) == 0 {
 		return ""

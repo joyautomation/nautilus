@@ -245,3 +245,25 @@ func TestEscapeRoundTrips(t *testing.T) {
 		}
 	}
 }
+
+// bit: on a member of a type, the host and the bit; nowhere else.
+func TestScanBit(t *testing.T) {
+	member := func(p string) string {
+		return "TYPE\n  T : STRUCT\n    (* @logix " + p + " *)\n    A : BOOL;\n  END_STRUCT;\nEND_TYPE\n"
+	}
+	fs, errs := Scan(member(`external-access: "Read Only", bit: ZZZZZZZZZZT_1.7`))
+	if len(errs) != 0 || len(fs) != 1 || fs[0].Bit != "ZZZZZZZZZZT_1.7" {
+		t.Fatalf("found %v %v", fs, errs)
+	}
+	if got := fs[0].Text(); got != `@logix external-access: "Read Only", bit: ZZZZZZZZZZT_1.7` {
+		t.Errorf("printed back as %s", got)
+	}
+	for _, bad := range []string{"Host.8", "Host", "Host.", ".1", "Host.12", "Ho st.1", "1Host.1"} {
+		if _, errs := Scan(member("bit: " + bad)); len(errs) != 1 || !strings.Contains(errs[0].Msg, "use the host and the bit") {
+			t.Errorf("bit: %s: %v", bad, errs)
+		}
+	}
+	if _, errs := Scan("PROGRAM p\nVAR\n  a : BOOL; (* @logix bit: Host.1 *)\nEND_VAR\nEND_PROGRAM\n"); len(errs) != 1 || !strings.Contains(errs[0].Msg, "@logix bit does not apply to a program tag") {
+		t.Errorf("on a program's tag: %v", errs)
+	}
+}

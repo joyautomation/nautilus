@@ -54,6 +54,10 @@ type udtMember struct {
 	// are Logix's defaults: Read/Write, the type's usual radix, shown).
 	ext, radixOv string
 	hidden       bool
+	// host and bit are the hidden SINT a BOOL member is a bit of, as its
+	// @logix bit says; host is "" for none (hostBits).
+	host string
+	bit  int
 }
 
 // loadTypes parses every library source for TYPE declarations. Problems
@@ -141,12 +145,21 @@ func (lw *lowered) resolveType(name string, line int, use string) (*udt, bool) {
 		m.Desc = src.trailingComment(f.Pos.Line)
 		if src != nil {
 			if pf, has := lw.pragmaAt(src.src, f.Pos.Line); has {
-				if !lw.checkPragmaFor(pf, m.DataType, "type "+td.Name+" member "+f.Name, m.Struct != nil || m.Str, true, "external-access", "radix", "hidden") {
+				if !lw.checkPragmaFor(pf, m.DataType, "type "+td.Name+" member "+f.Name, m.Struct != nil || m.Str, true, "external-access", "radix", "hidden", "bit") {
 					good = false
 					continue
 				}
 				m.ext, m.radixOv = pf.ExternalAccess, pf.Radix
 				m.hidden = pf.Hidden != nil && *pf.Hidden
+				if pf.Bit != "" && (m.DataType != "BOOL" || m.Dim > 0) {
+					lw.diag(rulePragma, pf.Line, "", "type %s member %s: @logix bit is for a BOOL member, and this one is not (line %d of the file that declares it): remove it", td.Name, f.Name, pf.Line)
+					good = false
+					continue
+				}
+				if i := strings.LastIndexByte(pf.Bit, '.'); i > 0 {
+					m.host = pf.Bit[:i]
+					m.bit = int(pf.Bit[i+1] - '0') // one digit, 0 to 7 (logix/pragma)
+				}
 			}
 		}
 		u.Members = append(u.Members, m)
@@ -157,8 +170,42 @@ func (lw *lowered) resolveType(name string, line int, use string) (*udt, bool) {
 		}
 		return nil, false
 	}
+	hostBits(u.Members)
 	lw.types[key] = u
 	return u, true
+}
+
+// hostBits keeps the hosts an import's @logix bit states where they still
+// are the shape Studio makes of a type's BOOLs: every BOOL is a bit of a
+// host, each host's bits stand together and in order, and no member has a
+// host's name. Once an edit has made another shape of them (a BOOL added, a
+// bit used twice), none is kept: they are written as BOOLs, as those of a
+// type nobody imported are, and Studio packs them itself.
+func hostBits(ms []udtMember) {
+	taken := map[string]bool{}
+	for _, m := range ms {
+		taken[strings.ToLower(m.Name)] = true
+	}
+	host, next, ok := "", 0, true
+	for _, m := range ms {
+		if m.DataType != "BOOL" || m.Dim > 0 {
+			host = ""
+			continue
+		}
+		if k := strings.ToLower(m.host); k == "" || k != host {
+			ok = ok && k != "" && !taken[k]
+			host, next = k, 0
+			taken[k] = true
+		}
+		ok = ok && m.bit >= next
+		next = m.bit + 1
+	}
+	if ok {
+		return
+	}
+	for i := range ms {
+		ms[i].host = ""
+	}
 }
 
 func (lw *lowered) udtMember(typeName string, f st.VarDecl) (udtMember, bool) {

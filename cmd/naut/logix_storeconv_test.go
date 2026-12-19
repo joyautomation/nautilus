@@ -130,7 +130,7 @@ func TestLogixImportConvertsAsTheBoxStores(t *testing.T) {
 		"{ Q := TIME_TO_DINT(Tm.PT) }",
 		"{ K := DINT_TO_INT(Ct.PV) }",
 		"{ L := DINT_TO_INT(70000) }",
-		"{ C := REAL_TO_INT(R2 * 4.3) }",
+		"{ C := REAL_TO_INT(R2 * 4.3) (* @logix CPT *) }",
 	} {
 		if !strings.Contains(ld, want) {
 			t.Errorf("Main.ld lacks %q:\n%s", want, ld)
@@ -169,7 +169,7 @@ func TestLogixImportConvertsAsTheBoxStores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"MOVE(R1,I1);", "MOVE(D,I2);", "MUL(R2,3,I3);", "MOVE(R2,N);", "MOVE(S,W);", "MOVE(Tm.PRE,P);", "MOVE(Tm.PRE,Q);", "MOVE(Ct.PRE,K);", "MOVE(70000,L);", "MUL(R2,4.3,C);"} {
+	for _, want := range []string{"MOVE(R1,I1);", "MOVE(D,I2);", "MUL(R2,3,I3);", "MOVE(R2,N);", "MOVE(S,W);", "MOVE(Tm.PRE,P);", "MOVE(Tm.PRE,Q);", "MOVE(Ct.PRE,K);", "MOVE(70000,L);", "CPT(C,R2 * 4.3);"} {
 		if !strings.Contains(string(written), want) {
 			t.Errorf("written back without %q", want)
 		}
