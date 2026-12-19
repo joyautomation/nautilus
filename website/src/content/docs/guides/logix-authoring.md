@@ -124,7 +124,7 @@ below). SFC is not in the subset yet.
 | coils `( X )` `( S X )` `( R X )`, at the right end, mid-rung or in a branch leg | `OTE` `OTL` `OTU`, where the coil sits |
 | edges `+X` `-X`, edge coils `( P X )` `( N X )` | `ONS` `OSF` with generated storage bits; an edge coil mid-rung or in a leg is `OSR` `OSF`, which pass the power on as the coil does |
 | compares `GT GE LT LE EQ NE` | the compare instructions; an expression operand becomes `CMP` |
-| `{ y := expr }` | `MOVE`, `ADD`, `SUB`, `MUL` or `DIV` for one operation on plain operands, `ABS` for `ABS(x)`, and `CPT` for anything else: `MOD`, unary `-`, `SQRT` (as `SQR`), `**` or `EXPT`, and nested expressions |
+| `{ y := expr }` | `MOVE`, `ADD`, `SUB`, `MUL` or `DIV` for one operation on plain operands, `ABS` for `ABS(x)`, and `CPT` for anything else: `MOD`, unary `-`, `SQRT` (as `SQR`), `**` or `EXPT`, and nested expressions. An imported box that was another instruction [says so](#the-instruction-a-box-was) |
 | `t:TON` `t:TOF`, `c:CTU` | ladder: `TON` `TOF` `CTU` on `TIMER` / `COUNTER` tags. ST: `TONR(t)` (with `t.Reset := NOT IN`, so it clears when `IN` drops, as a TON does), `TOFR(t)` and `CTUD(c)` on `FBD_TIMER` / `FBD_COUNTER` tags. Both: `t.Q`→`t.DN`, `t.ET`→`t.ACC`, `c.CV`→`c.ACC` |
 | `t:TONR` (with `dialect: logix`) | ladder: a `TON` with a `RES(t)` rung ahead of it; ST: `TONR(t);` on an `FBD_TIMER` |
 | `FIRST_SCAN()`, `/FIRST_SCAN()` | `XIC(S:FS)`, `XIO(S:FS)`; `S:FS` in ST |
@@ -468,6 +468,7 @@ END_TYPE
 | `required` | block parameter | `true`, `false` | Input and InOut `true`, Output `false` | whether a call must wire it |
 | `visible` | block parameter | `true`, `false` | `true` | whether the instruction shows the pin |
 | `hidden` | UDT member | `true`, `false` | `false` | whether Studio hides the member |
+| `bit` | UDT member (a `BOOL`) | a host and a bit, like `ZZZZZZZZZZPanel1.0` | none | the bit it is of a SINT that Studio adds to the type and hides. The import writes it for every BOOL of a type, and the writer puts the same hosts back. Once an edit has made another shape (a BOOL added without one, a bit used twice), they are all written as plain BOOLs, and Studio packs them itself |
 | `constant` | program tag (a program's `VAR`) | `true`, `false` | `false` | a Logix Constant tag: logic may not write it |
 | `pre-of` | block local, program tag (a `DINT`) | a timer or counter instance, `t` or `Ts[2]` | none | the variable stands for that block's `.PRE`: no tag is written, every use is spelled `t.PRE`, and its value is the PRE in the tag's data. The import writes it for a box that writes `t.PRE` |
 | `revision` | `FUNCTION_BLOCK` | `major.minor`, like `2.1` | `1.0` | the Add-On Instruction's revision |
@@ -636,6 +637,22 @@ name. A rung with no nautilus form is never guessed at:
 A ladder `TND` comes in as the `( RETURN )` coil and goes back out as `TND`:
 both end only the routine they are in (a main routine, a called routine or an
 Add-On Instruction's logic). It must be the last element of its rung.
+
+### The instruction a box was
+
+`{ d := a + b }` is what both `ADD(a,b,d)` and `CPT(d,a + b)` compute. Where
+the controller's instruction is not the one the writer picks for that shape,
+the import names it on the assignment, and it goes back as it was:
+
+```
+{ d := a + b (* @logix CPT *) }    { n := 0 (* @logix CLR *) }
+{ d := -a (* @logix NEG *) }       { n := a MOD 3 (* @logix MOD *) }
+```
+
+The name says which box, and nothing about the value. Change the value to one
+that box can't state, and the writer picks the instruction from the shape
+again; delete the comment for the same. An `SQR` and an `XPY` have no such name
+and go back as a `CPT`: Logix Designer 36 renamed both (`SQRT`, `EXPT`).
 
 An ST routine comes in as written, but for what Logix spells otherwise
 (each a fixed mapping, on the line the export has it): a string

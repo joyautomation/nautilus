@@ -299,6 +299,18 @@ The first release where `EXIT;` outside every loop is a compile error
     what you meant). Logix refused it at import. Remove it or put it inside a loop. No
     example or doc in the repo has one.
 
+The first release whose Logix import names the instruction a box was and the
+bit a type's BOOL is (task logix-def-source-faults). Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries this line:**
+  - **A new import of a Logix project writes back a lone `CPT`, a `CLR`, a
+    `NEG`, a `MOD` and a type's hidden bit hosts as the controller has
+    them.** They used to go back as `ADD` (or `SUB`, `MUL`, `DIV`, `MOVE`,
+    `ABS`), `MOVE`, `CPT`, and plain `BOOL` members. A project imported
+    before is written as it was; import again to get this.
+
+After that release, remove this paragraph.
+
 The first release that writes an ST routine as its own text (tasks
 logix-st-comments, logix-diff-st-parens). Before its tag:
 
