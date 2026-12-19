@@ -57,7 +57,7 @@ func (im *importer) notCompiling() (bad map[rungAt]*refusal, broken []brokenFile
 		}
 		before := len(bad)
 		for _, made := range l.p.lowered {
-			set.judge(l.p, made, bad)
+			im.judge(set, l.p, made, bad)
 		}
 		if len(bad) == before {
 			broken = append(broken, brokenFile{l, err})
@@ -68,8 +68,8 @@ func (im *importer) notCompiling() (bad map[rungAt]*refusal, broken []brokenFile
 
 // judge adds to bad the rungs of made that do not compile: the step that
 // first breaks it. A rung whose declarations do not compile without it
-// either is not judged.
-func (s *librarySet) judge(p *pou, made lowered, bad map[rungAt]*refusal) {
+// either is not judged, and none is refused twice.
+func (im *importer) judge(s *librarySet, p *pou, made lowered, bad map[rungAt]*refusal) {
 	fails := func(f fold) error {
 		one, libs := s.alone(p, f.ladder...)
 		err := s.compiles(string(one.source("")), libs)
@@ -84,7 +84,9 @@ func (s *librarySet) judge(p *pou, made lowered, bad map[rungAt]*refusal) {
 	for _, f := range made {
 		if err := fails(f); err != nil {
 			for _, r := range f.rungs {
-				bad[r] = refuse("compile", "nautilus does not run the rung as ladder yet (%s)", compilerSays(err))
+				if im.refused[r] == nil {
+					bad[r] = refuse("compile", "nautilus does not run the rung as ladder yet (%s)", compilerSays(err))
+				}
 			}
 			return
 		}

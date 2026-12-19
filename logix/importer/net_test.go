@@ -65,10 +65,20 @@ func TestImportKeepsARungThatDoesNotCompile(t *testing.T) {
 // What was folded into a rung is refused alone when it alone is the trouble.
 func TestImportRefusesOnlyTheFoldThatDoesNotCompile(t *testing.T) {
 	tags := []string{"a:BOOL", "c:BOOL", "n:DINT", "t:TIMER=1000"}
-	p := mustImport(t, miniL5X(tags, "XIC(a)TON(t,?,?);", "XIC(t.DN)MOVE(c,n);"))
+	p := mustImport(t, miniL5X(tags, "XIC(a)TOF(t,?,?);", "XIC(t.DN)MOVE(c,n);"))
 	src := string(p.Files["Main.ld"])
-	if !strings.Contains(src, "a t:TON(PT := T#1S)\n") || !strings.Contains(src, "): XIC(t.DN)MOVE(c,n);") {
+	if !strings.Contains(src, "a t:TOF(PT := T#1S)\n") || !strings.Contains(src, "): XIC(t.DN)MOVE(c,n);") {
 		t.Errorf("want the timer's rung carried without the rung after it:\n%s", src)
+	}
+	checks(t, p)
+	// an output of a block copied to a bit: the call is ladder, the copy text
+	rungs := []string{"XIC(A)Tally(Inst,2)OTE(Y);", "XIC(Inst.EnableIn)MOVE(Inst.N,Arr[0].1);"}
+	p, src, back := heldTrip(t, rungs...)
+	if !strings.Contains(src, "A Inst:Tally(Limit := 2) ( Y )\n") || !strings.Contains(src, "@logix verbatim text: '"+rungs[1]+"'") {
+		t.Errorf("want the call carried without the copy after it:\n%s", src)
+	}
+	if !slices.Equal(back, rungs) {
+		t.Errorf("written back %v", back)
 	}
 	checks(t, p)
 }
@@ -84,6 +94,14 @@ func TestImportKeepsTheCallsOfABlockThatDoesNotCompile(t *testing.T) {
 		t.Errorf("want the call as ladder:\n%s", src)
 	}
 	checks(t, p)
+	// A block in ST that nautilus does not compile is the block's own trouble.
+	doc := string(pulseAOI("XIC(b)OTE(y);"))
+	from, to := strings.Index(doc, `<Routine Name="Logic"`), strings.Index(doc, "</Routine>")
+	doc = doc[:from] + `<Routine Name="Logic" Type="ST"><STContent><Line Number="0"><![CDATA[n := a;]]></Line></STContent>` + doc[to:]
+	p = mustImport(t, []byte(doc))
+	if !strings.Contains(string(p.Files["lib/Pulser.st"]), "n := a;") || slices.ContainsFunc(p.Notes, func(n Note) bool { return n.Reason == "compile" }) {
+		t.Errorf("the caller is blamed for its block: %v", p.Notes)
+	}
 }
 
 // Each rung compiles and the file does not: a tag has the name nautilus gives

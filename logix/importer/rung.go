@@ -875,7 +875,7 @@ func (rt *routine) foldOutputCopies(i int, terms []l5x.Term, body []string) int 
 	}
 	binds, sure, at := []func(){}, 0, 0
 	for _, next := range rt.rungs[i+1:] {
-		if next.drop || strings.TrimSpace(next.rg.Comment) != "" {
+		if next.drop || next.refused != nil || strings.TrimSpace(next.rg.Comment) != "" {
 			break
 		}
 		k, held, bind := rt.outputCopy(at, terms, body, next.terms)

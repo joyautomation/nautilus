@@ -47,6 +47,7 @@ func TestNegativeConstantsRunAndWriteBack(t *testing.T) {
 		{"CPT(n,-1);", "{ n := DINT#-1 (* @logix CPT *) }", "n", -1},
 		{"MOVE(3,n);CPT(r,n * -2);", "{ r := DINT_TO_REAL(n * DINT#-2) (* @logix CPT *) }", "r", -6},
 		{"MOVE(3,r);CPT(r,(r * -2) + n);", "{ r := r * REAL#-2 + DINT_TO_REAL(n) }", "r", -6},
+		{"MOVE(3,r);CPT(r,(n + r) * -2);", "{ r := (DINT_TO_REAL(n) + r) * REAL#-2 }", "r", -6},
 		{"CMP(n + 1 > -1)MOVE(7,n);", "GT(n + 1, DINT#-1) { n := 7 }", "n", 7},
 		{"CMP(r + 1 > -1)MOVE(7,n);", "GT(r + 1, REAL#-1) { n := 7 }", "n", 7},
 		{"LIMIT(-5,-1,5)MOVE(3,n);", "GE(DINT#-1, DINT#-5) LE(DINT#-1, 5) { n := 3 }", "n", 3},
@@ -96,6 +97,8 @@ func TestNegativeBaseOfAPower(t *testing.T) {
 		value            float64
 	}{
 		{"XPY(-2,2,r);", "{ r := REAL#-2 ** 2 }", "CPT(r,(-2) ** 2);", 4},
+		{"MOVE(2,i);XPY(-2,i,r);", "{ r := REAL#-2 ** i }", "CPT(r,(-2) ** i);", 4},
+		{"MOVE(2,i);CPT(r,(-2) ** i);", "{ r := REAL#-2 ** i }", "CPT(r,(-2) ** i);", 4},
 		{"XPY(2,-1,r);", "{ r := 2 ** REAL#-1 }", "CPT(r,2 ** -1);", 0.5},
 		{"CPT(r,XPY(-2,2));", "{ r := REAL#-2 ** 2 }", "CPT(r,(-2) ** 2);", 4},
 		{"CPT(r,(-2) ** 2);", "{ r := REAL#-2 ** 2 }", "CPT(r,(-2) ** 2);", 4},
@@ -104,7 +107,7 @@ func TestNegativeBaseOfAPower(t *testing.T) {
 	} {
 		rungs := strings.SplitAfter(c.rung, ";")
 		rungs = rungs[:len(rungs)-1]
-		pl := pulsePlace{"program", func(rungs ...string) []byte { return miniL5X([]string{"r:REAL"}, rungs...) }, "Main.ld"}
+		pl := pulsePlace{"program", func(rungs ...string) []byte { return miniL5X([]string{"i:INT", "r:REAL"}, rungs...) }, "Main.ld"}
 		p := mustImport(t, pl.doc(rungs...))
 		if src := string(p.Files[pl.file]); !strings.Contains(src, "    "+c.want+"\n") {
 			t.Errorf("%s: want the rung %s:\n%s", c.rung, c.want, src)
