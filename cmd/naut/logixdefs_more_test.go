@@ -66,13 +66,17 @@ QUJDREVGR0g=
 </EncodedData>`
 )
 
+// memberMod is an edit of the upload for defsVariant: StepData's member
+// constant is called mod, which the writer refuses (Logix's operator).
+var memberMod = []string{`Name="constant"`, `Name="mod"`, "Steps[0].constant", "Steps[0].mod"}
+
 // What an import keeps is what the write of that import leaves out, so an
 // untouched import never refuses its own write: not for a type only a tag
 // the writer drops is of, and not for one a program the import cannot carry
 // uses.
 func TestLogixFreshImportNeverRefusesItsOwnDefinitions(t *testing.T) {
 	for name, pairs := range map[string][]string{
-		"a tag the writer leaves out":        {"<Tags/>\n<Programs>", "<Tags>\n" + strings.Replace(planTag, "%", "plan1", 1) + "</Tags>\n<Programs>"},
+		"a tag the writer leaves out":        append([]string{"<Tags/>\n<Programs>", "<Tags>\n" + strings.Replace(planTag, "%", "plan1", 1) + "</Tags>\n<Programs>"}, memberMod...),
 		"a program the import does not have": {"</Programs>", sfcProgram + "</Programs>"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -241,9 +245,10 @@ func TestLogixWrittenAndKeptInstructionsAreInAnOrderLogixTakes(t *testing.T) {
 	}
 }
 
-// A type nautilus has to respell (Var) and a program starts to use would
-// reach the controller twice, under both names.
-func TestLogixUsedDefinitionThatIsWrittenUnderAnotherName(t *testing.T) {
+// A type nautilus has to respell (Var) goes back under the controller's name,
+// once: from source when a program uses it, as the controller had it when
+// none does.
+func TestLogixUsedDefinitionWithAKeywordName(t *testing.T) {
 	const odd = `<DataType Name="Var" Family="NoFamily" Class="User">
 <Members>
 <Member Name="Level" DataType="REAL" Dimension="0" Radix="Float" Hidden="false" ExternalAccess="Read/Write"/>
@@ -255,21 +260,22 @@ func TestLogixUsedDefinitionThatIsWrittenUnderAnotherName(t *testing.T) {
 	proj, _ := defsVariant(t, "</DataTypes>", odd+"</DataTypes>",
 		`<Tag Name="Lamp"`, `<Tag Name="vv" TagType="Base" DataType="Var" Constant="false" ExternalAccess="Read/Write"/>`+"\n"+`<Tag Name="Lamp"`,
 		"GT(s1.Out,10.0)", "GT(vv.Level,10.0)")
-	if doc, said, code := writeLine(t, proj); code != 0 || element(t, doc, "Var") != "" || element(t, doc, "Var_") == "" {
+	if doc, said, code := writeLine(t, proj); code != 0 || strings.Count(doc, `Name="Var"`) != 1 || strings.Contains(doc, "Var_") {
 		t.Errorf("used at the import (exit %d):\n%s", code, said)
 	}
 
 	proj, up := defsVariant(t, "</DataTypes>", odd+"</DataTypes>")
-	if doc, said, code := writeLine(t, proj); code != 0 || element(t, doc, "Var") == "" {
+	if doc, said, code := writeLine(t, proj); code != 0 || !strings.Contains(doc, strings.TrimSpace(odd)) {
 		t.Fatalf("exit %d:\n%s", code, said)
 	}
 	line := filepath.Join(proj, "Line.ld")
 	editOnce(t, line, "    Level : REAL;", "    vv    : Var_;\n    Level : REAL;")
 	editOnce(t, line, "( Lamp )\n", "( Lamp )\n\n  RUNG r1\n    GT(vv.Level, 3.0) ( Lamp )\n")
-	refusedBy(t, proj, up, "udt Var", "Var is used by a program now, and can only be written as Var_")
-	dropSource(t, proj, "Var")
-	if doc, said, code := writeLine(t, proj); code != 0 || element(t, doc, "Var") != "" || element(t, doc, "Var_") == "" {
-		t.Errorf("the way out does not send Var_ alone (exit %d):\n%s", code, said)
+	if doc, said, code := writeLine(t, proj); code != 0 || strings.Count(doc, `<DataType Name="Var"`) != 1 || strings.Contains(doc, "Var_") {
+		t.Errorf("used by a program now (exit %d):\n%s\n%s", code, said, doc)
+	}
+	if out, _ := diffAll(t, proj, up); !regexp.MustCompile(`SAME\s+udt Var\n`).MatchString(out) {
+		t.Errorf("udt Var is not SAME against the upload it came from:\n%s", out)
 	}
 }
 

@@ -13,7 +13,7 @@ import (
 	"github.com/joyautomation/nautilus/runtime"
 )
 
-var pulseTags = []string{"a:BOOL", "b:BOOL", "c:BOOL", "x:BOOL", "y:BOOL", "z:BOOL", "st:BOOL", "s2:BOOL", "n:DINT", "m:DINT", "flags:DINT", "arr:DINT[4]", "r:REAL", "t:TIMER=1000", "t2:TIMER=500", "k:COUNTER=5"}
+var pulseTags = []string{"a:BOOL", "b:BOOL", "c:BOOL", "x:BOOL", "y:BOOL", "z:BOOL", "st:BOOL", "s2:BOOL", "n:DINT", "m:DINT", "flags:DINT", "arr:DINT[4]", "r:REAL", "t:TIMER=1000", "t2:TIMER=500", "k:COUNTER=5", "retain:BOOL", "constant:DINT"}
 
 // pulseAOI is an Add-On Instruction whose parameters and locals have
 // pulseTags' names, so a rung reads the same in it as in a program.
@@ -180,6 +180,10 @@ func TestONSPulseFolds(t *testing.T) {
 		{"a CLR on the rung after an off-delay timer", []string{"XIC(a)TOF(t,?,?);", "XIC(t.DN)XIC(c)ONS(st)CLR(n);"}, "a t:TOF(PT := T#1S) c st_trig:R_TRIG() { n := 0 (* @logix CLR *) }"},
 		{"a NEG", []string{"XIC(a)XIC(b)ONS(st)NEG(n,m);"}, "a b st_trig:R_TRIG() { m := -n (* @logix NEG *) }"},
 		{"a MOD", []string{"XIC(a)XIC(b)ONS(st)MOD(n,3,m);"}, "a b st_trig:R_TRIG() { m := n MOD 3 (* @logix MOD *) }"},
+		// Names that are IEC keywords, which the project ends in "_": the
+		// rung and its storage bit go back under the controller's.
+		{"a storage bit named like a keyword", []string{"XIC(a)XIC(b)ONS(retain)MOVE(constant,n);"}, "a b retain_trig:R_TRIG() { n := constant_ }"},
+		{"a bit of a tag named like a keyword", []string{"XIC(a)XIC(retain)ONS(constant.3)OTL(y);"}, "a retain_ constant_3_trig:R_TRIG() ( S y )"},
 		{"a CPT spelled as the writer does", []string{"XIC(a)XIC(b)ONS(st)CPT(n,m * 2);"}, "a b st_trig:R_TRIG() { n := m * 2 (* @logix CPT *) }"},
 	} {
 		for _, pl := range pulsePlaces {
@@ -564,6 +568,21 @@ func TestONSPulseIgnoresOtherBlocks(t *testing.T) {
 		doc = strings.Replace(doc, "MOVE(1,cmd.go)", "MOVE(-1,cmd.go)", 1)
 		if src := string(mustImport(t, []byte(doc)).Files["Main.ld"]); !strings.Contains(src, "nautilus does not run as ladder yet") {
 			t.Errorf("a negative constant beside a block with %s:\n%s", inBlock, src)
+		}
+	}
+}
+
+// A split program's own storage bit folds whatever its name is there: one
+// that is a keyword ends in "_" in the project, and a long one is too long
+// for Logix with the program's name before it.
+func TestONSPulseOfAProgramsOwnTag(t *testing.T) {
+	const long = "Conveyor_Discharge_Speed_Setpoint_Shift2"
+	for name, want := range map[string]string{"retain": "Main_retain_", "_x": "Main__x", long: "Main_" + long} {
+		doc := string(miniL5X([]string{"a:BOOL", "type:BOOL", "n:DINT"}, "XIC(a)XIC(type)ONS("+name+")MOVE(1,n);", "JSR(Other,0);"))
+		doc = strings.Replace(doc, "<Tags/>", `<Tags><Tag Name="`+name+`" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read/Write"/></Tags>`, 1)
+		doc = strings.Replace(doc, "</Routines>", "<Routine Name=\"Other\" Type=\"RLL\"><RLLContent><Rung Number=\"0\" Type=\"N\"><Text><![CDATA[XIC(a)OTE(type);]]></Text></Rung></RLLContent></Routine>\n</Routines>", 1)
+		if src := string(mustImport(t, []byte(doc)).Files["Main_MainRoutine.ld"]); !strings.Contains(src, "="+want+" *)") || !strings.Contains(src, ":R_TRIG() { n := 1 }") {
+			t.Errorf("want the rung as ladder on %s:\n%s", want, src)
 		}
 	}
 }

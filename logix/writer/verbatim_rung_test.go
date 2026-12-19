@@ -54,7 +54,7 @@ func TestVerbatimRungWrittenBackUnchanged(t *testing.T) {
 		!strings.Contains(warned[0], "nautilus does not run or simulate it") || !strings.HasSuffix(warned[0], "["+ruleVerbatimRung+"]") {
 		t.Errorf("warnings %q, want one %s naming the rung", warned, ruleVerbatimRung)
 	}
-	_, warnings, err := CheckProgramWarnings("P.ld", verbatimProgram(keep, ""))
+	_, warnings, err := CheckProgramWarnings("P.ld", verbatimProgram(keep, ""), nil)
 	if err != nil || len(warnings) != 1 || warnings[0].Rule != ruleVerbatimRung || warnings[0].Line != 5 {
 		t.Errorf("check warnings %v %+v, want one %s on the rung's line 5", err, warnings, ruleVerbatimRung)
 	}
@@ -68,7 +68,7 @@ func TestVerbatimRungWarningSilenceable(t *testing.T) {
 		t.Fatalf("%s is not a warning rule", ruleVerbatimRung)
 	}
 	src := verbatimProgram(keep, "(* @allow logix/verbatim-rung: the COP is measured on the bench *)\n")
-	_, warnings, err := CheckProgramWarnings("P.ld", src)
+	_, warnings, err := CheckProgramWarnings("P.ld", src, nil)
 	if err != nil || len(warnings) != 0 {
 		t.Errorf("with @allow: %v %+v", err, warnings)
 	}
@@ -230,7 +230,7 @@ func TestVerbatimRungProgramTagsRenamedBack(t *testing.T) {
 // still is.
 func TestAllowVerbatimRungIsNotANoOp(t *testing.T) {
 	src := "PROGRAM P\n(* @allow logix/verbatim-rung: the COP rung waits on its mapping *)\n(* @allow logix/coil-position: no reason to *)\nVAR_EXTERNAL A : BOOL; B : BOOL; END_VAR\nLD\n  RUNG r0 A ( B )\nEND_LD\nEND_PROGRAM\n"
-	_, warnings, err := CheckProgramWarnings("P.ld", src)
+	_, warnings, err := CheckProgramWarnings("P.ld", src, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

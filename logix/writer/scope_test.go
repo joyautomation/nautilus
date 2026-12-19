@@ -78,8 +78,8 @@ func TestAllTagsWritesTagsNoProgramNames(t *testing.T) {
 }
 
 // An unnamed manifest tag the Logix subset cannot carry is not written,
-// and refuses nothing: the program does not use it (an import reports
-// each such tag). Named, the same tag is still refused by name.
+// and refuses nothing: the program does not use it, and one warning names
+// each. Named, the same tag is still refused by name.
 func TestAllTagsSkipsWhatLogixCannotCarry(t *testing.T) {
 	src := "PROGRAM P\nVAR_EXTERNAL\n  Run : BOOL;\nEND_VAR\nLD\n  RUNG r Run ( Run )\nEND_LD\nEND_PROGRAM\n"
 	opts := Options{AllTags: true, Tags: map[string]string{"Run": "BOOL", "Label": "WSTRING", "Big": "LINT", "N": "DINT"}}
@@ -91,6 +91,16 @@ func TestAllTagsSkipsWhatLogixCannotCarry(t *testing.T) {
 	sort.Strings(got)
 	if strings.Join(got, " ") != "N Run" {
 		t.Errorf("controller tags %v, want N and Run", got)
+	}
+	for _, quiet := range []bool{false, true} {
+		var said []string
+		o := opts
+		o.Quiet = map[string]bool{TagNotWrittenRule: quiet}
+		o.Warn = func(m string) { said = append(said, m) }
+		mustWrite(t, src, o)
+		if all := strings.Join(said, "\n"); quiet && all != "" || !quiet && (len(said) != 1 || !strings.Contains(all, "Big") || !strings.Contains(all, "Label")) {
+			t.Errorf("quiet %v: said %q, want one warning with Big and Label unless quiet", quiet, said)
+		}
 	}
 	named := strings.Replace(src, "Run : BOOL;", "Run : BOOL;\n  Label : WSTRING;", 1)
 	if _, diags, _ := Write(named, opts); len(diags) != 1 || diags[0].Rule != ruleType || !strings.Contains(diags[0].Message, "Label") {

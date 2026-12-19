@@ -208,6 +208,19 @@ func SameNames(a, b []string) bool {
 // base name, never a member (.Name), never inside an ST string or comment.
 // Identifiers are matched folded, as Logix names are.
 func RenameIdents(text string, rename map[string]string, st bool) string {
+	return mapIdents(text, st, false, func(word string, member bool) string {
+		if to, ok := rename[strings.ToLower(word)]; ok && !member {
+			return to
+		}
+		return word
+	})
+}
+
+// mapIdents gives each identifier of Logix rung or ST text to f, with
+// whether it is a member (.Name), and puts what f returns in its place.
+// Strings and comments of ST text are left alone; a rung has no comments,
+// and quoted says its '...' literals are left alone too.
+func mapIdents(text string, st, quoted bool, f func(word string, member bool) string) string {
 	var b strings.Builder
 	i := 0
 	for i < len(text) {
@@ -247,6 +260,20 @@ func RenameIdents(text string, rename map[string]string, st bool) string {
 				continue
 			}
 		}
+		if !st && quoted && c == '\'' {
+			j := i + 1
+			for j < len(text) && text[j] != c {
+				if text[j] == '$' { // $' is a quote of the string's own
+					j++
+				}
+				j++
+			}
+			if j < len(text) {
+				b.WriteString(text[i : j+1])
+				i = j + 1
+				continue
+			}
+		}
 		if isIdentStart(c) {
 			j := i + 1
 			for j < len(text) && isIdentByte(text[j]) {
@@ -254,10 +281,7 @@ func RenameIdents(text string, rename map[string]string, st bool) string {
 			}
 			word := text[i:j]
 			member := i > 0 && text[i-1] == '.'
-			if to, ok := rename[strings.ToLower(word)]; ok && !member {
-				word = to
-			}
-			b.WriteString(word)
+			b.WriteString(f(word, member))
 			i = j
 			continue
 		}

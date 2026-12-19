@@ -150,24 +150,6 @@ claims:
       (emulated) controller and the reply carries that refusal (CIP status
       0x05).
 
-  - id: LGX-036
-    claim: >-
-      A controller tag, program or member whose name is an IEC keyword
-      (`retain`) can be written through `naut logix serve` by the controller's
-      name or by the one an imported project has for it (`retain_`), and the
-      write reaches that tag and no other; its `--l5x` description is served,
-      and `naut test --target logix` seeds, writes and reads it.
-    source: "#live-values-from-a-running-controller"
-    tests:
-      - go ./logix/facade TestWritesByAnyNameReachTheTag
-      - go ./logix/facade TestServedNames
-      - go ./logix/facade TestDescriptionsFollowTheServedNames
-      - go ./cmd/naut TestLogixLiveTestNamesKeywordTags
-      - go ./cmd/naut TestLiveNames
-    note: >-
-      Against the in-process emulator, not a controller. An
-      expression in a test is compiled against the served names, as before.
-
   - id: LGX-014
     claim: >-
       Against a served Logix controller, *Diff with Controller* and
@@ -480,3 +462,22 @@ claims:
       tested against a loopback listener in tools/logixd.Tests. Checked once
       on an emulated controller: FT Linx's saved emulated chassis showed
       STALE, the allowlisted chassis-less path live.
+
+  - id: LGX-036
+    claim: >-
+      A controller tag, program or member whose name is an IEC keyword
+      (`retain`) can be written through `naut logix serve` by the controller's
+      name or by the one an imported project has for it (`retain_`), and the
+      write reaches that tag and no other; its `--l5x` description is served,
+      and `naut test --target logix` seeds, writes and reads it.
+    source: "#live-values-from-a-running-controller"
+    tests:
+      - go ./logix/facade TestWritesByAnyNameReachTheTag
+      - go ./logix/facade TestServedNames
+      - go ./logix/facade TestDescriptionsFollowTheServedNames
+      - go ./cmd/naut TestLogixLiveTestNamesKeywordTags
+      - go ./cmd/naut TestLiveNames
+    partial: true
+    note: >-
+      Against the in-process emulator, not a controller. An
+      expression in a test is compiled against the served names, as before.

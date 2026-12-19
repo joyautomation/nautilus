@@ -594,7 +594,7 @@ func (w *writer) resolve(name string) (string, uint16, error) {
 // (`retain_` and `retain`), case-insensitively — Logix names are.
 func fieldOf(td eip.TypeDef, name string) (eip.FieldDef, bool) {
 	for _, f := range td.Fields {
-		if strings.EqualFold(f.Name, name) || strings.EqualFold(f.DeviceName(), name) {
+		if fold(f.Name) == fold(name) || fold(f.DeviceName()) == fold(name) {
 			return f, true
 		}
 	}

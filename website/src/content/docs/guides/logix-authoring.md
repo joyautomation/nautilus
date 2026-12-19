@@ -90,7 +90,8 @@ manifest. A tag no program names is not written, unless `target.logix`
 sets `all-tags: true` (an imported project does): then every manifest
 tag with a type (its `type:`, or the one its `init:` implies) is a
 controller tag, named or not, except one whose type the target does not
-carry (a `LINT`), which is left out. A string tag's value is written;
+carry (a `LINT`), which is left out, and the write names it
+(`logix/tag-not-written`). A string tag's value is written;
 one the tag cannot carry (longer than its type, not ASCII), or a
 structure tag whose string member has a value, is refused by name, named
 or not, never left out with its value lost. A manifest tag with no
@@ -303,7 +304,7 @@ message:
 | `logix/array-init` | no array initializers |
 | `logix/init` | an initial value is a literal the tag can carry; an instance's initializer names the block's inputs and outputs, each with a literal of its type |
 | `logix/global-instance` | a global `READ`/`WRITE` instance: a message is a tag of the program that sends it |
-| `logix/name` | at most 40 characters, no consecutive or trailing underscores; a generated storage bit (`rt_<rung>_<tag>`) is never shared by two instructions |
+| `logix/name` | at most 40 characters, no consecutive or trailing underscores, judged on the name the controller gets: a program tag `Line_Speed` of program `Line` is `Speed` there, and `Retain_` is `Retain` ([names that are keywords](#names-that-are-iec-keywords)); no name made of a Logix operator or literal (`mod_`, `true_`), no type or block called like one of Logix's own (`Int_`, `For_`), no tag an ST routine names that is a word of Logix's structured text (`if_`), and no two tags that are one on the controller (`retain_` beside `retain`); a generated storage bit (`rt_<rung>_<tag>`) is never shared by two instructions |
 | `logix/fn` | function contacts are the compares |
 | `logix/operand` | a compare operand is a reference, a literal, or an expression `CMP` can spell |
 | `logix/coil-edge` | an edge coil at the rung's right end may share it with other coils (plain, set, reset, edge) behind a condition, but not with `( RETURN )` and not with a second coil there on its own tag; an edge coil with no condition ahead of it is refused beside other coils |
@@ -330,6 +331,7 @@ program but not as nautilus runs it:
 | `logix/downloads-no-agent` | `downloads: allowed` with no `target.logix.agent`: a download confirmed by flags goes to whichever logixd `--agent` or `NAUTILUS_LOGIXD_URL` names (`naut check`) |
 | `logix/downloads-no-serial` | `downloads: allowed` with no `target.logix.serial`: any controller with the right name at that path takes the download (`naut check`) |
 | `logix/tag-data-unkept` | a tag whose value the import kept as its upload had it ([values the program files cannot state](#values-the-program-files-cannot-state)) changed in the project or in its type's source, so a download that writes its value starts it at the project's (`naut check`) |
+| `logix/tag-not-written` | a tag of the manifest that no program names, whose type or name Logix does not take, is left out of the write, so a download leaves it off the controller (`naut logix write`, deploy) |
 | `logix/definitions-refused` | a write or download of the whole project would be refused, because a [definition no program uses](#definitions-no-program-uses) cannot go back as the controller had it (`naut check`) |
 | `logix/alias-shared-input` | two tags alias one rack input point: Logix allows it, and the program reads one signal under two names (`naut check --target logix`, `naut logix write`, deploy) |
 | `logix/st-source` | the text of an ST routine, read again as Logix reads it, did not hold the tokens the tree renders to (a character an L5X file cannot hold, such as a control character or invalid UTF-8, named with its line; or a member written with spaces round the dot, as in `s . Name`, that the program tag rename would change): the routine goes from the tree, without its comments and layout |
@@ -646,6 +648,23 @@ name. A rung with no nautilus form is never guessed at:
 A ladder `TND` comes in as the `( RETURN )` coil and goes back out as `TND`:
 both end only the routine they are in (a main routine, a called routine or an
 Add-On Instruction's logic). It must be the last element of its rung.
+
+### Names that are IEC keywords
+
+Logix takes a tag, program, data type, member or Add-On Instruction called
+`Retain`, `Type` or `Constant`. Those words are the language's own in
+IEC 61131-3, so the import puts one `_` after such a name (`Retain_`), and
+every write, online edit and diff takes it off again: the controller keeps
+its own name. A tag `retain` of program `Line` is `Line_retain_` in the tag
+file. A name you write that way yourself goes to the controller the same
+way.
+
+Seven names stay refused (`logix/name`), because Logix reads them as an
+operator or a literal: `AND`, `OR`, `NOT`, `XOR`, `MOD`, `TRUE` and `FALSE`.
+
+Which of the other words Logix takes as a name has not been tried on a
+controller one by one. If it refuses one, the project build fails with
+Logix's own message, which names it, before anything is downloaded.
 
 ### The instruction a box was
 

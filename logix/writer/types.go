@@ -8,6 +8,7 @@ import (
 
 	"github.com/joyautomation/nautilus/lang/fbcatalog"
 	"github.com/joyautomation/nautilus/lang/ir"
+	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/lang/st"
 )
 
@@ -43,7 +44,11 @@ type udt struct {
 }
 
 type udtMember struct {
-	Name     string
+	Name string
+	// Key is the member's name in the project, which an init: and the
+	// type's start value go by; Name becomes the controller's
+	// (namesForLogix).
+	Key      string
 	DataType string // Logix atomic, or a UDT name
 	Dim      int
 	Struct   *udt // set for a UDT member
@@ -189,7 +194,7 @@ func (lw *lowered) resolveType(name string, line int, use string) (*udt, bool) {
 func hostBits(ms []udtMember) {
 	taken := map[string]bool{}
 	for _, m := range ms {
-		taken[strings.ToLower(m.Name)] = true
+		taken[strings.ToLower(l5x.LogixName(m.Name))] = true
 	}
 	host, first, next, ok := "", "", 0, true
 	for i, m := range ms {
@@ -215,7 +220,7 @@ func hostBits(ms []udtMember) {
 }
 
 func (lw *lowered) udtMember(typeName string, f st.VarDecl) (udtMember, bool) {
-	m := udtMember{Name: f.Name, Line: f.Pos.Line}
+	m := udtMember{Name: f.Name, Key: f.Name, Line: f.Pos.Line}
 	if !lw.checkName(f.Name, f.Pos.Line, "") {
 		return m, false
 	}
@@ -407,8 +412,8 @@ func sortedKeysUDT(m map[string]*udt) []string {
 func structValue(u *udt, init any, start ir.Value, w func(string, ...any)) {
 	vals, _ := init.(map[string]any)
 	for _, m := range u.Members {
-		v := memberInit(vals, m.Name)
-		sv := fieldStart(start, m.Name)
+		v := memberInit(vals, m.Key)
+		sv := fieldStart(start, m.Key)
 		list, _ := v.([]any)
 		switch {
 		case m.Dim > 0 && m.Struct == nil:
@@ -536,7 +541,7 @@ func (lw *lowered) checkStructInit(name string, u *udt, dim int, init any, line 
 		}
 		good := true
 		for _, m := range u.Members {
-			mv := memberInit(vals, m.Name)
+			mv := memberInit(vals, m.Key)
 			if mv == nil {
 				continue
 			}

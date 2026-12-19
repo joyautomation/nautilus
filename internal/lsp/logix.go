@@ -40,7 +40,7 @@ func logixDiagnostics(path, text string, libs []string) []Diagnostic {
 		return []Diagnostic{logixDiag(text, programLine(text), "",
 			"only ladder (.ld), structured text (.st) and FBD (.fbd) programs are in the Logix subset; SFC comes later")}
 	}
-	diags, warnings, err := logix.CheckProgramWarnings(path, text, libs...)
+	diags, warnings, err := logix.CheckProgramWarnings(path, text, logixProgramTags(path), libs...)
 	if err != nil {
 		return []Diagnostic{logixDiag(text, programLine(text), "", err.Error())}
 	}
@@ -56,6 +56,20 @@ func logixDiagnostics(path, text string, libs []string) []Diagnostic {
 		w := logixDiag(text, d.Line, d.Rule, d.Message)
 		w.Severity = SeverityWarning
 		out = append(out, w)
+	}
+	return out
+}
+
+// logixProgramTags are the tags of path's project that are a Logix
+// program's own, whose name there is what the rules judge.
+func logixProgramTags(path string) map[string]logix.ProgramTag {
+	e := manifestFor(path)
+	if e == nil || len(e.logixTags) == 0 {
+		return nil
+	}
+	out := make(map[string]logix.ProgramTag, len(e.logixTags))
+	for k, t := range e.logixTags {
+		out[k] = logix.ProgramTag(t)
 	}
 	return out
 }

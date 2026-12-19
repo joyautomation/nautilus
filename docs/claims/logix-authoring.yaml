@@ -1785,7 +1785,7 @@ claims:
       A kept definition that cannot go back as the controller had it refuses
       the write by name: its source was edited or deleted, a program uses it
       now and its source comes out different (in more than a default value
-      only the packed L5K form holds) or under another name, or it is built
+      only the packed L5K form holds), or it is built
       on a definition that changed shape or is no longer sent. Taking its
       line out of `sources:` settles it.
     source: "#definitions-no-program-uses"
@@ -1793,7 +1793,7 @@ claims:
       - go ./cmd/naut TestLogixUnusedDefinitionEdited
       - go ./cmd/naut TestLogixUnusedDefinitionThatBecomesUsed
       - go ./cmd/naut TestLogixUnusedDefinitionUsedButNotFaithful
-      - go ./cmd/naut TestLogixUsedDefinitionThatIsWrittenUnderAnotherName
+      - go ./cmd/naut TestLogixUsedDefinitionWithAKeywordName
       - go ./cmd/naut TestLogixUnusedDefinitionBuiltOnAnEditedOne
       - go ./cmd/naut TestLogixUnusedDefinitionBuiltOnAnEditedOneTwoLevelsDown
       - go ./cmd/naut TestLogixUnusedDefinitionWithoutWhatItIsBuiltOn
@@ -2187,3 +2187,39 @@ claims:
       - go ./logix/pragma TestScanNotCarried
     note: >-
       In CI against a stand-in for logixd and the controller.
+  - id: LGA-095
+    claim: >-
+      A controller tag, program tag, program, data type, member or Add-On
+      Instruction whose name is an IEC keyword (`Retain`), which the import
+      writes with an underscore after it, goes back under the controller's own
+      name in every write, online edit, diff and preset comparison, from
+      ladder, ST and FBD. The seven names Logix reads as an operator or a
+      literal, a type or block called like one of Logix's own, a word of
+      Logix's structured text that an ST routine names, and two tags that are
+      one on the controller are refused by name.
+    source: "#names-that-are-iec-keywords"
+    tests:
+      - go ./logix/writer TestKeywordNamesAreWrittenAsTheControllerHasThem
+      - go ./logix/writer TestNamesLogixDoesNotTake
+      - go ./logix/writer TestProgramTagOfALogixOperator
+      - go ./logix/writer TestTwoTagsOfOneControllerName
+      - go ./logix/deploy TestAPresetOfATagNamedLikeAKeywordIsCompared
+      - go ./logix/deploy TestANameLogixDoesNotTakeFailsTheBuildByName
+      - go ./cmd/naut TestLogixProgramTagNameIsJudgedAsTheControllerHasIt
+      - go ./cmd/naut TestLogixProgramNamedLikeAKeyword
+      - go ./cmd/naut TestLogixTwoTagsOfOneControllerName
+      - go ./cmd/naut TestLogixKeptTagDataOfKeywordNames
+    partial: true
+    note: >-
+      Offline. No controller has been given these names yet; a name Logix
+      refuses fails the project build with Logix's message, which the test
+      replays.
+  - id: LGA-096
+    claim: >-
+      A manifest tag no program names whose type or name Logix does not take
+      is left out of the write with one warning that names it
+      (`logix/tag-not-written`), which `check: disable:` silences.
+    source: "#rejected-at-check-time-by-name"
+    tests:
+      - go ./logix/writer TestAllTagsSkipsWhatLogixCannotCarry
+      - go ./cmd/naut TestLogixTagNotWritten

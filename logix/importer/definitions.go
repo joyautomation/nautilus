@@ -54,9 +54,8 @@ func (im *importer) carriedDefinitions(selected map[string]bool) (carried, neede
 	}
 	used := map[string]bool{}
 	if written != nil {
-		for k, d := range byName {
-			// A name IEC 61131-3 does not take is written as nautilus spells it.
-			used[k] = written[k] || written[strings.ToLower(l5x.Ident(d.Name))]
+		for k := range byName {
+			used[k] = written[k]
 		}
 	} else {
 		im.usedByTags(selected, func(dataType string) { reach(dataType, used) })

@@ -9,9 +9,11 @@ import (
 // RungTexts is the Logix text of every rung the writer makes of src's ladder
 // POU: its PROGRAM, or the FUNCTION_BLOCK named block. An error says the
 // writer refuses it, with the first rule that does. The importer asks it
-// whether a rung it folded goes back as the controller has it.
-func RungTexts(src, block string, libs ...string) ([]string, error) {
-	opts := Options{Libs: libs, check: true}
+// whether a rung it folded goes back as the controller has it, so the names
+// are the controller's too (namesForLogix); own is the tags of the Logix
+// program the POU is a routine of (Options.ProgramTags), nil for none.
+func RungTexts(src, block, program string, own map[string]ProgramTag, libs ...string) ([]string, error) {
+	opts := Options{Libs: libs, Program: program, ProgramTags: own, check: true}
 	var rungs []rungOut
 	var lw *lowered
 	if block == "" {
@@ -29,6 +31,7 @@ func RungTexts(src, block string, libs ...string) ([]string, error) {
 			return nil, fmt.Errorf("block %s cannot be written", block)
 		}
 		if ok {
+			lw.namesForLogix() // the block was lowered after lowerSrc's own pass
 			rungs = a.Rungs
 		}
 	}

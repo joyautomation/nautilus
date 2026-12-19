@@ -149,11 +149,11 @@ func TestSchemaOffersTheWarningRules(t *testing.T) {
 // and an @allow over it switches it off there as well.
 func TestPairStateWarningInCheck(t *testing.T) {
 	src := "PROGRAM P\n%sVAR\n  a : BOOL;\nEND_VAR\na := PEER_READY();\nEND_PROGRAM\n"
-	diags, warns, err := CheckProgramWarnings("P.st", strings.Replace(src, "%s", "", 1))
+	diags, warns, err := CheckProgramWarnings("P.st", strings.Replace(src, "%s", "", 1), nil)
 	if err != nil || len(diags) > 0 || len(warns) != 1 || warns[0].Rule != PairStateRule || warns[0].Line != 5 {
 		t.Errorf("check: %v %v %v, want one logix/pair-state warning on line 5", err, diags, warns)
 	}
-	_, warns, _ = CheckProgramWarnings("P.st", strings.Replace(src, "%s", "(* @allow logix/pair-state *)\n", 1))
+	_, warns, _ = CheckProgramWarnings("P.st", strings.Replace(src, "%s", "(* @allow logix/pair-state *)\n", 1), nil)
 	if len(warns) != 0 {
 		t.Errorf("with @allow: %v", warns)
 	}
@@ -164,7 +164,7 @@ func TestPairStateWarningInCheck(t *testing.T) {
 func TestRuntimeSystemTagReadIsRefusedByName(t *testing.T) {
 	for _, tag := range []string{"__SubstitutesUnacked", "__Substitute_Expired", "__Substitute_Fault", "LS_1__Substituted"} {
 		src := "PROGRAM P\nVAR\n  a : BOOL;\nEND_VAR\na := NOT " + tag + ";\nEND_PROGRAM\n"
-		diags, _, err := CheckProgramWarnings("P.st", src)
+		diags, _, err := CheckProgramWarnings("P.st", src, nil)
 		if err != nil || len(diags) != 1 || diags[0].Rule != ruleSystemTag || diags[0].Line != 5 ||
 			!strings.Contains(diags[0].Message, tag+" is a nautilus runtime system tag") ||
 			!strings.Contains(diags[0].Message, "Logix target does not provide it yet (#1808)") {

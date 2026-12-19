@@ -323,7 +323,8 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 	var unstarted []string // alias inputs the logic reads (#1579)
 	for _, t := range tags {
 		k := strings.ToLower(t.Name)
-		if im.moved[k] && !im.external[k] {
+		ck := strings.ToLower(l5x.LogixName(t.Name)) // moved and external go by the controller's name
+		if im.moved[ck] && !im.external[ck] {
 			continue // a block instance now, declared by its program
 		}
 		if im.written[k] {
@@ -409,7 +410,7 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 					t.Init = z
 				}
 			}
-			if t.Init == nil && t.Role == "input" && t.Alias != "" && im.external[k] {
+			if t.Init == nil && t.Role == "input" && t.Alias != "" && im.external[ck] {
 				unstarted = append(unstarted, t.Name)
 			}
 			if carried, why := im.carriedMessage(src, t); carried != "" {
@@ -420,7 +421,7 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 			} else if why != "" {
 				p.note("", -1, "tag", t.Name+" (MESSAGE): "+why)
 			}
-			if why := im.notWritten(src, t); why != "" && !im.external[k] {
+			if why := im.notWritten(src, t); why != "" && !im.external[ck] {
 				p.note("", -1, "tag", t.Name+" ("+logixTypeOf(src)+"): "+why)
 			}
 		}

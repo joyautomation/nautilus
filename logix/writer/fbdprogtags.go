@@ -6,6 +6,7 @@ import (
 
 	"github.com/joyautomation/nautilus/lang/fbd"
 	"github.com/joyautomation/nautilus/lang/ir"
+	"github.com/joyautomation/nautilus/lang/l5x"
 )
 
 // A split program's own tags in an FBD routine, from the project.
@@ -35,9 +36,9 @@ func (w *fbdWriter) projectProgramTag(v fbd.VarDecl) (owned *ownTag, refused boo
 	k := strings.ToLower(v.Name)
 	pt, marked := w.opts.ProgramTags[k]
 	if !marked {
-		prefix := strings.ToLower(w.opts.Program) + "_"
-		if _, _, isTag := ir.Lookup(w.opts.Tags, v.Name); !isTag && strings.HasPrefix(k, prefix) && len(k) > len(prefix) {
-			w.diagRule(ruleProgramTag, v.Line, "%s is named as program %s's tag %s is (%s_<Tag>), but the project neither marks it (logix: { program: %s } in the tag file) nor has it as a tag: its scope is not recorded, so it is not guessed", v.Name, w.opts.Program, v.Name[len(prefix):], w.opts.Program, w.opts.Program)
+		own, named := l5x.ProgramTagName(v.Name, w.opts.Program)
+		if _, _, isTag := ir.Lookup(w.opts.Tags, v.Name); !isTag && named {
+			w.diagRule(ruleProgramTag, v.Line, "%s is named as program %s's tag %s is (%s_<Tag>), but the project neither marks it (logix: { program: %s } in the tag file) nor has it as a tag: its scope is not recorded, so it is not guessed", v.Name, w.opts.Program, own, w.opts.Program, w.opts.Program)
 			return nil, true
 		}
 		return nil, false
@@ -76,7 +77,7 @@ func (w *fbdWriter) ownedDeclared(owneds []*ownTag) {
 		if !ok {
 			continue // refused while declaring
 		}
-		if other, taken := w.tags[strings.ToLower(o.name)]; taken && other != t {
+		if other := w.tagCalled(o.name); other != nil && other != t {
 			w.diagRule(ruleProgramTag, 0, "%s is program %s's tag %s, which the routine also declares as %s", o.from, w.opts.Program, o.name, other.name)
 			continue
 		}
