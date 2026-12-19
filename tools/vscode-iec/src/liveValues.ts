@@ -853,7 +853,7 @@ export class LiveValues implements vscode.Disposable {
       if (regions.length > 0) wantsCandidates = true;
 
       for (const seg of segs) {
-        for (const site of scanIdentifiers(seg.text, seg.map)) {
+        for (const site of scanIdentifiers(seg.text, seg.map, seg.readonly)) {
           const pos = editor.document.positionAt(seg.offset + site.end);
           // site.value is resolved down the accessor path — a member reference
           // (RTU.VALUE) shows the child value, not the parent struct.

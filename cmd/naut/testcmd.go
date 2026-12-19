@@ -20,6 +20,7 @@ import (
 	"github.com/joyautomation/nautilus/audit"
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/internal/reqs"
+	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/logix/facade"
 	"github.com/joyautomation/nautilus/runtime"
 	"github.com/joyautomation/nautilus/virtdev"
@@ -28,6 +29,9 @@ import (
 // liveTarget is the facade a `--target logix` run reads and writes
 // through; opened once per invocation, on the first suite.
 var liveTarget *acceptance.Live
+
+// liveStop closes its connections; the command leaves that to its exit.
+var liveStop context.CancelFunc
 
 // liveLogix browses the project's Logix controller and returns the live
 // resource the scenarios run against. The program's tags are served as
@@ -82,7 +86,9 @@ func liveLogix(dir string, proj *project.Project) (*acceptance.Live, error) {
 	if err != nil {
 		return nil, err
 	}
-	go f.Run(context.Background())
+	var run context.Context
+	run, liveStop = context.WithCancel(context.Background())
+	go f.Run(run)
 	rctx, rcancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer rcancel()
 	if err := f.Ready(rctx); err != nil {
@@ -107,7 +113,7 @@ func liveLogix(dir string, proj *project.Project) (*acceptance.Live, error) {
 	}
 	liveTarget = &acceptance.Live{
 		Runtime: f.Runtime(), Write: f.Write, Poll: poll, Scan: scan,
-		Resolve: acceptance.ResolveLogix(f.Runtime(), program), Libraries: proj.Runtime.Libraries,
+		Resolve: liveNames(f.Served, program, acceptance.ResolveLogix(f.Runtime(), program)), Libraries: proj.Runtime.Libraries,
 		Heartbeat: p.target.Side.Heartbeat, Seeds: seeds,
 	}
 	if liveTarget.Heartbeat != "" {
@@ -117,6 +123,22 @@ func liveLogix(dir string, proj *project.Project) (*acceptance.Live, error) {
 		}
 	}
 	return liveTarget, nil
+}
+
+// liveNames resolves a scenario's tag name to the served one (facade.Served):
+// the tag of that name, else the program's, by the name the project has for
+// it (`retain_` for a tag retain). A name the controller has in neither place
+// goes to other, whose answer the failure then names.
+func liveNames(served func(string) (string, bool), program string, other func(string) string) func(string) string {
+	return func(name string) string {
+		if s, ok := served(name); ok {
+			return s
+		}
+		if s, ok := served(l5x.Ident(program) + "_" + name); ok {
+			return s
+		}
+		return other(name)
+	}
 }
 
 func runTest(args []string) int {
