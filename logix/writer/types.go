@@ -159,6 +159,10 @@ func (lw *lowered) resolveType(name string, line int, use string) (*udt, bool) {
 				if i := strings.LastIndexByte(pf.Bit, '.'); i > 0 {
 					m.host = pf.Bit[:i]
 					m.bit = int(pf.Bit[i+1] - '0') // one digit, 0 to 7 (logix/pragma)
+					if !lw.checkName(m.host, pf.Line, "") {
+						good = false
+						continue
+					}
 				}
 			}
 		}
@@ -180,23 +184,25 @@ func (lw *lowered) resolveType(name string, line int, use string) (*udt, bool) {
 // host, each host's bits stand together and in order, and no member has a
 // host's name. Once an edit has made another shape of them (a BOOL added, a
 // bit used twice), none is kept: they are written as BOOLs, as those of a
-// type nobody imported are, and Studio packs them itself.
+// type nobody imported are, and Studio packs them itself. Logix reads names
+// without case, so a host spelled two ways is one host, by its first spelling.
 func hostBits(ms []udtMember) {
 	taken := map[string]bool{}
 	for _, m := range ms {
 		taken[strings.ToLower(m.Name)] = true
 	}
-	host, next, ok := "", 0, true
-	for _, m := range ms {
+	host, first, next, ok := "", "", 0, true
+	for i, m := range ms {
 		if m.DataType != "BOOL" || m.Dim > 0 {
 			host = ""
 			continue
 		}
 		if k := strings.ToLower(m.host); k == "" || k != host {
 			ok = ok && k != "" && !taken[k]
-			host, next = k, 0
+			host, first, next = k, m.host, 0
 			taken[k] = true
 		}
+		ms[i].host = first
 		ok = ok && m.bit >= next
 		next = m.bit + 1
 	}

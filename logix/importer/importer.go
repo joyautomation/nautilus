@@ -190,7 +190,7 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 			continue
 		}
 		if _, why := l5x.BitHosts(dt); why != "" {
-			p.note("", -1, "bit-host", fmt.Sprintf("%s: %s, so its bits come across as BOOLs of their own, and a write of the type says so too", dt.Name, why))
+			p.note("", -1, "bit-host", fmt.Sprintf("%s: %s, so its bits come across as BOOLs of their own, and a write of the type sends plain BOOLs", dt.Name, why))
 		}
 	}
 	if strings.TrimSpace(typesSrc) != "" {

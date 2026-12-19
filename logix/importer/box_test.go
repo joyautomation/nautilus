@@ -127,6 +127,21 @@ func TestDataBoxMarkAfterAnEdit(t *testing.T) {
 	wantBoxes(t, src, "CPT(d,r * 2.0);", "MOVE(7,n);", "ADD(m,1,n);", "CPT(n,(m + 1) MOD 3);", "CPT(d,SQR(r));", "MOVE(n,m);", "CPT(m,-(n + 1));", "DIV(n,5,i);")
 }
 
+// A MOD of two integers converted to REAL is no MOD box: Logix would compute
+// it in integers. The mark does not get it past the refusal its CPT has.
+func TestDataBoxMarkOnAConvertedMOD(t *testing.T) {
+	src := string(mustImport(t, miniL5X(boxTags, "MOD(r,q,d);")).Files["Main.ld"])
+	marked := "{ d := DINT_TO_REAL(n) MOD DINT_TO_REAL(m) (* @logix MOD *) }"
+	edited := strings.Replace(src, "{ d := r MOD q (* @logix MOD *) }", marked, 1)
+	if edited == src {
+		t.Fatalf("no marked MOD in\n%s", src)
+	}
+	out, diags, err := writer.Write(edited, writer.Options{Controller: "Mini"})
+	if err != nil || len(diags) != 1 || !strings.Contains(diags[0].Message, "the conversion to REAL in DINT_TO_REAL(n) is not beside a REAL") {
+		t.Errorf("not refused by name: %v %v\n%s", err, diags, out)
+	}
+}
+
 func wantBoxes(t *testing.T, src string, want ...string) {
 	t.Helper()
 	out, diags, err := writer.Write(src, writer.Options{Controller: "Mini"})

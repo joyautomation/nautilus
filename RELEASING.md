@@ -307,7 +307,9 @@ bit a type's BOOL is (task logix-def-source-faults). Before its tag:
     `NEG`, a `MOD` and a type's hidden bit hosts as the controller has
     them.** They used to go back as `ADD` (or `SUB`, `MUL`, `DIV`, `MOVE`,
     `ABS`), `MOVE`, `CPT`, and plain `BOOL` members. A project imported
-    before is written as it was; import again to get this.
+    before is written as it was; import again to get this. The types-only
+    import (`naut logix import` without `--project`) states the bit hosts
+    too, so after running it again the next write sends them.
   - **After a new import, a block with a local tag of a source-protected
     type is no longer written or downloaded without that tag**: the write
     is refused by name. Routines still go online, with `--onto` and by the

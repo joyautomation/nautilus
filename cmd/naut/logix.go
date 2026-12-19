@@ -594,8 +594,9 @@ func logixTypesHeader(f *l5x.File) string {
    Do not edit — re-run the import.
 
    These are the controller's own UDTs as IEC types. A Logix UDT's BOOL
-   members are exported as BIT overlays on a hidden byte host; the host is
-   dropped and the bits are declared as the BOOLs they were authored as. *)
+   members are exported as BIT overlays on a hidden byte host; the bits are
+   declared as the BOOLs they were authored as, each with the host and bit it
+   is (@logix bit), so a write of the type gives the hosts back. *)
 `, name)
 }
 

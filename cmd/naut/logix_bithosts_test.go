@@ -293,6 +293,8 @@ func TestLogixTypeWithBitHostsEdited(t *testing.T) {
 		{"bits out of order", "Panel6.3", "Panel6.1", false},
 		{"a member between two bits of one host", late, "    More : DINT;\n" + late, false},
 		{"a host with a member's name", "ZZZZZZZZZZPanel6.3", "Count.3", false},
+		{"a host spelled another way", "ZZZZZZZZZZPanel6.2", "zzzzzzzzzzPANEL6.2", true},
+		{"a host spelled another way and not next to it", late, "    More : DINT;\n    (* @logix bit: zzzzzzzzzzpanel6.3 *)\n    Late : BOOL;\n", false},
 		{"a mark deleted", "    (* @logix bit: ZZZZZZZZZZPanel6.3 *)\n", "", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -310,6 +312,9 @@ func TestLogixTypeWithBitHostsEdited(t *testing.T) {
 			if !c.hosts && (hosts != 0 || bits != 0) {
 				t.Errorf("it is no longer the shape Studio makes, and was written with hosts:\n%s", got)
 			}
+			if c.name == "a host spelled another way" && got != panelType {
+				t.Errorf("one host, by its first spelling, is the controller's type; written:\n%s", got)
+			}
 		})
 	}
 }
@@ -320,6 +325,18 @@ func TestLogixBitOnAMemberThatIsNoBOOL(t *testing.T) {
 	editOnce(t, filepath.Join(proj, "lib", "logix_types.st"), "Late : BOOL;", "Late : DINT;")
 	doc, said, code := writeLine(t, proj)
 	if code == 0 || doc != "" || !strings.Contains(said, "type Panel member Late: @logix bit is for a BOOL member, and this one is not") {
+		t.Errorf("exit %d:\n%s", code, said)
+	}
+}
+
+// A host's name is a Logix name, and one Logix would refuse is refused here.
+func TestLogixBitOfAHostWithABadName(t *testing.T) {
+	proj := importOf(t, panelUpload(t, panelMembers))
+	editFile(t, filepath.Join(proj, "lib", "logix_types.st"), func(s string) string {
+		return strings.ReplaceAll(s, "ZZZZZZZZZZPanel6.", "ZZZ__Panel6.")
+	})
+	doc, said, code := writeLine(t, proj)
+	if code == 0 || doc != "" || !strings.Contains(said, "ZZZ__Panel6: a Logix tag name cannot have consecutive or trailing underscores") {
 		t.Errorf("exit %d:\n%s", code, said)
 	}
 }
@@ -362,6 +379,7 @@ func TestLogixImportNamesBitsItCannotState(t *testing.T) {
 		"a Hex host":      {host, strings.Replace(host, `"Decimal"`, `"Hex"`, 1), "ZZZZZZZZZZPanel1 holds bits of it"},
 		"a closed host":   {host, strings.Replace(host, `"Read/Write"`, `"None"`, 1), "ZZZZZZZZZZPanel1 holds bits of it"},
 		"bits reversed":   {`Target="ZZZZZZZZZZPanel1" BitNumber="0"`, `Target="ZZZZZZZZZZPanel1" BitNumber="5"`, "Fault is bit 1 of ZZZZZZZZZZPanel1, and does not follow it in the order of the bits"},
+		"a bit above 7":   {`Target="ZZZZZZZZZZPanel6" BitNumber="3"`, `Target="ZZZZZZZZZZPanel6" BitNumber="9"`, "Late is bit 9 of ZZZZZZZZZZPanel6"},
 		"a BOOL of none":  {`DataType="BIT" Dimension="0" Radix="Decimal" Hidden="false" Target="ZZZZZZZZZZPanel6" BitNumber="3"`, `DataType="BOOL" Dimension="0" Radix="Decimal" Hidden="false"`, "Late is a BOOL of no host"},
 		"a host far away": {`Target="ZZZZZZZZZZPanel6" BitNumber="3"`, `Target="ZZZZZZZZZZPanel1" BitNumber="3"`, "Late is bit 3 of ZZZZZZZZZZPanel1, and does not follow it"},
 	} {
@@ -372,7 +390,7 @@ func TestLogixImportNamesBitsItCannotState(t *testing.T) {
 			up := panelUpload(t, strings.Replace(panelMembers, c.old, c.new, 1))
 			proj := filepath.Join(t.TempDir(), "p")
 			said, code := capture(t, func() int { return runLogix([]string{"import", "--project", proj, up}) })
-			if code != 0 || !strings.Contains(said, "bit-host: Panel: "+c.want) {
+			if code != 0 || !strings.Contains(said, "bit-host: Panel: "+c.want) || !strings.Contains(said, "a write of the type sends plain BOOLs") {
 				t.Errorf("exit %d, and the import does not say %q:\n%s", code, c.want, said)
 			}
 			if types := readText(t, filepath.Join(proj, "lib", "logix_types.st")); regexp.MustCompile(`bit: ZZZZZZZZZZPanel`).MatchString(types) {
