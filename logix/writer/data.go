@@ -254,8 +254,24 @@ func (c *rungCtx) assign(e ld.Element) ([]string, bool) {
 		if !ok {
 			return nil, false
 		}
-		if c.boolTarget(a.Target) {
-			c.lw.diag(ruleDataOp, c.r.Line, c.r.Name, "{ %s := %s }: Logix data instructions take no BOOL; drive %s with a coil — ( %s ), ( S %s ) / ( R %s )", a.Target, a.Value.IEC(), a.Target, a.Target, a.Target, a.Target)
+		if c.boolTarget(a.Target) || c.boolMember(a.Target) {
+			// Logix's MOVE takes no BOOL. A constant under the rung's
+			// condition is what a latch or an unlatch does: both leave
+			// the target alone while the rung is false, as the assignment
+			// does (an OTE would clear it).
+			if lit, ok := a.Value.(*ld.Lit); ok {
+				switch strings.ToUpper(strings.TrimSpace(lit.Text)) {
+				case "TRUE":
+					c.midWrites = append(c.midWrites, midWrite{src: "S " + a.Target, logix: target})
+					out = append(out, "OTL("+target+")")
+					continue
+				case "FALSE":
+					c.midWrites = append(c.midWrites, midWrite{src: "R " + a.Target, logix: target})
+					out = append(out, "OTU("+target+")")
+					continue
+				}
+			}
+			c.lw.diag(ruleDataOp, c.r.Line, c.r.Name, "{ %s := %s }: Logix data instructions take no BOOL, and only TRUE or FALSE has a latch or unlatch that holds %s while the rung is false; drive %s with a coil — ( %s ), ( S %s ) / ( R %s )", a.Target, a.Value.IEC(), a.Target, a.Target, a.Target, a.Target, a.Target)
 			return nil, false
 		}
 		if hasBoolOp(a.Value) {
@@ -520,6 +536,49 @@ func (c *rungCtx) boolTarget(target string) bool {
 		typ = strings.TrimSpace(typ[i+4:])
 	}
 	return typ == "BOOL" && !strings.Contains(rest, ".")
+}
+
+// boolMember reports an assignment target that is a BOOL member of a
+// structure (`s.Flag`, `Tags[2].Flag`, an element of a BOOL array member) or
+// a BOOL parameter of an Add-On Instruction instance (`q.Go`). boolTarget
+// leaves these to the rung's member check; they are as BOOL to a MOVE.
+func (c *rungCtx) boolMember(target string) bool {
+	base, rest := splitRef(target)
+	v, ok := c.lw.vars[strings.ToLower(base)]
+	if !ok || !strings.Contains(rest, ".") {
+		return false
+	}
+	typ := strings.ToUpper(strings.TrimSpace(v.Type))
+	if c.lw.blockType(typ) == "" && c.lw.blockSourceExists(typ) {
+		a, ok := c.lw.resolveAOI(v.Type, c.r.Line)
+		if !ok {
+			return false
+		}
+		p := a.param(strings.TrimPrefix(rest, "."))
+		return p != nil && strings.EqualFold(p.DataType, "BOOL") && p.Dim == 0
+	}
+	utyp := typ
+	if strings.HasPrefix(typ, "ARRAY") && strings.HasPrefix(rest, "[") {
+		utyp = strings.ToUpper(strings.TrimSpace(elemType(v.Type)))
+	}
+	u, ok := c.lw.types[strings.ToLower(utyp)]
+	if !ok || u == nil {
+		return false
+	}
+	path := strings.TrimPrefix(rest, ".")
+	if strings.HasPrefix(rest, "[") {
+		i := strings.Index(rest, ".")
+		if i < 0 {
+			return false
+		}
+		path = rest[i+1:]
+	}
+	m, msg := u.memberPath(path)
+	if msg != "" || m == nil || !strings.EqualFold(m.DataType, "BOOL") {
+		return false
+	}
+	last := path[strings.LastIndex(path, ".")+1:]
+	return m.Dim == 0 || strings.Contains(last, "[") // a whole array of BOOL is a copy
 }
 
 // convBeside checks the two sides of an operator: an integer converted to
