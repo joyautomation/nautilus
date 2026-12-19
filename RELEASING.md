@@ -444,7 +444,7 @@ configuration. Before its tag:
 
 After that release, remove this paragraph.
 
-A Logix import counts a MOVE that a block rung took as its preset once, as carried: with two timers on one preset, the second kept as Logix text, it is no longer also listed as not imported and the count no longer reads one too low. Remove this line after that release.
+#1997: A Logix import counts a MOVE that a block rung took as its preset once, as carried: with two timers on one preset, the second kept as Logix text, it is no longer also listed as not imported and the count no longer reads one too low. Remove this line after that release.
 
 #1986: the first release where a one-file Logix download confirmed by
 flags needs its plan. Before its tag:
