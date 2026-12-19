@@ -2157,6 +2157,7 @@ claims:
     source: "#attributes-on-members-parameters-and-blocks-logix"
     tests:
       - go ./cmd/naut TestLogixTypeGoesBackWithItsBitHosts
+      - go ./cmd/naut TestLogixDownloadValuesOfATypeWithBitHosts
       - go ./cmd/naut TestLogixKeptDataOfATypeWithBitHosts
       - go ./cmd/naut TestLogixTypeWithBitHostsEdited
       - go ./cmd/naut TestLogixTypeImportedWithoutBits

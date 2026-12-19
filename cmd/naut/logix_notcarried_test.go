@@ -144,6 +144,16 @@ func TestLogixImportNamesTheSealedLocals(t *testing.T) {
 			t.Errorf("%s has every local:\n%s", f, src)
 		}
 	}
+	// A block with an ST body says it too.
+	ld := readText(t, defsUpload)
+	ld = ld[strings.Index(ld, `<AddOnInstructionDefinition Name="Scaler"`):]
+	ld = ld[strings.Index(ld, "<Routine "):strings.Index(ld, "</Routines>")]
+	proj, _ = defsVariant(t, ld, "<Routine Name=\"Logic\" Type=\"ST\">\n<STContent>\n<Line Number=\"0\">\n<![CDATA[Out := Raw * Gain;]]>\n</Line>\n</STContent>\n</Routine>\n",
+		block, hiddenAOI+"\n"+block, `<LocalTag Name="Gain"`, sealedLocal+`<LocalTag Name="Gain"`)
+	dropSource(t, proj, "LevelWatch") // built on Scaler, and refused for that
+	if _, said, code := writeLine(t, proj); code == 0 || !strings.Contains(said, "Scaler "+sealedSaid) || strings.Contains(readText(t, filepath.Join(proj, "lib", "Scaler.st")), "LD\n") {
+		t.Errorf("an ST block: exit %d:\n%s", code, said)
+	}
 	proj, _ = defsVariant(t, block, hiddenAOI+"\n"+block, `<LocalTag Name="Gain"`, sealedLocal+`<LocalTag Name="Gain"`,
 		"<![CDATA[MUL(Raw,Gain,Out);]]>", "<![CDATA[Hidden1(H,Raw);]]>")
 	if _, said, code := writeLine(t, proj); code == 0 || strings.Contains(said, sealedSaid) || !strings.Contains(said, "Scaler") {
@@ -233,6 +243,30 @@ func TestLogixSealedLocalStaysWhereRoutinesAreSent(t *testing.T) {
 				t.Errorf("online: exit %d, %d import(s):\n%s%s", code, len(f.imports), out, said)
 			}
 			check(t, "online", f.running, !edited)
+			noBlock(t, f.imports)
+
+			// The same edit from the editor: the plan first, then that plan.
+			served := project(t)
+			f = newLineController(t, up)
+			captureStdout(t, func() int {
+				plan, said := linePlane(t, f, served)
+				ep, err := plan("Line/Manual")
+				if edited {
+					if err == nil && ep.Refused == "" || len(f.imports) != 0 {
+						t.Errorf("served: %+v, %v, %d import(s)", ep, err, len(f.imports))
+					}
+					return 0
+				}
+				if err != nil || ep.Refused != "" {
+					t.Errorf("served: %+v, %v", ep, err)
+					return 0
+				}
+				if rep, err := sendPlan(ep, said); err != nil || !rep.Verified || len(f.imports) != 1 {
+					t.Errorf("served: %+v, %v, %d import(s)", rep, err, len(f.imports))
+				}
+				return 0
+			})
+			check(t, "served", f.running, !edited)
 			noBlock(t, f.imports)
 
 			d, proj := newLineDownloader(t, up), project(t)

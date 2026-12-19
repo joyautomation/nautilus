@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -172,6 +173,74 @@ func TestLogixTypeGoesBackWithItsBitHosts(t *testing.T) {
 		if got := pack(t, doc, "p1"); got != c.want {
 			t.Errorf("%s: the tag written packs to %s, want %s", c.name, got, c.want)
 		}
+	}
+}
+
+// A download keeps the controller's values and --reset-values sends the
+// project's: each lands on its own bit either way.
+func TestLogixDownloadValuesOfATypeWithBitHosts(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	up := panelUpload(t, panelMembers)
+	running := readText(t, up)
+	for _, v := range [][2]string{
+		{`Name="Fault" DataType="BOOL" Value="1"`, `Name="Fault" DataType="BOOL" Value="0"`},
+		{`Name="Held" DataType="BOOL" Value="0"`, `Name="Held" DataType="BOOL" Value="1"`},
+		{`<![CDATA[` + panelL5K + `]]>`, `<![CDATA[[1.50000000e+000,0,7,0,13,2.50000000e+000]]]>`},
+	} {
+		if strings.Count(running, v[0]) != 1 {
+			t.Fatalf("the upload does not have %s once", v[0])
+		}
+		running = strings.Replace(running, v[0], v[1], 1)
+	}
+	for _, c := range []struct {
+		name, want string
+		args       []string
+	}{
+		{"keeping the controller's", "[1.50000000e+000,0,7,0,13,2.50000000e+000]", nil},
+		{"--reset-values", panelL5K, []string{"--reset-values"}},
+	} {
+		f, url, stop := newFakeLogixd(t)
+		f.controllerL5X, f.mode = running, "Program"
+		proj := importOf(t, up)
+		editOnce(t, filepath.Join(proj, "nautilus.yaml"), "    controller: Mini\n", "    controller: Mini\n    agent: "+url+"\n    comm-path: "+flagPath+"\n    downloads: allowed\n    writes: allowed\n")
+		editFile(t, filepath.Join(proj, "nautilus.yaml"), func(s string) string { return s + "\naudit:\n  path: " + t.TempDir() + "\n" })
+		run := func(args ...string) string {
+			out := ""
+			said, _ := captureStderr(t, func() int {
+				code := 0
+				out = captureStdout(t, func() int {
+					code = runLogixDeploy(append(append(append([]string{"--download"}, c.args...), args...), proj))
+					return code
+				})
+				return code
+			})
+			return out + said
+		}
+		said := run()
+		m := planTokenRe.FindStringSubmatch(said)
+		if m == nil {
+			t.Fatalf("%s: no plan:\n%s", c.name, said)
+		}
+		f.files, f.seen = map[string][]byte{}, nil
+		said = run("--yes", "--program-mode", "--confirm", m[1], "--plan", m[2])
+		// The stand-in's controller does not take the project, so the end is
+		// the verify's; what was sent is what counts.
+		if !slices.ContainsFunc(f.seen, func(s string) bool { return strings.HasSuffix(s, "/download") }) {
+			t.Fatalf("%s: nothing was downloaded:\n%s", c.name, said)
+		}
+		got := ""
+		for name, raw := range f.files {
+			if strings.HasSuffix(name, "/Mini.skeleton.L5X") {
+				got = pack(t, string(raw), "p1")
+				if element(t, string(raw), "Panel") != panelType {
+					t.Errorf("%s: Panel is sent as\n%s", c.name, element(t, string(raw), "Panel"))
+				}
+			}
+		}
+		if got != c.want {
+			t.Errorf("%s: p1 is sent as %s, want %s\n%s", c.name, got, c.want, said)
+		}
+		stop()
 	}
 }
 

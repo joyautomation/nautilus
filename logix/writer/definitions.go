@@ -273,7 +273,7 @@ func (lw *lowered) refuseUnsendable() {
 	}
 	for _, a := range lw.aoiOrder {
 		if a.header.NotCarried != "" {
-			lw.diag(ruleDefinitions, a.header.Line, "", "%s is here without its local tag(s) %s: the type is source-protected, so the import has no declaration for it, and sending the block would take them out of the controller's. A project that records its Logix programs (target.logix.programs) still sends its routines, online, with `naut logix write --onto` or by a download, and leaves the controller's %s as it is; for any other, make the change in Studio", a.Name, a.header.NotCarried, a.Name)
+			lw.diag(ruleDefinitions, 0, "", "%s is here without its local tag(s) %s: the type is source-protected, so the import has no declaration for it, and sending the block would take them out of the controller's. A project that records its Logix programs (target.logix.programs) still sends its routines, online, with `naut logix write --onto` or by a download, and leaves the controller's %s as it is; for any other, make the change in Studio", a.Name, a.header.NotCarried, a.Name)
 		}
 	}
 }

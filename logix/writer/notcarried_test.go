@@ -42,6 +42,14 @@ func TestBlockWithoutALocalOfTheControllers(t *testing.T) {
 			t.Errorf("%s: the pragma is in the document", name)
 		}
 	}
+	// The same for a block whose body is ST.
+	body := "FUNCTION_BLOCK Wrap\nVAR_INPUT X : BOOL; END_VAR\nVAR_OUTPUT D : BOOL; END_VAR\nD := X;\nEND_FUNCTION_BLOCK\n"
+	if doc, diags, _ := Write(ladder, Options{Libs: []string{body}}); len(diags) != 0 || doc == nil {
+		t.Fatalf("an ST block: %v", diags)
+	}
+	if doc, diags, _ := Write(ladder, Options{Libs: []string{`(* @logix not-carried: "H : Sealed1" *)` + "\n" + body}}); doc != nil || len(diags) != 1 || !strings.Contains(diags[0].Message, "H : Sealed1") {
+		t.Errorf("an ST block without H: %v", diags)
+	}
 	for name, w := range map[string]write{
 		"rungs":       func(o Options) ([]byte, []Diag, error) { return WriteRungs(ladder, o) },
 		"ST routine":  func(o Options) ([]byte, []Diag, error) { return WriteRoutine("program.st", text, o) },

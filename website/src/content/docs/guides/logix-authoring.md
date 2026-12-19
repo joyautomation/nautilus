@@ -894,7 +894,7 @@ local tag of such a type is [marked `not-carried`](#attributes-on-members-parame
 and is not sent without it: a project that records its Logix programs still
 sends its routines (online, `--onto`, a download) and leaves the controller's
 block as it is. A project of one ladder or ST routine can't: make the change in
-Logix Designer.
+Logix Designer. The import's notes name such a tag; `naut check` doesn't.
 
 A download is refused before anything is sent, with the same words as the
 write. After it, the check of what the controller holds also looks for each

@@ -205,8 +205,6 @@ func TestFBDIsNotHeldUpByTheKeptDefinitions(t *testing.T) {
 	tgt := fbdTarget()
 	tgt.Definitions = kept()
 	tgt.Definitions.Refused, tgt.Definitions.Undecided = []string{"Idle cannot go"}, "a why"
-	// Nor by a block here without a local tag the controller's has.
-	tgt.Libs = []string{"(* @logix not-carried: \"H : Sealed1\" *)\nFUNCTION_BLOCK Wrap\nVAR_INPUT X : BOOL; END_VAR\nVAR_OUTPUT D : BOOL; END_VAR\nLD\n  RUNG a\n    X ( D )\nEND_LD\nEND_FUNCTION_BLOCK\n"}
 	f, c := newFakeAgent(t, fbdRunning(t, fbdSrc))
 	f.studioShape = true
 	edited := strings.Replace(fbdSrc, "Dly(IN := Start)", "Dly(IN := Stop)", 1)
