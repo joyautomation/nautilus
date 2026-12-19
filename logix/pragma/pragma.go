@@ -51,6 +51,12 @@ type Attrs struct {
 	// all five header keys, and an empty one means the attribute was not
 	// in the export (the writer leaves it out, never invents it).
 	HeaderSet bool
+	// NotCarried, on a FUNCTION_BLOCK, names the local tags of the
+	// controller's Add-On Instruction that nautilus has no declaration for,
+	// with their types: "H : Sealed1, K : Sealed2[4]". The importer states
+	// it, and the writer does not write a project that would send the block
+	// without them.
+	NotCarried string
 	// PreOf, on a DINT variable, says the variable stands for the .PRE of
 	// that timer or counter instance (t, or Ts[2]): the importer made it
 	// from a data instruction that writes t.PRE (#700), and the writer
@@ -237,7 +243,7 @@ func isAttrPragma(body string) bool {
 }
 
 var allowedKeys = map[string][]string{
-	"fb":     {"revision", "vendor", "class", "description", "created-by", "created-date", "edited-by", "edited-date", "software-revision"},
+	"fb":     {"revision", "vendor", "class", "description", "created-by", "created-date", "edited-by", "edited-date", "software-revision", "not-carried"},
 	"member": {"external-access", "radix", "hidden", "bit"},
 	"param":  {"external-access", "radix", "required", "visible", "enable-out"},
 	"local":  {"external-access", "radix", "pre-of"},
@@ -395,6 +401,11 @@ func parseBody(body string, f *Found) string {
 				return fmt.Sprintf("software-revision %q: use v<major>.<minor>, like v38.01", v)
 			}
 			f.SoftwareRev = v
+		case "not-carried":
+			if v == "" {
+				return "not-carried: name the local tags and their types, like \"H : Sealed1\""
+			}
+			f.NotCarried = v
 		case "pre-of":
 			if !preOfRe.MatchString(v) {
 				return fmt.Sprintf("pre-of %q: use a timer or counter instance, t or Ts[2]", v)
@@ -610,6 +621,9 @@ func (a Attrs) Text() string {
 		if h.v != "" || a.HeaderSet {
 			parts = append(parts, h.k+": "+q(h.v))
 		}
+	}
+	if a.NotCarried != "" {
+		parts = append(parts, "not-carried: "+q(a.NotCarried))
 	}
 	if a.DescriptionSet {
 		parts = append(parts, `description: "`+Escape(a.Description)+`"`)

@@ -320,6 +320,7 @@ END_VAR
 | `revision` | `FUNCTION_BLOCK` | `major.minor` | `1.0` | the Add-On Instruction's revision |
 | `vendor` | `FUNCTION_BLOCK` | text, `""` for an empty one | none: no Vendor attribute is written | its vendor |
 | `class` | `FUNCTION_BLOCK` | `Standard`, `Safety` | `Standard` | its class |
+| `not-carried` | `FUNCTION_BLOCK` | text, `"H : Sealed1, K : Sealed2[4]"` | none | the controller's local tags of a source-protected type, which the block is here without. A document of the whole project that holds the block is refused (`refuseUnsendable`); only the diff's renders say they are never sent (`Options.NeverSentWhole`) |
 
 Binding is strict. A pragma binds to the declaration on its own line when
 code comes before it, else to the line directly below. A blank line between

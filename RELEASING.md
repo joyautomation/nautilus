@@ -308,6 +308,10 @@ bit a type's BOOL is (task logix-def-source-faults). Before its tag:
     them.** They used to go back as `ADD` (or `SUB`, `MUL`, `DIV`, `MOVE`,
     `ABS`), `MOVE`, `CPT`, and plain `BOOL` members. A project imported
     before is written as it was; import again to get this.
+  - **After a new import, a block with a local tag of a source-protected
+    type is no longer written or downloaded without that tag**: the write
+    is refused by name. Routines still go online, with `--onto` and by the
+    download of a project that records its programs.
 
 After that release, remove this paragraph.
 

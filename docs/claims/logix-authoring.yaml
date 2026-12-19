@@ -2166,3 +2166,23 @@ claims:
     note: >-
       Offline. The same definition went to an Echo as the upload's own bytes
       (LGA-085), not as the writer's text.
+
+  - id: LGA-094
+    claim: >-
+      An Add-On Instruction with a local tag of a source-protected type says so
+      after an import (`@logix not-carried`), and every write or download of
+      the whole project that would send the block without the tag is refused,
+      by flag and from the editor, naming the block, the tag and its type.
+      Routines of a recorded project still go, online, with --onto and by a
+      download, and the controller's block stays.
+    source: "#definitions-no-program-uses"
+    tests:
+      - go ./cmd/naut TestLogixBlockWithoutItsSealedLocalIsNotSent
+      - go ./cmd/naut TestLogixServeBlockWithoutItsSealedLocal
+      - go ./cmd/naut TestLogixSealedLocalStaysWhereRoutinesAreSent
+      - go ./cmd/naut TestLogixImportNamesTheSealedLocals
+      - go ./cmd/naut TestLogixNeverSentWholeIsSaidByTheDiffAlone
+      - go ./logix/writer TestBlockWithoutALocalOfTheControllers
+      - go ./logix/pragma TestScanNotCarried
+    note: >-
+      In CI against a stand-in for logixd and the controller.

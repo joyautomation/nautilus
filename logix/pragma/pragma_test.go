@@ -267,3 +267,22 @@ func TestScanBit(t *testing.T) {
 		t.Errorf("on a program's tag: %v", errs)
 	}
 }
+
+// not-carried: on a block, text as it stands; nowhere else, and not empty.
+func TestScanNotCarried(t *testing.T) {
+	fs, errs := Scan("(* @logix not-carried: \"H : Sealed1, K : Sealed2[4]\" *)\nFUNCTION_BLOCK B\nEND_FUNCTION_BLOCK\n")
+	if len(errs) != 0 || len(fs) != 1 || fs[0].NotCarried != "H : Sealed1, K : Sealed2[4]" {
+		t.Fatalf("found %v %v", fs, errs)
+	}
+	if got := fs[0].Text(); got != `@logix not-carried: "H : Sealed1, K : Sealed2[4]"` {
+		t.Errorf("printed back as %s", got)
+	}
+	for src, want := range map[string]string{
+		"(* @logix not-carried: \"\" *)\nFUNCTION_BLOCK B\nEND_FUNCTION_BLOCK\n":          "name the local tags",
+		"PROGRAM p\nVAR\n  a : BOOL; (* @logix not-carried: H *)\nEND_VAR\nEND_PROGRAM\n": "does not apply to a program tag",
+	} {
+		if _, errs := Scan(src); len(errs) != 1 || !strings.Contains(errs[0].Msg, want) {
+			t.Errorf("want %q: %v", want, errs)
+		}
+	}
+}
