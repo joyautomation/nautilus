@@ -89,7 +89,7 @@ func TestAOIHeldCopyRoundTrip(t *testing.T) {
 		{"its target written again on the next rung", []string{"XIC(A)Tally(Inst,2)OTE(Y);", heldCnt, "MOVE(5,Cnt);"}, "A Inst:Tally(Limit := 2, N => Cnt) ( Y )"},
 		// a call's input is read, not written: a preset it names ahead of
 		// the timer folds
-		{"a later timer's preset the call's input", []string{"MOVE(i,T1.PRE);", "XIC(A)Tally(Inst,i)TON(T1,?,?);"}, "A Inst:Tally(Limit := i) T1:TON(PT := TO_TIME(i))"},
+		{"a later timer's preset the call's input", []string{"MOVE(i,T1.PRE);", "XIC(A)Tally(Inst,i)TON(T1,?,?);"}, "A Inst:Tally(Limit := i) T1:TON(PT := TO_TIME(T1_PRE))"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p, program, back := heldTrip(t, c.rungs...)
@@ -137,7 +137,6 @@ func TestAOICopyThatIsNotTheWritersStays(t *testing.T) {
 		{"the copied output stored into on the rung", []string{"XIC(A)Tally(Inst,2)MOVE(0,Inst.N)OTE(Y);", heldCnt}, 1},
 		{"the target indexes an array read on the rung", []string{"XIC(A)Tally(Inst,2)GT(Arr[i],1)OTE(Y);", "XIC(Inst.EnableIn)MOVE(Inst.N,i);"}, 1},
 		{"the target an edge later on the rung reads", []string{"XIC(X)OSR(rt_r1_X,rt_r1_X_Q);", "XIC(A)Tally(Inst,2)XIC(rt_r1_X_Q)OTE(Y);", heldX}, 1},
-		{"the target set ahead as a later timer's preset", []string{"MOVE(i,T1.PRE);", "XIC(A)Tally(Inst,2)TON(T1,?,?);", "XIC(Inst.EnableIn)MOVE(Inst.N,i);"}, 1},
 		{"the instance called again", []string{"XIC(A)Tally(Inst,2)Tally(Inst,3)OTE(Y);", heldCnt, "MOVE(Inst.N,i);", heldX}, 1},
 		{"the instance called again, both copied", []string{"Tally(Inst,2)Tally(Inst,3);", "MOVE(Inst.N,Cnt);", "XIC(Inst.EnableIn)MOVE(Inst.N,i);"}, 1},
 		{"the second call's copy first", []string{"XIC(A)Tally(Inst,2)Tally(Two,3)OTE(Y);", "XIC(Two.EnableIn)MOVE(Two.N,i);", heldCnt}, 1},

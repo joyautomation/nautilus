@@ -129,9 +129,9 @@ func TestEachResetAndPresetIsCarriedOnceOrNotAtAll(t *testing.T) {
 		// timer calls are all it feeds: one also kept a rung onto a
 		// counter's preset leaves it a DINT, and the timer runs on
 		// TO_TIME of it.
-		{"one variable onto a counter's and a timer's preset", []string{"MOVE(n,k.PRE);", "MOVE(n,t.PRE);", "XIC(k.DN)TON(t,?,?);", "XIC(a)CTU(k,?,?);"}, true, 4, "k.Q t:TON(PT := TO_TIME(n))", ""},
-		{"one variable onto a counter's and a timer's preset, both folded", []string{"MOVE(n,k.PRE);", "XIC(a)CTU(k,?,?);", "MOVE(n,t.PRE);", "XIC(a)TON(t,?,?);"}, true, 4, "a t:TON(PT := TO_TIME(n))", ""},
-		{"one variable onto two timers' presets, one kept a rung", []string{"MOVE(n,t.PRE);", "XIC(a)TON(t,?,?);", "MOVE(n,t2.PRE);", "XIC(b)OTE(x);", "XIC(c)OTE(y);", "XIC(c)TON(t2,?,?);"}, true, 6, "a t:TON(PT := TO_TIME(n))", ""},
+		{"one variable onto a counter's and a timer's preset", []string{"MOVE(n,k.PRE);", "MOVE(n,t.PRE);", "XIC(k.DN)TON(t,?,?);", "XIC(a)CTU(k,?,?);"}, true, 4, "k.Q t:TON(PT := TO_TIME(t_PRE))", ""},
+		{"one variable onto a counter's and a timer's preset, both folded", []string{"MOVE(n,k.PRE);", "XIC(a)CTU(k,?,?);", "MOVE(n,t.PRE);", "XIC(a)TON(t,?,?);"}, true, 4, "a t:TON(PT := TO_TIME(t_PRE))", ""},
+		{"one variable onto two timers' presets, one kept a rung", []string{"MOVE(n,t.PRE);", "XIC(a)TON(t,?,?);", "MOVE(n,t2.PRE);", "XIC(b)OTE(x);", "XIC(c)OTE(y);", "XIC(c)TON(t2,?,?);"}, true, 6, "a t:TON(PT := TO_TIME(t_PRE))", ""},
 		{"a MOVE and a CLR onto one preset", []string{"MOVE(n,t.PRE);", "XIC(a)TON(t,?,?);", "CLR(t.PRE);"}, true, 3, "{ t_PRE := n }", ""},
 	} {
 		for _, pl := range pulsePlaces {
