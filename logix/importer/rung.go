@@ -675,7 +675,10 @@ func (rt *routine) prepass() {
 // the program's routines of every language, pending test edits, alias
 // targets, and for a controller tag every program), and nothing in the
 // routine jumps or turns a zone of rungs off, so the helper is written
-// each scan right before the call reads it. When in doubt it is not. A
+// each scan right before the call reads it. Its tag is declared as the
+// writer declares one (writersDecl) and its rung has no comment, which the
+// writer never writes there: a fold would drop either. When in doubt it
+// is not. A
 // contact on it, even the one the writer continues a call with no BOOL
 // output from, makes it a tag of the program's: the rung then comes back
 // as it is, the contact a contact.
@@ -686,6 +689,12 @@ func (rt *routine) writersEn(i int, h string) bool {
 	}
 	call := next.terms[0].Instr
 	if rt.im.aois[strings.ToLower(call.Mnemonic)] == nil || len(call.Args) == 0 {
+		return false
+	}
+	if strings.TrimSpace(rt.rungs[i].rg.Comment) != "" {
+		return false
+	}
+	if hf := rt.sc.lookup(h); hf == nil || hf.tag == nil || !writersDecl(hf.tag, rt.im.aois[strings.ToLower(hf.tag.Scope)] != nil) {
 		return false
 	}
 	// the instance as nautilus will name it, which the writer names the
@@ -706,6 +715,30 @@ func (rt *routine) writersEn(i int, h string) bool {
 	// the coil and the call's operand (the caller has seen it there) are
 	// two of them
 	return rt.im.usesFor(rt.src)(h) == 2
+}
+
+// writersDecl says t is declared as the Logix writer declares a tag it
+// makes (genTagMarked): a base BOOL of the program, read and written from
+// outside, or a local of the block (inBlock), hidden from outside; not
+// constant, with no description, no operand comment and no initial value
+// but 0. A tag declared otherwise says something the project would not
+// carry once its coil rung is folded.
+func writersDecl(t *l5x.Tag, inBlock bool) bool {
+	if t == nil || t.Scope == "" || t.Constant || t.Description != "" || len(t.Comments) > 0 || t.Dimensions != "" {
+		return false
+	}
+	if !strings.EqualFold(t.DataType, "BOOL") || t.TagType != "" && !strings.EqualFold(t.TagType, "Base") {
+		return false
+	}
+	access := "Read/Write"
+	if inBlock {
+		access = "None"
+	}
+	if t.ExternalAccess != "" && !strings.EqualFold(t.ExternalAccess, access) {
+		return false
+	}
+	// l5x reads a BOOL's value as a bool
+	return t.Value == nil || t.Value == false
 }
 
 // enHelperFolded says a is an en_ helper the pre-pass folded (enFolded).

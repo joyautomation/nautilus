@@ -193,37 +193,82 @@ func TestEnHelperNamedElsewhere(t *testing.T) {
 		name  string
 		edit  func(string) string
 		bound string
+		kept  string // in some file of the project: what the helper's tag or rung says
 	}{
 		{"another rung reads it", func(doc string) string {
 			at := strings.Index(doc, `<Program Name="P"`)
 			end := at + strings.Index(doc[at:], "</RLLContent>")
 			return doc[:end] + `<Rung Number="2" Type="N"><Text><![CDATA[XIC(en_r0_g0)OTE(Z);]]></Text></Rung>` + "\n" + doc[end:]
-		}, "Open := en_r0_g0"},
-		{"a function block diagram reads it", func(doc string) string { return addRoutine(doc, fbd) }, "Open := P_en_r0_g0"},
+		}, "Open := en_r0_g0", ""},
+		{"a function block diagram reads it", func(doc string) string { return addRoutine(doc, fbd) }, "Open := P_en_r0_g0", ""},
 		{"the pending test edits of a diagram read it", func(doc string) string {
 			sheet := func(edit, ref string) string {
 				return `<FBDContent SheetSize="Letter - 8.5 x 11 in" SheetOrientation="Landscape" OnlineEditType="` + edit + `"><Sheet Number="1"><IRef ID="1" X="60" Y="100" Operand="` + ref + `" HideDesc="false"/><OCon ID="2" X="200" Y="100" Name="c"/><Wire FromID="1" ToID="2"/></Sheet></FBDContent>`
 			}
 			return addRoutine(doc, `<Routine Name="Sheet" Type="FBD">`+sheet("Original", "Z")+sheet("TestEdits", "en_r0_g0")+"</Routine>\n")
-		}, "Open := P_en_r0_g0"},
+		}, "Open := P_en_r0_g0", ""},
 		{"an alias of it", func(doc string) string {
 			return strings.Replace(doc, `<Tag Name="en_r0_g0"`, `<Tag Name="enAlias" TagType="Alias" Radix="Decimal" AliasFor="en_r0_g0" ExternalAccess="Read/Write"/>`+"\n"+`<Tag Name="en_r0_g0"`, 1)
-		}, "Open := en_r0_g0"},
+		}, "Open := en_r0_g0", ""},
 		{"another program reads it, a controller tag", func(doc string) string {
 			tag := tagRe.FindString(doc)
 			doc = strings.Replace(doc, tag, "", 1)
 			doc = strings.Replace(doc, "<Tags>\n", "<Tags>\n"+tag, 1) // the controller's, the first
 			p2 := `<Program Name="P2" MainRoutineName="M"><Tags/><Routines>` + strings.Replace(stRoutine("Z := en_r0_g0;"), `Name="StR"`, `Name="M"`, 1) + `</Routines></Program>` + "\n"
 			return strings.Replace(doc, "</Programs>", p2+"</Programs>", 1)
-		}, "Open := en_r0_g0"},
-		{"a person's name, not the writer's shape", func(doc string) string { return strings.ReplaceAll(doc, "en_r0_g0", "en_pump") }, "Open := en_pump"},
+		}, "Open := en_r0_g0", ""},
+		{"a person's name, not the writer's shape", func(doc string) string { return strings.ReplaceAll(doc, "en_r0_g0", "en_pump") }, "Open := en_pump", ""},
+		// declared otherwise than the writer declares its helper: the
+		// declaration is the project's to keep
+		{"a description on it", func(doc string) string {
+			return helperTag(doc, `ExternalAccess="Read/Write">`, `ExternalAccess="Read/Write">`+"\n<Description>\n<![CDATA[interlock to the packer]]>\n</Description>")
+		}, "Open := en_r0_g0", "interlock to the packer"},
+		{"read only from outside", func(doc string) string { return helperTag(doc, `"Read/Write"`, `"Read Only"`) }, "Open := en_r0_g0", "Read Only"},
+		{"an initial value of 1", func(doc string) string {
+			return helperTag(helperTag(doc, "<![CDATA[0]]>", "<![CDATA[1]]>"), `Value="0"`, `Value="1"`)
+		}, "Open := en_r0_g0", ""},
+		{"a controller tag nothing else names", func(doc string) string {
+			tag := regexp.MustCompile(`(?s)<Tag Name="en_r0_g0".*?</Tag>\n`).FindString(doc)
+			return strings.Replace(strings.Replace(doc, tag, "", 1), "<Tags>\n", "<Tags>\n"+tag, 1)
+		}, "Open := en_r0_g0", ""},
+		// the writer writes no comment on a helper's rung
+		{"a comment on its rung", func(doc string) string {
+			at := strings.Index(doc, `<Program Name="P"`)
+			rg := at + strings.Index(doc[at:], `<Rung Number="0" Type="N">`) + len(`<Rung Number="0" Type="N">`)
+			return doc[:rg] + "\n<Comment>\n<![CDATA[Permissive for the gate]]>\n</Comment>" + doc[rg:]
+		}, "Open := en_r0_g0", "Permissive for the gate"},
 	} {
 		r := enRoundTrip(t, gateProg(1), []string{gateLib}, c.edit)
 		r.same(t, c.name)
 		if !strings.Contains(r.src, c.bound) || strings.Contains(r.src, "@logix en-rung") {
 			t.Errorf("%s: want the call to bind %s, and no marker:\n%s", c.name, c.bound, r.src)
 		}
+		if c.kept != "" {
+			found := false
+			for _, b := range r.p.Files {
+				found = found || strings.Contains(string(b), c.kept)
+			}
+			if !found {
+				t.Errorf("%s: no file of the project carries %q", c.name, c.kept)
+			}
+		}
 	}
+}
+
+// A constant helper is no helper of the writer's: its coil rung stays, and
+// the writer refuses the write to it as Logix does, not the fold dropping
+// the Constant without a word.
+func TestEnHelperConstant(t *testing.T) {
+	r := enRoundTrip(t, gateProg(1), []string{gateLib}, func(doc string) string { return helperTag(doc, `Constant="false"`, `Constant="true"`) })
+	if !strings.Contains(r.src, "A B ( en_r0_g0 )") || strings.Contains(r.src, "@logix en-rung") {
+		t.Errorf("want the coil rung kept:\n%s", r.src)
+	}
+}
+
+// helperTag replaces old with new in the declaration of P's helper en_r0_g0.
+func helperTag(doc, old, new string) string {
+	tag := regexp.MustCompile(`(?s)<Tag Name="en_r0_g0".*?</Tag>\n`).FindString(doc)
+	return strings.Replace(doc, tag, strings.Replace(tag, old, new, -1), 1)
 }
 
 // The helper's name keeps an authored rung's name (en_start_g), no marker

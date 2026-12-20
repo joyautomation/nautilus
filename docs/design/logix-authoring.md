@@ -1166,11 +1166,16 @@ name, and names the marker when one is there. The enable helper of an
 Add-On Instruction call behind a condition, `en_<rung>_<inst>`, is named
 after the nautilus rung too: the import folds the writer's helper rung into
 the call only when nothing in its scope names the helper but its coil and
-the call (any other `en_` tag is the program's, its coil rung kept and the
-call binding it by name), and when the export's helper names another rung
+the call, its tag is declared as the writer declares one (a base BOOL of
+the program, Read/Write, or of the block, None; not constant, no
+description, no initial 1) and its rung has no comment (any other `en_`
+tag is the program's, its coil rung kept and the call binding it by name),
+and when the export's helper names another rung
 the call's header says which, `@logix en-rung start`, written only where
 the name would otherwise change. The two markers can name different rungs
-in one header; a copied rung's clash names its en-rung marker.)
+in one header; a copied rung's clash names its en-rung marker, and the
+writer refuses by name a header with two markers of one kind or one that
+names no rung.)
 
 **Measured on Echo:** the `data` conformance project (an ADD per edge, a
 CPT scaling and an ABS, MUL/SUB, a CMP, boxes in parallel legs, a
