@@ -329,6 +329,9 @@ func termsText(terms []l5x.Term) string {
 //     GE(n,10);
 //   - a whole one-dimension array as a COP's or CPS's source or destination
 //     its element 0, where the copy starts;
+//   - an en_ helper of enHelpers, and on the written side one the writer
+//     made (no name of the export's), "en_?": the writer names the helper
+//     after its own rung;
 //   - a rack point the logic names directly the alias tag the import made
 //     for it, whose target is exactly that rack point;
 //   - at the end of the rung, what only reads (XIC, XIO, a compare of plain
@@ -338,6 +341,8 @@ func termsText(terms []l5x.Term) string {
 //     branch passes on.
 type speller struct {
 	tt      map[string]bool
+	en      map[string]bool             // en_ helpers written under the writer's name (enHelpers)
+	uses    map[string]int              // the export's names (nameUses): an en_ name not in it is the writer's
 	typeOf  func(operand string) string // nautilus type, "" when not known
 	oneDim  func(tag string) bool
 	ioAlias map[string]string // rack point -> its alias tag
@@ -478,8 +483,12 @@ func (sp *speller) respell(terms []l5x.Term) []l5x.Term {
 				in.Mnemonic = n
 			}
 			for i, a := range in.Args {
-				if x, ok := sp.ioAlias[strings.TrimSpace(a)]; ok {
+				a = strings.TrimSpace(a)
+				if x, ok := sp.ioAlias[a]; ok {
 					in.Args[i] = x
+				}
+				if sp.en != nil && genEn.MatchString(a) && (sp.en[strings.ToLower(a)] || sp.uses[strings.ToLower(a)] == 0) {
+					in.Args[i] = "en_?"
 				}
 			}
 			switch in.Mnemonic {
@@ -525,7 +534,7 @@ func (sp *speller) respell(terms []l5x.Term) []l5x.Term {
 
 // newSpeller is the speller of r, the routine rt lowered.
 func (rt *routine) newSpeller(r *l5x.Routine) *speller {
-	sp := &speller{tt: ttTimers(r, rt.im.ttUnsafe()), ioAlias: map[string]string{}}
+	sp := &speller{tt: ttTimers(r, rt.im.ttUnsafe()), ioAlias: map[string]string{}, en: rt.enHelpers(r), uses: rt.im.nameUses()}
 	for name, operand := range rt.im.ioAliases {
 		sp.ioAlias[operand] = name
 	}
@@ -541,6 +550,99 @@ func (rt *routine) newSpeller(r *l5x.Routine) *speller {
 	}
 	return sp
 }
+
+// enHelpers are the en_ helpers of r the self-check lets the writer name
+// anew, lower-cased: a rung C OTE(h) right ahead of a rung whose first
+// instruction is an Add-On Instruction's call that takes h, where nothing
+// else in the export names h (the rung and the call are its only two
+// mentions: nameUses) and nothing in r jumps or turns a zone of rungs off,
+// so the helper is written each scan right before the call reads it. The
+// writer writes the helper for the call under its own name for the rung;
+// one with any other use keeps its name, and the rung is marked. (An HMI
+// reading the old name cannot be seen from the export.)
+func (rt *routine) enHelpers(r *l5x.Routine) map[string]bool {
+	var terms [][]l5x.Term
+	for _, rg := range r.Rungs {
+		t, _ := l5x.ParseRung(rg.Text)
+		terms = append(terms, t)
+		if jumpRe.MatchString(rg.Text) {
+			return nil
+		}
+	}
+	uses := rt.im.nameUses()
+	out := map[string]bool{}
+	for i := 0; i+1 < len(terms); i++ {
+		t, next := terms[i], terms[i+1]
+		if len(t) < 2 || len(next) == 0 {
+			continue
+		}
+		ote := instrIs(t[len(t)-1], "OTE")
+		if ote == nil || len(ote.Args) != 1 || !genEn.MatchString(ote.Args[0]) {
+			continue
+		}
+		call := next[0].Instr
+		if call == nil || rt.im.aois[strings.ToLower(call.Mnemonic)] == nil {
+			continue
+		}
+		h := strings.ToLower(ote.Args[0])
+		takes := 0
+		for _, a := range call.Args {
+			if strings.EqualFold(strings.TrimSpace(a), h) {
+				takes++
+			}
+		}
+		if takes == 1 && uses[h] == 2 {
+			out[h] = true
+		}
+	}
+	return out
+}
+
+// nameUses counts, lower-cased, each name the export's logic names: every
+// identifier in every routine's rungs and text, of programs and Add-On
+// Instructions, and every alias tag's target.
+func (im *importer) nameUses() map[string]int {
+	if im.nameUse != nil {
+		return im.nameUse
+	}
+	im.nameUse = map[string]int{}
+	count := func(text string) {
+		for _, id := range nameRe.FindAllString(text, -1) {
+			im.nameUse[strings.ToLower(id)]++
+		}
+	}
+	routines := func(rs []*l5x.Routine) {
+		for _, r := range rs {
+			for _, rg := range r.Rungs {
+				count(rg.Text)
+			}
+			count(r.Text)
+		}
+	}
+	tags := func(ts []*l5x.Tag) {
+		for _, t := range ts {
+			count(t.AliasFor)
+		}
+	}
+	if c := im.file.Controller; c != nil {
+		tags(c.Tags)
+		for _, p := range c.Programs {
+			tags(p.Tags)
+			routines(p.Routines)
+		}
+		for _, a := range c.AOIs {
+			tags(a.LocalTags)
+			routines(a.Routines)
+		}
+	}
+	return im.nameUse
+}
+
+// jumpRe is an instruction that skips rungs or ends the routine early.
+var jumpRe = regexp.MustCompile(`\b(JMP|LBL|MCR|TND|RET)\(`)
+
+// nameRe is a name in logic or an alias's target.
+var nameRe = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
 
 // ttTimers are the timers the routine runs with a TON or an RTO that are
 // not in unsafe (ttUnsafe), lower-cased: their TT is EN and not DN.
