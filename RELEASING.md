@@ -485,6 +485,8 @@ After that release, remove this paragraph.
 
 #2000: `naut logix write` copies a ladder `LOCAL_TIME` call's `PIN => tag` outputs right after its clock read (MOVE, and a DIV by 1000 for MILLISECOND), so a rung that is false leaves the tag alone; it used to write the clock read and drop the copy without a word. A target the data box `{ tag := out }` would refuse (a BOOL, a SINT or INT, a number or expression, MILLISECOND into a REAL), an output the instance has not, an input and an ST `lt(YEAR => D)` are refused by name. Remove this line after that release.
 
+#2001: `naut logix write` and the variables panels read a declaration whole, up to its `;`, so a name, its colon, its type or a comma on another line is no longer dropped without a word; a panel deletes only a declaration it can cut on its own line and says why when it cannot. Remove this line after that release.
+
 #1912: the first release where the Logix writer writes a mid-rung coil
 and checks the right rail. Before its tag:
 
