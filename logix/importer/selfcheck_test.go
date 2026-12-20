@@ -721,7 +721,7 @@ func TestSelfCheckSpellings(t *testing.T) {
 		oneDim:  func(a string) bool { return a == "A" || a == "B" },
 		ioAlias: map[string]string{"Local:1:I.Data.4": "Local_1_I_Data_4"},
 		en:      map[string]bool{"en_r_g": true},
-		uses:    map[string]int{"en_r_g": 2, "en_x_y": 3},
+		uses:    func(a string) int { return map[string]int{"en_r_g": 2, "en_x_y": 3}[strings.ToLower(a)] },
 	}
 	for _, c := range []struct {
 		class, src, written string
@@ -871,7 +871,8 @@ func TestSelfCheckGuards(t *testing.T) {
 			text := string(doc[:end]) + c.more + string(doc[end:])
 			if c.more == fbdReads { // a routine of its own
 				text = string(doc)
-				at := strings.Index(text, "</Routines>")
+				prog := strings.Index(text, `<Program Name="P"`)
+				at := prog + strings.Index(text[prog:], "</Routines>")
 				text = text[:at] + c.more + text[at:]
 			}
 			f, err := l5x.Parse([]byte(text))
@@ -883,9 +884,33 @@ func TestSelfCheckGuards(t *testing.T) {
 				t.Fatal(err)
 			}
 			src := string(p.Files["P.ld"])
-			if got := regexp.MustCompile(`RUNG r0 \(\* @logix verbatim text: 'XIC\(A\)XIC\(B\)OTE\(en_r_g\);', operands: 'A, B, en_r_g', reason: 'self-check: rung 0 [^']*en_r1_g\)'`).MatchString(src); got != c.kept {
+			for name, f := range p.Files { // a program of two routines: one file each, its tags promoted (P_en_r_g)
+				if strings.HasPrefix(name, "P_") && strings.HasSuffix(name, ".ld") {
+					src = string(f)
+				}
+			}
+			if got := regexp.MustCompile(`RUNG r0 \(\* @logix verbatim text: 'XIC\(A\)XIC\(B\)OTE\((P_)?en_r_g\);', operands: 'A, B, (P_)?en_r_g', reason: 'self-check: rung 0 [^']*en_r1_g\)'`).MatchString(src); got != c.kept {
 				t.Errorf("kept by the self-check: %v, want %v\n%s", got, c.kept, src)
 			}
 		})
+	}
+	// the same program twice, each with its own program-scoped helper: a
+	// helper counts in its own program only, so both fold
+	two := string(doc)
+	def := regexp.MustCompile(`(?s)<Program Name="P".*?</Program>`).FindString(two)
+	two = strings.Replace(two, def, def+"\n"+strings.Replace(def, `<Program Name="P"`, `<Program Name="P2"`, 1), 1)
+	two = strings.Replace(two, `<ScheduledProgram Name="P"/>`, `<ScheduledProgram Name="P"/>`+"\n"+`<ScheduledProgram Name="P2"/>`, 1)
+	f, err := l5x.Parse([]byte(two))
+	if err != nil || len(f.Controller.Programs) != 2 {
+		t.Fatalf("two programs: %v", err)
+	}
+	p, err := Import(f, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"P.ld", "P2.ld"} {
+		if src := string(p.Files[file]); src == "" || strings.Contains(src, "self-check") {
+			t.Errorf("%s: want the helper folded, no rung kept:\n%s", file, src)
+		}
 	}
 }

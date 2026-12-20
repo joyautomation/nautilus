@@ -431,7 +431,7 @@ func termsText(terms []l5x.Term) string {
 type speller struct {
 	tt      map[string]bool
 	en      map[string]bool             // en_ helpers written under the writer's name (enHelpers)
-	uses    map[string]int              // the export's names (nameUses): an en_ name not in it is the writer's
+	uses    func(string) int            // how often the export names a name (usesFor): an en_ name it never names is the writer's
 	typeOf  func(operand string) string // nautilus type, "" when not known
 	oneDim  func(tag string) bool
 	ioAlias map[string]string // rack point -> its alias tag
@@ -576,7 +576,7 @@ func (sp *speller) respell(terms []l5x.Term) []l5x.Term {
 				if x, ok := sp.ioAlias[a]; ok {
 					in.Args[i] = x
 				}
-				if sp.en != nil && genEn.MatchString(a) && (sp.en[strings.ToLower(a)] || sp.uses[strings.ToLower(a)] == 0) {
+				if sp.en != nil && genEn.MatchString(a) && (sp.en[strings.ToLower(a)] || sp.uses(a) == 0) {
 					in.Args[i] = "en_?"
 				}
 			}
@@ -623,7 +623,7 @@ func (sp *speller) respell(terms []l5x.Term) []l5x.Term {
 
 // newSpeller is the speller of r, the routine rt lowered.
 func (rt *routine) newSpeller(r *l5x.Routine) *speller {
-	sp := &speller{tt: ttTimers(r, rt.im.ttUnsafe()), ioAlias: map[string]string{}, en: rt.enHelpers(r), uses: rt.im.nameUses()}
+	sp := &speller{tt: ttTimers(r, rt.im.ttUnsafe()), ioAlias: map[string]string{}, en: rt.enHelpers(r), uses: rt.im.usesFor(r)}
 	for name, operand := range rt.im.ioAliases {
 		sp.ioAlias[operand] = name
 	}
@@ -644,7 +644,7 @@ func (rt *routine) newSpeller(r *l5x.Routine) *speller {
 // anew, lower-cased: a rung C OTE(h) right ahead of a rung whose first
 // instruction is an Add-On Instruction's call that takes h, where nothing
 // else in the export names h (the rung and the call are its only two
-// mentions: nameUses) and nothing in r jumps or turns a zone of rungs off,
+// mentions in its scope: usesFor) and nothing in r jumps or turns a zone of rungs off,
 // so the helper is written each scan right before the call reads it. The
 // writer writes the helper for the call under its own name for the rung;
 // one with any other use keeps its name, and the rung is marked. (An HMI
@@ -658,7 +658,7 @@ func (rt *routine) enHelpers(r *l5x.Routine) map[string]bool {
 			return nil
 		}
 	}
-	uses := rt.im.nameUses()
+	uses := rt.im.usesFor(r)
 	out := map[string]bool{}
 	for i := 0; i+1 < len(terms); i++ {
 		t, next := terms[i], terms[i+1]
@@ -680,54 +680,108 @@ func (rt *routine) enHelpers(r *l5x.Routine) map[string]bool {
 				takes++
 			}
 		}
-		if takes == 1 && uses[h] == 2 {
+		if takes == 1 && uses(h) == 2 {
 			out[h] = true
 		}
 	}
 	return out
 }
 
-// nameUses counts, lower-cased, each name the export's logic names: every
-// identifier in every routine's rungs and text, of programs and Add-On
-// Instructions, and every alias tag's target.
-func (im *importer) nameUses() map[string]int {
+// nameCounts are the names the export's logic names, lower-cased, by
+// scope: each program's (its routines' rungs and text, FBD and SFC XML
+// included, and its tags' alias targets), each Add-On Instruction's, and
+// the controller tags' alias targets.
+type nameCounts struct {
+	prog     map[*l5x.Program]map[string]int
+	progTags map[*l5x.Program]map[string]bool
+	aoi      map[*l5x.AddOnInstruction]map[string]int
+	ctrl     map[string]int
+	ofProg   map[*l5x.Routine]*l5x.Program
+	ofAOI    map[*l5x.Routine]*l5x.AddOnInstruction
+}
+
+// nameUses counts the export's names once (nameCounts).
+func (im *importer) nameUses() *nameCounts {
 	if im.nameUse != nil {
 		return im.nameUse
 	}
-	im.nameUse = map[string]int{}
-	count := func(text string) {
+	n := &nameCounts{prog: map[*l5x.Program]map[string]int{}, progTags: map[*l5x.Program]map[string]bool{}, aoi: map[*l5x.AddOnInstruction]map[string]int{},
+		ctrl: map[string]int{}, ofProg: map[*l5x.Routine]*l5x.Program{}, ofAOI: map[*l5x.Routine]*l5x.AddOnInstruction{}}
+	im.nameUse = n
+	count := func(into map[string]int, text string) {
 		for _, id := range nameRe.FindAllString(text, -1) {
-			im.nameUse[strings.ToLower(id)]++
+			into[strings.ToLower(id)]++
 		}
 	}
-	routines := func(rs []*l5x.Routine) {
+	routines := func(into map[string]int, rs []*l5x.Routine) {
 		for _, r := range rs {
 			for _, rg := range r.Rungs {
-				count(rg.Text)
+				count(into, rg.Text)
 			}
-			count(r.Text)
+			count(into, r.Text)
 			if r.Type != "RLL" && r.Type != "ST" { // FBD, SFC: their XML names them
-				count(string(r.Raw))
+				count(into, string(r.Raw))
 			}
 		}
 	}
-	tags := func(ts []*l5x.Tag) {
-		for _, t := range ts {
-			count(t.AliasFor)
-		}
+	c := im.file.Controller
+	if c == nil {
+		return n
 	}
-	if c := im.file.Controller; c != nil {
-		tags(c.Tags)
-		for _, p := range c.Programs {
-			tags(p.Tags)
-			routines(p.Routines)
-		}
-		for _, a := range c.AOIs {
-			tags(a.LocalTags)
-			routines(a.Routines)
-		}
+	for _, t := range c.Tags {
+		count(n.ctrl, t.AliasFor)
 	}
-	return im.nameUse
+	for _, p := range c.Programs {
+		into, own := map[string]int{}, map[string]bool{}
+		for _, t := range p.Tags {
+			own[strings.ToLower(t.Name)] = true
+			count(into, t.AliasFor)
+		}
+		routines(into, p.Routines)
+		for _, r := range p.Routines {
+			n.ofProg[r] = p
+		}
+		n.prog[p], n.progTags[p] = into, own
+	}
+	for _, a := range c.AOIs {
+		into := map[string]int{}
+		for _, t := range a.LocalTags {
+			count(into, t.AliasFor)
+		}
+		routines(into, a.Routines)
+		for _, r := range a.Routines {
+			n.ofAOI[r] = a
+		}
+		n.aoi[a] = into
+	}
+	return n
+}
+
+// usesFor is how many times the export names h as routine r sees it: in
+// r's Add-On Instruction, for one of its routines; in r's program, for a
+// tag of that program; otherwise as the controller's tag, in every program
+// that has no tag of its own so named, and every Add-On Instruction.
+func (im *importer) usesFor(r *l5x.Routine) func(h string) int {
+	n := im.nameUses()
+	return func(h string) int {
+		h = strings.ToLower(h)
+		if a := n.ofAOI[r]; a != nil {
+			return n.aoi[a][h]
+		}
+		if p := n.ofProg[r]; p != nil && n.progTags[p][h] {
+			return n.prog[p][h]
+		}
+		uses := n.ctrl[h]
+		for p, c := range n.prog {
+			if !n.progTags[p][h] {
+				uses += c[h]
+			}
+		}
+		for _, c := range n.aoi {
+			uses += c[h]
+		}
+		return uses
+	}
 }
 
 // jumpRe is an instruction that skips rungs or ends the routine early.

@@ -991,7 +991,7 @@ type importer struct {
 	ttBad map[string]bool
 	// nameUse counts the names the export's logic names, once the
 	// self-check asks (nameUses).
-	nameUse map[string]int
+	nameUse *nameCounts
 	// unusedBlocks are the Add-On Instructions nothing uses, lower-cased,
 	// as the self-check last found them (carriedDefinitions).
 	unusedBlocks map[string]bool
