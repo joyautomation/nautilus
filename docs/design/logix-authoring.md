@@ -3142,6 +3142,7 @@ Last checked against `main` on 2026-10-14.
 | 16 | nautilus does not create I/O modules itself: a program that uses rack I/O takes its modules from a Logix Designer export kept in the project, which the import writes, so a new module is added in Logix Designer first. | #275; LGA-052, LGA-053; §7b "Follow-up — the hardware configuration" | open, 2026-10-14 |
 | 17 | Import keeps a rung it cannot express as a comment and reports it; message instructions and the buffer copies that feed them are the largest gap. | corpus of 52 exports: 98.0% of rungs, 83% of routines whole (guide); like-for-like COP/CPS import since 2026-11-15 | open, 2026-11-15 |
 | 18 | Commercial licence terms (automation interface, pooling) are not settled. | §7b Phase A licence check (§1.4.10, §1.4.7) | open, 2026-10-14 |
+| 19 | The import checks only ladder: it writes each imported ladder routine and Add-On Instruction back through the Logix writer and keeps a rung that does not come back as the controller has it as Logix text, or as a comment where Logix text can't hold it and then the routine is not complete, but structured text and function block diagram routines are not checked. | `logix/importer/selfcheck.go`; `TestSelfCheckChangedRungIsKept`, `TestSelfCheckSplitRuleRunsTheSame` | open, 2026-12-20 |
 
 **Closed since the issue was filed (2026-10-10)**
 

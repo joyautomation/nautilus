@@ -160,10 +160,15 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 	if f == nil || f.Controller == nil {
 		return nil, fmt.Errorf("importer: no controller in the export")
 	}
-	// Lowered again while a rung it carried turns out not to compile (net.go).
+	// Lowered again while a rung it carried turns out not to compile
+	// (net.go), and while the Logix writer would not give a rung back as
+	// the controller has it, for at most selfCheckPasses checks
+	// (selfcheck.go).
 	refused := map[rungAt]*refusal{}
+	forced := map[*l5x.Routine]*finding{}
+	checks := 0
 	for {
-		im, err := lowerExport(f, opts, refused)
+		im, err := lowerExport(f, opts, refused, forced)
 		if err != nil {
 			return nil, err
 		}
@@ -173,7 +178,45 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 				bad[r] = why
 			}
 		}
+		marked := false
 		if len(bad) == 0 {
+			// every lowering the import keeps is checked; from the last of the
+			// passes on, what a check finds is kept as Logix text or a comment
+			// and marks its routine, so none is left unchecked and unmarked
+			checks++
+			found, routines := im.selfCheck()
+			maps.Copy(bad, found)
+			if checks >= selfCheckPasses {
+				still := map[*l5x.Routine][]int{}
+				for r := range found {
+					still[r.routine] = append(still[r.routine], r.index)
+				}
+				for r, ats := range still {
+					if f := routines[r]; f == nil || f.quiet {
+						sort.Ints(ats)
+						whys := make([]string, len(ats))
+						for i, at := range ats {
+							whys[i] = found[rungAt{r, at}].text
+						}
+						routines[r] = &finding{why: fmt.Sprintf("still after %d checks: %s", selfCheckPasses, strings.Join(whys, "; ")), final: true}
+					}
+				}
+			}
+			// a marking stays; a note is the last check's, but for one the
+			// checks no longer look at (final)
+			for r, f := range forced {
+				if f.quiet && !f.final && (routines[r] == nil || *routines[r] != *f) {
+					delete(forced, r)
+					marked = true
+				}
+			}
+			for r, why := range routines {
+				if forced[r] == nil {
+					forced[r], marked = why, true
+				}
+			}
+		}
+		if len(bad) == 0 && !marked {
 			im.noteBroken(broken)
 			return im.finish()
 		}
@@ -182,11 +225,13 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 }
 
 // lowerExport lowers the export's types, Add-On Instructions and programs.
-// The rungs in refused keep their Logix text, each for its reason.
-func lowerExport(f *l5x.File, opts Options, refused map[rungAt]*refusal) (*importer, error) {
+// The rungs in refused keep their Logix text, each for its reason. A
+// routine in forced carries the self-check's finding: a note, and unless
+// the finding is quiet, the routine is not complete and its header says so.
+func lowerExport(f *l5x.File, opts Options, refused map[rungAt]*refusal, forced map[*l5x.Routine]*finding) (*importer, error) {
 	c := f.Controller
 	p := &Project{Files: map[string][]byte{}}
-	im := &importer{file: f, opts: opts, proj: p, refused: refused, aois: map[string]*l5x.AddOnInstruction{}, ctrl: map[string]*l5x.Tag{},
+	im := &importer{file: f, opts: opts, proj: p, refused: refused, forced: forced, aois: map[string]*l5x.AddOnInstruction{}, ctrl: map[string]*l5x.Tag{},
 		moved: map[string]bool{}, external: map[string]bool{}, aoiDeclared: map[string]bool{},
 		msgs: map[*l5x.Tag]*msgInfo{}, chanByKey: map[string]string{}, msgExtras: map[string]msgExtra{},
 		extraOwner: map[string]*l5x.Tag{}, timerRun: timersRun(f)}
@@ -900,6 +945,9 @@ type importer struct {
 	// refused are the rungs an earlier lowering carried as ladder that does
 	// not compile; ladders the ladder files written, for that check (net.go).
 	refused map[rungAt]*refusal
+	// forced are the ladder routines the self-check marked not complete,
+	// with why (selfcheck.go).
+	forced map[*l5x.Routine]*finding
 	// misplaced are helper rungs this lowering folded into a call that
 	// came out where the writer would not give them back in their place
 	// (a continuation that stays a rung of its own): the next lowering
@@ -938,13 +986,22 @@ type importer struct {
 	// export, lower-cased (#793): a write to its ACC or PRE has no
 	// nautilus form.
 	timerRun map[string]bool
-	file     *l5x.File
-	opts     Options
-	proj     *Project
-	aois     map[string]*l5x.AddOnInstruction
-	snaps    map[*l5x.AddOnInstruction]map[string]bool // snapshotOutputs, by AOI
-	ctrl     map[string]*l5x.Tag
-	types    map[string]bool
+	// ttBad names the timers whose TT the self-check does not respell,
+	// once it asks (ttUnsafe).
+	ttBad map[string]bool
+	// nameUse counts the names the export's logic names, once the
+	// self-check asks (nameUses).
+	nameUse *nameCounts
+	// unusedBlocks are the Add-On Instructions nothing uses, lower-cased,
+	// as the self-check last found them (carriedDefinitions).
+	unusedBlocks map[string]bool
+	file         *l5x.File
+	opts         Options
+	proj         *Project
+	aois         map[string]*l5x.AddOnInstruction
+	snaps        map[*l5x.AddOnInstruction]map[string]bool // snapshotOutputs, by AOI
+	ctrl         map[string]*l5x.Tag
+	types        map[string]bool
 	// written collects controller tags the imported logic drives, for
 	// the tag file's roles.
 	written map[string]bool

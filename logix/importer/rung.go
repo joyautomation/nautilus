@@ -17,6 +17,7 @@ import (
 // parsed is one Logix rung with its term tree.
 type parsed struct {
 	rg    l5x.Rung
+	at    int // its index in the routine
 	terms []l5x.Term
 	drop  bool // folded into another rung, or an empty or NOP rung (keep)
 	// keep is the rung a dropped one still emits where it stood: an
@@ -152,8 +153,9 @@ var (
 // lowerRoutine imports one ladder routine into p.
 func (im *importer) lowerRoutine(sc *scope, r *l5x.Routine, p *pou) {
 	rt := &routine{im: im, sc: sc, p: p, src: r, edges: map[string]string{}, presetVar: map[string]string{}, resetCond: map[string]string{}, resetRung: map[string]int{}, presetLit: map[string]int64{}, timerReset: map[string]string{}, enable: map[int][]string{}, refs: map[string]int{}}
-	for _, rg := range r.Rungs {
-		pr := &parsed{rg: rg}
+	p.src, p.sc = r, sc
+	for i, rg := range r.Rungs {
+		pr := &parsed{rg: rg, at: i}
 		terms, err := l5x.ParseRung(rg.Text)
 		if err != nil {
 			rt.skip(pr, "parse", rg.Text)
@@ -195,7 +197,18 @@ func (im *importer) lowerRoutine(sc *scope, r *l5x.Routine, p *pou) {
 	rt.dropClashingEdgeRungs(first)
 	rt.keptNames(first)
 	p.complete = p.imported == p.total
-	if !p.complete {
+	if f := im.forced[r]; f != nil && f.quiet {
+		im.proj.Notes = append(im.proj.Notes, Note{Owner: sc.owner, Rung: -1, Reason: "self-check", Why: f.why, Text: f.text})
+	}
+	if f := im.forced[r]; f != nil && !f.quiet {
+		p.complete, p.selfCheck = false, f.why
+		p.header = append(p.header,
+			fmt.Sprintf("Imported from %s by `naut logix import`: %d of %d rungs carried.", sc.owner, p.imported, p.total),
+			"The import's self-check found that the Logix writer would not give it back",
+			"as the controller has it ("+safeComment(f.why)+"); this program is NOT deployable",
+			"until that is rewritten in nautilus.")
+		im.proj.Notes = append(im.proj.Notes, Note{Owner: sc.owner, Rung: -1, Reason: "self-check", Why: f.why, Text: f.text})
+	} else if !p.complete {
 		p.header = append(p.header,
 			fmt.Sprintf("Imported from %s by `naut logix import`: %d of %d rungs carried.", sc.owner, p.imported, p.total),
 			"The rest are kept below as comments; this program is NOT deployable",
@@ -276,6 +289,7 @@ func (rt *routine) skipWhy(pr *parsed, reason, why, text string) {
 		label = reason + ": " + why
 	}
 	rt.p.rungs = append(rt.p.rungs, outRung{Lines: lines, Skipped: label, Body: strings.TrimSpace(text)})
+	rt.p.markSource(pr.at, false)
 	rt.im.proj.Notes = append(rt.im.proj.Notes, Note{Owner: rt.sc.owner, Rung: pr.rg.Number, Reason: reason, Why: why, Text: strings.TrimSpace(text)})
 }
 
@@ -310,6 +324,7 @@ func (rt *routine) skipNotKept(pr *parsed, reason, why, whyNot string) {
 // is newly carried (a helper the pre-pass folded already is).
 func (rt *routine) keepVerbatim(pr *parsed, v ld.Verbatim, reason, why string, count bool) {
 	rt.p.rungs = append(rt.p.rungs, outRung{Name: fmt.Sprintf("r%d", pr.rg.Number), Comment: v.Pragma()})
+	rt.p.markSource(pr.at, true)
 	if count {
 		rt.p.imported++
 	}
