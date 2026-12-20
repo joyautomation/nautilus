@@ -79,6 +79,10 @@ type Item struct {
 	// both sides hold that is no program routine (Fingerprints has those).
 	// "" when nothing can be claimed about a side.
 	UploadSum, ProjectSum string
+	// OlderProjectSum is ProjectSum of an ST Add-On Instruction body as an
+	// older naut wrote it (Piece.Older): what such a naut recorded in a base.
+	// "" when the project's body went out the same then.
+	OlderProjectSum string
 }
 
 // Report is every item compared, in a stable order.

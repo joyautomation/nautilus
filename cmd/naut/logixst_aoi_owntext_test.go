@@ -2,13 +2,16 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/logix/deploy"
+	"github.com/joyautomation/nautilus/logix/diff"
 )
 
 // An ST Add-On Instruction goes to the controller as its own text (logix:
@@ -154,4 +157,87 @@ func TestLogixSTBlockUntouchedImportDiffsSameAndOlderTextIsEquivalent(t *testing
 		return strings.Replace(s, "Pass := N > Limit;", "Pass := N > Limit + 1;", 1)
 	})
 	check("the project edited since", older, "CHANGED")
+}
+
+// mainBase gives the project the base naut MAIN would have written at the
+// import of upload: the Add-On Instruction recorded as differing, with the
+// fingerprint of the tree's text of the project's body (the render an older
+// naut sent).
+func mainBase(t *testing.T, dir, upload string) {
+	t.Helper()
+	m, err := project.ReadManifest(os.DirFS(dir), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte(readText(t, upload))
+	uf, err := l5x.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := logixRenderRecorded(dir, m, uf, diff.Options{})
+	var pieces []diff.Piece
+	for _, pc := range r.pieces {
+		if pc.Older != nil {
+			pc.XML, pc.Older = pc.Older, nil
+		}
+		pieces = append(pieces, pc)
+	}
+	b, err := deploy.ReadBase(dir)
+	if err != nil || b == nil {
+		t.Fatalf("base: %v", err)
+	}
+	old := deploy.NewBase()
+	if err := old.SetDiffering(raw, pieces, r.opts); err != nil {
+		t.Fatal(err)
+	}
+	b.Differing = old.Differing
+	if err := b.Write(dir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A project imported by naut main, planned against by this one: the block's
+// body still differs (a NOT beside an AND stays the tree's text), and what
+// main recorded of it is nobody's change.
+func TestLogixSTBlockUpgradedProjectIsNobodysChange(t *testing.T) {
+	body := func(add string) []string {
+		return []string{"(* tally the scan *)", "N := N + " + add + ";", "Pass := NOT Pass AND N > Limit;"}
+	}
+	proj := filepath.Join(t.TempDir(), "proj")
+	up := stAOIUpload(t, body("1")...)
+	captureStdout(t, func() int { return runLogixImport([]string{"--project", proj, up}) })
+	mainBase(t, proj, up)
+	plans := func(name, upload, want string) {
+		t.Helper()
+		raw := []byte(readText(t, upload))
+		uf, err := l5x.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, mode := range []string{"write --onto", "online edit", "download"} {
+			var p *deploy.OntoPlan
+			switch mode {
+			case "write --onto":
+				p, err = planLogixOnto("naut logix write", proj, raw, uf, nil, false, "")
+			case "online edit":
+				p, err = planLogixOnto("naut logix write", proj, raw, uf, nil, true, "")
+			default:
+				p, err = planLogixProject("naut logix deploy", proj, raw, uf, nil, true, "", true)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Join(p.Refusals, "\n")
+			if (want == "") != (got == "") || !strings.Contains(got, want) {
+				t.Errorf("%s, %s: refusals %q, want %q", name, mode, got, want)
+			}
+		}
+	}
+	plans("untouched", up, "")
+	plans("the operand changed in Studio", stAOIUpload(t, body("2")...), "changed on the controller since the import")
+	editFile(t, filepath.Join(proj, "lib", "Tally.st"), func(s string) string {
+		return strings.Replace(s, "N + 1", "N + 3", 1)
+	})
+	plans("the project edited", up, "the project changed it since the import")
+	plans("both", stAOIUpload(t, body("2")...), "both the project and the controller changed it")
 }

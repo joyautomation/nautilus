@@ -734,7 +734,9 @@ func (p *OntoPlan) differs(it diff.Item) {
 		known = known && !blind && was.Controller != "" && was.Project != "" // an emptied entry is no record
 		looked = b.Differing != nil
 	}
-	ours, theirs := was.Project == it.ProjectSum, was.Controller == it.UploadSum
+	// A base an older naut made recorded an ST block's body as the tree wrote
+	// it: that side is unchanged too.
+	ours, theirs := was.Project == it.ProjectSum || it.OlderProjectSum != "" && was.Project == it.OlderProjectSum, was.Controller == it.UploadSum
 	switch {
 	case known && ours && theirs:
 		p.Differing = append(p.Differing, OntoItem{name, it.Details})
