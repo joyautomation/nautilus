@@ -165,7 +165,7 @@ func (c *rungCtx) series(elems []ld.Element, top bool) string {
 				// The import's copy right after the call folds into the GSV;
 				// when the instance is read elsewhere too, the call fills
 				// it and the copy is element for element.
-				if i+1 < len(elems) && elems[i+1].Kind == "assign" {
+				if i+1 < len(elems) && elems[i+1].Kind == "assign" && strings.TrimSpace(e.Args) == "" {
 					if dest, ok := localTimeCopy(e.Inst, elems[i+1].Text); ok {
 						skip = 1
 						if c.lw.clockFold[strings.ToLower(e.Inst)] {
@@ -180,6 +180,7 @@ func (c *rungCtx) series(elems []ld.Element, top bool) string {
 				}
 				c.lw.clockUsed[strings.ToLower(e.Inst)] = true
 				parts = append(parts, gsvLocalTime(e.Inst+"[0]"))
+				parts = append(parts, c.localTimeCopies(e)...)
 				continue
 			}
 			if strings.EqualFold(e.Type, setClockType) {
@@ -309,6 +310,66 @@ func elemText(e ld.Element) string {
 	}
 	return e.Kind
 }
+
+// localTimeCopies writes a LOCAL_TIME call's `PIN => target` bindings as a
+// copy each, after the call's GSV in the same rung, as nautilus copies an
+// output only when the call ran. A binding Logix has no copy for is refused.
+func (c *rungCtx) localTimeCopies(e ld.Element) []string {
+	outs, why := localTimeOuts(e.Args)
+	if why != "" {
+		c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:LOCAL_TIME: %s", e.Inst, why)
+		return nil
+	}
+	var texts []string
+	for _, o := range outs {
+		if why := c.localTimeTargetWhy(e.Inst, o); why != "" {
+			c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:LOCAL_TIME: %s => %s: %s", e.Inst, o.pin, o.target, why)
+			continue
+		}
+		target, ok := c.ref(o.target)
+		if !ok {
+			continue
+		}
+		fn, args := localTimeOutCopy(e.Inst, o, target)
+		texts = append(texts, fn+"("+strings.ReplaceAll(args, ", ", ",")+")")
+	}
+	return texts
+}
+
+// localTimeTargetWhy says why the output o cannot be copied to its target,
+// "" when it can: the copy is accepted where the data box `{ target := out }`
+// is, with the same meaning. The target is a tag reference (not a number or
+// an expression, not the instance itself); the outputs are DINTs, which go
+// into a DINT, a REAL or an LREAL and into nothing narrower. MILLISECOND is a division by 1000
+// that Logix computes in REAL beside a REAL, so it takes an integer.
+func (c *rungCtx) localTimeTargetWhy(inst string, o localTimeOut) string {
+	if !localTimeTargetRe.MatchString(o.target) {
+		return "the target is not a tag or a member or element of one"
+	}
+	if base, _ := splitRef(o.target); strings.EqualFold(base, inst) {
+		return "the target is the clock's own tag"
+	}
+	if c.boolTarget(o.target) {
+		return "the target is a BOOL, and the clock's output is a number"
+	}
+	e := parseSTExpr(o.target)
+	if e == nil {
+		return ""
+	}
+	typ := (&stWriter{lw: c.lw}).typeOf(e)
+	switch {
+	case typ == "" || typ == "DINT":
+		return ""
+	case isRealType(typ):
+		if o.pin == "MILLISECOND" {
+			return "Logix divides in " + typ + " beside a " + typ + " target and would keep the fraction; copy it to a DINT"
+		}
+		return ""
+	}
+	return "cannot assign DINT to " + typ + " implicitly; the clock's outputs are DINTs"
+}
+
+var localTimeTargetRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*|\[[^\[\]]+\])*$`)
 
 // midCoil lowers a coil ahead of other elements or in a branch leg: it
 // writes the power that reached it and passes that same power on

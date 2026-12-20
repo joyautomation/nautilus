@@ -103,6 +103,47 @@ func localTimeCopy(inst, text string) (string, bool) {
 
 var localTimeElemRe = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\[(\d+)\]$`)
 
+// localTimeOut is one `PIN => target` binding of a LOCAL_TIME call.
+type localTimeOut struct{ pin, target string }
+
+// localTimeOuts reads a call's bindings: the outputs it copies. LOCAL_TIME
+// takes no inputs, and an output is one of the seven the instance has, so
+// anything else is why, in words, and the call is refused.
+func localTimeOuts(args string) (outs []localTimeOut, why string) {
+	seen := map[string]bool{}
+	for _, a := range splitArgs(args) {
+		pin, val, isOut, ok := splitBinding(a)
+		if !ok {
+			return nil, fmt.Sprintf("cannot read the binding %q", a)
+		}
+		if !isOut {
+			return nil, "LOCAL_TIME takes no inputs (" + pin + " is bound)"
+		}
+		up := strings.ToUpper(pin)
+		if _, known := localTimeIndex[up]; !known && up != "MILLISECOND" {
+			return nil, "LOCAL_TIME has no output " + pin + " (its outputs are YEAR, MONTH, DAY, HOUR, MINUTE, SECOND and MILLISECOND)"
+		}
+		if seen[up] {
+			return nil, "output " + pin + " is bound twice"
+		}
+		seen[up] = true
+		outs = append(outs, localTimeOut{up, strings.Join(strings.Fields(val), "")})
+	}
+	return outs, ""
+}
+
+// localTimeOutCopy is the instruction that copies one output of inst to the
+// Logix operand target, written after the call's GSV in the same rung: it
+// runs with the GSV, so a target keeps its value while the rung is false.
+// MILLISECOND is the microseconds element divided by 1000. It returns the
+// instruction's name and operands as the controller prints them.
+func localTimeOutCopy(inst string, o localTimeOut, target string) (fn, args string) {
+	if o.pin == "MILLISECOND" {
+		return "DIV", inst + "[6], 1000, " + target
+	}
+	return "MOVE", fmt.Sprintf("%s[%d], %s", inst, localTimeIndex[o.pin], target)
+}
+
 // localTimeMember rewrites inst.MEMBER to the instance tag's element and
 // marks the tag used. In ladder MILLISECOND is refused (the element holds
 // microseconds, and an operand there cannot be an expression); in ST it is

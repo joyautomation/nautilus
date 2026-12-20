@@ -673,6 +673,19 @@ func (c *cmp) series(r ld.Rung, elems []ld.Element, top, noCoils bool) {
 				if want := "WallClockTime, , LocalDateTime, " + dest; g.Kind != "fn" || g.Fn != "GSV" || g.Args != want {
 					c.problemf(r.Name, "element %+v, want GSV(%s)", g, want)
 				}
+				// The writer refused a call whose bindings do not read, so
+				// the ones that remain are copied in order.
+				outs, _ := localTimeOuts(e.Args)
+				for _, o := range outs {
+					mv, ok := c.next(r)
+					if !ok {
+						return
+					}
+					fn, args := localTimeOutCopy(e.Inst, o, c.logixRef(o.target))
+					if mv.Kind != "fn" || mv.Fn != fn || mv.Args != args {
+						c.problemf(r.Name, "element %+v, want %s(%s)", mv, fn, args)
+					}
+				}
 				if copyTo != "" {
 					m := localTimeElemRe.FindStringSubmatch(copyTo)
 					k := atoi(m[2])
