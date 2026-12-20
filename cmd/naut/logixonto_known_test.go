@@ -164,3 +164,22 @@ func TestLogixOnlineProjectKeepsWhatDifferedAtTheImport(t *testing.T) {
 		t.Errorf("the tag moved: exit %d, %d import(s):\n%s%s", code, len(f.imports), out, stderr)
 	}
 }
+
+// An export with no modules (not one Logix Designer writes: some tools do)
+// imports to a project with the Local module the writer gives every
+// project. Written onto that export untouched, it gives the export back,
+// the module named as kept: nothing a write onto an export sends is a
+// module.
+func TestLogixWriteOntoAnExportWithNoModules(t *testing.T) {
+	raw := readText(t, splitUpload(t))
+	i, j := strings.Index(raw, "<Modules>"), strings.Index(raw, "</Modules>")
+	if i < 0 || j < i {
+		t.Fatalf("the upload has no modules to take out:\n%s", raw)
+	}
+	up := saveUpload(t, raw[:i]+raw[j+len("</Modules>\n"):])
+	proj := importOf(t, up)
+	doc, stderr, code := ontoRun(t, proj, up)
+	if code != 0 || string(doc) != readText(t, up) || !strings.Contains(stderr, "kept as the controller has them (they differed at the import, and neither side has changed them since):\n  module Local\n") {
+		t.Errorf("exit %d, want the upload back and the module named:\n%s", code, stderr)
+	}
+}

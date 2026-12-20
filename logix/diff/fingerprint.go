@@ -152,6 +152,10 @@ func writeRung(b *strings.Builder, seq []rungNode) {
 // when it was touched, not what it is.
 var reEdited = regexp.MustCompile(` Edited(?:By|Date)="(?:[^"\\]|\\.)*"`)
 
+// AbsentSum is UploadSum of an item only the project holds: the upload's
+// side is that it has none.
+const AbsentSum = "absent"
+
 // itemSums fingerprints both sides of every item that is no program
 // routine, as Fingerprints does those. The two inputs have their tag values
 // cut out and a timer's state masked, so a running controller does not
@@ -196,6 +200,16 @@ func (c *cmp) itemSums(up, pr *rawItems) {
 	}
 	for i, it := range c.items {
 		key := it.Kind + " " + fold(it.Name)
+		if !it.InUpload && it.InProject && it.Kind != "routine" && !c.o.disagree[key] {
+			// only the project holds it (an export with no modules, and the
+			// Local module the writer gives every project): the upload's side
+			// is that it has none, so a base can record that it differed so
+			// at the import, and a change of either side since is one
+			if ps := sum(pr, pb, key); ps != "" {
+				c.items[i].UploadSum, c.items[i].ProjectSum = AbsentSum, ps
+			}
+			continue
+		}
 		if !it.InUpload || !it.InProject || it.Kind == "routine" && !strings.HasPrefix(key, "routine aoi:") || c.o.disagree[key] {
 			continue
 		}
