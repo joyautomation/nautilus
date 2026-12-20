@@ -115,6 +115,9 @@ func (im *importer) noteLostPresets() {
 		}
 		s := seenIn(prog.Routines)
 		for _, t := range prog.Tags {
+			if im.starts[prog.Name][strings.ToLower(t.Name)] && strings.EqualFold(t.DataType, "TIMER") {
+				continue // a tag of the project with the timer's init: nothing is lost
+			}
 			im.noteLostIn(prog.Name, t, s, false)
 		}
 		// A program tag of the same name hides the controller's.
