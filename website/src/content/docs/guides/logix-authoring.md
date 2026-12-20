@@ -1359,9 +1359,10 @@ means the controller's (an alias, another routine, a MESSAGE's configuration, a
 routine naut cannot read), and when the routine you send read the controller's
 tag until now: give the new tag another name, or download. A routine you do not
 send counts by its text on the controller, even if its file now declares the
-program's tag: that text meant the controller's tag, and which one Logix gives
-it after the edit has not been measured. Logix itself refuses such an import
-online, and nothing changes: it will not re-scope a reference online.
+program's tag: that text meant the controller's tag. naut refuses first. Where
+it was measured (a routine not sent that writes the controller's tag), Logix
+refuses such an import online too, and nothing changes: it does not re-scope a
+reference online.
 
 After the import, the new tag must hold what was sent. If a routine writes it, the
 value read is printed and not compared, except a preset (`PRE`) that no logic
