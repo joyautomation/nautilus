@@ -196,13 +196,19 @@ func TestKeepValuesOfATypePackedOtherwise(t *testing.T) {
 		{name: "a protected block whose data lacks a parameter", have: pkPanel(3), want: pkPanel(4), haveAOI: pkProtected, wantAOI: pkProtected, typ: "Blk", packed: "[1,5,[7,8]]",
 			named: pkStruct("Blk", `<DataValueMember Name="Go" DataType="BOOL" Value="1"/>`),
 			reset: "t1: in what the protected block Blk uses, " + moved + ", and the controller's export does not show every parameter of it, so its running value is lost"},
+		{name: "a protected block whose data has another parameter", have: pkPanel(3), want: pkPanel(4), haveAOI: pkProtected, wantAOI: pkProtected, typ: "Blk", packed: "[1,5,0,[7,8]]",
+			named: pkStruct("Blk", `<DataValueMember Name="Lvl" DataType="DINT" Value="50"/><DataValueMember Name="Out" DataType="DINT" Value="3"/>`),
+			reset: "t1: in what the protected block Blk uses, " + moved + ", and the controller's export has Out in it, which is no parameter of the project's block, so its running value is lost"},
+		{name: "a protected block with a date out of range", have: pkPanel(3), want: pkPanel(4), haveAOI: pkProtected, wantAOI: pkProtected, typ: "Blk", packed: "[1,5,[7,8]]",
+			named: pkStruct("Blk", strings.Replace(date("&lt;Date/Time value is out of range>"), `"At"`, `"Lvl"`, 1)),
+			reset: "t1: in what the protected block Blk uses, " + moved + ", and it holds a date out of range, which the controller's export does not spell, so its running value is lost"},
 		{name: "a protected block that states no parameter", have: pkPanel(3), want: pkPanel(4), haveAOI: pkNoParams, wantAOI: pkNoParams, typ: "Blk", packed: "[1,5,[7,8]]", named: lvl,
 			reset: "t1: in what the protected block Blk uses, " + moved + ", and the controller's export does not show every parameter of it, so its running value is lost"},
 		{name: "a protected block with no data by name", have: pkPanel(3), want: pkPanel(4), haveAOI: pkProtected, wantAOI: pkProtected, typ: "Blk", packed: "[1,5,[7,8]]",
 			reset: "t1: in what the protected block Blk uses, " + moved + ", and the controller's export does not show every parameter of it, so its running value is lost"},
 		{name: "an array of protected blocks", have: pkPanel(3), want: pkPanel(4), haveAOI: pkProtected, wantAOI: pkProtected, typ: "Blk", attrs: `Dimensions="1"`, packed: "[[1,5,[7,8]]]",
 			named: `<Array DataType="Blk" Dimensions="1"><Element Index="[0]">` + lvl + `</Element></Array>`,
-			reset: "t1: in what the protected block Blk uses, " + moved + ", and the controller's export does not show every parameter of it, so its running value is lost"},
+			reset: "t1: in what the protected block Blk uses, " + moved + ", and it is an array, whose parameters are not sent apart from its locals, so its running value is lost"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if c.typ == "" {

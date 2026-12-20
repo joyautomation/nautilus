@@ -787,8 +787,10 @@ The first release that keeps a structure's values by name where its bits moved
     - A block with such a type in a local keeps its parameters, and its locals
       start at the definition. The same goes for a source-protected block that
       uses such a type anywhere, since nautilus cannot see whether it stores
-      one. It sends no locals then; that Logix starts those at the definition
-      is not measured for a protected block.
+      one, where the export shows each of its parameters and no other;
+      otherwise the instance starts at the project's value. It sends no locals
+      then; that Logix starts those at the definition is not measured for a
+      protected block.
     - **These lose their running values and start at the project's:** an array
       of such block instances, a structure with an Add-On Instruction in it,
       and a structure with a hidden member of its own, a TIME, or a member of
@@ -801,5 +803,9 @@ The first release that keeps a structure's values by name where its bits moved
     type its report lists as `bit-host` (its bits are not as Studio lays them
     out). Without it this happens once: after that download the controller has
     the project's layout.
+  - **A Logix download sees a changed preset in a nested block you also renamed.**
+    It used to say "kept", and the instance went on with the old preset. Now its
+    parameters are kept and its locals start at the definition, as for a nested
+    block that kept its name.
 
 After that release, remove this paragraph.

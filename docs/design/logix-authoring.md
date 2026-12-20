@@ -2011,7 +2011,8 @@ The rule:
   the locals are in the packed L5K form alone. So the instance keeps its
   Decorated data: its parameters are the controller's, its locals start
   at the new definition (accumulators included). Presets are compared as
-  numbers, a nested AOI's locals included; other local initial values are
+  numbers, a nested AOI's locals included, each nested AOI with the one in its
+  place on the controller, whatever its name there; other local initial values are
   not compared. Reported as "parameters kept, locals start at the new
   definition (Delay's local t1.PRE 5000 → 2000)". No Decorated form, or
   one naming a local: reset whole, reported. Echo (v38 emulator, two
@@ -2065,7 +2066,8 @@ The rule:
   local by local, so a local whose type was renamed and repacked at once is
   seen too. A source-protected block does not show whether it stores a type
   it uses, so an instance of one that uses such a type goes the same way: its
-  parameters by name, when the export shows every one, and no locals. Not
+  parameters by name, when the export shows every one and no other (the block
+  may be another revision there), and no locals. Not
   measured: that Logix then starts those at the definition. The plan also
   names each type the download writes over with another layout ("data type
   Panel: packed otherwise than on the controller"), since the count of logic
