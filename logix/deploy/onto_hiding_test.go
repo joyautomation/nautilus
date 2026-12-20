@@ -117,14 +117,14 @@ func TestPlanOntoOnlineRefusesATagThatHides(t *testing.T) {
 		want                 string
 	}{
 		"one not sent, declares it": {upMain: "B := 1;", side: "B := FlowAlm;", want: says + "routine P/Side"},
-		"nobody else names it":     {upMain: "B := 1;"},
-		"the routine read it":      {upMain: "B := FlowAlm;", want: sent},
-		"the routine read it, ci":  {upMain: "B := FLOWALM;", want: sent},
-		"in a comment":             {upMain: "B := 1; (* FlowAlm *)"},
-		"a source-protected one":   {upMain: "B := 1;", extra: `<EncodedData EncodedType="Routine" Name="Enc" Type="RLL">AAAA</EncodedData>` + "\n", want: says + "routine P/Enc (source-protected: naut cannot read what it names)"},
-		"an SFC":                   {upMain: "B := 1;", extra: `<Routine Name="Seq" Type="SFC">` + "\n<SFCContent/>\n</Routine>\n", want: says + "routine P/Seq (SFC: naut cannot read what it names)"},
-		"a MESSAGE":                {ptags: msg, upMain: "B := 1;", want: says + "MESSAGE tag P.M1 (its LocalElement)"},
-		"a MESSAGE of another tag": {ptags: strings.Replace(msg, "flowalm[0]", "B", 1), upMain: "B := 1;"},
+		"nobody else names it":      {upMain: "B := 1;"},
+		"the routine read it":       {upMain: "B := FlowAlm;", want: sent},
+		"the routine read it, ci":   {upMain: "B := FLOWALM;", want: sent},
+		"in a comment":              {upMain: "B := 1; (* FlowAlm *)"},
+		"a source-protected one":    {upMain: "B := 1;", extra: `<EncodedData EncodedType="Routine" Name="Enc" Type="RLL">AAAA</EncodedData>` + "\n", want: says + "routine P/Enc (source-protected: naut cannot read what it names)"},
+		"an SFC":                    {upMain: "B := 1;", extra: `<Routine Name="Seq" Type="SFC">` + "\n<SFCContent/>\n</Routine>\n", want: says + "routine P/Seq (SFC: naut cannot read what it names)"},
+		"a MESSAGE":                 {ptags: msg, upMain: "B := 1;", want: says + "MESSAGE tag P.M1 (its LocalElement)"},
+		"a MESSAGE of another tag":  {ptags: strings.Replace(msg, "flowalm[0]", "B", 1), upMain: "B := 1;"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			up := strings.Replace(hidingDoc(c.ptags, c.upMain, c.side), "</Routines>", c.extra+"</Routines>", 1)

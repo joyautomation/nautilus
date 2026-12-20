@@ -134,7 +134,7 @@ func TestMadeValues(t *testing.T) {
 			said: "tag P.NewT, made by this edit: sent PRE 60000, reads every member 0; not compared, routine P/Main writes it|tag P.NewT, made by this edit: TimerEnable not compared, a wire drives it", bad: "tag P.NewT, made by this edit: PRE 60000 → 0 (sent → read), and no wire drives it"},
 		"a block's preset wired": {tag: "P.NewT", sent: madeBlock("NewT", "FBD_TIMER", "TimerEnable", "BOOL", "0", "PRE", "DINT", "60000"), read: madeBlock("NewT", "FBD_TIMER", "TimerEnable", "BOOL", "0", "PRE", "DINT", "0"), st: blockSheet("TONR", "NewT", "TimerEnable", "PRE"),
 			said: "tag P.NewT, made by this edit: sent PRE 60000, reads every member 0; not compared, routine P/Main writes it|tag P.NewT, made by this edit: PRE not compared, a wire drives it|tag P.NewT, made by this edit: TimerEnable not compared, a wire drives it"},
-		"gone after the edit":   {tag: "P.NewD", sent: dintTag("NewD", "500"), read: dintTag("Other", "500"), st: "B := NewD;", bad: "tag P.NewD, made by this edit: naut reads no value of it in what was sent or in what the controller holds"},
+		"gone after the edit": {tag: "P.NewD", sent: dintTag("NewD", "500"), read: dintTag("Other", "500"), st: "B := NewD;", bad: "tag P.NewD, made by this edit: naut reads no value of it in what was sent or in what the controller holds"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := &OntoPlan{Tags: []OntoItem{{Name: c.tag}}}
