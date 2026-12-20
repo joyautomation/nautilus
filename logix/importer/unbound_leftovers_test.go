@@ -60,3 +60,50 @@ func TestStLeftOutPinRoundTrips(t *testing.T) {
 		}
 	}
 }
+
+func stHeldProject(t *testing.T, body string) string {
+	t.Helper()
+	doc, diags, err := writer.WriteST("PROGRAM Main\nVAR\n  a : Hold := (Count := 9, Level := 7.25);\n  Go : BOOL;\n  Y : BOOL;\nEND_VAR\n"+body+"\nY := a.Q;\nEND_PROGRAM\n", writer.Options{Controller: "C", Libs: []string{heldLib}})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("write: %v %v", err, diags)
+	}
+	return string(mustImport(t, doc).Files["Main.st"])
+}
+
+// Rows of the stored value kept on an ST import: two ST calls of one
+// instance with only one passing its own parameter; the instance and the
+// parameter spelled in another case.
+func TestStOwnParameterRows(t *testing.T) {
+	// Only one call passes it: the instance's value is still carried.
+	src := stHeldProject(t, "a(Run := Go, Auto := TRUE, Count := 3, Level := a.Level);\na(Run := Go, Auto := TRUE, Count := 3, Level := 1.5);")
+	if !strings.Contains(src, "Level := 7.25") || strings.Contains(src, "Count := 9") {
+		t.Errorf("two calls, one own parameter (Level): want Level carried, Count not:\n%s", src)
+	}
+	// Another instance's parameter is a tag like any other: nothing carried.
+	src = stHeldProject(t, "a(Run := Go, Auto := TRUE, Count := 3, Level := 1.5);")
+	if strings.Contains(src, "Level := 7.25") || strings.Contains(src, "Count := 9") {
+		t.Errorf("no own parameter: nothing carried:\n%s", src)
+	}
+	// Another case of the instance and the parameter.
+	src = stHeldProject(t, "A(Run := Go, Auto := TRUE, Count := A.COUNT, Level := a.level);")
+	if !strings.Contains(src, "Count := 9") || !strings.Contains(src, "Level := 7.25") {
+		t.Errorf("instance and parameter in another case: want both carried:\n%s", src)
+	}
+}
+
+// The instance called in a ladder routine and in an ST routine of one
+// program is shared: the import refuses to split it (sharedInstance), so
+// the stored value is not at stake in either routine.
+func TestStOwnParameterAlsoInLadder(t *testing.T) {
+	doc := writeHeld(t, "PROGRAM P\nVAR\n  a : Hold := (Count := 9);\n  Y : BOOL;\nEND_VAR\nLD\n  RUNG r (* x *)\n    a:Hold() ( Y )\nEND_LD\nEND_PROGRAM\n", heldLib)
+	doc = []byte(addRoutine(string(doc), stRoutine("Hold(a, 1, 1, a.Count, 2.5);")))
+	p := mustImport(t, doc)
+	if ld := string(p.Files["P_MainRoutine.ld"]); !strings.Contains(ld, "shared-instance") {
+		t.Errorf("the ladder routine does not say the instance is shared:\n%s", ld)
+	}
+	for name, f := range p.Files {
+		if strings.HasSuffix(name, ".st") && strings.Contains(string(f), "Count := 9") {
+			t.Errorf("%s carries a value for a shared instance", name)
+		}
+	}
+}

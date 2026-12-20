@@ -70,3 +70,42 @@ END_PROGRAM
 		t.Errorf("diags = %+v", diags)
 	}
 }
+
+// The order of a call whose IN is left out: the enable the program set, then
+// the Reset computed from it, then the block's own instruction. A TOF has no
+// Reset line, only the enable and TOFR; TONR is not a type an ST program can
+// declare, so its branch is reached by no call.
+func TestLeftOutPinLineOrder(t *testing.T) {
+	doc, diags, err := WriteST(`PROGRAM Main
+VAR
+  u : TON;
+  f : TOF;
+  X : BOOL;
+END_VAR
+u.IN := X;
+u(PT := T#1S);
+f.IN := X;
+f(PT := T#1S);
+END_PROGRAM
+`, Options{Controller: "C"})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("write: %v %v", err, diags)
+	}
+	s := string(doc)
+	order := func(lines ...string) {
+		at := -1
+		for _, l := range lines {
+			i := strings.Index(s, l)
+			if i < 0 || i < at {
+				t.Errorf("%q is missing or out of order", l)
+				return
+			}
+			at = i
+		}
+	}
+	order("u.TimerEnable := X;", "u.Reset := NOT (u.TimerEnable);", "TONR(u);")
+	order("f.TimerEnable := X;", "TOFR(f);")
+	if strings.Contains(s, "f.Reset") {
+		t.Error("a TOF call has a Reset line")
+	}
+}
