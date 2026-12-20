@@ -3015,7 +3015,8 @@ the online edit, the editor and the download are to use the same plan.
   document made from it. A routine's clear part has no edit date: only the change
   counters show a change to its code, and an online edit beside protected code
   reads them again after its upload. One edit moves them by one step (ladder, ST
-  and FBD, Echo v38, 2026-12-20).
+  and FBD, and an ST routine with two new tags), an import of the routine as it
+  stands by none (Echo v38, 2026-12-20).
 
 **An online edit sends one routine of that plan** (`RunProjectEdit`).
 

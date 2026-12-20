@@ -1713,6 +1713,9 @@ claims:
       In CI against a stand-in for logixd and the controller. Run by hand on
       one emulated 5580 (38.11) in Run, 2026-12-16: a ladder, an ST and an FBD
       routine, one after the other.
+      Beside source-protected blocks and routines
+      on 2026-12-20: ladder and ST edits verified, and one with a second
+      edit in the same seconds was reported as unknown.
   - id: LGA-072
     claim: >-
       A one-file `naut logix deploy --online` with target.logix.host set reads

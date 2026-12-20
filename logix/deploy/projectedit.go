@@ -372,7 +372,7 @@ func (pe *preparedEdit) verify(ctx context.Context, o Options, e ProjectEdit, re
 		switch now, err := o.ChangeSignal(ctx); {
 		case err != nil:
 			rep.Warnings = append(rep.Warnings, "NOT CHECKED: whether something else changed on the controller in the same seconds, source-protected code too: its change counters could not be read after the edit: "+err.Error())
-		case !oneOnlineEdit(rep.signal, now):
+		case now != rep.signal && !oneOnlineEdit(rep.signal, now): // unmoved: nothing changed at all
 			v.diffs = append(v.diffs, "something else changed on the controller in the same seconds (its change counters did not move by this edit alone), and source-protected code can't be compared")
 		}
 	}

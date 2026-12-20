@@ -58,6 +58,7 @@ func TestOnlineEditBesideProtectedCode(t *testing.T) {
 		{name: "another edit in the same seconds", up: protectedUp, then: func(f *fakeAgent) { f.tookEdit() },
 			doubt: "its change counters did not move by this edit alone), and source-protected code can't be compared"},
 		{name: "a download in the same seconds", up: protectedUp, then: func(f *fakeAgent) { f.edits, f.downloads = 0, f.downloads+1 }, doubt: "something else changed on the controller"},
+		{name: "an edit Logix does not count", up: protectedUp, then: func(f *fakeAgent) { f.edits -= onlineEditStep }, says: protectedSaid},
 		{name: "the counters do not read", up: protectedUp, then: func(f *fakeAgent) { f.signalErr = errors.New("no answer") }, says: protectedSaid,
 			warns: "NOT CHECKED: whether something else changed on the controller in the same seconds"},
 		{name: "another edit, no protected code", up: plainUp, then: func(f *fakeAgent) { f.tookEdit() }},
