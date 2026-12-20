@@ -116,7 +116,6 @@ func TestLogixProgramScopeStructureStartsAtItsValues(t *testing.T) {
 	}
 }
 
-
 // progScopeRecL5X is a program whose one tag is a structure of structures:
 // a nested one, and a TIMER and a COUNTER member, with values.
 func progScopeRecL5X(prefix string) string {
