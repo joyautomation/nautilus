@@ -762,3 +762,43 @@ skipped (task logix-copy-rung-false). Before its tag:
 A Logix tag called `TRUE` or `FALSE` (any case) is read by Logix's structured text and FBD as the tag, where nautilus reads the literal. `naut logix import` now does not carry an ST routine, an FBD sheet, or an Add-On Instruction's ST or FBD body that names one by a bare name (a member `x.True`, a string and a comment name nothing): it is incomplete, with a note naming the tag and saying to rename it in Logix and export again. A ladder rung that names the tag comes in as before, the tag as `True_`, with a note that `naut logix write` refuses that name until it is renamed. `naut logix write` no longer sends `EQ(b, TRUE)` or `NE(b, FALSE)` (either side, any case) as the word, which Logix would read as a tag of that name: it is refused by line, and says to use a contact on `b`. Every other BOOL literal already went as 1 or 0.
 
 After that release, remove this paragraph.
+
+The first release that keeps a structure's values by name where its bits moved
+(task logix-kept-values-bit-layout). Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries this line:**
+  - **A Logix download says when a type's bits sit in other places than on the
+    controller**, after you edited a `@logix bit` number, or somebody changed
+    the type in Studio since the import. It used to say "kept" and send the
+    controller's packed data under the new layout, so the download failed, or a
+    block's local could start with a value on the wrong bit. Now the plan says
+    "kept by name", and each value goes to the member of that name. A block with
+    such a type in a local keeps its parameters, and its locals start at the
+    definition. A value that cannot go by name starts at the project's value,
+    and the plan names the tag and says its running value is lost.
+  - **A project imported before `@logix bit` existed** does not say where a
+    type's BOOLs sit. You can tell by its `lib/logix_types.st`: types with
+    BOOL members and no `@logix bit` anywhere. Its first download writes each
+    such type on the controller over as plain BOOLs, and the plan names each
+    type ("packed otherwise than on the controller"). What that does to the
+    values:
+    - A structure with such a type goes "by name" and keeps its values.
+    - A block with such a type in a local keeps its parameters, and its locals
+      start at the definition. The same goes for a source-protected block that
+      uses such a type anywhere, since nautilus cannot see whether it stores
+      one. It sends no locals then; that Logix starts those at the definition
+      is not measured for a protected block.
+    - **These lose their running values and start at the project's:** an array
+      of such block instances, a structure with an Add-On Instruction in it,
+      and a structure with a hidden member of its own, a TIME, or a member of
+      type ALARM_DIGITAL, PIDE, MESSAGE or a module's.
+
+    The plan lists each tag before you confirm. To avoid it, import the
+    controller again from a fresh export, into a new folder, and carry your
+    edits over: an import writes its files over the ones in its folder. The new
+    import states the controller's layout, so all of these are kept, but for a
+    type its report lists as `bit-host` (its bits are not as Studio lays them
+    out). Without it this happens once: after that download the controller has
+    the project's layout.
+
+After that release, remove this paragraph.
