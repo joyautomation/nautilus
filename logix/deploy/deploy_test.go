@@ -73,6 +73,12 @@ type fakeAgent struct {
 	// hook, when set, sees each request before it is answered (#1404:
 	// a caller that goes away mid-call).
 	hook func(r *http.Request)
+	// mu makes the agent answer one request at a time, as the real one's
+	// session does: a call its caller abandoned is still being answered
+	// while the deploy makes the next, and both reach files, running, mode
+	// and plan. Taken after hook (which may block), and let go around
+	// plan.opening and plan.is (which the tests write, and may call back).
+	mu sync.Mutex
 	// callsMu guards calls: a call its caller abandoned is still being
 	// answered while the deploy makes the next one.
 	callsMu sync.Mutex
@@ -162,6 +168,8 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 	if f.hook != nil {
 		f.hook(r)
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	if r.Method != http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v1/sessions/") {
 		f.callsMu.Lock()
