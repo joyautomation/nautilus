@@ -407,7 +407,11 @@ func execStmt(ctx *EvalCtx, s Stmt) error {
 				}
 				continue
 			}
-			if err := writeLValue(ctx, out.Target, inst.Slots[out.SlotIdx]); err != nil {
+			v := inst.Slots[out.SlotIdx]
+			if out.Wrap != nil && v.Kind == TypeInt {
+				v.I = out.Wrap.Apply(v.I)
+			}
+			if err := writeLValue(ctx, out.Target, v); err != nil {
 				return err
 			}
 		}

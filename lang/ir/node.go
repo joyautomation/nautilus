@@ -330,6 +330,11 @@ type FBInput struct {
 type FBOutput struct {
 	SlotIdx int
 	Target  LValue
+	// Wrap, when set, cuts an integer output to the target's declared
+	// width, as an assignment of it does (#782): a builtin's output has no
+	// width of its own (LOCAL_TIME's YEAR, a counter's CV), so `YEAR => s`
+	// into a SINT stores what `s := lt.YEAR` does, not 2026.
+	Wrap *Wrap
 }
 
 // Exit and Continue — loop control.

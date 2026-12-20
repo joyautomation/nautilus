@@ -467,6 +467,8 @@ After that release, remove this paragraph.
 
 #1999: `naut logix write` gives a tag to every name in a ladder or diagram program's variable list (`VAR A, B : BOOL; END_VAR`, also over several lines, in a program, a block's parameters and locals); it used to write only the last one's tag and say nothing. Deleting one name of such a list in the editor removes only that name and keeps the declaration's type and initial value. Remove this line after that release.
 
+A ladder or ST `out => tag` of a builtin's integer output with no declared width (LOCAL_TIME's YEAR, a counter's CV) into a SINT, USINT or INT now stores what `tag := fb.out` does, the value cut to the tag's width; it used to store it whole, a value the tag cannot hold. What check accepts is unchanged. Remove this line after that release.
+
 #1894: the first release where a tag-value write to a running Logix
 controller needs `target.logix.writes`. Before its tag:
 
@@ -486,6 +488,8 @@ controller needs `target.logix.writes`. Before its tag:
 After that release, remove this paragraph.
 
 #2000: `naut logix write` copies a ladder `LOCAL_TIME` call's `PIN => tag` outputs right after its clock read (MOVE, and a DIV by 1000 for MILLISECOND), so a rung that is false leaves the tag alone; it used to write the clock read and drop the copy without a word. A target the data box `{ tag := out }` would refuse (a BOOL, a SINT or INT, a number or expression, MILLISECOND into a REAL), an output the instance has not, an input and an ST `lt(YEAR => D)` are refused by name. Remove this line after that release.
+
+#2001: `naut logix write` and the variables panels read a declaration whole, up to its `;`, so a name, its colon, its type or a comma on another line is no longer dropped without a word; a panel deletes only a declaration it can cut on its own line and says why when it cannot. Remove this line after that release.
 
 #1912: the first release where the Logix writer writes a mid-rung coil
 and checks the right rail. Before its tag:
