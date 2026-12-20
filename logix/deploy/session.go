@@ -590,6 +590,9 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 		}
 		j = judgeCodeValues(code, s.ctrl, base)
 	}
+	for _, n := range j.notes {
+		s.log("%s", n)
+	}
 	if len(j.diffs) > 0 {
 		rep.CodeDiffs = j.diffs
 		return done(&NeedsDownloadError{Values: j.diffs})
@@ -779,6 +782,7 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 	// An online edit writes no tag data: what the controller held before
 	// it, it holds still.
 	rep.HeldPresets = j.held
+	rep.stampPresets(s.ctrl)
 	s.rebase(wctx, true, rep)
 	s.log("online edit live and verified: %s/%s replaced online, controller %s, %s", s.prog, s.rout, after, time.Since(started).Round(time.Millisecond))
 	return done(nil)

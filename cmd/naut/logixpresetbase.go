@@ -51,7 +51,13 @@ func holdPresets(dir string, rep *deploy.Report, err error) (line, warning strin
 		}
 		b = deploy.NewBase()
 	}
-	if !b.HoldPresets(rep.HeldPresets) {
+	// The record is the controller's own fact: stamped with the upload's, so
+	// that another controller does not believe it (deploy.Report.PresetController).
+	stamped := rep.PresetController != "" && (b.Controller != rep.PresetController || b.Processor != rep.PresetProcessor)
+	if stamped {
+		b.Controller, b.Processor = rep.PresetController, rep.PresetProcessor
+	}
+	if !b.HoldPresets(rep.HeldPresets) && !stamped {
 		return "", ""
 	}
 	if werr := b.Write(dir); werr != nil {

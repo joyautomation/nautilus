@@ -1230,6 +1230,14 @@ changes only the name, and everything else in the file is still believed, so use
 it for a rename and nothing else. For another controller, run `naut logix import`
 from its export, which writes the project's source files again.
 
+A one-routine project's file holds only its timer and counter presets, and
+names its controller the same way (every verified download or online edit
+writes it). An online edit of another controller does not believe those
+presets: it judges as with no record, refusing a preset the project and the
+controller differ on, and says so; a verified download or online edit then
+records them for that controller. For a renamed one,
+`naut logix base --controller NewName --from now.L5X` works on this file too.
+
 A project without the file, or with one that does not read (a merge conflict left
 in it, a format this version does not know), counts as having no base. A routine
 that differs, or that the controller does not have, is then refused until you
