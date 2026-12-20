@@ -115,6 +115,7 @@ logix/programs
 logix/rail
 logix/reset
 logix/restart
+logix/rung-order
 logix/st
 logix/st-source
 logix/string-unmeasured

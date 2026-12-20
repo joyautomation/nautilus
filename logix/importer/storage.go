@@ -99,15 +99,16 @@ type scopedTag struct{ scope, name string }
 
 // aliasIndex is the export's program tags and its alias links, both ways.
 type aliasIndex struct {
-	own   map[scopedTag]bool
-	links map[scopedTag][]scopedTag
+	own    map[scopedTag]bool
+	links  map[scopedTag][]scopedTag
+	target map[scopedTag]string // what an alias stands for, as it is written
 }
 
 func (im *importer) aliases() *aliasIndex {
 	if im.aliasIdx != nil {
 		return im.aliasIdx
 	}
-	x := &aliasIndex{own: map[scopedTag]bool{}, links: map[scopedTag][]scopedTag{}}
+	x := &aliasIndex{own: map[scopedTag]bool{}, links: map[scopedTag][]scopedTag{}, target: map[scopedTag]string{}}
 	c := im.file.Controller
 	for _, p := range c.Programs {
 		for _, tg := range p.Tags {
@@ -119,6 +120,7 @@ func (im *importer) aliases() *aliasIndex {
 			a, b := x.at(program, tg.Name), x.at(program, baseOf(target))
 			x.links[a] = append(x.links[a], b)
 			x.links[b] = append(x.links[b], a)
+			x.target[a] = target
 		}
 	}
 	for _, tg := range c.Tags {
@@ -193,6 +195,21 @@ func (rt *routine) paramNames(base string) []string {
 		}
 	}
 	return out
+}
+
+// aliasOf is what the alias this routine names b stands for (an Alias
+// parameter's in an Add-On Instruction), "" for a tag that is none.
+func (rt *routine) aliasOf(b string) string {
+	if rt.sc.routine == nil {
+		for _, p := range rt.sc.params {
+			if strings.EqualFold(p.TagType, "Alias") && strings.EqualFold(p.Name, b) {
+				return strings.TrimSpace(p.AliasFor)
+			}
+		}
+		return ""
+	}
+	x := rt.im.aliases()
+	return x.target[x.at(rt.sc.routine.Owner, b)]
 }
 
 // aliasNames is every name this routine can give the tag base, an alias of

@@ -55,7 +55,10 @@ type rungCtx struct {
 type midWrite struct{ src, logix string }
 
 // outCopy is one `Out => tag` of a call, copied on a rung after the call's.
-type outCopy struct{ inst, out, target string }
+type outCopy struct {
+	inst, out, target string
+	at                int // its rung in post
+}
 
 func (lw *lowered) rung(r ld.Rung, notes string) {
 	// A rung kept as Logix text goes back as that text, unchanged, never
@@ -82,6 +85,9 @@ func (lw *lowered) rung(r ld.Rung, notes string) {
 	// it would not be, and series never produces one.
 	text += coils
 	c.segments = append(c.segments, text)
+	if !c.checkLate() {
+		return
+	}
 
 	comment := rungComment(notes, r.Comment)
 	// A ( RETURN ) is a TND, which ends the routine: the helpers that run
@@ -1033,7 +1039,7 @@ func (c *rungCtx) edge(e ld.Element, head, top bool) string {
 	out := st + "_Q"
 	c.genEdgeTag(st)
 	c.genEdgeTag(out)
-	c.pre = append(c.pre, rungOut{Text: "XIC(" + ref + ")" + instr + "(" + st + "," + out + ")", Source: c.r.Name, Line: c.r.Line})
+	c.pre = append(c.pre, rungOut{Text: "XIC(" + ref + ")" + instr + "(" + st + "," + out + ")", Source: c.r.Name, Line: c.r.Line, ahead: out})
 	return "XIC(" + out + ")"
 }
 
@@ -1152,7 +1158,7 @@ func (c *rungCtx) block(e ld.Element, top, isLast bool) (text, cont string, ok b
 			// The dialect's resettable timer: Reset clears the timer at the
 			// call, so the RES rung runs ahead of the timer's rung — the
 			// Logix free-running-pulse shape, XIC(t.DN)RES(t) then TON(t).
-			c.pre = append(c.pre, rungOut{Text: cond + "RES(" + e.Inst + ")", Source: c.r.Name, Line: c.r.Line})
+			c.pre = append(c.pre, rungOut{Text: cond + "RES(" + e.Inst + ")", Source: c.r.Name, Line: c.r.Line, ahead: e.Inst})
 		} else {
 			// After the count, so a reset in the same scan as a count edge
 			// wins — R is dominant in the IEC block.
@@ -1276,11 +1282,11 @@ func (c *rungCtx) preset(e ld.Element, st, val string) bool {
 			tag.Presets[idx] = lit
 			if c.lw.computedIdx[strings.ToLower(instBase)] {
 				c.lw.notePreMove(instBase)
-				c.pre = append(c.pre, rungOut{Text: "MOVE(" + strconv.FormatInt(lit, 10) + "," + e.Inst + ".PRE)", Source: c.r.Name, Line: c.r.Line})
+				c.pre = append(c.pre, rungOut{Text: "MOVE(" + strconv.FormatInt(lit, 10) + "," + e.Inst + ".PRE)", Source: c.r.Name, Line: c.r.Line, ahead: e.Inst})
 			}
 		default:
 			c.lw.notePreMove(instBase)
-			c.pre = append(c.pre, rungOut{Text: "MOVE(" + strconv.FormatInt(lit, 10) + "," + e.Inst + ".PRE)", Source: c.r.Name, Line: c.r.Line})
+			c.pre = append(c.pre, rungOut{Text: "MOVE(" + strconv.FormatInt(lit, 10) + "," + e.Inst + ".PRE)", Source: c.r.Name, Line: c.r.Line, ahead: e.Inst})
 		}
 		return true
 	}
@@ -1292,7 +1298,7 @@ func (c *rungCtx) preset(e ld.Element, st, val string) bool {
 			typ := strings.ToUpper(strings.TrimSpace(v.Type))
 			if st == "TIMER" && typ == "TIME" || st == "COUNTER" && (typ == "SINT" || typ == "INT" || typ == "DINT") {
 				c.lw.notePreMove(preKey(instBase, literalIdx, idx))
-				c.pre = append(c.pre, rungOut{Text: "MOVE(" + val + "," + e.Inst + ".PRE)", Source: c.r.Name, Line: c.r.Line})
+				c.pre = append(c.pre, rungOut{Text: "MOVE(" + val + "," + e.Inst + ".PRE)", Source: c.r.Name, Line: c.r.Line, ahead: e.Inst})
 				return true
 			}
 		}
@@ -1304,7 +1310,7 @@ func (c *rungCtx) preset(e ld.Element, st, val string) bool {
 			if d, ok := c.lw.vars[strings.ToLower(v)]; ok {
 				if typ := strings.ToUpper(strings.TrimSpace(d.Type)); typ == "SINT" || typ == "INT" || typ == "DINT" {
 					c.lw.notePreMove(preKey(instBase, literalIdx, idx))
-					c.pre = append(c.pre, rungOut{Text: "MOVE(" + v + "," + e.Inst + ".PRE)", Source: c.r.Name, Line: c.r.Line})
+					c.pre = append(c.pre, rungOut{Text: "MOVE(" + v + "," + e.Inst + ".PRE)", Source: c.r.Name, Line: c.r.Line, ahead: e.Inst})
 					return true
 				}
 			}

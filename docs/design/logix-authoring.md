@@ -830,7 +830,19 @@ leaves out is the instance's own parameter (`inst.In`, which stores its
 value back unchanged; measured on a v38 controller, #1977), and a call with a rung
 condition in front of it moves to a helper rung so the instruction sits
 first — with one copy rung per `=>` binding (`l5x.OutputCopy`; a call the
-controller can skip holds its targets by its stored `EnableIn`). `VAR_EXTERNAL` inside a
+controller can skip holds its targets by its stored `EnableIn`). The copy
+rungs run after the whole rung, so a rung whose elements after the call
+name a target (by any road: a member or element, the structure, an index
+a tag gives, an alias; another member, bit or literal element is other
+storage; `l5x.NamesTag`) or store into the output it copies is refused
+(`logix/rung-order`): the controller would read the scan before's value,
+or copy the store, where nautilus has the call's. So is a rung that
+writes, or copies, ahead of its element what a rung the writer sets ahead
+of it reads (a preset MOVE, a TONR's reset, an edge's one-shot); the
+import does not fold such a copy, preset or edge, by the same test. Not
+covered: a read ahead of a block of what its set-ahead rung sets
+(`GT(k.PV, 2) k:CTU(PV := D)`), which goes with the counter's reset order.
+`VAR_EXTERNAL` inside a
 block is refused (an AOI sees only its parameters). The L5X reader's
 `LogicOf` includes AOI definitions, so drift and the deploy diff see a
 changed block, and a changed definition forces a download: Logix does
