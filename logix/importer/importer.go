@@ -291,6 +291,7 @@ func lowerExport(f *l5x.File, opts Options, refused map[rungAt]*refusal) (*impor
 			}
 		}
 	}
+	im.noteLostPresets()
 	return im, nil
 }
 
