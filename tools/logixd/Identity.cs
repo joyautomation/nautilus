@@ -2,6 +2,7 @@
 // FactoryTalk Linx saved at an address still the one that answers there?
 // And its routed sibling behind POST /v1/route-identity (#1762): which
 // controller answers at the END of a comm path that goes through a bridge?
+// WhoAsync asks both for logixd itself, right before a download.
 //
 // FT Linx's configuration is a SAVED topology, not a live one. A controller
 // that was swapped, re-imaged or re-flashed keeps its old row (an old
@@ -126,7 +127,7 @@ public static class IdentityProbe
     // routing ONE fixed request through the first hop: an Unconnected Send
     // (0x52, to the Connection Manager) carrying Get_Attributes_All (0x01)
     // on the Identity object, instance 1 (#1762). Identity is the only thing
-    // read, and nothing else can be: the service bytes are constants here,
+    // a caller can have read: the service bytes are constants here,
     // and the request names only a comm path, whose hops become port
     // segments (Route). The path must be one the agent may reach (RouteRefusal).
 
@@ -214,9 +215,19 @@ public static class IdentityProbe
     /// Send to the Connection Manager, embedding Get_Attributes_All on
     /// Identity instance 1, routed by <paramref name="route"/> (Route's output).
     /// </summary>
-    public static byte[] RouteRequest(byte[] route)
+    public static byte[] RouteRequest(byte[] route) =>
+        RoutedRead([0x01, 0x02, 0x20, 0x01, 0x24, 0x01], route); // Get_Attributes_All, class 1, instance 1
+
+    /// <summary>
+    /// The other request logixd itself sends before a download (WhoAsync),
+    /// never route-identity's: Get_Attributes_All on class 0x64 instance 1,
+    /// whose answer holds the name of the controller's project.
+    /// </summary>
+    public static byte[] ProjectNameRequest(byte[] route) =>
+        RoutedRead([0x01, 0x02, 0x20, 0x64, 0x24, 0x01], route); // Get_Attributes_All, class 0x64, instance 1
+
+    static byte[] RoutedRead(byte[] embedded, byte[] route)
     {
-        byte[] embedded = [0x01, 0x02, 0x20, 0x01, 0x24, 0x01]; // Get_Attributes_All, class 1, instance 1
         var mr = new List<byte>
         {
             0x52, 0x02, 0x20, 0x06, 0x24, 0x01, // Unconnected Send, class 6 (Connection Manager), instance 1
@@ -251,6 +262,9 @@ public static class IdentityProbe
     /// the same cap on probes in flight as ListIdentity.
     /// </summary>
     public static Task<(byte[]? Reply, string? Why)> RouteAsync(IPAddress ip, int port, byte[] route, CancellationToken ct) =>
+        RoutedAsync(ip, port, RouteRequest(route), ct);
+
+    static Task<(byte[]? Reply, string? Why)> RoutedAsync(IPAddress ip, int port, byte[] req, CancellationToken ct) =>
         ExchangeAsync(ip, port, async (stream, token) =>
         {
             var reg = new byte[4];
@@ -263,7 +277,6 @@ public static class IdentityProbe
             if (BinaryPrimitives.ReadUInt16LittleEndian(regReply) != 0x0065 || status != 0 || session == 0)
                 throw new RefusedException($"RegisterSession was refused (encapsulation status {status:x})");
 
-            var req = RouteRequest(route);
             byte[] send = [.. Header(0x006F, req.Length, session), .. req];
             await stream.WriteAsync(send, token);
             var reply = await ReadReplyAsync(stream, token);
@@ -274,6 +287,39 @@ public static class IdentityProbe
             catch (Exception ex) when (ex is IOException or OperationCanceledException) { }
             return reply;
         }, ct);
+
+    /// <summary>
+    /// Who answers at the end of <paramref name="path"/> now, for the check
+    /// right before a download (PlanCheck.cs): the Identity and the project's
+    /// name by the two fixed reads above, for a path RouteRefusal lets
+    /// through. A path that ends at the first hop (`driver\&lt;address&gt;`, a
+    /// CompactLogix 5380) is asked with ListIdentity, under its own rule, and
+    /// its project's name is not read. A path neither rule allows, or no
+    /// answer, is said and never thrown.
+    /// </summary>
+    public static async Task<Live> WhoAsync(string? path, IReadOnlyList<string> allowlist, Func<IEnumerable<string>> linxXml, int port, CancellationToken ct)
+    {
+        if (FirstHop(path) is not { } ip)
+        {
+            const string unread = "logixd can't read it over this comm path (no IPv4 address after the driver)";
+            return new(null, unread, null, unread);
+        }
+        if (CommGuard.Normalize(path).Split('\\', '/').Length == 2)
+        {
+            const string direct = "logixd reads it over a routed comm path only";
+            if (Refusal(ip.ToString(), allowlist, linxXml) is { } no) return new(null, no, null, direct);
+            var (listed, none) = await ProbeAsync(ip, port, ct);
+            var (lw, lwhy) = listed is null ? (null, none) : PlanCheck.ListedIdentity(listed);
+            return new(lw, lwhy, null, direct);
+        }
+        if (RouteRefusal(path, allowlist, linxXml) is { } why) return new(null, why, null, why);
+        var route = Route(path)!;
+        var (id, noId) = await RouteAsync(ip, port, route, ct);
+        var (who, noWho) = id is null ? (null, noId) : PlanCheck.RoutedIdentity(id);
+        var (named, noName) = await RoutedAsync(ip, port, ProjectNameRequest(route), ct);
+        var (name, noController) = named is null ? (null, noName) : PlanCheck.RoutedProjectName(named);
+        return new(who, noWho, name, noController);
+    }
 
     /// <summary>An encapsulation header: command, body length, session; status, context and options 0.</summary>
     static byte[] Header(ushort command, int length, uint session)

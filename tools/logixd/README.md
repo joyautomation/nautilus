@@ -284,9 +284,9 @@ a new `LdSdkServer` since it started.
 | GET | `/v1/files`, `/v1/workdir` | listing, root |
 | POST/GET/DELETE | `/v1/sessions[/{id}]` | open, list, close a project |
 | POST | `/v1/create` | new project |
-| POST | `/v1/convert` | ACD ↔ L5K ↔ L5X, by extension |
+| POST | `/v1/convert` | ACD ↔ L5K ↔ L5X, by extension. Answers the written file's `sha256` |
 | POST | `/v1/upload-to-new` | upload a controller into a new project |
-| POST | `/v1/sessions/{id}/save` | save, or save-as another format |
+| POST | `/v1/sessions/{id}/save` | save, or save-as another format. Answers the written file's `sha256` |
 | POST | `/v1/sessions/{id}/build` | compile (v37+) |
 | GET | `/v1/sessions/{id}/executables` | every routine and AOI, as XPaths |
 | POST | `/v1/sessions/{id}/partial-export` | component → L5X |
@@ -294,7 +294,7 @@ a new `LdSdkServer` since it started.
 | POST | `/v1/sessions/{id}/partial-import-with-target` | component import, **online capable** |
 | POST | `/v1/sessions/{id}/import-rungs` | rung range, **online capable** |
 | POST/GET | `/v1/sessions/{id}/comm-path`, `/state`, `/online`, `/offline`, `/mode` | controller connection |
-| POST | `/v1/sessions/{id}/download` | **stops the controller** |
+| POST | `/v1/sessions/{id}/download` | **stops the controller**. `expect` says what its plan was made on: [checked first](#the-check-before-a-download) |
 | POST | `/v1/sessions/{id}/tag/get`, `/tag/set` | one tag, offline or online |
 
 ### The online-edit endpoints
@@ -355,10 +355,43 @@ that never landed.
 None of that makes this safe to expose to a plant network. It is an agent
 for a trusted host on a trusted link.
 
+## The check before a download
+
+`POST /download` and `POST /mode` may carry `expect`, what the caller's plan
+was made on. Right before the write, under the session's lock, logixd compares
+it with what is there (`PlanCheck.cs`). Every field is optional:
+
+| Field | Compared with |
+|---|---|
+| `sha256` | the file, hashed at `POST /v1/sessions` while it was held against writers and the SDK copied it. The SDK never reads the file again |
+| `changes` | how many calls changed the open project since: imports and tag writes, failed ones too (not a build, not a comm path) |
+| `commPath` | the path stored in the open project |
+| `serial`, `vendor`, `product` | the Identity object of the controller at the end of that path |
+| `controller` | the name of the project it holds: class 0x64, instance 1 |
+| `state` | `run` or `stopped`, from the Identity's status word |
+
+Anything that answers and differs is 409 `plan_mismatch`, every difference in
+the message, and the controller was not asked to change. Anything that does not
+answer, or that `expect` leaves out, is no refusal: `/download` answers `check`,
+with `checked` and `notChecked` (each with why). A request without `expect`
+goes as it always did. `/v1/health` says `checksPlan: true`; an older logixd
+ignores `expect`.
+
+The two reads are fixed requests (`Identity.cs`), each sent once, only over a
+path `/v1/route-identity` would take. A path that ends at its first hop is
+asked with ListIdentity, and its project's name is not read. The status
+word's values were measured on an emulated 5580 (v38): Run `3060`, Program
+`3070`, Test `B060` (stopped); any other counts as not answered. So does any
+answer of class 0x64 that is not a Logix name.
+
+What it cannot see: a controller swapped between these reads and the SDK's own
+connection, and other logic on the same controller.
+
 ## Tests
 
 - `logix/logixd/client_test.go` — the Go client, against a fake agent.
-- `tools/logixd.Tests` — the allowlist (`CommGuard.cs`) and a scan of
+- `tools/logixd.Tests` — the allowlist (`CommGuard.cs`), the check before a
+  download (`PlanCheck.cs`) and a scan of
   `Program.cs` that fails when an endpoint reaches a controller without
   asking it, or an SDK call is unclassified. Needs no Rockwell software:
   `dotnet test tools/logixd.Tests` (CI job `logixd-guard`).

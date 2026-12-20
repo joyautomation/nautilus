@@ -42,6 +42,15 @@ public sealed class Session : IAsyncDisposable
     /// holds it. A failure after it is gone is sdk_service_stopped (#1759).</summary>
     public int[]? SdkPids { get; } = SdkFault.ServerPids();
     public DateTimeOffset LastUsed { get; private set; } = DateTimeOffset.UtcNow;
+    /// <summary>The sha256 of the file this project was opened from, taken
+    /// while the SDK copied it (PlanCheck.cs).</summary>
+    public string Sha256 { get; }
+    /// <summary>The calls that changed the open project since, failed ones
+    /// too. A build or a comm path is no change.</summary>
+    public int Changes { get; private set; }
+
+    /// <summary>Counts a change. Called inside RunAsync, before the SDK is.</summary>
+    public void Changing() => Changes++;
 
     // One operation at a time per project: the SDK permits concurrency
     // ACROSS projects, never within one.
@@ -51,8 +60,8 @@ public sealed class Session : IAsyncDisposable
     /// <summary>An operation is running on this project right now.</summary>
     public bool Busy => _gate.CurrentCount == 0;
 
-    public Session(string id, string projectPath, LogixProject project, CollectingLogger log)
-        => (Id, ProjectPath, Project, Log) = (id, projectPath, project, log);
+    public Session(string id, string projectPath, LogixProject project, CollectingLogger log, string sha256)
+        => (Id, ProjectPath, Project, Log, Sha256) = (id, projectPath, project, log, sha256);
 
     /// <summary>Runs one operation against this project, serialized.</summary>
     public async Task<T> RunAsync<T>(Func<LogixProject, Task<T>> op, CancellationToken ct)
@@ -134,8 +143,11 @@ public sealed class SessionStore : IAsyncDisposable
                     "so two sessions on one path would silently overwrite each other");
 
             var log = new CollectingLogger();
+            // Held until the SDK has its copy: what is hashed is what it read.
+            using var file = PlanCheck.Hold(full);
+            var sha256 = PlanCheck.Hash(file);
             var project = await open(log);
-            var session = new Session(Guid.NewGuid().ToString("N")[..12], full, project, log);
+            var session = new Session(Guid.NewGuid().ToString("N")[..12], full, project, log, sha256);
             _sessions[session.Id] = session;
             return session;
         }

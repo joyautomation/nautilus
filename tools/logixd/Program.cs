@@ -254,7 +254,7 @@ static IResult Fail(Exception ex, CollectingLogger? log, int[]? before = null)
     var chain = SdkFault.Chain(ex);
     // logixd's own refusals, by exact class: a subclass (ObjectDisposed is
     // an InvalidOperation) is not one of ours.
-    var ours = ex is CommPathRefusedException or ArgumentException
+    var ours = ex is CommPathRefusedException or PlanMismatchException or ArgumentException
         || ex.GetType() == typeof(FileNotFoundException) || ex.GetType() == typeof(InvalidOperationException);
     if (!ours && SdkFault.Decide(chain, before ?? SdkFault.CallPids.Value, SdkFault.ServerPids,
             () => Thread.Sleep(1500)) is { } down)
@@ -267,6 +267,7 @@ static IResult Fail(Exception ex, CollectingLogger? log, int[]? before = null)
     var (status, kind, fatal) = ex switch
     {
         CommPathRefusedException => (StatusCodes.Status403Forbidden, "forbidden", false),
+        PlanMismatchException => (StatusCodes.Status409Conflict, "plan_mismatch", false),
         OperationFailedException => (StatusCodes.Status409Conflict, "operation_failed", false),
         OperationNotPerformedException => (StatusCodes.Status502BadGateway, "operation_not_performed", true),
         LogixSdkException => (StatusCodes.Status500InternalServerError, "sdk", true),
@@ -307,6 +308,19 @@ async Task GuardController(Session s, ControllerAccess access, CancellationToken
 // not plainly offline (Unknown counts as online: fail closed).
 async Task<bool> NotOffline(Session s, CancellationToken ct) =>
     !CommGuard.IsOffline((await s.Project.ReadConnectedStateAsync(ct)).ToString());
+
+// DemandPlan compares what a request's plan was made on with the open
+// project and the controller its comm path reaches (PlanCheck.cs), and
+// refuses a difference with PlanMismatchException. It runs under the
+// session's gate, after GuardController and right before ControllerWrite:
+// nothing is changed yet. A request with no plan is not checked.
+async Task<PlanChecked?> DemandPlan(Session s, Expect? e, CancellationToken ct)
+{
+    if (e is null) return null;
+    var path = await s.Project.GetCommunicationsPathAsync(ct);
+    var live = await IdentityProbe.WhoAsync(path, commGuard.Allowlist, LinxXml, IdentityProbe.Port, ct);
+    return PlanCheck.Demand(e, s.Sha256, s.Changes, path, live);
+}
 
 static IResult Forbidden(string why) =>
     Results.Json(new { ok = false, error = new { kind = "forbidden", message = why, fatal = false } },
@@ -512,6 +526,9 @@ app.MapGet("/v1/health", () => Results.Json(new
         // the projects the sessions held.
         sdkService = SdkFault.ServiceState(SdkFault.ServerPids()),
         sdkServiceRestarts = SdkFault.Restarts,
+        // A download and a mode change compare "expect" with what is here
+        // now (PlanCheck.cs). An older logixd reads past it.
+        checksPlan = true,
     },
 }));
 
@@ -545,7 +562,7 @@ app.MapPost("/v1/sessions", async (OpenReq req, CancellationToken ct) =>
         var projectPath = Resolve(req.Project);
         var s = await sessions.OpenAsync(projectPath,
             log => LogixProject.OpenLogixProjectAsync(projectPath, log, ct), ct);
-        return Ok(new { session = s.Id, project = s.ProjectPath, openedAt = s.OpenedAt }, s.Log);
+        return Ok(new { session = s.Id, project = s.ProjectPath, openedAt = s.OpenedAt, sha256 = s.Sha256 }, s.Log);
     }
     catch (Exception ex) { return Fail(ex, null); }
 });
@@ -584,7 +601,7 @@ app.MapPost("/v1/convert", async (ConvertReq req, CancellationToken ct) =>
                 return 0;
             }, ct);
             var len = new FileInfo(output).Length;
-            return Ok(new { input = req.Input, output = req.Output, bytes = len, detailedL5x = req.DetailedL5x }, s.Log);
+            return Ok(new { input = req.Input, output = req.Output, bytes = len, detailedL5x = req.DetailedL5x, sha256 = PlanCheck.HashOf(output) }, s.Log);
         }
         finally { await sessions.CloseAsync(s.Id); }
     }
@@ -608,11 +625,11 @@ app.MapPost("/v1/create", async (CreateReq req, CancellationToken ct) =>
 app.MapPost("/v1/sessions/{id}/save", async (string id, SaveReq? req, CancellationToken ct) =>
     await WithSession(id, async s =>
     {
-        if (string.IsNullOrEmpty(req?.Path)) { await s.Project.SaveAsync(ct); return new { saved = s.ProjectPath }; }
+        if (string.IsNullOrEmpty(req?.Path)) { await s.Project.SaveAsync(ct); return new { saved = s.ProjectPath, sha256 = PlanCheck.HashOf(s.ProjectPath) }; }
         var dest = Resolve(req!.Path!);
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
         await s.Project.SaveAsAsync(dest, req.Force, req.DetailedL5x, ct);
-        return new { saved = req.Path! };
+        return new { saved = req.Path!, sha256 = PlanCheck.HashOf(dest) };
     }, ct));
 
 // build compiles the user subroutines and caches the binaries in the .ACD,
@@ -658,6 +675,7 @@ app.MapPost("/v1/sessions/{id}/partial-import", async (string id, PartialImportR
         var online = await NotOffline(s, ct);
         if (online) await GuardController(s, ControllerAccess.Write, ct);
         var result = new { xpath = req.XPath, file = req.File, collision = collision.ToString() };
+        s.Changing();
         // Online it is a write: it runs to its end and a failure is judged
         // as one (ControllerWriteFault, #1759).
         if (online)
@@ -679,6 +697,7 @@ app.MapPost("/v1/sessions/{id}/partial-import-with-target", async (string id, Pa
         var opt = ParseEnum(req.OnlineOption, LogixProject.PartialImportOption.LeaveEdits);
         var file = Resolve(req.File);
         if (await NotOffline(s, ct)) await GuardController(s, ControllerAccess.Write, ct);
+        s.Changing();
         return await ControllerWrite("partial-import-with-target", s, ct, async w =>
         {
             await s.Project.PartialImportWithTargetFromXmlFileAsync(req.XPath, req.TargetName, file, opt, w);
@@ -696,6 +715,7 @@ app.MapPost("/v1/sessions/{id}/import-rungs", async (string id, ImportRungsReq r
         var opt = ParseEnum(req.OnlineOption, LogixProject.PartialImportOption.LeaveEdits);
         var file = Resolve(req.File);
         if (await NotOffline(s, ct)) await GuardController(s, ControllerAccess.Write, ct);
+        s.Changing();
         return await ControllerWrite("import-rungs", s, ct, async w =>
         {
             var sw = Stopwatch.StartNew();
@@ -763,6 +783,7 @@ app.MapPost("/v1/sessions/{id}/mode", async (string id, ModeReq req, HttpRequest
     {
         var mode = ParseEnum(req.Mode, LogixProject.RequestedControllerMode.Program);
         await GuardController(s, ControllerAccess.Write, ct);
+        await DemandPlan(s, req.Expect, ct);
         await ControllerWrite("mode " + mode, s, ct, async w =>
         {
             await s.Project.ChangeControllerModeAsync(mode, w);
@@ -780,6 +801,7 @@ app.MapPost("/v1/sessions/{id}/download", async (string id, DownloadReq? req, Ht
     await WithSession(id, async s =>
     {
         await GuardController(s, ControllerAccess.Write, ct);
+        var check = await DemandPlan(s, req?.Expect, ct);
         // The whole sequence is one write: a cancel between the mode change
         // and the download would leave the controller stopped with the old
         // program, which is what Echo showed the old agent doing.
@@ -792,7 +814,7 @@ app.MapPost("/v1/sessions/{id}/download", async (string id, DownloadReq? req, Ht
                 await s.Project.GoOfflineAsync(w);
             }
             await s.Project.DownloadAsync(w);
-            return new { downloaded = s.ProjectPath, elapsedMs = sw.ElapsedMilliseconds };
+            return new { downloaded = s.ProjectPath, elapsedMs = sw.ElapsedMilliseconds, check };
         }, AuditOf(http));
     }, ct));
 
@@ -850,6 +872,7 @@ app.MapPost("/v1/sessions/{id}/tag/set", async (string id, TagSetReq req, Cancel
         var mode = ParseEnum(req.Mode, LogixProject.OperationMode.Offline);
         if (CommGuard.ReachesController(mode.ToString())) await GuardController(s, ControllerAccess.Write, ct);
         var v = req.Value;
+        s.Changing();
         switch (req.Type?.ToUpperInvariant())
         {
             case "BOOL": await s.Project.SetTagValueBOOLAsync(req.TagPath, mode, v.GetBoolean()); break;
@@ -897,8 +920,8 @@ record PartialImportReq(string XPath, string File, string? Collision, bool Conti
 record PartialImportTargetReq(string XPath, string TargetName, string File, string? OnlineOption);
 record ImportRungsReq(string XPath, uint InsertPosition, uint ReplaceCount, string File, string? OnlineOption);
 record CommPathReq(string Path);
-record ModeReq(string Mode);
-record DownloadReq(bool EnsureProgramMode = false);
+record ModeReq(string Mode, Expect? Expect = null);
+record DownloadReq(bool EnsureProgramMode = false, Expect? Expect = null);
 record UploadToNewReq(string CommPath, string Output);
 record TagGetReq(string TagPath, string Type, string? Mode);
 record TagSetReq(string TagPath, string Type, string? Mode, JsonElement Value);

@@ -60,6 +60,12 @@ public class EndpointGuardTests
         "ReadConnectedStateAsync", "SaveAsAsync", "SaveAsync",
     };
 
+    // The read of who the controller is, right before a write that carries its
+    // plan (PlanCheck.cs). It asks Identity.cs's own rules which paths it may
+    // take, and is called by DemandPlan alone, whose body and callers
+    // ThePlanIsComparedAfterTheGuardAndBeforeTheWrite pins.
+    static readonly string[] PlanReads = { "WhoAsync" };
+
     // Not the SDK: the session store, streams, HTTP, semaphores.
     static readonly string[] NotSdk =
     {
@@ -192,12 +198,64 @@ public class EndpointGuardTests
         Assert.Empty(others.Select(x => x.Route));
     }
 
+    // A download and a mode change compare their plan right before the write:
+    // after the allowlist was asked, before ControllerWrite begins (a refusal
+    // inside it would read as a write in doubt), and nowhere else.
+    [Fact]
+    public void ThePlanIsComparedAfterTheGuardAndBeforeTheWrite()
+    {
+        var src = Src("Program.cs");
+        Assert.Matches(new Regex(
+            @"async Task<PlanChecked\?> DemandPlan\(Session s, Expect\? e, CancellationToken ct\)\n\{\n" +
+            @"\s*if \(e is null\) return null;\n" +
+            @"\s*var path = await s\.Project\.GetCommunicationsPathAsync\(ct\);\n" +
+            @"\s*var live = await IdentityProbe\.WhoAsync\(path, commGuard\.Allowlist, LinxXml, IdentityProbe\.Port, ct\);\n" +
+            @"\s*return PlanCheck\.Demand\(e, s\.Sha256, s\.Changes, path, live\);\n\}"), src);
+        Assert.Single(SourceFiles().SelectMany(f => Calls(Src(f))), c => c.Method == "WhoAsync");
+        var eps = Split().Endpoints;
+        foreach (var route in new[] { "POST /v1/sessions/{id}/download", "POST /v1/sessions/{id}/mode" })
+            Assert.Matches(new Regex(
+                @"await GuardController\(s, ControllerAccess\.Write, ct\);\n" +
+                @"\s*(?:var check = )?await DemandPlan\(s, req\??\.Expect, ct\);\n" +
+                @"\s*(?:return )?await ControllerWrite\("), eps.Single(x => x.Route == route).Body);
+        Assert.Equal(2, eps.Count(x => x.Body.Contains("DemandPlan(")));
+    }
+
+    // Every call that changes the open project is counted before it is made,
+    // so a plan made on another state of it is refused.
+    [Fact]
+    public void EveryChangeToTheOpenProjectIsCounted()
+    {
+        string[] changes = { "PartialImportFromXmlFileAsync", "PartialImportWithTargetFromXmlFileAsync", "PartialImportRungsFromXmlFileAsync", "SetTagValue*" };
+        var changing = Split().Endpoints.Where(e => Calls(e.Body).Any(c => In(c.Method, changes))).ToList();
+        Assert.Equal(4, changing.Count);
+        foreach (var (route, body) in changing)
+        {
+            var counted = body.IndexOf("s.Changing();", StringComparison.Ordinal);
+            Assert.True(counted >= 0 && counted < Calls(body).Where(c => In(c.Method, changes)).Min(c => c.At),
+                $"{route} changes the open project without s.Changing() before it");
+        }
+        Assert.Equal(4, Regex.Matches(Src("Program.cs"), @"s\.Changing\(\);").Count);
+    }
+
+    // What is hashed is what the SDK copied: the file is held from before the
+    // hash until the open has returned.
+    [Fact]
+    public void TheFileIsHeldWhileItIsHashedAndOpened()
+    {
+        // Share-read keeps writers and deletes out on Windows; off it, .NET
+        // holds nothing, so only the source can be looked at here.
+        Assert.Contains("return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);", Src("PlanCheck.cs"));
+        Assert.Matches(new Regex(
+            @"using var file = PlanCheck\.Hold\(full\);\n\s*var sha256 = PlanCheck\.Hash\(file\);\n\s*var project = await open\(log\);"), Src("Sessions.cs"));
+    }
+
     [Fact]
     public void EveryAsyncCallIsClassified()
     {
         var unclassified = SourceFiles()
             .SelectMany(f => Calls(Src(f)).Select(c => $"{c.Method} ({f})"))
-            .Where(c => { var m = c[..c.IndexOf(' ')]; return !In(m, ControllerCalls) && !In(m, OfflineCalls) && !In(m, NotSdk) && !In(m, ProbeCalls); })
+            .Where(c => { var m = c[..c.IndexOf(' ')]; return !In(m, ControllerCalls) && !In(m, OfflineCalls) && !In(m, NotSdk) && !In(m, ProbeCalls) && !In(m, PlanReads); })
             .Distinct().ToList();
         Assert.True(unclassified.Count == 0,
             "logixd calls methods this test does not know: " + string.Join(", ", unclassified) +

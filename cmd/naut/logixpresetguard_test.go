@@ -331,6 +331,7 @@ func TestPresetGuardEndings(t *testing.T) {
 		{"a plain failure after the hook", nil, errors.New("x"), "", true},
 		{"the controller was not in the start state", nil, &deploy.StartStateError{Raw: errors.New("x")}, "2000", false},
 		{"the keyswitch kept it in Run", nil, &deploy.KeyswitchError{Mode: "Run"}, "2000", false},
+		{"refused: not what was planned", nil, &deploy.PlanMismatchError{Why: "x", Stopped: true}, "2000", false},
 		{"the controller was read back unchanged", nil, fmt.Errorf("w: %w", &deploy.UnchangedError{Err: errors.New("x")}), "2000", false},
 		// Certain and in doubt in one error: in doubt wins, either way round.
 		{"unchanged wrapping in doubt", nil, &deploy.UnchangedError{Err: unknown}, "", true},

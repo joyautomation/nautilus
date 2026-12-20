@@ -253,7 +253,7 @@ public class SdkFaultWiringTests
         // Reviewed forms: only logixd's own refusals, by exact class, skip
         // the question.
         Assert.Contains("\n    if (!ours && SdkFault.Decide(chain, before ?? SdkFault.CallPids.Value, SdkFault.ServerPids,", fail);
-        Assert.Contains("var ours = ex is CommPathRefusedException or ArgumentException\n" +
+        Assert.Contains("var ours = ex is CommPathRefusedException or PlanMismatchException or ArgumentException\n" +
             "        || ex.GetType() == typeof(FileNotFoundException) || ex.GetType() == typeof(InvalidOperationException);", fail);
         // A write's failure is judged by its origin, first.
         var write = fail.IndexOf("if (ex is ControllerWriteFault { InnerException: { } inner })", StringComparison.Ordinal);

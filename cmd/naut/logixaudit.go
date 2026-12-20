@@ -64,12 +64,15 @@ const (
 	actionLogixEdit         = "logix.edit"
 	actionLogixEditResolved = "logix.edit.resolved"
 
-	outcomeVerified     = "verified"
-	outcomeNotVerified  = "downloaded, not verified"
-	outcomeRefused      = "refused"
-	outcomeUnknown      = "outcome unknown"
-	outcomeNothingToSay = "nothing sent"
-	outcomeModeChanged  = "mode changed"
+	outcomeVerified    = "verified"
+	outcomeNotVerified = "downloaded, not verified"
+	outcomeRefused     = "refused"
+	// outcomeRefusedStopped is a download refused after naut had put the
+	// controller in Program mode for it: the old program, stopped.
+	outcomeRefusedStopped = "refused, the controller is stopped"
+	outcomeUnknown        = "outcome unknown"
+	outcomeNothingToSay   = "nothing sent"
+	outcomeModeChanged    = "mode changed"
 	// outcomeImported: an online push the agent took, not read back.
 	outcomeImported = "imported, not verified"
 )
@@ -441,10 +444,14 @@ func (a *downloadAudit) deployOutcome(rep *deploy.Report, err error) {
 	var ks *deploy.KeyswitchError
 	var ss *deploy.StartStateError
 	var pr *deploy.PresetRecordError
+	var pm *deploy.PlanMismatchError
 	switch {
 	case errors.As(err, &ou):
 		a.Outcome(audit.ResultUnknown, outcomeUnknown, map[string]any{"step": ou.Step, "reason": capText(err.Error(), 2000)})
-	case err != nil && (a.intent == "" || errors.As(err, &ks) || errors.As(err, &ss) || errors.As(err, &pr)):
+	case errors.As(err, &pm) && pm.Stopped:
+		// Not downloaded, but naut had stopped the controller for it.
+		a.resolve(audit.ResultRefused, outcomeRefusedStopped, map[string]any{"reason": capText(err.Error(), 2000)})
+	case err != nil && (a.intent == "" || pm != nil || errors.As(err, &ks) || errors.As(err, &ss) || errors.As(err, &pr)):
 		// Before the intent nothing was sent; after it, only a refusal
 		// known to come before the write began (the keyswitch kept it in
 		// Run, the SDK refused a download in Run) is one.

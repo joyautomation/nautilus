@@ -121,6 +121,8 @@ type fakeAgent struct {
 	downloads uint32
 	// signalErr, when set, fails the counters' read.
 	signalErr error
+	// plan is what the agent compares a download with (plancheck_test.go).
+	plan planAgent
 }
 
 // logFor is the import log the agent answers a call with.
@@ -181,10 +183,16 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && !strings.HasPrefix(r.URL.Path, "/v1/files/") {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 	}
+	if f.planned(w, r, body) {
+		return
+	}
 	ok := func(data any) {
+		f.hashed(r, body, data)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": data, "events": f.logFor(r, body)})
 	}
 	switch {
+	case r.URL.Path == "/v1/health":
+		ok(map[string]any{"service": "logixd", "checksPlan": !f.plan.old})
 	case strings.HasSuffix(r.URL.Path, "/download") && f.downloadErr != nil:
 		w.WriteHeader(503)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": f.downloadErr})
@@ -382,7 +390,11 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 		f.edits, f.downloads = 0, f.downloads+1
 		f.callsMu.Unlock()
 		f.mode = "Program"
-		ok(map[string]any{})
+		data := map[string]any{}
+		if f.plan.answer != nil {
+			data["check"] = f.plan.answer
+		}
+		ok(data)
 	case r.Method == http.MethodDelete:
 		ok(map[string]any{})
 	default:

@@ -158,6 +158,12 @@ type DownloadPlan struct {
 	// signal, or its first read failed): the person reads it before
 	// typing the name.
 	Unchecked string `json:"unchecked,omitempty"`
+	// NotRechecked, when set, is why the agent does not compare the file
+	// and the controller with the plan right before the download
+	// (plancheck.go). Not in the token: the download says what was compared.
+	NotRechecked string `json:"notRechecked,omitempty"`
+	// who is the controller's identity, nil when it was not read.
+	who *logixd.Identity
 	// ByFlags is Options.ByFlags: the plan of a download confirmed by
 	// flags says what target.logix.downloads allows. Not in the token: it
 	// is the caller's, never the controller's, and the download reads it
@@ -325,8 +331,14 @@ func (p *DownloadPlan) Lines() []string {
 	default:
 		add("  edits since the upload: the controller's change counters are read again just before the download, and an online edit or a download made since refuses it, nothing sent")
 	}
+	if p.NotRechecked != "" {
+		add(notRecheckedLine, p.NotRechecked)
+	}
 	return out
 }
+
+// notRecheckedLine is the plan's line on an agent that does not check it.
+const notRecheckedLine = "  NOT CHECKED by this logixd right before the download, whether the file and the controller are still the plan's: %s"
 
 // MismatchError refuses a download to a controller that is not the one
 // the project is for: another project name, another processor type, or
@@ -691,6 +703,9 @@ type planInput struct {
 	// controller's; unchecked is why not.
 	checked   bool
 	unchecked string
+	// who is the identity serial comes from; notRechecked is checksPlan's.
+	who          *logixd.Identity
+	notRechecked string
 }
 
 // makePlan works out the plan and its token. It refuses nothing; check
@@ -699,7 +714,7 @@ func makePlan(in planInput) *DownloadPlan {
 	t := in.o.Target
 	p := &DownloadPlan{
 		CommPath: t.CommPath, Mode: in.mode, Empty: in.empty,
-		Serial: in.serial, SerialNote: in.note,
+		Serial: in.serial, SerialNote: in.note, who: in.who, NotRechecked: in.notRechecked,
 		ProgramMode: in.o.ProgramMode, ResetValues: in.o.ResetValues, RemoveModules: in.o.RemoveModules, ChangeModules: in.o.ChangeModules, RunAfter: in.o.RunAfter,
 		Values: in.values, ByFlags: in.o.ByFlags, ModuleIOKept: in.moduleIO, ModuleIONotKept: in.moduleIONotKept,
 	}

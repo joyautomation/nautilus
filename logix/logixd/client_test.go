@@ -191,7 +191,7 @@ func TestDownloadSendsEnsureProgramModeExplicitly(t *testing.T) {
 		}}
 		c, stop := f.start()
 		s := &Session{ID: "s", c: c}
-		_, err := s.Download(context.Background(), want)
+		_, _, err := s.Download(context.Background(), want, nil)
 		stop()
 		if err != nil {
 			t.Fatal(err)

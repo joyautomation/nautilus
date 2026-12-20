@@ -2275,3 +2275,30 @@ claims:
       a safety controller was not tried. Forces neither: that an upload
       shows a forced tag by a ForceData element is taken from the format,
       not seen on a controller.
+  - id: LGA-098
+    claim: >-
+      Every download sends logixd what its plan was made on, and logixd
+      compares it right before the controller changes: the project's file by
+      hash, the comm path, the controller's serial, vendor, product,
+      project name and run state. A difference refuses the download. What
+      does not answer, and an older logixd, refuse nothing and are named as
+      not checked. A deploy refused after naut stopped the controller says
+      it is stopped with its old program and prints the command that puts
+      it back in Run; naut does not start it.
+    source: "#checked-once-more-by-logixd"
+    tests:
+      - go ./logix/deploy TestDownloadSendsWhatItWasPlannedOn
+      - go ./logix/deploy TestDownloadRefusedBeforeTheStop
+      - go ./logix/deploy TestDownloadRefusedAfterTheStop
+      - go ./logix/deploy TestDownloadToAStoppedController
+      - go ./logix/deploy TestDownloadRefusesAFileSwappedBeforeItIsOpened
+      - go ./logix/deploy TestDownloadThroughAnOlderAgent
+      - go ./logix/deploy TestDownloadToAControllerThatDoesNotAnswer
+      - go ./logix/deploy TestACDPlanSendsWhatItWasMadeOn
+      - go ./cmd/naut TestLogixDeployRefusedAfterItsStop
+      - go ./cmd/naut TestLogixDeployRefusedAtItsStop
+      - go ./cmd/naut TestLogixDownloadRefusedByTheAgentsCheck
+    partial: true
+    note: >-
+      In CI against a fake agent, and logixd's own comparing in
+      tools/logixd.Tests (CI job logixd-guard).

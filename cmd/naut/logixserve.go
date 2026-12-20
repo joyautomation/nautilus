@@ -725,7 +725,8 @@ func exitOf(err error) int {
 // before each edit's import, and reads the controller again when they
 // moved (#1757); without a host, every edit reads it again first.
 func sessionOptions(client *logixd.Client, p *logixProject, logf func(string, ...any)) deploy.Options {
-	return deploy.Options{Client: client, Target: p.target, Mode: deploy.Online, Writes: writesOf(p.writes), Log: logf, ChangeSignal: sessionSignal(p)}
+	return deploy.Options{Client: client, Target: p.target, Mode: deploy.Online, Writes: writesOf(p.writes), Log: logf, ChangeSignal: sessionSignal(p),
+		RunCommand: runCommand(p.dir, typedArgs{agent: client.BaseURL})}
 }
 
 // sessionSignal is the online session's change signal for a project:
