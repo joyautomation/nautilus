@@ -960,6 +960,10 @@ type importer struct {
 	// ioAliases are the alias tags the import made for rack points the
 	// logic named directly: tag name → Logix operand.
 	ioAliases map[string]string
+	// ioNames is the alias name chosen for each rack point (ioAlias); taken
+	// the names the export's tags have (nameTaken).
+	ioNames map[string]string
+	taken   map[string]bool
 	// hardware is the project's hardware configuration file, "" for none.
 	hardware string
 	// definitions is target.logix.definitions, nil when a program uses

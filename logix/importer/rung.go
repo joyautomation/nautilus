@@ -3373,18 +3373,65 @@ func (rt *routine) timerRunBy(inst string) string {
 }
 
 // ioAlias gives a rack point a tag: Local:1:I.Data.3 → Local_1_I_Data_3,
-// recorded for the tag file with its alias.
+// recorded for the tag file with its alias. When the export has a tag of
+// that name (the controller's, any program's, a block's local or parameter),
+// the alias takes the first free Local_1_I_Data_3_2, _3 ... instead: the
+// controller's tag keeps its own name, and the alias, a binding of the
+// manifest, is the import's to name. The name depends on the export alone,
+// not on the order the rungs are read in.
 func (rt *routine) ioAlias(operand string) (string, *refusal) {
-	name := l5x.Ident(strings.NewReplacer(":", "_", ".", "_", "[", "_", "]", "").Replace(operand))
-	if rt.im.ioAliases == nil {
-		rt.im.ioAliases = map[string]string{}
+	im := rt.im
+	if im.ioAliases == nil {
+		im.ioAliases = map[string]string{}
+		im.ioNames = map[string]string{}
 	}
-	if prev, ok := rt.im.ioAliases[name]; ok && prev != operand {
-		return "", refuse("io", "two rack points name the tag %s (%s, %s)", name, prev, operand)
+	name, ok := im.ioNames[operand]
+	if !ok {
+		name = l5x.Ident(strings.NewReplacer(":", "_", ".", "_", "[", "_", "]", "").Replace(operand))
+		if prev, ok := im.ioAliases[name]; ok && prev != operand {
+			return "", refuse("io", "two rack points name the tag %s (%s, %s)", name, prev, operand)
+		}
+		plain := name
+		for n := 2; im.nameTaken(name) || im.ioAliases[name] != ""; n++ {
+			name = fmt.Sprintf("%s_%d", plain, n)
+		}
+		if name != plain {
+			im.proj.note("", -1, "io-alias-renamed", fmt.Sprintf("rack point %s would be the tag %s, which the export already has as a tag, so the alias is %s; the tag keeps its name", operand, plain, name))
+		}
+		im.ioNames[operand] = name
 	}
-	rt.im.ioAliases[name] = operand
+	im.ioAliases[name] = operand
 	rt.p.declare(decl{Name: name, Type: ioType(operand), Section: "VAR_EXTERNAL"})
 	return name, nil
+}
+
+// nameTaken says a name is one the export's tags already have, in any scope
+// (case is not a difference).
+func (im *importer) nameTaken(name string) bool {
+	if im.taken == nil {
+		im.taken = map[string]bool{}
+		add := func(n string) { im.taken[strings.ToLower(l5x.Ident(n))] = true }
+		for n := range im.ctrl {
+			add(n)
+		}
+		if im.file != nil && im.file.Controller != nil {
+			for _, prog := range im.file.Controller.Programs {
+				for _, t := range prog.Tags {
+					add(t.Name)
+					add(l5x.Ident(prog.Name) + "_" + l5x.Ident(t.Name))
+				}
+			}
+		}
+		for _, a := range im.aois {
+			for _, t := range a.LocalTags {
+				add(t.Name)
+			}
+			for _, pr := range a.Parameters {
+				add(pr.Name)
+			}
+		}
+	}
+	return im.taken[strings.ToLower(name)]
 }
 
 // ioType guesses a rack point's type from its address: a trailing bit
