@@ -74,7 +74,11 @@ const baseWayOut = "if the controller was renamed, `naut logix base --controller
 // onlineNewTags are the types, by "TYPE/LANGUAGE" of the routine, an online
 // edit makes a new program tag of: each had its value on the first scan of
 // the new code on Echo (2026-12-20). No other goes in without such a run.
-var onlineNewTags = map[string]bool{"DINT/RLL": true, "TIMER/RLL": true, "COUNTER/RLL": true, "FBD_TIMER/FBD": true, "FBD_MATH/FBD": true}
+var onlineNewTags = map[string]bool{"DINT/RLL": true, "TIMER/RLL": true, "COUNTER/RLL": true, "BOOL/RLL": true, "SINT/RLL": true, "INT/RLL": true, "REAL/RLL": true, "LREAL/RLL": true,
+	"DINT/ST": true, "BOOL/ST": true, "REAL/ST": true,
+	"BOOL/FBD": true, "REAL/FBD": true, "FBD_TIMER/FBD": true, "FBD_MATH/FBD": true, "FBD_COMPARE/FBD": true, "SELECT/FBD": true, "FBD_ONESHOT/FBD": true,
+	"FBD_BOOLEAN_AND/FBD": true, "FBD_BOOLEAN_OR/FBD": true, "FBD_BOOLEAN_XOR/FBD": true, "FBD_BOOLEAN_NOT/FBD": true,
+	"DOMINANT_SET/FBD": true, "DOMINANT_RESET/FBD": true}
 
 // planLogixOnto compares a recorded project with an upload of its
 // controller: what would go, what stays and why.

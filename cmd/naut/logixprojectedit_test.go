@@ -332,6 +332,10 @@ func TestLogixOnlineProjectTable(t *testing.T) {
 		editProject(t, proj, "Line_Calc.st", "END_VAR", "END_VAR\nVAR\n  Extra : DINT;\nEND_VAR")
 		editProject(t, proj, "Line_Calc.st", "1000", "Extra")
 	}
+	// asInt makes the new tag a type the online allowlist still leaves out.
+	asInt := func(t *testing.T, proj string) {
+		editProject(t, proj, "Line_Calc.st", "Extra : DINT;", "Extra : INT;")
+	}
 	newInit := func(t *testing.T, proj string) {
 		editProject(t, proj, "Line_Calc.st", "Extra : DINT;", "Extra : DINT := 500;")
 	}
@@ -413,7 +417,7 @@ func TestLogixOnlineProjectTable(t *testing.T) {
 		{name: "no base, named for overwrite", setup: edits{calc, noBase}, upload: up, more: []string{"--overwrite", "Line/Calc"}, sent: "Calc", says: []string{"--overwrite Line/Calc: it replaces the controller's routine"}},
 		{name: "no base, the other listed", setup: edits{ladder, calc, noBase}, upload: up, more: []string{"--routine", "Line/Calc", "--overwrite", "Line/Calc"}, sent: "Calc", says: []string{"routine Line/Ladder\n      differs, and this project has no record of what the controller held at the import"}},
 		{name: "overwrite of another", setup: edits{ladder, calc}, upload: up, more: []string{"--routine", "Line/Calc", "--overwrite", "Line/Ladder"}, code: 1, says: []string{"overwrite Line/Ladder: this edit sends Line/Calc only"}},
-		{name: "a new tag", setup: edits{newTag}, upload: up, more: []string{"--routine", "Line/Calc"}, code: 1, says: []string{"tag Line.Extra (DINT): not on the controller, and this online edit does not make it", "an online edit does not make it (what the import makes of a new DINT tag in an ST routine is not measured", "a download is needed"}},
+		{name: "a new tag", setup: edits{newTag, asInt}, upload: up, more: []string{"--routine", "Line/Calc"}, code: 1, says: []string{"tag Line.Extra (INT): not on the controller, and this online edit does not make it", "an online edit does not make it (what the import makes of a new INT tag in an ST routine is not measured", "a download is needed"}},
 		{name: "a new tag, measured", setup: edits{newTag, newInit, measured}, upload: up, more: []string{"--routine", "Line/Calc"}, sent: "Calc", made: `<Tag Name="Extra" TagType="Base" DataType="DINT"`, says: []string{"tags to add:\n  Line.Extra\n      DINT\n      made by this edit, := 500\n", "tag Line.Extra, made by this edit, holds 500, as sent\n", "done and verified"}},
 		{name: "a new tag, measured, not named", setup: edits{newTag, measured}, upload: up, sent: "Calc", made: `<Tag Name="Extra" TagType="Base" DataType="DINT"`, says: []string{"made by this edit, := 0"}},
 		{name: "a new array, measured", setup: edits{newTag, newArray, measured}, upload: up, more: []string{"--routine", "Line/Calc"}, code: 1, says: []string{"tag Line.Extra\n      not on the controller, and an online edit does not make it (it is an array)", "a download is needed"}},
@@ -651,7 +655,11 @@ func TestLogixOnlineProjectMadeTagTakenBack(t *testing.T) {
 // No type goes in the online allowlist without a passed run on a controller:
 // these passed on Echo (2026-12-20).
 func TestLogixOnlineNewTagsMeasuredOnly(t *testing.T) {
-	want := map[string]bool{"DINT/RLL": true, "TIMER/RLL": true, "COUNTER/RLL": true, "FBD_TIMER/FBD": true, "FBD_MATH/FBD": true}
+	want := map[string]bool{"DINT/RLL": true, "TIMER/RLL": true, "COUNTER/RLL": true, "BOOL/RLL": true, "SINT/RLL": true, "INT/RLL": true, "REAL/RLL": true, "LREAL/RLL": true,
+		"DINT/ST": true, "BOOL/ST": true, "REAL/ST": true,
+		"BOOL/FBD": true, "REAL/FBD": true, "FBD_TIMER/FBD": true, "FBD_MATH/FBD": true, "FBD_COMPARE/FBD": true, "SELECT/FBD": true, "FBD_ONESHOT/FBD": true,
+		"FBD_BOOLEAN_AND/FBD": true, "FBD_BOOLEAN_OR/FBD": true, "FBD_BOOLEAN_XOR/FBD": true, "FBD_BOOLEAN_NOT/FBD": true,
+		"DOMINANT_SET/FBD": true, "DOMINANT_RESET/FBD": true}
 	if !reflect.DeepEqual(onlineNewTags, want) {
 		t.Errorf("an online edit makes new tags of %v: each needs its Echo row first", onlineNewTags)
 	}

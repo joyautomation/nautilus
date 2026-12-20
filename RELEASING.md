@@ -629,8 +629,10 @@ deploy --online`, the editor's online plan) can make a new program tag. It must 
 a tag of the sent routine's own program, and the routine must name it. It goes
 with its initial value. Only a type and routine language measured on a
 controller qualifies (`onlineNewTags` in cmd/naut). In this release that is a
-DINT, TIMER or COUNTER of a ladder routine, and an FBD_TIMER or FBD_MATH block's
-tag. Every other new tag still needs a download, as before.
+BOOL, SINT, INT, DINT, REAL, LREAL, TIMER or COUNTER of a ladder routine; a BOOL,
+DINT or REAL of a structured text routine; and in a function block diagram a BOOL,
+a REAL, and the tag of a timer, math, compare, select, one-shot, boolean, set or
+reset block. Every other new tag still needs a download, as before.
 
 Verify then compares the new tag's type. It compares the value too, unless a
 routine writes the tag. A preset no logic writes, and a block's input no wire

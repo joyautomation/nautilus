@@ -1339,10 +1339,13 @@ says.
 
 **A new program tag.** The edit makes a new tag of the routine's own program, one
 the routine names, with its initial value, only if Logix's import of that type, in a
-routine of that language, has been measured on a controller: so far a DINT, a
-timer (TIMER) and a counter (COUNTER) in a ladder routine, and a timer block
-(FBD_TIMER) and a math block (FBD_MATH) in a function block diagram. Any other new
-tag still needs a download. The plan lists each one it
+routine of that language, has been measured on a controller: so far a BOOL,
+SINT, INT, DINT, REAL, LREAL, timer (TIMER) or counter (COUNTER) in a ladder
+routine; a BOOL, DINT or REAL in structured text; and a BOOL, a REAL and the tag
+of a timer, math, compare, select, one-shot, boolean (AND, OR, XOR, NOT), set or
+reset block in a function block diagram. Not a timer instance in structured
+text: its preset comes from the call, not from its data, so it would start at 0.
+Any other new tag still needs a download. The plan lists each one it
 makes under *tags to add* (`made by this edit, := 500`), and a new one-shot bit
 with a warning: it starts at 0, so if its condition holds on the first scan, the
 edge fires. Never made online: a controller tag, an array, an alias, a constant, a
