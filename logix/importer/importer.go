@@ -160,10 +160,15 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 	if f == nil || f.Controller == nil {
 		return nil, fmt.Errorf("importer: no controller in the export")
 	}
-	// Lowered again while a rung it carried turns out not to compile (net.go).
+	// Lowered again while a rung it carried turns out not to compile
+	// (net.go), and while the Logix writer would not give a rung back as
+	// the controller has it, for at most selfCheckPasses checks
+	// (selfcheck.go).
 	refused := map[rungAt]*refusal{}
+	forced := map[*l5x.Routine]*finding{}
+	checks := 0
 	for {
-		im, err := lowerExport(f, opts, refused)
+		im, err := lowerExport(f, opts, refused, forced)
 		if err != nil {
 			return nil, err
 		}
@@ -173,7 +178,18 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 				bad[r] = why
 			}
 		}
-		if len(bad) == 0 {
+		marked := false
+		if len(bad) == 0 && checks < selfCheckPasses {
+			checks++
+			found, routines := im.selfCheck()
+			maps.Copy(bad, found)
+			for r, why := range routines {
+				if forced[r] == nil {
+					forced[r], marked = why, true
+				}
+			}
+		}
+		if len(bad) == 0 && !marked {
 			im.noteBroken(broken)
 			return im.finish()
 		}
@@ -183,10 +199,10 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 
 // lowerExport lowers the export's types, Add-On Instructions and programs.
 // The rungs in refused keep their Logix text, each for its reason.
-func lowerExport(f *l5x.File, opts Options, refused map[rungAt]*refusal) (*importer, error) {
+func lowerExport(f *l5x.File, opts Options, refused map[rungAt]*refusal, forced map[*l5x.Routine]*finding) (*importer, error) {
 	c := f.Controller
 	p := &Project{Files: map[string][]byte{}}
-	im := &importer{file: f, opts: opts, proj: p, refused: refused, aois: map[string]*l5x.AddOnInstruction{}, ctrl: map[string]*l5x.Tag{},
+	im := &importer{file: f, opts: opts, proj: p, refused: refused, forced: forced, aois: map[string]*l5x.AddOnInstruction{}, ctrl: map[string]*l5x.Tag{},
 		moved: map[string]bool{}, external: map[string]bool{}, aoiDeclared: map[string]bool{},
 		msgs: map[*l5x.Tag]*msgInfo{}, chanByKey: map[string]string{}, msgExtras: map[string]msgExtra{},
 		extraOwner: map[string]*l5x.Tag{}, timerRun: timersRun(f)}
@@ -900,6 +916,9 @@ type importer struct {
 	// refused are the rungs an earlier lowering carried as ladder that does
 	// not compile; ladders the ladder files written, for that check (net.go).
 	refused map[rungAt]*refusal
+	// forced are the ladder routines the self-check marked not complete,
+	// with why (selfcheck.go).
+	forced map[*l5x.Routine]*finding
 	// misplaced are helper rungs this lowering folded into a call that
 	// came out where the writer would not give them back in their place
 	// (a continuation that stays a rung of its own): the next lowering
@@ -938,6 +957,9 @@ type importer struct {
 	// export, lower-cased (#793): a write to its ACC or PRE has no
 	// nautilus form.
 	timerRun map[string]bool
+	// tofRun names every timer a TOF runs anywhere in the export, once
+	// the self-check asks (tofTimers).
+	tofRun map[string]bool
 	file     *l5x.File
 	opts     Options
 	proj     *Project

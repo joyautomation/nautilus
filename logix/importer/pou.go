@@ -158,6 +158,23 @@ type pou struct {
 	// latchReads counts an FBD routine's reads a nautilus run sees
 	// differently from Logix (fbd.go).
 	latchReads int
+	// src and sc: for a ladder routine, the Logix routine and its scope;
+	// notLadder: its rungs kept as Logix text (true) or as a comment
+	// (false), by index; selfCheck: why the self-check marked it not
+	// complete (selfcheck.go).
+	src       *l5x.Routine
+	sc        *scope
+	notLadder map[int]bool
+	selfCheck string
+}
+
+// markSource records that source rung i is kept as Logix text (kept) or as
+// a comment, not lowered to ladder.
+func (p *pou) markSource(i int, kept bool) {
+	if p.notLadder == nil {
+		p.notLadder = map[int]bool{}
+	}
+	p.notLadder[i] = kept
 }
 
 type outRung struct {
@@ -537,6 +554,9 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile
 			im.ladders = append(im.ladders, ladderFile{file, sc.owner, p})
 			if !p.complete {
 				reasons = []string{fmt.Sprintf("%d of %d rungs carried", p.imported, p.total)}
+				if p.selfCheck != "" {
+					reasons = append(reasons, "self-check: "+p.selfCheck)
+				}
 			}
 		}
 		if !multi && order == nil && (lang == "ld" || lang == "st") {
