@@ -658,6 +658,7 @@ func (im *importer) declareUnused(sc *scope, tags []*l5x.Tag, p *pou, unit strin
 		}
 		added = true
 	}
+	im.noteLiteralNames(sc.owner, p) // a tag no rung names is declared too
 	return added
 }
 
@@ -1051,9 +1052,13 @@ func literalTagsNamed(sc *scope, text string) []string {
 // block's local or parameter, in a body of any language.
 func (im *importer) noteLiteralNames(owner string, p *pou) {
 	for _, d := range p.decls {
-		if k := strings.ToLower(d.Name); k != "true_" && k != "false_" {
+		if k := strings.ToLower(d.Name); k != "true_" && k != "false_" || im.litNoted[owner+"|"+k] {
 			continue
 		}
+		if im.litNoted == nil {
+			im.litNoted = map[string]bool{}
+		}
+		im.litNoted[owner+"|"+strings.ToLower(d.Name)] = true
 		im.proj.note(owner, -1, "true-false-tag-name", fmt.Sprintf("tag %s comes in as %s: TRUE and FALSE are literals in nautilus, so `naut logix write` refuses that name until the tag is renamed (in Logix, then export again)", strings.TrimSuffix(d.Name, "_"), d.Name))
 	}
 }

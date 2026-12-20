@@ -982,6 +982,8 @@ type importer struct {
 	aliasIdx *aliasIndex
 	// realNoted: the REAL-to-integer store note is given (once).
 	realNoted bool
+	// litNoted are the names noteLiteralNames has said, by owner.
+	litNoted map[string]bool
 	// timerRun names every timer a TON, TOF or RTO runs anywhere in the
 	// export, lower-cased (#793): a write to its ACC or PRE has no
 	// nautilus form.

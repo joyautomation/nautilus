@@ -164,43 +164,50 @@ func TestTheLiteralWithNoTagOfThatNameIsCarried(t *testing.T) {
 	}
 }
 
-// A ladder rung names the tag as an operand and comes in, as True_ (the
-// word escaped as any keyword is); the writer refuses that name (TRUE and
-// FALSE are literals in nautilus), so such a project does not write back until
-// the tag is renamed. The note says so.
-func TestALadderRungNamingATagCalledTrueComesInAndIsRefusedAtTheWrite(t *testing.T) {
-	doc := strings.NewReplacer("@TYPE@", "RLL", "@BODY@", tfLadderBody("XIC(True)OTE(Y);"), "@AOI@", "").Replace(trueFalseExport)
-	p := mustImport(t, []byte(doc))
-	if r := p.RoutineResults[0]; !r.Complete {
-		t.Fatalf("not carried: %v", r.Reasons)
-	}
-	said := 0
-	for _, n := range p.Notes {
-		if n.Reason == "true-false-tag-name" && strings.Contains(n.Text, "tag True comes in as True_") && strings.Contains(n.Text, "refuses that name") {
-			said++
+// A ladder rung that names the tag as an operand is kept as its Logix text
+// (the self-check: nautilus would call the tag True_, and the writer gives
+// that back as another name), so it goes back to the controller as it was,
+// with no True_ declared and nothing to rename. A rung that cannot be kept
+// so, and a tag the routine declares, come in as True_, with a note (once),
+// and the write refuses that name until the tag is renamed.
+func TestALadderRungNamingATagCalledTrueIsKeptAsLogixTextOrComesInAsTrueUnderscore(t *testing.T) {
+	only := []string{`Name="FALSE" TagType`, `Name="Fals" TagType`, `<LocalTag Name="False"`, `<LocalTag Name="Loc"`}
+	opts := writer.Options{Controller: "Mini", Program: "Prog"}
+	t.Run("kept as Logix text", func(t *testing.T) {
+		p := tfImport(t, "RLL", tfLadderBody("XIC(True)OTE(Y);"), "", only...)
+		src := string(p.Files["Prog.ld"])
+		if !strings.Contains(src, "@logix verbatim text: 'XIC(True)OTE(Y);'") || strings.Contains(src, "True_ :") {
+			t.Fatalf("not kept as text, or True_ declared:\n%s", src)
 		}
-	}
-	if said != 1 {
-		t.Errorf("the import says so %d times, want once: %+v", said, p.Notes)
-	}
-	var src string
-	for name, b := range p.Files {
-		if strings.HasSuffix(name, ".ld") {
-			src = string(b)
+		if said := tfNotes(p, "Prog/Main", "true-false-tag-name"); len(said) != 0 {
+			t.Errorf("a note about a name that does not come in: %q", said)
 		}
-	}
-	if !strings.Contains(src, "True_") {
-		t.Fatalf("no True_ in the ladder:\n%s", src)
-	}
-	_, diags, err := writer.WriteRoutine("p.ld", src, writer.Options{Controller: "Mini", Program: "Prog"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, d := range diags {
-		found = found || strings.Contains(d.Message, "True_") && strings.Contains(d.Message, "TRUE")
-	}
-	if !found {
-		t.Errorf("the writer does not refuse True_ by name: %v", diags)
-	}
+		out, diags, err := writer.WriteRoutine("p.ld", src, opts)
+		if err != nil || len(diags) > 0 || !strings.Contains(string(out), "XIC(True)OTE(Y);") {
+			t.Errorf("the write does not send the rung as it was: %v %v", err, diags)
+		}
+	})
+	t.Run("declared as True_", func(t *testing.T) {
+		p := tfImport(t, "RLL", tfLadderBody("XIC(Y)MOV(True,Y);"), "", only...)
+		if said := tfNotes(p, "Prog/Main", "true-false-tag-name"); len(said) != 1 || !strings.Contains(said[0], "tag True comes in as True_") || !strings.Contains(said[0], "refuses that name") {
+			t.Errorf("the import says %q, want one note", said)
+		}
+		src := string(p.Files["Prog.ld"])
+		if !strings.Contains(src, "True_") {
+			t.Fatalf("no True_ in the ladder:\n%s", src)
+		}
+		// the writer refuses the name (the import's own source is marked not
+		// deployable for the MOV of a BOOL, so the name is tried alone)
+		_, diags, err := writer.WriteRoutine("p.ld", "PROGRAM Prog\nVAR_EXTERNAL\n  True_ : BOOL; Y : BOOL;\nEND_VAR\nLD\n  RUNG r0 True_ ( Y )\nEND_LD\nEND_PROGRAM\n", opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, d := range diags {
+			found = found || strings.Contains(d.Message, "True_") && strings.Contains(d.Message, "TRUE")
+		}
+		if !found {
+			t.Errorf("the writer does not refuse True_ by name: %v", diags)
+		}
+	})
 }

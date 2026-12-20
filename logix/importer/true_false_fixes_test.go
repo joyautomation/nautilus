@@ -38,10 +38,13 @@ func TestABoolOneAndZeroStayTheLiteralBesideATagCalledTrueOrFalse(t *testing.T) 
 	for _, c := range []struct{ name, typ, body, file, want string }{
 		{"ST, 1 and 0", "ST", tfSTBody("Y := 1;", "Y := 0;"), "Prog.st", "Y := TRUE;\nY := FALSE;"},
 		{"ST, a call's BOOL argument", "ST", tfSTBody("Gate(G,1,Y);"), "Prog.st", "G(Start := TRUE, Run => Y);"},
+		// only the controller's tag True is in scope: with a block local or a
+		// program tag so called too, the write refuses their names and the
+		// self-check keeps the rung as its Logix text, which also goes back
 		{"ladder, a call's BOOL argument", "RLL", tfLadderBody("XIC(Y)Gate(G,1,Y);"), "Prog.ld", "Y G:Gate(Start := TRUE, Run => Y)"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			p := tfImport(t, c.typ, c.body, "")
+			p := tfImport(t, c.typ, c.body, "", `Name="FALSE" TagType`, `Name="Fals" TagType`, `<LocalTag Name="False"`, `<LocalTag Name="Loc"`)
 			text := tfFile(p, c.file)
 			body := text[strings.LastIndex(text, "END_VAR"):] // the text that came in, not the declarations
 			if !strings.Contains(body, c.want) {
@@ -111,8 +114,8 @@ func TestTheTrueUnderscoreNoteIsSaidForEveryScopeOnce(t *testing.T) {
 		return `<Routine Name="Logic" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text><![CDATA[` + text + `]]></Text></Rung><Rung Number="1" Type="N"><Text><![CDATA[` + text + `]]></Text></Rung></RLLContent></Routine>`
 	}
 	for _, c := range []struct{ name, owner, aoi, body, name2 string }{
-		{"a program's tag FALSE", "Prog/Main", "", tfLadderBody("XIC(FALSE)OTE(Y);"), "FALSE"},
-		{"a program's tag, lower case", "Prog/Main", "", tfLadderBody("XIC(false)OTE(Y);"), "FALSE"},
+		{"a program's tag FALSE", "Prog/Main", "", tfLadderBody("XIC(Y)MOV(FALSE,Y);"), "FALSE"},
+		{"a program's tag, lower case", "Prog/Main", "", tfLadderBody("XIC(Y)MOV(false,Y);"), "FALSE"},
 		{"a block's local, in a ladder body", "AOI:Gate", ladder("XIC(False)OTE(Run);"), tfLadderBody("XIC(Y)OTE(Y);"), "False"},
 		{"a block's local, in an ST body", "AOI:Gate", `<Routine Name="Logic" Type="ST">` + tfSTBody("Run := Start;") + `</Routine>`, tfLadderBody("XIC(Y)OTE(Y);"), "False"},
 		{"a block's local, in an FBD body", "AOI:Gate", `<Routine Name="Logic" Type="FBD">` + tfFBDBody("Y") + `</Routine>`, tfLadderBody("XIC(Y)OTE(Y);"), "False"},

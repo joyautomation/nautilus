@@ -697,8 +697,10 @@ FBD body that names such a tag by a bare name, an element or a bit of it
 string and a comment name nothing. It is incomplete, and the note names the
 tag: rename it in Logix and export again. A rung's `CPT` or `CMP` text that
 names a BOOL tag so called stays as its Logix text. A ladder rung that names
-the tag as an operand comes in, the tag (a block's local or parameter too) as
-`True_`, and `naut logix write` refuses that name until it is renamed.
+the tag as an operand is kept as its Logix text and goes back as it was; a tag
+the import declares anyway (a block's local or parameter, a tag no rung names)
+comes in as `True_`, and `naut logix write` refuses that name until it is
+renamed.
 
 `naut logix write` refuses, by line, what Logix would read as that tag: a
 compare against a BOOL literal (`EQ(b, TRUE)`: use a contact on `b`, negated
