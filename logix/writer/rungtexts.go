@@ -36,8 +36,10 @@ type WrittenRung struct {
 }
 
 // WrittenRungs is RungTexts with each rung's source, and the writer's
-// refusal as its diagnostics: when there are any, no rung is given. err is
-// a source the writer cannot read, or a block it cannot find.
+// refusal as its diagnostics. With diagnostics the rungs are those the
+// writer made besides them: all of them when every one is a declaration's
+// (Diag.Rung ""), none for a block it could not lower. err is a source the
+// writer cannot read, or a block it cannot find.
 func WrittenRungs(src, block, program string, own map[string]ProgramTag, libs ...string) ([]WrittenRung, []Diag, error) {
 	opts := Options{Libs: libs, Program: program, ProgramTags: own, check: true}
 	var rungs []rungOut
@@ -64,12 +66,15 @@ func WrittenRungs(src, block, program string, own map[string]ProgramTag, libs ..
 		}
 	}
 	if len(lw.diags) > 0 {
-		return nil, lw.diags, nil
+		return written(rungs), lw.diags, nil
 	}
 	return written(rungs), nil, nil
 }
 
 func written(rungs []rungOut) []WrittenRung {
+	if len(rungs) == 0 {
+		return nil
+	}
 	out := make([]WrittenRung, len(rungs))
 	for i, r := range rungs {
 		out[i] = WrittenRung{Text: r.Text, Source: r.Source}
@@ -110,12 +115,13 @@ func BlockRungs(blocks []string, libs ...string) map[string]BlockWrite {
 	for _, b := range blocks {
 		n := len(lw.diags)
 		a, ok := lw.resolveAOI(b, 0)
-		switch {
-		case len(lw.diags) > n:
+		if len(lw.diags) > n {
 			out[b] = BlockWrite{Diags: lw.diags[n:len(lw.diags):len(lw.diags)]}
+		}
+		switch {
 		case ok:
 			defs[b] = a
-		default:
+		case len(lw.diags) == n:
 			alone(b)
 		}
 	}
@@ -126,7 +132,7 @@ func BlockRungs(blocks []string, libs ...string) map[string]BlockWrite {
 			alone(b) // a name refused: whose, the pass does not say
 			continue
 		}
-		out[b] = BlockWrite{Rungs: written(a.Rungs)}
+		out[b] = BlockWrite{Rungs: written(a.Rungs), Diags: out[b].Diags}
 	}
 	return out
 }
