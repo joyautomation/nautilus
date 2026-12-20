@@ -117,7 +117,8 @@ func TestComputedPresetsDriveTheBlock(t *testing.T) {
 }
 
 // A computed preset with no carried form is refused by name, not imported
-// with the preset quietly ignored: one on an element at a computed index.
+// with the preset quietly ignored: one on an element at a computed index,
+// and the call that runs on it.
 // A MOVE onto a preset the logic also computes is no longer folded into the
 // timer's call: both writes are rungs that set u_PRE, and the timer runs on
 // it.
@@ -137,7 +138,8 @@ func TestComputedPresetsWithNoFormAreRefused(t *testing.T) {
 			why = append(why, n.Why)
 		}
 	}
-	if len(why) != 1 || !strings.Contains(why[0], "Ts[i], an element at a computed index") {
+	if len(why) != 2 || !strings.Contains(why[0], "Ts[i], an element at a computed index") ||
+		!strings.Contains(why[1], "TON(Ts[i]) on rung 1 runs on the preset its element holds, with no MOVE onto Ts[i].PRE right ahead of it") {
 		t.Errorf("preset refusals = %q", why)
 	}
 	for _, want := range []string{"b { u_PRE := sp * 10 }", "    { u_PRE := 500 }", "go u:TON(PT := TO_TIME(u_PRE))"} {
