@@ -564,6 +564,18 @@ func (im *importer) declareUnused(sc *scope, tags []*l5x.Tag, p *pou, unit strin
 		if sc.named[strings.ToLower(t.Name)] {
 			continue
 		}
+		// The block is here without this local: a write that sends the
+		// block would take it out of the controller's (not-carried).
+		markLost := func(p *pou) {
+			if p.aoi == nil {
+				return
+			}
+			if p.lost == nil {
+				p.lost = map[string]bool{}
+			}
+			p.lost[strings.ToLower(t.Name)] = true
+			p.pragma = aoiPragmaText(p.aoi, im.sealedLocals(p.aoi, p.lost))
+		}
 		f := sc.lookup(t.Name)
 		if f == nil || f.tag != t {
 			continue
@@ -574,6 +586,7 @@ func (im *importer) declareUnused(sc *scope, tags []*l5x.Tag, p *pou, unit strin
 			for _, o := range tags {
 				if o != t && strings.EqualFold(l5x.Ident(o.Name), f.name) {
 					im.proj.note(sc.owner, -1, "tag", fmt.Sprintf("%s: no %s names it, and it is not carried: its nautilus name %s is %s's", t.Name, unit, f.name, o.Name))
+					markLost(p)
 					break
 				}
 			}
@@ -581,19 +594,12 @@ func (im *importer) declareUnused(sc *scope, tags []*l5x.Tag, p *pou, unit strin
 		}
 		if f.refused != nil {
 			im.proj.note(sc.owner, -1, "tag", t.Name+": no "+unit+" names it, and it is not carried: "+f.refused.text)
+			markLost(p)
 			continue
 		}
 		if !im.declareFound(sc, p, f, "") {
 			im.proj.note(sc.owner, -1, "tag", fmt.Sprintf("%s (%s): no %s names it, and nautilus has no declaration for its type, so it is not carried", t.Name, logixTypeOf(t), unit))
-			if p.aoi != nil {
-				// The block is here without it: a write that sends the block
-				// would take it out of the controller's (not-carried).
-				if p.lost == nil {
-					p.lost = map[string]bool{}
-				}
-				p.lost[strings.ToLower(t.Name)] = true
-				p.pragma = aoiPragmaText(p.aoi, im.sealedLocals(p.aoi, p.lost))
-			}
+			markLost(p)
 			continue
 		}
 		added = true

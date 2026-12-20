@@ -316,3 +316,18 @@ func TestLogixNeverSentWholeIsSaidByTheDiffAlone(t *testing.T) {
 		t.Errorf("%v: said in %v, want %s", err, at, want)
 	}
 }
+
+// A local the import leaves out is named in the block's note also when its
+// nautilus name is another local's (Exit beside Exit_), so the block is not
+// sent short with only a line in the notes.
+func TestLogixImportNamesALocalWhoseNameClashes(t *testing.T) {
+	block := `<AddOnInstructionDefinition Name="Scaler"`
+	tag := func(name string) string {
+		return strings.NewReplacer(`Name="H"`, `Name="`+name+`"`, `DataType="Hidden1"`, `DataType="DINT"`).Replace(sealedLocal)
+	}
+	proj, _ := defsVariant(t, block, block, `<LocalTag Name="Gain"`, tag("Exit")+tag("Exit_")+`<LocalTag Name="Gain"`)
+	src := readText(t, filepath.Join(proj, "lib", "Scaler.ld"))
+	if !strings.Contains(src, `not-carried: "Exit`) {
+		t.Errorf("want the clashing local named:\n%s", src)
+	}
+}

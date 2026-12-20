@@ -273,12 +273,12 @@ func (lw *lowered) refuseUnsendable() {
 	}
 	for _, a := range lw.aoiOrder {
 		if a.header.NotCarried != "" {
-			lw.diag(ruleDefinitions, 0, "", "%s is here without its local tag(s) %s: nautilus has no declaration for their type (it is source-protected, or one nautilus cannot declare), so the import left them out, and sending the block would take them out of the controller's. %s", a.Name, a.header.NotCarried, onlyRoutines(a.Name))
+			lw.diag(ruleDefinitions, 0, "", "%s is here without its local tag(s) %s: nautilus has no declaration for their type (it is source-protected, or one nautilus cannot declare), so the import left them out, and sending the block would take them out of the controller's. If you have declared them yourself, delete the `@logix not-carried` line. %s", a.Name, a.header.NotCarried, onlyRoutines(a.Name))
 		}
 	}
 	for _, u := range lw.writtenTypes() {
 		if u.NotCarried != "" {
-			lw.diag(ruleDefinitions, u.Line, "", "type %s is here without its member(s) %s: nautilus has no declaration for their type (an Add-On Instruction, or one that is source-protected), so the import left them out, and sending the type would take them out of the controller's. %s", u.Name, u.NotCarried, onlyRoutines(u.Name))
+			lw.diag(ruleDefinitions, u.Line, "", "type %s is here without its member(s) %s: nautilus has no declaration for their type (an Add-On Instruction, or one that is source-protected), so the import left them out, and sending the type would take them out of the controller's. If you have declared them yourself, delete the `@logix not-carried` line. %s", u.Name, u.NotCarried, onlyRoutines(u.Name))
 		}
 	}
 }
