@@ -453,13 +453,8 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile
 	if !multi {
 		starts = im.promotedStructs(prog)
 		why := ""
-		switch {
-		case !im.soleProgram():
+		if !im.soleProgram() {
 			why = "the project has more than one program"
-		case len(logic) == 1 && logic[0].Type == "FBD":
-			// The FBD writer refuses a program tag's start values, so the
-			// diff and the write of the routine would be refused whole.
-			why = "the FBD writer does not write a program tag's start values yet"
 		}
 		if len(starts) > 0 && why == "" {
 			if im.starts == nil {

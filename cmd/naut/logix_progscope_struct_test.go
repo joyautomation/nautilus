@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/logix/diff"
 	"github.com/joyautomation/nautilus/logix/writer"
 )
 
@@ -464,7 +465,7 @@ func progScopeFBDL5X() string {
 </DataType>
 </DataTypes>`, 1)
 	src = strings.Replace(src, `<Tag Name="Alarm" TagType="Base"`, `<Tag Name="H" TagType="Base" DataType="Hist" Constant="false" ExternalAccess="Read/Write"><Data Format="Decorated"><Structure DataType="Hist"><ArrayMember Name="Vals" DataType="DINT" Dimensions="3" Radix="Decimal"><Element Index="[0]" Value="11"/><Element Index="[1]" Value="0"/><Element Index="[2]" Value="0"/></ArrayMember></Structure></Data></Tag>
-`+progArrayTag("Vs", "DINT", "Decimal", "7", "0", "0")+`<Tag Name="Alarm" TagType="Base"`, 1)
+`+strings.Replace(progArrayTag("Vs", "DINT", "Decimal", "7", "0", "0"), `<Data Format="Decorated">`, `<Data Format="L5K"><![CDATA[[7,0,0]]]></Data><Data Format="Decorated">`, 1)+`<Tag Name="Alarm" TagType="Base"`, 1)
 	src = strings.Replace(src, `<IRef ID="1" X="60" Y="200" Operand="LevelHi" HideDesc="false"/>`, `<IRef ID="1" X="60" Y="200" Operand="LevelHi" HideDesc="false"/>
 <IRef ID="2" X="60" Y="300" Operand="H.Vals[0]" HideDesc="false"/>
 <IRef ID="3" X="60" Y="400" Operand="Vs[0]" HideDesc="false"/>
@@ -480,27 +481,116 @@ func progScopeFBDL5X() string {
 	return src
 }
 
-// A program of one FBD routine keeps its structure and array tags the
-// program's VAR, as it did: the FBD writer refuses a program tag's start
-// values (the diff and the write of the whole routine would be refused), so
-// the values are named as not carried, never zeroed in silence. The import
-// passes naut check and the routine writes.
-func TestLogixProgramScopeStructureAndArrayInAnFBDRoutineStayVars(t *testing.T) {
-	proj, _, said := progScopeImport(t, progScopeFBDL5X())
-	if tags := readText(t, filepath.Join(proj, "tags", "logix.yaml")); strings.Contains(tags, "Line_") {
-		t.Errorf("a tag is promoted:\n%s", tags)
-	}
-	for _, want := range []string{"H (Hist): the export's start values are not carried, as the FBD writer does not write a program tag's start values yet", "Vs (DINT[3]): the export's start values are not carried, as the FBD writer does not write a program tag's start values yet"} {
-		if !strings.Contains(said, want) {
-			t.Errorf("the import does not say %q:\n%s", want, said)
+// A program of one FBD routine carries its structure and array tags with
+// their start values, as a ladder or ST one does: the import makes them tags
+// of the project, the untouched diff says SAME, and a write puts both back in
+// the program with their values, an edit of the tag file included.
+func TestLogixProgramScopeStructureAndArrayInAnFBDRoutineStartAtTheirValues(t *testing.T) {
+	proj, up, said := progScopeImport(t, progScopeFBDL5X())
+	tags := readText(t, filepath.Join(proj, "tags", "logix.yaml"))
+	for _, want := range []string{"name: Line_H,", "name: Line_Vs,", "logix: { program: \"Line\" }"} {
+		if !strings.Contains(tags, want) {
+			t.Errorf("the tag file lacks %q:\n%s", want, tags)
 		}
+	}
+	if strings.Contains(said, "start values are not carried") {
+		t.Errorf("the import still notes the start values as not carried:\n%s", said)
 	}
 	if out, code := capture(t, func() int { return runCheck([]string{"--target", "logix", proj}) }); code != 0 {
 		t.Fatalf("naut check: exit %d\n%s", code, out)
 	}
-	opts := writer.Options{Controller: "Mini", Program: "Line", Routine: "Logic", Libs: []string{readText(t, filepath.Join(proj, "lib", "logix_types.st"))}}
-	doc, diags, err := writer.WriteRoutine("Line.fbd", readText(t, filepath.Join(proj, "Line.fbd")), opts)
-	if err != nil || len(diags) > 0 || !strings.Contains(string(doc), `Operand="H.Vals[0]"`) || !strings.Contains(string(doc), `Operand="Vs[0]"`) {
-		t.Errorf("the routine does not write: %v %v\n%s", err, diags, doc)
+	out, errOut, _ := diffRun(t, proj, up)
+	for _, name := range []string{"Line.H", "Line.Vs"} {
+		if strings.Contains(out, "tag "+name+"\n") {
+			t.Errorf("tag %s is not SAME:\n%s%s", name, out, errOut)
+		}
+	}
+	if strings.Contains(out+errOut, "REFUSED         routine") {
+		t.Errorf("the diff refuses the routine:\n%s%s", out, errOut)
+	}
+	write := func() *l5x.File {
+		p, err := loadLogixProjectTask(proj, 0, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wopts := logixWriterOptions(p, p.target.Program, p.target.Routine, nil, &diff.Options{Refuse: map[string]string{}})
+		wopts.Upload = nil
+		doc, diags, err := writer.WriteRoutine("Line.fbd", p.source, wopts)
+		if err != nil || len(diags) > 0 {
+			t.Fatalf("write: %v %v", err, diags)
+		}
+		f, err := l5x.Parse(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	progTag := func(f *l5x.File, name string) (any, bool) {
+		for _, p := range f.Controller.Programs {
+			if p.Name != "Line" {
+				continue
+			}
+			for _, tg := range p.Tags {
+				if tg.Name == name {
+					return tg.Value, true
+				}
+			}
+		}
+		return nil, false
+	}
+	back := write()
+	if v, ok := progTag(back, "H"); !ok || !reflect.DeepEqual(v, map[string]any{"Vals": []any{int64(11), int64(0), int64(0)}}) {
+		t.Errorf("program tag H = %#v (found %v)", v, ok)
+	}
+	if v, ok := progTag(back, "Vs"); !ok || !reflect.DeepEqual(v, []any{int64(7), int64(0), int64(0)}) {
+		t.Errorf("program tag Vs = %#v (found %v)", v, ok)
+	}
+	for _, tg := range back.Controller.Tags {
+		if tg.Name == "H" || tg.Name == "Vs" || strings.HasPrefix(tg.Name, "Line_") {
+			t.Errorf("controller tag %s", tg.Name)
+		}
+	}
+	// An edit of a start value in the tag file reaches the write.
+	editOnce(t, filepath.Join(proj, "tags", "logix.yaml"), "Vals: [11]", "Vals: [12]")
+	if v, _ := progTag(write(), "H"); !reflect.DeepEqual(v, map[string]any{"Vals": []any{int64(12), int64(0), int64(0)}}) {
+		t.Errorf("after the edit, H = %#v", v)
+	}
+}
+
+// progScopeFBDStringL5X is progScopeFBDL5X with a structure tag Lb that holds
+// text in a STRING member.
+func progScopeFBDStringL5X() string {
+	src := progScopeFBDL5X()
+	src = strings.Replace(src, "</DataTypes>", `<DataType Name="Label" Family="NoFamily" Class="User">
+<Members>
+<Member Name="On" DataType="BOOL" Dimension="0" Radix="Decimal" Hidden="false" ExternalAccess="Read/Write"/>
+<Member Name="Text" DataType="STRING" Dimension="0" Radix="NullType" Hidden="false" ExternalAccess="Read/Write"/>
+</Members>
+</DataType>
+</DataTypes>`, 1)
+	src = strings.Replace(src, `<Tag Name="Alarm" TagType="Base"`, `<Tag Name="Lb" TagType="Base" DataType="Label" Constant="false" ExternalAccess="Read/Write"><Data Format="Decorated"><Structure DataType="Label"><DataValueMember Name="On" DataType="BOOL" Value="1"/><StructureMember Name="Text" DataType="STRING"><DataValueMember Name="LEN" DataType="DINT" Radix="Decimal" Value="3"/><DataValueMember Name="DATA" DataType="STRING" Radix="ASCII"><![CDATA['Wet']]></DataValueMember></StructureMember></Structure></Data></Tag>
+<Tag Name="Alarm" TagType="Base"`, 1)
+	return src
+}
+
+// A program tag with text in a STRING member (the Logix target writes a string
+// empty, #1842, so the write refuses the tag by name and with it the whole
+// routine) stays the program's VAR, noted by name, in a program of one FBD
+// routine as in a ladder one: the routine writes, its diff is not refused.
+func TestLogixProgramScopeStructureWithStringTextStaysTheProgramsVar(t *testing.T) {
+	proj, up, said := progScopeImport(t, progScopeFBDStringL5X())
+	tags := readText(t, filepath.Join(proj, "tags", "logix.yaml"))
+	if strings.Contains(tags, "Line_Lb") || !strings.Contains(tags, "Line_H") {
+		t.Errorf("Lb is promoted, or H is not:\n%s", tags)
+	}
+	if want := "Lb (Label): the export's start values are not carried, because its member Text holds text"; !strings.Contains(said, want) {
+		t.Errorf("the import does not say %q:\n%s", want, said)
+	}
+	if out, code := capture(t, func() int { return runCheck([]string{"--target", "logix", proj}) }); code != 0 {
+		t.Fatalf("naut check: exit %d\n%s", code, out)
+	}
+	out, errOut, _ := diffRun(t, proj, up)
+	if strings.Contains(out+errOut, "REFUSED         routine") {
+		t.Errorf("the diff refuses the routine:\n%s%s", out, errOut)
 	}
 }

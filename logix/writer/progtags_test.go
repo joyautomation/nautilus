@@ -163,3 +163,109 @@ END_PROGRAM
 		t.Errorf("an unrecorded <Program>_<Tag> should be refused by name, got %v %v", err, diags)
 	}
 }
+
+// An FBD routine given the project's marks writes a marked program tag whose
+// start values are an array's or a structure's with the code the ladder and
+// ST writer uses, under the program's own name: in the program, with the
+// values, not at controller scope. The deploy's plan (WriteFBDOnline) takes
+// the same declarations, and what the code cannot write is refused by tag
+// name, never written as zero.
+func TestFBDProgramTagsWithStartValuesAreWrittenAsTheLadderWritesThem(t *testing.T) {
+	const lib = "TYPE Hist : STRUCT Vals : ARRAY [0..2] OF DINT; Lvl : REAL; END_STRUCT END_TYPE\n"
+	src := `PROGRAM Line_Logic
+VAR_EXTERNAL
+  Flag : BOOL;
+  Line_H : Hist;
+  Line_Vs : ARRAY [0..2] OF DINT;
+END_VAR
+FBD
+  NETWORK
+  Flag := GT(Line_H.Lvl, DINT_TO_REAL(Line_Vs[1]))
+END_FBD
+END_PROGRAM
+`
+	opts := func() Options {
+		return Options{Controller: "Mini", Program: "Line", Routine: "Logic", Libs: []string{lib},
+			Tags:        map[string]string{"Flag": "BOOL", "Line_H": "Hist", "Line_Vs": "ARRAY [0..2] OF DINT"},
+			Inits:       map[string]any{"Line_H": map[string]any{"Vals": []any{11, 0, 0}, "Lvl": 2.5}, "Line_Vs": []any{0, 7}},
+			ProgramTags: map[string]ProgramTag{"line_h": {"Line", "H"}, "line_vs": {"Line", "Vs"}}}
+	}
+	raw, diags, err := WriteRoutine("program.fbd", src, opts())
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("%v %v", err, diags)
+	}
+	doc := string(raw)
+	at := strings.Index(doc, `<Programs Use="Context">`)
+	if at < 0 {
+		t.Fatalf("no program:\n%s", doc)
+	}
+	for _, want := range []string{`<Tag Name="H" TagType="Base" DataType="Hist"`, `Name="Vals"`, `Value="11"`, `Value="2.5"`,
+		`<Tag Name="Vs" TagType="Base" DataType="DINT" Dimensions="3"`, `<Element Index="[1]" Value="7"/>`, `Operand="Vs[1]"`, `Operand="H.Lvl"`} {
+		if !strings.Contains(doc[at:], want) {
+			t.Errorf("the program lacks %s:\n%s", want, doc)
+		}
+	}
+	if strings.Contains(doc[:at], `Name="H"`) || strings.Contains(doc, "Line_H") || strings.Contains(doc, "Line_Vs") {
+		t.Errorf("the tags are not the program's under their own names:\n%s", doc)
+	}
+	// The deploy's plan reads the same declarations.
+	if _, _, diags, err := WriteFBDOnline(src, opts()); err != nil || len(diags) > 0 {
+		t.Errorf("online: %v %v", err, diags)
+	}
+	// A start value the writer cannot write is refused, naming the tag.
+	for name, init := range map[string]any{
+		"Line_Vs": []any{1, 2, 3, 4},
+		"Line_H":  map[string]any{"Vals": "x"},
+	} {
+		o := opts()
+		o.Inits = map[string]any{name: init}
+		for what, write := range map[string]func() ([]Diag, error){
+			"write":  func() ([]Diag, error) { _, d, e := WriteRoutine("program.fbd", src, o); return d, e },
+			"online": func() ([]Diag, error) { _, _, d, e := WriteFBDOnline(src, o); return d, e },
+		} {
+			d, err := write()
+			if err != nil || len(d) == 0 || !strings.Contains(d[0].Message, name) {
+				t.Errorf("%s of %s with %v: want a refusal naming it, got %v %v", what, name, init, d, err)
+			}
+		}
+	}
+}
+
+// A marked program tag with start values keeps the project's attributes on
+// both paths: the write (description, access, radix, constant) and the
+// deploy's online partial (the shape and the attributes, no value).
+func TestFBDProgramTagWithStartValuesKeepsItsAttributesOnBothPaths(t *testing.T) {
+	src := `PROGRAM Line_Logic
+VAR_EXTERNAL
+  Flag : BOOL;
+  Line_Vs : ARRAY [0..2] OF DINT;
+END_VAR
+FBD
+  NETWORK
+  Flag := GT(DINT_TO_REAL(Line_Vs[1]), 3.0)
+END_FBD
+END_PROGRAM
+`
+	opts := Options{Controller: "Mini", Program: "Line", Routine: "Logic",
+		Tags:        map[string]string{"Flag": "BOOL", "Line_Vs": "ARRAY [0..2] OF DINT"},
+		Inits:       map[string]any{"Line_Vs": []any{0, 7}},
+		Descs:       map[string]string{"Line_Vs": "Setpoints"},
+		LogixAttrs:  map[string]TagAttrs{"Line_Vs": {ExternalAccess: "None", Radix: "Hex", Constant: true}},
+		ProgramTags: map[string]ProgramTag{"line_vs": {"Line", "Vs"}}}
+	raw, diags, err := WriteRoutine("program.fbd", src, opts)
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("%v %v", err, diags)
+	}
+	for _, want := range []string{`<Tag Name="Vs" TagType="Base" DataType="DINT" Dimensions="3" Radix="Hex" Constant="true" ExternalAccess="None">`, "<![CDATA[Setpoints]]>"} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("write lacks %s:\n%s", want, raw)
+		}
+	}
+	online, _, diags, err := WriteFBDOnline(src, opts)
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("online: %v %v", err, diags)
+	}
+	if want := `<Tag Name="Vs" TagType="Base" DataType="DINT" Dimensions="3" Radix="Hex" Constant="true" ExternalAccess="None"/>`; !strings.Contains(string(online), want) {
+		t.Errorf("online lacks %s:\n%s", want, online)
+	}
+}

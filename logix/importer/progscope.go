@@ -31,6 +31,13 @@ func (im *importer) promotedStructs(prog *l5x.Program) map[string]bool {
 			im.proj.note(prog.Name, -1, "init", fmt.Sprintf("%s (%s): the export's start values are not carried, because %s_%s is a controller tag's name (%s); rename one of them in Logix and export again", t.Name, logixTypeOf(t), l5x.Ident(prog.Name), l5x.Ident(t.Name), c.Name))
 			continue
 		}
+		if path := im.stringValueIn(t.DataType, t.Value); path != "" {
+			// The Logix target writes a string empty (#1842), so the write
+			// of a tag with text in it is refused by name, and with it the
+			// whole routine: the tag stays the program's VAR, noted.
+			im.proj.note(prog.Name, -1, "init", fmt.Sprintf("%s (%s): the export's start values are not carried, because its %s holds text and the Logix target writes a string empty (#1842); the tag starts at zero", t.Name, logixTypeOf(t), path))
+			continue
+		}
 		if out == nil {
 			out = map[string]bool{}
 		}
