@@ -621,6 +621,12 @@ Before its tag:
     parameter's default), and a block's ST body gets its locals' stored values as
     a ladder body did. A TIME literal bound to a block's input in a ladder call is
     refused with a text that says what to write.
+  - **A write can now refuse a project that wrote before: a ladder timer or
+    counter called on two rungs with two presets.** Logix keeps one preset, so
+    one rung ran on the other's (`T#60S` and `T#5S` both ran on 5000). A literal
+    on one rung and a tag on the other counts as two. Give both calls one
+    preset, or declare a timer or counter for each call. The same preset
+    written two ways (`T#5S`, `T#5000MS`) still goes.
 
 After that release, remove this paragraph.
 

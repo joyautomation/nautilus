@@ -81,10 +81,11 @@ func TestCodeValuesST(t *testing.T) {
 	}
 }
 
-// A block whose preset a MOVE also writes (a variable on another rung)
-// is the logic's: not a code value, though one call gives a literal.
+// A block whose preset a MOVE writes (a variable, on two rungs) is the
+// logic's: not a code value. (A literal on one call and a variable on
+// another is refused: TestOnePresetPerBlock.)
 func TestCodeValuesSkipABlockAMoveWrites(t *testing.T) {
-	src := "PROGRAM Main\nVAR_EXTERNAL Go : BOOL; Y : BOOL; Dly : TIME; END_VAR\nVAR d : TON; e : TON; END_VAR\nLD\n  RUNG r0\n    Go d:TON(PT := T#2S) ( Y )\n  RUNG r1\n    Go d:TON(PT := Dly) ( Y )\n  RUNG r2\n    Go e:TON(PT := T#1S) ( Y )\nEND_LD\nEND_PROGRAM\n"
+	src := "PROGRAM Main\nVAR_EXTERNAL Go : BOOL; Y : BOOL; Dly : TIME; END_VAR\nVAR d : TON; e : TON; END_VAR\nLD\n  RUNG r0\n    Go d:TON(PT := Dly) ( Y )\n  RUNG r1\n    Go d:TON(PT := Dly) ( Y )\n  RUNG r2\n    Go e:TON(PT := T#1S) ( Y )\nEND_LD\nEND_PROGRAM\n"
 	got, err := CodeValues("p.ld", src, Options{Controller: "C"})
 	if err != nil || len(got) != 1 || got[0].Tag != "e" {
 		t.Errorf("code values = %+v, %v; want e's preset only", got, err)
@@ -120,11 +121,11 @@ END_PROGRAM
 	}
 }
 
-// A variable preset on one element of an array is that element's MOVE,
-// even beside a literal on the same element (arr[0]); the other
-// elements' literal presets stay code values (the #1697 re-check's case).
+// A variable preset on one element of an array is that element's MOVE;
+// the other elements' literal presets stay code values (the #1697
+// re-check's case; a literal beside it on the same element is refused now).
 func TestCodeValuesSkipOnlyTheMovedElement(t *testing.T) {
-	src := "PROGRAM Main\nVAR_EXTERNAL Go : BOOL; Y : BOOL; Dly : TIME; END_VAR\nVAR arr : ARRAY [0..2] OF TON; END_VAR\nLD\n  RUNG r0\n    Go arr[1]:TON(PT := T#2S) ( Y )\n  RUNG r1\n    Go arr[2]:TON(PT := Dly) ( Y )\n  RUNG r2\n    Go arr[0]:TON(PT := T#3S) ( Y )\n  RUNG r3\n    Go arr[0]:TON(PT := Dly) ( Y )\nEND_LD\nEND_PROGRAM\n"
+	src := "PROGRAM Main\nVAR_EXTERNAL Go : BOOL; Y : BOOL; Dly : TIME; END_VAR\nVAR arr : ARRAY [0..2] OF TON; END_VAR\nLD\n  RUNG r0\n    Go arr[1]:TON(PT := T#2S) ( Y )\n  RUNG r1\n    Go arr[2]:TON(PT := Dly) ( Y )\n  RUNG r3\n    Go arr[0]:TON(PT := Dly) ( Y )\nEND_LD\nEND_PROGRAM\n"
 	got, err := CodeValues("p.ld", src, Options{Controller: "C"})
 	if err != nil || len(got) != 1 || got[0].Tag != "arr" || got[0].Element != "[1]" || got[0].Value != "2000" {
 		t.Errorf("code values = %+v, %v; want arr[1] at 2000 only", got, err)
