@@ -42,6 +42,13 @@ func Scan(header string) []Decl {
 	var out []Decl
 	section := ""
 	constant := false
+	// pend are the names of a list that goes on the next line
+	// (`A,` newline `B,` newline `C : DINT;`), each with its own line.
+	type pending struct {
+		name string
+		line int
+	}
+	var pend []pending
 	for i, line := range strings.Split(StripComments(header), "\n") {
 		rest := line
 		for {
@@ -62,21 +69,67 @@ func Scan(header string) []Decl {
 				rest = rest[loc[1]:]
 				closed = true
 			}
-			for _, d := range splitDecls(body) {
-				for _, dec := range parseDecls(d.text) {
+			decls := splitDecls(body)
+			for k, d := range decls {
+				text, lines := d.text, []int(nil)
+				if k == 0 && len(pend) > 0 {
+					// the names before it on earlier lines belong to it
+					var names []string
+					for _, p := range pend {
+						names = append(names, p.name)
+						lines = append(lines, p.line)
+					}
+					text = strings.Join(names, ",") + "," + text
+				}
+				for j, dec := range parseDecls(text) {
 					dec.Section = section
 					dec.Constant = constant
 					dec.Line = i + 1
+					if j < len(lines) {
+						dec.Line = lines[j]
+					}
 					out = append(out, dec)
 				}
+				if k == 0 {
+					pend = nil
+				}
+			}
+			// A fragment after the last `;` that is names and commas goes on.
+			tail := body
+			if n := len(decls); n > 0 {
+				tail = body[decls[n-1].end:]
+			}
+			if names, ok := nameList(tail); ok && len(names) > 0 && strings.HasSuffix(strings.TrimSpace(tail), ",") {
+				for _, nm := range names {
+					pend = append(pend, pending{nm, i + 1})
+				}
+			} else if strings.TrimSpace(tail) != "" {
+				pend = nil
 			}
 			if !closed {
 				break
 			}
 			section = ""
+			pend = nil
 		}
 	}
 	return out
+}
+
+// nameList reads `A, B,` as names; ok is false when it is anything else.
+func nameList(s string) (names []string, ok bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil, true
+	}
+	for _, part := range strings.Split(strings.TrimSuffix(s, ","), ",") {
+		part = strings.TrimSpace(part)
+		if !identRe.MatchString(part) {
+			return nil, false
+		}
+		names = append(names, part)
+	}
+	return names, true
 }
 
 type declText struct {
@@ -189,6 +242,112 @@ func DeleteSpan(line, name string) (col, endCol int, whole, ok bool) {
 		return start + 1, end + 1, false, true
 	}
 	return 0, 0, false, false
+}
+
+// DeleteSpanIn is DeleteSpan for a declaration that may name several
+// variables in a list: it removes the one name and its comma and leaves the
+// others, the type, the initial value and the comment. lines are the whole
+// header (a list may run over several lines); line is the 1-based line of
+// the name, as Scan gives it. A name it cannot remove without touching the
+// text of a sibling (the last of a list that began on an earlier line) is
+// not removed: ok is false and why says what to do.
+func DeleteSpanIn(lines []string, line int, name string) (col, endCol int, whole, ok bool, why string) {
+	raw := lines[line-1]
+	stripped := StripComments(raw)
+	scan := stripped
+	if m := sectionRe.FindStringIndex(scan); m != nil {
+		scan = strings.Repeat(" ", m[1]) + scan[m[1]:]
+	}
+	if loc := endVarRe.FindStringIndex(scan); loc != nil {
+		scan = scan[:loc[0]] + strings.Repeat(" ", len(scan)-loc[0])
+	}
+	cont := false
+	for j := line - 2; j >= 0; j-- {
+		if t := strings.TrimSpace(StripComments(lines[j])); t != "" {
+			cont = strings.HasSuffix(t, ",")
+			break
+		}
+	}
+	frags := splitDecls(scan)
+	end := 0
+	if n := len(frags); n > 0 {
+		end = frags[n-1].end
+	}
+	frags = append(frags, declText{text: scan[end:], start: end, end: len(scan)})
+	for fi, f := range frags {
+		colon := -1
+		for i := 0; i < len(f.text); i++ {
+			if f.text[i] == ':' && (i+1 >= len(f.text) || f.text[i+1] != '=') {
+				colon = i
+				break
+			}
+		}
+		names := f.text
+		if colon >= 0 {
+			names = f.text[:colon]
+		}
+		type tok struct{ s, e int } // offsets in scan, end exclusive
+		var toks []tok
+		valid, hit := true, -1
+		pos := 0
+		for _, part := range strings.SplitAfter(names, ",") {
+			t := strings.TrimSpace(strings.TrimSuffix(part, ","))
+			if t != "" {
+				if !identRe.MatchString(t) {
+					valid = false
+					break
+				}
+				s := f.start + pos + strings.Index(part, t)
+				toks = append(toks, tok{s, s + len(t)})
+				if strings.EqualFold(t, name) {
+					hit = len(toks) - 1
+				}
+			}
+			pos += len(part)
+		}
+		first := fi == 0 && cont
+		if !valid || hit < 0 || len(toks) == 0 {
+			continue
+		}
+		if colon >= 0 && len(toks) == 1 {
+			if first {
+				return 0, 0, false, false, name + " is the last name of a list that starts on an earlier line: delete it in the text, or the names before it"
+			}
+			break // one name: the declaration is deleted as it always was
+		}
+		if colon < 0 && !strings.HasSuffix(strings.TrimSpace(names), ",") && hit == len(toks)-1 {
+			return 0, 0, false, false, name + " ends a list of names: delete it in the text"
+		}
+		var a, b int
+		switch {
+		case hit < len(toks)-1 || colon < 0:
+			// the name, its comma and the space after it
+			a, b = toks[hit].s, toks[hit].e
+			for b < len(scan) && (scan[b] == ' ' || scan[b] == '\t') {
+				b++
+			}
+			if b < len(scan) && scan[b] == ',' {
+				b++
+				for b < len(scan) && (scan[b] == ' ' || scan[b] == '\t') {
+					b++
+				}
+			}
+		default:
+			// the last name before the type: the comma ahead of it
+			a, b = toks[hit-1].e, toks[hit].e
+		}
+		if strings.TrimSpace(stripped[b:]) == "" && colon < 0 {
+			for a > 0 && (raw[a-1] == ' ' || raw[a-1] == '\t') {
+				a-- // last on its line: take the gap before it
+			}
+		}
+		if strings.TrimSpace(stripped[:a]) == "" && strings.TrimSpace(stripped[b:]) == "" {
+			return 1, len(raw) + 1, true, true, ""
+		}
+		return a + 1, b + 1, false, true, ""
+	}
+	col, endCol, whole, ok = DeleteSpan(raw, name)
+	return col, endCol, whole, ok, ""
 }
 
 // StripComments blanks every comment body to spaces — nested `(* … *)`

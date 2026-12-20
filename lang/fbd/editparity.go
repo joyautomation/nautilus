@@ -123,8 +123,11 @@ func deleteDeclEdit(lines []string, line int, name string) ([]TextEdit, error) {
 	if line < 1 || line > len(lines) {
 		return nil, fmt.Errorf("fbd edit: declaration line %d out of range", line)
 	}
-	col, end, whole, ok := hdrvars.DeleteSpan(lines[line-1], name)
+	col, end, whole, ok, why := hdrvars.DeleteSpanIn(lines, line, name)
 	if !ok {
+		if why != "" {
+			return nil, fmt.Errorf("fbd edit: %s", why)
+		}
 		return nil, fmt.Errorf("fbd edit: can't locate the declaration of %q", name)
 	}
 	if whole {
