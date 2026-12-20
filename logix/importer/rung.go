@@ -670,7 +670,7 @@ func (rt *routine) prepass() {
 // writersEn says h, the coil of rung i, is the enable helper the Logix
 // writer makes for the call that starts rung i+1, and nothing else names
 // it: its name has the writer's shape for the call's instance
-// (pragma.EnRungOf), the call takes it once, the export names it nowhere
+// (pragma.EnRungOf), the export names it nowhere
 // but in the coil and the call's operand, in all of its scope (usesFor:
 // the program's routines of every language, pending test edits, alias
 // targets, and for a controller tag every program), and nothing in the
@@ -691,31 +691,14 @@ func (rt *routine) writersEn(i int, h string) bool {
 	if _, ok := pragma.EnRungOf(h, call.Args[0]); !ok {
 		return false
 	}
-	takes := 0
-	for _, a := range call.Args {
-		if strings.EqualFold(strings.TrimSpace(a), h) {
-			takes++
-		}
-	}
-	if takes != 1 {
-		return false
-	}
 	for _, rg := range rt.src.Rungs {
 		if jumpRe.MatchString(rg.Text) {
 			return false
 		}
 	}
-	mentions := func(text string) int {
-		n := 0
-		for _, id := range nameRe.FindAllString(text, -1) {
-			if strings.EqualFold(id, h) {
-				n++
-			}
-		}
-		return n
-	}
-	here, there := mentions(rt.rungs[i].rg.Text), mentions(next.rg.Text)
-	return here == 1 && there == 1 && rt.im.usesFor(rt.src)(h) == 2
+	// the coil and the call's operand (the caller has seen it there) are
+	// two of them
+	return rt.im.usesFor(rt.src)(h) == 2
 }
 
 // enHelperFolded says a is an en_ helper the pre-pass folded (enFolded).
@@ -2246,11 +2229,13 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 				return out, nil
 			}
 			if !last && !rt.im.aoiENO(in.Mnemonic) {
-				// The writer's continuation: XIC(inst.<out>) or XIC(en_x).
+				// The writer's continuation: XIC(inst.<out>). (Its XIC(en_x)
+				// for a call with no BOOL output names the helper, which is
+				// then a tag of the program's, and the contact a contact.)
 				calledBare = true
 				if nx := instrIs(terms[i+1], "XIC"); nx != nil && len(nx.Args) == 1 {
 					a := nx.Args[0]
-					if (powerOut != "" && strings.EqualFold(a, in.Args[0]+"."+powerOut)) || rt.enHelperFolded(a) {
+					if powerOut != "" && strings.EqualFold(a, in.Args[0]+"."+powerOut) {
 						calledBare = false
 						i++
 					}

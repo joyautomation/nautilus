@@ -146,6 +146,16 @@ func TestAOICallBehindAConditionNautilusCannotHold(t *testing.T) {
 		{"a MOVE, and a BOOL operand 1", "MOVE(1,c)Tally(m,1,sum,c,hit);", "{ c := 1 } m:Tally(Sum => sum, C := c, Hit => hit)", needsNB},
 		{"the writer's en_ tag", "XIC(go)OTE(en_r0_m);]]></Text></Rung><Rung Number=\"1\" Type=\"N\"><Text><![CDATA[Tally(m,en_r0_m,sum,c,hit);", "go m:Tally(Sum => sum, C := c, Hit => hit)",
 			append([]string{`<Tag Name="go"`, `<Tag Name="en_r0_m" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"/><Tag Name="go"`}, needsNB...)},
+		// an en_ tag that is no helper of the writer's (no helper rung
+		// ahead of the call) gives the call no condition: it stays behind
+		// go, and Logix text
+		{"an en_ tag that is no helper of the writer's", "XIC(go)Tally(m,en_x,sum,c,hit);", "",
+			append([]string{`<Tag Name="go"`, `<Tag Name="en_x" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"/><Tag Name="go"`}, needsNB...)},
+		// the writer continues a call with no BOOL output from its helper,
+		// XIC(en_x), a second use of it: a tag of the program's, the
+		// contact a contact
+		{"the writer's en_ tag, the call continued from it", "XIC(go)OTE(en_r0_m);]]></Text></Rung><Rung Number=\"1\" Type=\"N\"><Text><![CDATA[Tally(m,en_r0_m,sum,c,hit)XIC(en_r0_m)OTE(q);", "m:Tally(NB := en_r0_m, Sum => sum, C := c, Hit => hit) en_r0_m ( q )",
+			append(append([]string{`<Tag Name="go"`, `<Tag Name="en_r0_m" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"/><Tag Name="go"`}, needsNB...), noBOOLOut...)},
 		// nautilus continues from the first BOOL output, or from none.
 		{"a call with a BOOL output", "Tally(m,sum,c,hit)Tally(m2,sum,c,hit);", "", nil},
 		{"a call with none", "Tally(m,sum,c,hit)Tally(m2,sum,c,hit);", call + " m2:Tally(NB := m2.NB, Sum => sum, C := c, Hit => hit)", noBOOLOut},

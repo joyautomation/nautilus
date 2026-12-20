@@ -146,3 +146,47 @@ func TestEdgeRung(t *testing.T) {
 		t.Errorf("EdgeRung without a marker = %q", got)
 	}
 }
+
+// The rung part of the writer's enable helper for a call on an instance,
+// as the helper spells it, and the header marker that names it, which
+// never reaches the controller, beside an edge-rung marker naming another
+// rung. A name of any other shape is no helper of the writer's.
+func TestEnRung(t *testing.T) {
+	for _, c := range []struct {
+		h, inst, want string
+		ok            bool
+	}{
+		{"en_start_g", "g", "start", true},
+		{"en_r0_g0", "g0", "r0", true},
+		{"EN_Start_G", "g", "Start", true},
+		{"en_a_b_c", "b_c", "a", true},
+		{"en_r0_Main_g", "Main_g", "r0", true},
+		{"en_pump", "g0", "", false},
+		{"en__g", "g", "", false},
+		{"en_r0_g0", "g1", "", false},
+		{"xen_r0_g0", "g0", "", false},
+		{"en_r0.g0", "g0", "", false},
+	} {
+		got, ok := EnRungOf(c.h, c.inst)
+		if got != c.want || ok != c.ok {
+			t.Errorf("EnRungOf(%s, %s) = %q, %v; want %q, %v", c.h, c.inst, got, ok, c.want, c.ok)
+		}
+	}
+	comment := "fill " + EdgeRungMarker("e1") + " " + EnRungMarker("s1") + " when ready"
+	if EnRung(comment) != "s1" || EdgeRung(comment) != "e1" {
+		t.Errorf("EnRung = %q, EdgeRung = %q", EnRung(comment), EdgeRung(comment))
+	}
+	if got := StripOneShots(comment); got != "fill when ready" {
+		t.Errorf("StripOneShots = %q", got)
+	}
+	if got := StripOneShots("@logix en-rung s1"); got != "" {
+		t.Errorf("StripOneShots of the marker alone = %q", got)
+	}
+	if got := EnRung("RUNG start, no marker"); got != "" {
+		t.Errorf("EnRung without a marker = %q", got)
+	}
+	// it is one of the importer's markers, not an attribute pragma
+	if _, errs := Scan("PROGRAM p\nLD\n  RUNG r1 (* @logix en-rung start *)\n    a ( b )\nEND_LD\nEND_PROGRAM\n"); len(errs) > 0 {
+		t.Errorf("Scan: %v", errs)
+	}
+}
