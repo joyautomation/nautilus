@@ -62,6 +62,13 @@ func keptONS(t *testing.T, doc string) string {
 	return ""
 }
 
+// encRoutine and encProgram are the export's source-protected routine of
+// Main and program, as an export is assumed to have them.
+const (
+	encRoutine = `<EncodedData EncodedType="Routine" Name="Hid" Type="RLL" EncryptionConfig="1">AAAA</EncodedData>`
+	encProgram = `<EncodedData EncodedType="Program" Name="Prot" EncryptionConfig="1">AAAA</EncodedData>`
+)
+
 func rllOther(rung string) string { return strings.Replace(otherRLL, "%s", rung, 1) }
 
 // An ONS whose storage bit anything else names keeps its Logix text, and
@@ -99,6 +106,10 @@ func TestONSSharedStorageKeepsItsText(t *testing.T) {
 		{"its own index", onsDoc{ons: "XIC(a)ONS(words[i].3)OTE(x);"}, "variable index"},
 		{"an expression", onsDoc{ons: "XIC(a)ONS(flags.3)OTE(x);", rungs: []string{"CPT(n,flags+1);"}}, "CPT on rung 1"},
 		{"a message", onsDoc{ons: "XIC(a)ONS(flags.3)OTE(x);", ctrl: message}, "the message Msg"},
+		// nothing but Logix reads a source-protected routine: it may name it
+		{"a source-protected routine of the program", onsDoc{ons: ons, routines: encRoutine}, "source-protected routine Main/Hid, which may name it"},
+		{"a source-protected routine of the program, its own tag", onsDoc{ons: ons, own: boolTag("st"), routines: encRoutine}, "source-protected routine Main/Hid, which may name it"},
+		{"a source-protected program, a controller tag", onsDoc{ons: ons, programs: encProgram}, "source-protected program Prot, which may name it"},
 		{"an alias of an output point", onsDoc{ons: "XIC(a)ONS(lampOut)OTE(x);", ctrl: aliasTag("lampOut", "Local:1:O.Data.0")}, "an I/O point"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -125,6 +136,11 @@ func TestONSOwnStorageStillFolds(t *testing.T) {
 		{"a longer name", onsDoc{ons: "XIC(a)ONS(st)OTE(x);", ctrl: boolTag("st2"), rungs: []string{"XIC(st2)OTE(y);"}}},
 		{"another program's own tag", onsDoc{ons: "XIC(a)ONS(st)OTE(x);", programs: program(boolTag("st"), "XIC(st)OTE(y);")}},
 		{"a program tag, another program's controller tag", onsDoc{ons: "XIC(a)ONS(st)OTE(x);", own: boolTag("st"), programs: program("", "XIC(st)OTE(y);")}},
+		// a protected routine names what its own program and the controller
+		// have: not another program's tag, and not a program tag a protected
+		// program has no way to name
+		{"a program tag, another program's protected routine", onsDoc{ons: "XIC(a)ONS(st)OTE(x);", own: boolTag("st"), programs: strings.Replace(program("", "XIC(b)OTE(y);"), "</Routines>", encRoutine+"</Routines>", 1)}},
+		{"a program tag, a protected program", onsDoc{ons: "XIC(a)ONS(st)OTE(x);", own: boolTag("st"), programs: encProgram}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if why := keptONS(t, c.doc.String()); why != "" {

@@ -168,6 +168,19 @@ target:
   in no task and not marked, a task file the record does not list, a
   recorded file that is missing, and a `<Program>_…` file the record no
   longer lists.
+- A source-protected routine (one the export holds as `<EncodedData>`)
+  has no file: naut cannot read it. The import lists it as
+  `protected: [Aux]` on its program, counts it ("+ 1 routine
+  source-protected, not carried") and notes it. It may be the main routine.
+  A routine cannot be both `protected:` and have a `file:`. Nothing that
+  routine may name is taken for unused: a tag the program or the controller
+  has stays a tag, and an `en_` helper or a one-shot storage bit is kept as
+  it is. `naut logix write --onto` an upload keeps the routine as the
+  controller has it. A write with no `--onto`, a one-routine write and a
+  download name it and say what they leave out. (The export's shape for a
+  protected routine is assumed, not yet seen.) A naut from before this
+  release refuses such a manifest: `field protected not found in type
+  project.LogixProgram`.
 - The program's own tags are tags of the project named `<Program>_<Tag>`,
   marked `logix: { program: <Program> }` in the tag file. They are compared
   as the program's tags, under their own names, with the value,

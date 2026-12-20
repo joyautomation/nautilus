@@ -356,6 +356,11 @@ func (rt *routine) namedElsewhere(self *l5x.Instr, arg int, readsHere, readsOthe
 
 	x := rt.im.aliases()
 	tags := x.reach(rt.sc.routine.Owner, base)
+	// the scope of the tag a source-protected routine would have to name
+	scope := ""
+	if f := rt.sc.lookup(base); f != nil && f.tag != nil {
+		scope = f.tag.Scope
+	}
 	if where := here(newTagNames(rt.aliasNames(base))); where != "" {
 		return why + where
 	}
@@ -401,6 +406,14 @@ func (rt *routine) namedElsewhere(self *l5x.Instr, arg int, readsHere, readsOthe
 		if where := message(p.Tags, names); where != "" {
 			return why + where
 		}
+		// a source-protected routine names what it likes of its program
+		// and of the controller
+		if len(p.EncodedRoutines) > 0 && (scope == "" || strings.EqualFold(scope, p.Name)) {
+			return why + "source-protected routine " + p.Name + "/" + p.EncodedRoutines[0].Name + ", which may name it"
+		}
+	}
+	if len(rt.im.file.Controller.EncodedPrograms) > 0 && scope == "" {
+		return why + "source-protected program " + rt.im.file.Controller.EncodedPrograms[0].Name + ", which may name it"
 	}
 	return ""
 }

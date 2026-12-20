@@ -84,6 +84,11 @@ func (im *importer) newMessage(t *l5x.Tag) *msgInfo {
 		m.refused = refuse("MSG", "%s is sent by %d MSG instructions; a READ or WRITE instance has one call", t.Name, n)
 		return m
 	}
+	if im.hidden(t.Scope) {
+		// a source-protected routine may send it too
+		m.refused = refuse("MSG", "%s may also be sent by a source-protected routine; a READ or WRITE instance has one call", t.Name)
+		return m
+	}
 	switch typ := t.MessageParam("MessageType"); typ {
 	case "CIP Data Table Read":
 		m.block = "READ"

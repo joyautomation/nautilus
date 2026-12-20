@@ -3497,6 +3497,15 @@ func containsBox(parts []string) bool {
 	return false
 }
 
+// hiddenTag is whether a source-protected routine may name the tag (hidden):
+// what the readable routines say of it is not all there is.
+func (rt *routine) hiddenTag(name string) bool {
+	if f := rt.sc.lookup(name); f != nil && f.tag != nil {
+		return rt.im.hidden(f.tag.Scope)
+	}
+	return rt.im.hidden("")
+}
+
 // timerRunBy reports which instruction runs a timer in this routine
 // ("TON", "TOF", "RTO"), or "" when none does.
 func (rt *routine) timerRunBy(inst string) string {

@@ -390,6 +390,8 @@ type jsrAt struct{ Sheet, X, Y int }
 // program tags its files declare (VAR) themselves.
 type progRecord struct {
 	Name, Main string
+	// Protected are the program's source-protected routines, which have no file.
+	Protected []string
 	// Split: the program became more than one nautilus program, or its
 	// main routine is a dispatcher with no file.
 	Split      bool
@@ -423,6 +425,11 @@ type dispatchText struct {
 // importProgram emits one POU per routine and returns their files.
 func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile, *progRecord) {
 	rec := &progRecord{Name: prog.Name, Main: prog.MainRoutineName, Vars: map[string]bool{}}
+	for _, e := range prog.EncodedRoutines {
+		if e.Name != "" { // one with no name cannot be listed: the note says it
+			rec.Protected = append(rec.Protected, e.Name)
+		}
+	}
 	local := map[string]*l5x.Tag{}
 	for _, t := range prog.Tags {
 		local[strings.ToLower(t.Name)] = t
@@ -466,7 +473,9 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile
 	if order != nil {
 		logic = byDispatch(logic, order)
 	}
-	multi := len(logic) > 1
+	// A source-protected routine is a routine too: it shares the program's
+	// tags with the others, which therefore become the project's.
+	multi := len(logic)+len(prog.EncodedRoutines) > 1
 	var starts map[string]bool
 	if !multi {
 		starts = im.promotedStructs(prog)
@@ -593,7 +602,7 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile
 		})
 	}
 	if multi {
-		im.proj.note(prog.Name, -1, "promoted", fmt.Sprintf("%d routines: the program's tags become controller tags named %s_<Tag>, one PROGRAM per routine", len(logic), l5x.Ident(prog.Name)))
+		im.proj.note(prog.Name, -1, "promoted", fmt.Sprintf("%d routines: the program's tags become controller tags named %s_<Tag>, one PROGRAM per routine", len(logic)+len(prog.EncodedRoutines), l5x.Ident(prog.Name)))
 	}
 	rec.Split = multi || order != nil
 	rec.Files = files
@@ -961,7 +970,8 @@ func (im *importer) sharedBlock(sc *scope, f *found) (shared, global bool) {
 }
 
 // namedElsewhere reports a tag another routine of its program (or, for a
-// controller tag, any routine) names.
+// controller tag, any routine) names. A source-protected routine is not
+// looked in: nautilus never runs it, and no fold or drop rests on this.
 func (im *importer) namedElsewhere(sc *scope, f *found) bool {
 	re := regexp.MustCompile(`(^|[^a-z0-9_.])` + regexp.QuoteMeta(strings.ToLower(f.tag.Name)) + `($|[^a-z0-9_])`)
 	for _, p := range im.file.Controller.Programs {

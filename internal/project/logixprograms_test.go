@@ -48,6 +48,9 @@ func TestLogixProgramsProblems(t *testing.T) {
 		"file twice": {func(l *LogixTarget, _ *[]TaskConfig) {
 			l.Programs = append(l.Programs, LogixProgram{Name: "Q", Main: "Z", Routines: []LogixRoutine{{Name: "Z", File: "P_A.ld"}}})
 		}, "also a routine of program P"},
+		"protected, and a file too": {func(l *LogixTarget, _ *[]TaskConfig) { l.Programs[0].Protected = []string{"B"} }, "source-protected (protected:) and has a file too"},
+		"protected twice":           {func(l *LogixTarget, _ *[]TaskConfig) { l.Programs[0].Protected = []string{"Hid", "hid"} }, "protected: routine hid is listed twice"},
+		"protected with no name":    {func(l *LogixTarget, _ *[]TaskConfig) { l.Programs[0].Protected = []string{""} }, "protected: a routine has no name"},
 		"programs out of order": {func(l *LogixTarget, ts *[]TaskConfig) {
 			l.Programs = append([]LogixProgram{{Name: "Q", Main: "Z", Routines: []LogixRoutine{{Name: "Z", File: "Q_Z.ld"}}}}, l.Programs...)
 			*ts = append(*ts, TaskConfig{Program: "Q_Z.ld", Scan: ms})
@@ -120,5 +123,23 @@ func TestProgramTagName(t *testing.T) {
 		if got != c.want || ok != (c.want != "") {
 			t.Errorf("ProgramTagName(%s, %s) = %q, %v, want %q", c.name, c.program, got, ok, c.want)
 		}
+	}
+}
+
+// A source-protected routine has no file, so the main routine may be one:
+// the program is then the files of its others, and the writer keeps the
+// controller's main as it is.
+func TestLogixProgramsProtectedMain(t *testing.T) {
+	ms := Duration(10 * time.Millisecond)
+	l := &LogixTarget{Task: "MainTask", Programs: []LogixProgram{{
+		Name: "P", Main: "Hid", Protected: []string{"hid"},
+		Routines: []LogixRoutine{{Name: "A", File: "P_A.ld"}},
+	}}}
+	if probs := l.ProgramProblems([]TaskConfig{{Program: "P_A.ld", Scan: ms}}, nil); len(probs) != 0 {
+		t.Errorf("a protected main routine has problems: %v", probs)
+	}
+	l.Programs[0].Protected = nil
+	if probs := strings.Join(l.ProgramProblems([]TaskConfig{{Program: "P_A.ld", Scan: ms}}, nil), "\n"); !strings.Contains(probs, "is none of its routines") {
+		t.Errorf("with nothing protected a main that is no routine is a problem: %s", probs)
 	}
 }

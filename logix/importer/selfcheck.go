@@ -715,6 +715,9 @@ func (im *importer) usesFor(r *l5x.Routine) func(h string) int {
 			return n.aoi[a][h]
 		}
 		if p := n.ofProg[r]; p != nil && n.progTags[p][h] {
+			if im.hidden(p.Name) {
+				return n.prog[p][h] + hiddenUses
+			}
 			return n.prog[p][h]
 		}
 		uses := n.ctrl[h]
@@ -729,6 +732,11 @@ func (im *importer) usesFor(r *l5x.Routine) func(h string) int {
 		return uses
 	}
 }
+
+// hiddenUses is what a name a source-protected routine may use counts for
+// besides what the readable logic names: more than any caller would ask of
+// it, so no count of uses holds it for one the import knows.
+const hiddenUses = 1 << 20
 
 // jumpRe is an instruction that skips rungs or ends the routine early.
 var jumpRe = regexp.MustCompile(`\b(JMP|LBL|MCR|TND|RET)\(`)

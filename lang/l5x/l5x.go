@@ -87,7 +87,10 @@ type Controller struct {
 	EncodedAOIs []*EncodedAOI
 	Tags        []*Tag // controller-scoped
 	Programs    []*Program
-	Tasks       []*Task
+	// EncodedPrograms are the source-protected programs, which are not in
+	// Programs.
+	EncodedPrograms []*EncodedProgram
+	Tasks           []*Task
 
 	// Modules are the project's I/O configuration, in the export's order:
 	// the controller's own Local module, the modules in its chassis, and
@@ -336,6 +339,33 @@ type Program struct {
 	Description     string
 	Tags            []*Tag
 	Routines        []*Routine
+	// EncodedRoutines are the program's source-protected routines
+	// (<EncodedData> in <Routines>), which nothing but Logix reads. They are
+	// not in Routines. They may name any tag of the program or the controller.
+	EncodedRoutines []*EncodedRoutine
+}
+
+// EncodedRoutine is a source-protected routine (<EncodedData>). The element
+// is assumed to read <EncodedData EncodedType="Routine" Name="R" Type="RLL"
+// ...> as a protected Add-On Instruction's does; no export of one has been
+// seen yet, so the parser takes any <EncodedData> inside <Routines> for one.
+type EncodedRoutine struct {
+	Name string
+	Type string // the export's Type attribute, "" when it has none
+	// After is how many of the program's Routines the export has ahead of it.
+	After int
+	// XML is the <EncodedData> element as the export has it, byte for byte.
+	XML string
+}
+
+// EncodedProgram is a source-protected program (<EncodedData> in <Programs>):
+// its tags, routines and what it names are unknown.
+type EncodedProgram struct {
+	Name string
+	// After is how many of Controller.Programs the export has ahead of it.
+	After int
+	// XML is the <EncodedData> element as the export has it, byte for byte.
+	XML string
 }
 
 // Routine is one <Routine>. Rungs is populated for Type "RLL"; Text holds
@@ -532,10 +562,22 @@ func parseController(dec *xml.Decoder, src []byte, lines *lineIndex) (*Controlle
 				return err
 			case "Programs":
 				return walk(dec, func(se xml.StartElement) error {
+					if se.Name.Local == "EncodedData" {
+						start := bytes.LastIndex(src[:dec.InputOffset()], []byte("<EncodedData"))
+						e := &EncodedProgram{Name: attr(se, "Name"), After: len(c.Programs)}
+						if err := skip(dec); err != nil {
+							return err
+						}
+						if start >= 0 {
+							e.XML = string(src[start:dec.InputOffset()])
+						}
+						c.EncodedPrograms = append(c.EncodedPrograms, e)
+						return nil
+					}
 					if se.Name.Local != "Program" {
 						return skip(dec)
 					}
-					p, err := parseProgram(dec, se, lines)
+					p, err := parseProgram(dec, se, lines, src)
 					if err != nil {
 						return err
 					}
@@ -719,7 +761,7 @@ func parseAOI(dec *xml.Decoder, se xml.StartElement, lines *lineIndex) (*AddOnIn
 			aoi.LocalTags = append(aoi.LocalTags, tags...)
 			return err
 		case "Routines":
-			rs, err := parseRoutines(dec, aoi.Name, lines)
+			rs, _, err := parseRoutines(dec, aoi.Name, lines, nil, 0)
 			aoi.Routines = append(aoi.Routines, rs...)
 			return err
 		default:
@@ -729,7 +771,7 @@ func parseAOI(dec *xml.Decoder, se xml.StartElement, lines *lineIndex) (*AddOnIn
 	return aoi, err
 }
 
-func parseProgram(dec *xml.Decoder, se xml.StartElement, lines *lineIndex) (*Program, error) {
+func parseProgram(dec *xml.Decoder, se xml.StartElement, lines *lineIndex, src []byte) (*Program, error) {
 	p := &Program{
 		Name:            attr(se, "Name"),
 		MainRoutineName: attr(se, "MainRoutineName"),
@@ -746,8 +788,22 @@ func parseProgram(dec *xml.Decoder, se xml.StartElement, lines *lineIndex) (*Pro
 			p.Tags = append(p.Tags, tags...)
 			return err
 		case "Routines":
-			rs, err := parseRoutines(dec, p.Name, lines)
+			rs, enc, err := parseRoutines(dec, p.Name, lines, src, len(p.Routines))
 			p.Routines = append(p.Routines, rs...)
+			p.EncodedRoutines = append(p.EncodedRoutines, enc...)
+			return err
+		case "EncodedData":
+			// Protected code anywhere else below a program is counted too.
+			e := &EncodedRoutine{Name: attr(se, "Name"), Type: attr(se, "Type"), After: len(p.Routines)}
+			start := -1
+			if src != nil {
+				start = bytes.LastIndex(src[:dec.InputOffset()], []byte("<EncodedData"))
+			}
+			err := skip(dec)
+			if start >= 0 {
+				e.XML = string(src[start:dec.InputOffset()])
+			}
+			p.EncodedRoutines = append(p.EncodedRoutines, e)
 			return err
 		default:
 			return skip(dec)
@@ -834,9 +890,24 @@ func parseTags(dec *xml.Decoder, scope string) ([]*Tag, error) {
 	return out, err
 }
 
-func parseRoutines(dec *xml.Decoder, owner string, lines *lineIndex) ([]*Routine, error) {
+// parseRoutines reads a <Routines> element: the routines, and (with src, the
+// document, given) the source-protected ones, after routines already read.
+func parseRoutines(dec *xml.Decoder, owner string, lines *lineIndex, src []byte, before int) ([]*Routine, []*EncodedRoutine, error) {
 	var out []*Routine
+	var enc []*EncodedRoutine
 	err := walk(dec, func(se xml.StartElement) error {
+		if se.Name.Local == "EncodedData" && src != nil {
+			start := bytes.LastIndex(src[:dec.InputOffset()], []byte("<EncodedData"))
+			e := &EncodedRoutine{Name: attr(se, "Name"), Type: attr(se, "Type"), After: before + len(out)}
+			if err := skip(dec); err != nil {
+				return err
+			}
+			if start >= 0 {
+				e.XML = string(src[start:dec.InputOffset()])
+			}
+			enc = append(enc, e)
+			return nil
+		}
 		if se.Name.Local != "Routine" {
 			return skip(dec)
 		}
@@ -846,11 +917,24 @@ func parseRoutines(dec *xml.Decoder, owner string, lines *lineIndex) ([]*Routine
 			Owner: owner,
 			Line:  lines.at(dec.InputOffset()),
 		}
+		first, hid := -1, false
+		if src != nil {
+			first = bytes.LastIndex(src[:dec.InputOffset()], []byte("<Routine"))
+		}
 		err := walk(dec, func(se xml.StartElement) error {
 			switch se.Name.Local {
 			case "Description":
 				txt, err := text(dec, se)
 				r.Description = txt
+				return err
+			case "EncodedData":
+				// A <Routine> that holds its code encoded is a protected one.
+				if src != nil {
+					hid = true
+					return skip(dec)
+				}
+				raw, err := rawElement(dec, se)
+				r.Raw = raw
 				return err
 			case "RLLContent":
 				r.RLLBodies++
@@ -914,10 +998,18 @@ func parseRoutines(dec *xml.Decoder, owner string, lines *lineIndex) ([]*Routine
 				return err
 			}
 		})
+		if hid && err == nil {
+			e := &EncodedRoutine{Name: r.Name, Type: r.Type, After: before + len(out)}
+			if first >= 0 {
+				e.XML = string(src[first:dec.InputOffset()])
+			}
+			enc = append(enc, e)
+			return nil
+		}
 		out = append(out, r)
 		return err
 	})
-	return out, err
+	return out, enc, err
 }
 
 // parseDecorated decodes a <Data Format="Decorated"> body into a Go value:

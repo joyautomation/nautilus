@@ -207,6 +207,16 @@ func TestEnHelperNamedElsewhere(t *testing.T) {
 			}
 			return addRoutine(doc, `<Routine Name="Sheet" Type="FBD">`+sheet("Original", "Z")+sheet("TestEdits", "en_r0_g0")+"</Routine>\n")
 		}, "Open := P_en_r0_g0", ""},
+		// a routine nothing but Logix reads may name it: in doubt, a tag
+		{"a source-protected routine of its program may read it", func(doc string) string {
+			return addRoutine(doc, `<EncodedData EncodedType="Routine" Name="Hid" Type="RLL" EncryptionConfig="1">AAAA</EncodedData>`+"\n")
+		}, "Open := P_en_r0_g0", ""},
+		{"a source-protected program may read it, a controller tag", func(doc string) string {
+			tag := tagRe.FindString(doc)
+			doc = strings.Replace(doc, tag, "", 1)
+			doc = strings.Replace(doc, "<Tags>\n", "<Tags>\n"+tag, 1)
+			return strings.Replace(doc, "</Programs>", `<EncodedData EncodedType="Program" Name="P2" EncryptionConfig="1">AAAA</EncodedData>`+"\n</Programs>", 1)
+		}, "Open := en_r0_g0", ""},
 		{"an alias of it", func(doc string) string {
 			return strings.Replace(doc, `<Tag Name="en_r0_g0"`, `<Tag Name="enAlias" TagType="Alias" Radix="Decimal" AliasFor="en_r0_g0" ExternalAccess="Read/Write"/>`+"\n"+`<Tag Name="en_r0_g0"`, 1)
 		}, "Open := en_r0_g0", ""},

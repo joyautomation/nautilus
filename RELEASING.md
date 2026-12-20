@@ -867,5 +867,10 @@ The first release that keeps a structure's values by name where its bits moved
     It used to say "kept", and the instance went on with the old preset. Now its
     parameters are kept and its locals start at the definition, as for a nested
     block that kept its name.
+  - **A source-protected routine is now recorded as `protected:` on its program
+    in the manifest.** An import used to skip it without a word. A project
+    imported from an export that has one cannot be read by an older naut, which
+    stops at `field protected not found in type project.LogixProgram`: do not
+    downgrade past it. Export without one: unchanged.
 
 After that release, remove this paragraph.

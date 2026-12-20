@@ -402,6 +402,16 @@ func runLogixImportProject(f *l5x.File, dir string, opts importer.Options, verbo
 	}
 	fmt.Printf("%s, %d complete; %s, %d carried\n",
 		plural(p.Routines, "ladder routine"), p.Complete, plural(p.Rungs, "rung"), p.Imported)
+	if p.ProtectedRoutines+p.ProtectedPrograms > 0 {
+		var what []string
+		if p.ProtectedRoutines > 0 {
+			what = append(what, plural(p.ProtectedRoutines, "routine"))
+		}
+		if p.ProtectedPrograms > 0 {
+			what = append(what, plural(p.ProtectedPrograms, "program"))
+		}
+		fmt.Printf("+ %s source-protected, not carried: naut cannot read them; a write onto an upload keeps them as the controller has them, and no tag they may name is taken for unused (see the notes)\n", strings.Join(what, " and "))
+	}
 	if n := p.CarriedTypes + p.CarriedAOIs; n > 0 {
 		fmt.Printf("%s and %s no program here uses are kept as the controller has them in %s; %s\n", plural(p.CarriedTypes, "type"), plural(p.CarriedAOIs, "Add-On Instruction"), importer.DefinitionsFile, howKeptGoBack(dir))
 	}
@@ -859,6 +869,11 @@ func runLogixWrite(args []string) int {
 		switch {
 		case *onto == "" || *projectDir == "" || fs.NArg() > 0:
 			fmt.Fprintln(os.Stderr, "usage: naut logix write --project DIR --onto UPLOAD.L5X -o OUT.L5X [--overwrite PROGRAM/ROUTINE]...")
+			if *onto == "" && *projectDir != "" {
+				if left := protectedRoutinesOf(*projectDir); left != "" {
+					fmt.Fprintf(os.Stderr, "naut logix write: a project is written onto a fresh upload of the controller (--onto), never alone: it is without %s, which nothing but Logix reads, so only the upload has them\n", left)
+				}
+			}
 			return 2
 		case len(bad) > 0:
 			fmt.Fprintf(os.Stderr, "naut logix write: %s: not with --onto; the project and the upload say it\n", strings.Join(bad, ", "))
@@ -921,7 +936,7 @@ func runLogixWrite(args []string) int {
 				return 2
 			}
 			if prog, rout := m.Target.Logix.ProgramOf(filepath.ToSlash(rel)); prog != nil {
-				fmt.Fprintf(os.Stderr, "naut logix write: %s is routine %s of Logix program %s (target.logix.programs in %s), and is not written alone: it would be a program of its own. Write the project onto a fresh upload of the controller: naut logix write --project DIR --onto UPLOAD.L5X -o OUT.L5X\n", rel, rout.Name, prog.Name, project.ManifestName)
+				fmt.Fprintf(os.Stderr, "naut logix write: %s is routine %s of Logix program %s (target.logix.programs in %s), and is not written alone: it would be a program of its own. Write the project onto a fresh upload of the controller: naut logix write --project DIR --onto UPLOAD.L5X -o OUT.L5X%s\n", rel, rout.Name, prog.Name, project.ManifestName, protectedNote(prog))
 				return 2
 			}
 		}
@@ -1065,4 +1080,30 @@ func checkBeforeWrite(who, path, target, noun string) int {
 		fmt.Fprintf(os.Stderr, "%s: naut check refuses this program (see above); %s\n", who, noun)
 	}
 	return code
+}
+
+// protectedNote says what a write leaves out of a program with
+// source-protected routines (project.LogixProgram.Protected): "" for none.
+func protectedNote(p *project.LogixProgram) string {
+	if len(p.Protected) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("; program %s also has source-protected routine(s) %s, which nothing but Logix reads and no write of this project carries: the controller keeps them", p.Name, strings.Join(p.Protected, ", "))
+}
+
+// protectedRoutinesOf names the source-protected routines the project in
+// dir records, "Program/Routine, ...": "" for none, or a manifest that does
+// not read.
+func protectedRoutinesOf(dir string) string {
+	m, err := project.ReadManifest(os.DirFS(dir), "")
+	if err != nil || m.Target == nil || m.Target.Logix == nil {
+		return ""
+	}
+	var names []string
+	for _, p := range m.Target.Logix.Programs {
+		for _, r := range p.Protected {
+			names = append(names, p.Name+"/"+r)
+		}
+	}
+	return strings.Join(names, ", ")
 }

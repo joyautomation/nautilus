@@ -105,6 +105,11 @@ type Project struct {
 	// the imported ones kept as Logix text (@logix verbatim).
 	Routines, Complete        int
 	Rungs, Imported, Verbatim int
+	// ProtectedRoutines and ProtectedPrograms count the source-protected
+	// routines and programs the export has, which nothing but Logix reads:
+	// not carried, and a write onto an upload keeps them as the controller
+	// has them. They are not in Routines.
+	ProtectedRoutines, ProtectedPrograms int
 	// RoutineResults is one entry per program routine, in import order:
 	// what an online edit of it may do (logix/deploy).
 	RoutineResults []RoutineResult
@@ -320,6 +325,13 @@ func lowerExport(f *l5x.File, opts Options, refused map[rungAt]*refusal, forced 
 		if task == nil {
 			p.note(prog.Name, -1, "unscheduled", "the program is in no task; imported with the default scan")
 		}
+		for _, e := range prog.EncodedRoutines {
+			p.ProtectedRoutines++
+			if e.Name == "" {
+				e = &l5x.EncodedRoutine{Name: "(no name)"}
+			}
+			p.note(prog.Name+"/"+e.Name, -1, "protected", "the routine is source-protected: naut cannot read it, so it is not carried, and a write onto an upload keeps it as the controller has it. It may name any tag of the program or of the controller, so none of them is taken for unused or for the writer's")
+		}
 		files, rec := im.importProgram(prog, task)
 		for _, pf := range files {
 			if !pf.Unscheduled {
@@ -327,6 +339,13 @@ func lowerExport(f *l5x.File, opts Options, refused map[rungAt]*refusal, forced 
 			}
 		}
 		im.records = append(im.records, recordTask{rec, task})
+	}
+	for _, e := range c.EncodedPrograms {
+		if len(selected) > 0 && !selected[strings.ToLower(e.Name)] {
+			continue
+		}
+		p.ProtectedPrograms++
+		p.note(e.Name, -1, "protected", "the program is source-protected: naut cannot read its tags or routines, so it is not carried, and a write onto an upload keeps it as the controller has it. It may name any controller tag, so none of them is taken for unused or for the writer's")
 	}
 	im.decideRecord()
 	if !im.record {
@@ -1316,6 +1335,25 @@ func (im *importer) decideRecord() {
 	im.record = true
 }
 
+// hidden is whether a source-protected routine or program may name a tag of
+// the program prog ("" for a controller tag; a protected program names
+// controller tags only, its own tags are its own): what a count of the
+// readable routines' names says about the tag is then not the whole story,
+// so the import takes nothing for unused, for the writer's, or for one no
+// rung runs.
+func (im *importer) hidden(prog string) bool {
+	c := im.file.Controller
+	if len(c.EncodedPrograms) > 0 && prog == "" {
+		return true
+	}
+	for _, p := range c.Programs {
+		if len(p.EncodedRoutines) > 0 && (prog == "" || strings.EqualFold(p.Name, prog)) {
+			return true
+		}
+	}
+	return false
+}
+
 // programNamed is the export's program of that name, nil when none.
 func programNamed(c *l5x.Controller, name string) *l5x.Program {
 	for _, p := range c.Programs {
@@ -1338,6 +1376,13 @@ func (im *importer) writeRecord(b *strings.Builder) {
 	b.WriteString("    # One Logix program per entry; its routines run in the order of tasks:.\n    programs:\n")
 	for _, r := range im.records {
 		fmt.Fprintf(b, "      - name: %s\n        main: %s\n", yamlName(r.Name), yamlName(r.Main))
+		if len(r.Protected) > 0 {
+			var names []string
+			for _, n := range r.Protected {
+				names = append(names, yamlName(n))
+			}
+			fmt.Fprintf(b, "        protected: [%s] # source-protected: no file, kept as the controller has them\n", strings.Join(names, ", "))
+		}
 		if d := r.Dispatcher; d != nil {
 			fmt.Fprintf(b, "        dispatcher: { sheets: %d", d.Sheets)
 			if len(d.Descriptions) > 0 {

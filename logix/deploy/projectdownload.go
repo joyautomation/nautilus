@@ -398,12 +398,85 @@ var (
 	safetyRe   = regexp.MustCompile(`\bClass="Safety"|\bSafetySignature\w*="[^"]+"|\bSafetyLocked="true"`)
 )
 
+var scheduledRe = regexp.MustCompile(`^scheduled programs, in order: upload \[(.*?)\], project \[(.*?)\]$`)
+
+// protectedIn splits a differing task's details: the source-protected
+// programs the upload's task schedules and the project's does not (by name,
+// any case), and the details that remain to be said as any difference is.
+func protectedIn(uf *l5x.File, it OntoItem) (hid, rest []string) {
+	name, ok := strings.CutPrefix(strings.ToLower(it.Name), "task ")
+	if !ok || uf == nil || uf.Controller == nil || len(uf.Controller.EncodedPrograms) == 0 {
+		return nil, it.Details
+	}
+	var up []string
+	for _, t := range uf.Controller.Tasks {
+		if strings.EqualFold(t.Name, name) {
+			up = t.Programs
+		}
+	}
+	for _, d := range it.Details {
+		m := scheduledRe.FindStringSubmatch(d)
+		if m == nil {
+			rest = append(rest, d)
+			continue
+		}
+		proj := strings.Fields(m[2])
+		var left []string
+		for _, u := range up {
+			if !containsFold(proj, u) && isEncodedProgram(uf, u) {
+				hid = append(hid, u)
+			} else {
+				left = append(left, u)
+			}
+		}
+		if len(left) != len(proj) || !sameOrder(left, proj) {
+			rest = append(rest, fmt.Sprintf("scheduled programs, in order: upload %v, project %v", left, proj))
+		}
+	}
+	return hid, rest
+}
+
+func containsFold(list []string, s string) bool {
+	for _, x := range list {
+		if strings.EqualFold(x, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func isEncodedProgram(uf *l5x.File, name string) bool {
+	for _, e := range uf.Controller.EncodedPrograms {
+		if strings.EqualFold(e.Name, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func sameOrder(a, b []string) bool {
+	for i := range a {
+		if !strings.EqualFold(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
 // downloadRefusals is what refuses a recorded project's download beyond what
 // the plan refuses for a write: a difference it keeps by name, and what a
 // download cannot be sure to leave as it is.
 func downloadRefusals(p *OntoPlan, uf *l5x.File, raw []byte) []string {
 	out := append([]string{}, p.Refusals...)
 	for _, it := range p.Differing {
+		hid, rest := protectedIn(uf, it)
+		if len(hid) > 0 {
+			out = append(out, fmt.Sprintf("%s differs from the project because of the source-protected program %s, which naut cannot carry: a download would take it out of the task. Leave the task as it is for that program: edit online, or download from Studio", it.Name, strings.Join(hid, ", ")))
+			if len(rest) == 0 {
+				continue
+			}
+			it.Details = rest
+		}
 		out = append(out, fmt.Sprintf("%s differs from the project as it did at the import (%s): a download replaces it, so make the two the same, here or in Studio", it.Name, strings.Join(it.Details, "; ")))
 	}
 	edited, err := editedRoutines(uf, raw)
@@ -441,11 +514,15 @@ func (p *OntoPlan) sends(item string) bool {
 // downloadNotes are the plan's lines a download adds: what stays only on the
 // controller, and what is not checked.
 func (p *OntoPlan) downloadNotes() []string {
-	var routines, tags, defs, other []string
+	var routines, tags, defs, other, protected []string
 	for _, it := range p.Kept {
 		kind, name, _ := strings.Cut(it.Name, " ")
 		switch kind {
 		case "routine":
+			if slices.ContainsFunc(it.Details, func(d string) bool { return strings.Contains(d, "source-protected") }) {
+				protected = append(protected, name)
+				continue
+			}
 			routines = append(routines, name)
 		case "tag":
 			tags = append(tags, name)
@@ -464,6 +541,9 @@ func (p *OntoPlan) downloadNotes() []string {
 			line += " (naut logix diff names them)"
 		}
 		out = append(out, line)
+	}
+	if len(protected) > 0 {
+		out = append(out, "source-protected routine(s) "+strings.Join(protected, ", ")+": naut cannot read them, so the download does not send them, and they stay as the controller has them (a tag they name may be one the project calls unused)")
 	}
 	out = append(out, p.carriers...)
 	if n := len(p.along); n > 0 {
