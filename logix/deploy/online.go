@@ -96,10 +96,10 @@ func importOnline(ctx context.Context, o Options, rep *Report, im routineImport,
 		// The SDK's word that the import did not take (a rung that does not
 		// verify, say): nothing changed, unless the controller says else.
 		if im.refused == nil {
-			return err
+			return &UnchangedError{err}
 		}
 		if err := im.refused(wctx, err); err != nil {
-			return err
+			return &UnchangedError{err}
 		}
 		rep.Applied, rep.Replaced = Online, replaced
 		if im.rungs {

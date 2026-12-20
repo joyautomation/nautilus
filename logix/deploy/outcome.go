@@ -151,3 +151,14 @@ func modeUnread(rep *Report, err error, programMode bool, logf func(string, ...a
 	}
 	logf("warning: %s", rep.ModeWarning)
 }
+
+// UnchangedError marks an online edit's failure after its BeforeEdit hook
+// that is certain to have changed nothing on the controller: the SDK said
+// the import did not take, or a fatal answer said nothing was done. A
+// caller that kept something aside before the edit (the project's preset
+// record) may put it back. Any other failure after the hook is in doubt.
+// The message is Err's own.
+type UnchangedError struct{ Err error }
+
+func (e *UnchangedError) Error() string { return e.Err.Error() }
+func (e *UnchangedError) Unwrap() error { return e.Err }

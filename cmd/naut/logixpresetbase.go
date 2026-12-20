@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 
 	"github.com/joyautomation/nautilus/logix/deploy"
@@ -74,4 +75,71 @@ func dropPresets(dir string) (line, warning string) {
 		return "", fmt.Sprintf("%s still records presets the controller may no longer hold (the transfer is in doubt): %v. Until a verified download or online edit, an online edit may keep one of them as tuned on the controller", deploy.BaseName, werr)
 	}
 	return fmt.Sprintf("cleared the presets in %s: the transfer is in doubt, so an online edit refuses any preset the controller and the project differ on until a verified download or online edit records them again; commit it", filepath.Join(dir, deploy.BaseName)), ""
+}
+
+// presetGuard keeps a transfer's crash window shut: the record of the
+// presets is cleared on disk right before anything is sent, and written
+// again only after the verify (holdPresets). Every way of dying between
+// leaves no record, which refuses any preset the two sides differ on. What
+// judges by the record (the plan, the token, the edit's own preset check)
+// has read it before the hook runs.
+type presetGuard struct {
+	dir     string
+	cleared bool
+	was     map[string]string
+}
+
+// before wraps a BeforeDownload or BeforeEdit hook (nil: none). The
+// inner hook runs first, so one that refuses leaves the record alone; then
+// the record is cleared, and one that cannot be cleared refuses the
+// transfer, nothing sent (RecordError).
+func (g *presetGuard) before(inner func(*deploy.Report) (string, error)) func(*deploy.Report) (string, error) {
+	return func(rep *deploy.Report) (string, error) {
+		note := ""
+		if inner != nil {
+			n, err := inner(rep)
+			if err != nil {
+				return "", err
+			}
+			note = n
+		}
+		if err := g.clear(); err != nil {
+			return "", err
+		}
+		return note, nil
+	}
+}
+
+// clear takes the presets out of the base on disk, once, keeping what they
+// were. A base that cannot be read is no record already.
+func (g *presetGuard) clear() error {
+	if g.cleared {
+		return nil
+	}
+	b, err := deploy.ReadBase(g.dir)
+	if err != nil || b == nil || len(b.Settings) == 0 {
+		return nil
+	}
+	was := maps.Clone(b.Settings)
+	b.HoldPresets(map[string]string{})
+	if err := b.Write(g.dir); err != nil {
+		return fmt.Errorf("%s could not be cleared of the presets it records before the transfer (%v)", deploy.BaseName, err)
+	}
+	g.cleared, g.was = true, was
+	return nil
+}
+
+// settle is holdPresets for the transfer's end, except that a failure
+// certain to have changed nothing puts the record back as it was.
+func (g *presetGuard) settle(rep *deploy.Report, err error) (line, warning string) {
+	if g.cleared && err != nil && (errors.As(err, new(*deploy.StartStateError)) || errors.As(err, new(*deploy.UnchangedError))) {
+		b, rerr := deploy.ReadBase(g.dir)
+		if rerr == nil && b != nil && b.HoldPresets(g.was) {
+			if werr := b.Write(g.dir); werr != nil {
+				return "", fmt.Sprintf("%s could not be given back the presets it recorded (nothing was sent): %v. An online edit refuses any preset the controller and the project differ on until a verified download or online edit records them again", deploy.BaseName, werr)
+			}
+		}
+		return "", ""
+	}
+	return holdPresets(g.dir, rep, err)
 }

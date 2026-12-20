@@ -705,7 +705,7 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 		}
 		if logixd.IsFatal(ierr) { // a refused token: nothing was done
 			s.drop()
-			return done(ierr)
+			return done(&UnchangedError{ierr})
 		}
 		// The SDK's word that the import did not take (a rung that does
 		// not verify, say): nothing changed. The routine is read back all
@@ -719,7 +719,7 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 			s.adopt(now)
 			s.rebase(wctx, false, rep)
 		}
-		return done(ierr)
+		return done(&UnchangedError{ierr})
 	}
 	if err := checkImport(step, evs); err != nil {
 		// The routine went in; a tag's data did not. Not repeated, and
