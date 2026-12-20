@@ -153,3 +153,30 @@ func TestProtectedCodeInOtherShapesIsNeverSilent(t *testing.T) {
 		}
 	}
 }
+
+// The note on a lost value says only what holds for a timer array's element
+// and a counter's count too: a write onto an upload keeps the tag.
+func TestProtectedRoutineLostValueNoteClaimsOnlyTheKeptTag(t *testing.T) {
+	for name, tag := range map[string]string{"a timer array's element": "idle:TIMER[4]=800", "a counter's count": "idle:COUNTER=0"} {
+		use := "XIC(idle.DN)OTE(a);"
+		if strings.Contains(tag, "[") {
+			use = "XIC(idle[0].DN)OTE(a);"
+		}
+		doc := string(miniL5X([]string{"a:BOOL", tag}, use))
+		if strings.Contains(tag, "[") {
+			doc = regexp.MustCompile(`(?s)<Data Format="Decorated">.*?</Data>`).ReplaceAllString(doc, `<Data Format="Decorated"><Array DataType="TIMER" Dimensions="4"><Element Index="[0]"><Structure DataType="TIMER"><DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="800"/><DataValueMember Name="ACC" DataType="DINT" Radix="Decimal" Value="0"/></Structure></Element></Array></Data>`)
+		}
+		if strings.Contains(tag, "COUNTER") {
+			doc = strings.Replace(doc, `Name="ACC" DataType="DINT" Radix="Decimal" Value="0"`, `Name="ACC" DataType="DINT" Radix="Decimal" Value="7"`, 1)
+		}
+		var text string
+		for _, n := range mustImport(t, withProtected([]byte(doc))).Notes {
+			if n.Reason == "init" && strings.Contains(n.Text, "idle") {
+				text = n.Text
+			}
+		}
+		if !strings.Contains(text, "a write onto an upload keeps the tag as the controller has it") || strings.Contains(text, "tags file") || strings.Contains(text, "gives the controller 0") {
+			t.Errorf("%s: %q", name, text)
+		}
+	}
+}

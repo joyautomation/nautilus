@@ -398,20 +398,69 @@ var (
 	safetyRe   = regexp.MustCompile(`\bClass="Safety"|\bSafetySignature\w*="[^"]+"|\bSafetyLocked="true"`)
 )
 
-// protectedIn is the source-protected program of uf that a differing task
-// names, "" when it is no task or none is named.
-func protectedIn(uf *l5x.File, it OntoItem) string {
-	if uf == nil || uf.Controller == nil || !strings.HasPrefix(strings.ToLower(it.Name), "task ") {
-		return ""
+var scheduledRe = regexp.MustCompile(`^scheduled programs, in order: upload \[(.*?)\], project \[(.*?)\]$`)
+
+// protectedIn splits a differing task's details: the source-protected
+// programs the upload's task schedules and the project's does not (by name,
+// any case), and the details that remain to be said as any difference is.
+func protectedIn(uf *l5x.File, it OntoItem) (hid, rest []string) {
+	name, ok := strings.CutPrefix(strings.ToLower(it.Name), "task ")
+	if !ok || uf == nil || uf.Controller == nil || len(uf.Controller.EncodedPrograms) == 0 {
+		return nil, it.Details
 	}
-	for _, e := range uf.Controller.EncodedPrograms {
-		for _, d := range it.Details {
-			if e.Name != "" && strings.Contains(strings.ToLower(d), strings.ToLower(e.Name)) {
-				return e.Name
-			}
+	var up []string
+	for _, t := range uf.Controller.Tasks {
+		if strings.EqualFold(t.Name, name) {
+			up = t.Programs
 		}
 	}
-	return ""
+	for _, d := range it.Details {
+		m := scheduledRe.FindStringSubmatch(d)
+		if m == nil {
+			rest = append(rest, d)
+			continue
+		}
+		proj := strings.Fields(m[2])
+		var left []string
+		for _, u := range up {
+			if !containsFold(proj, u) && isEncodedProgram(uf, u) {
+				hid = append(hid, u)
+			} else {
+				left = append(left, u)
+			}
+		}
+		if len(left) != len(proj) || !sameOrder(left, proj) {
+			rest = append(rest, fmt.Sprintf("scheduled programs, in order: upload %v, project %v", left, proj))
+		}
+	}
+	return hid, rest
+}
+
+func containsFold(list []string, s string) bool {
+	for _, x := range list {
+		if strings.EqualFold(x, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func isEncodedProgram(uf *l5x.File, name string) bool {
+	for _, e := range uf.Controller.EncodedPrograms {
+		if strings.EqualFold(e.Name, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func sameOrder(a, b []string) bool {
+	for i := range a {
+		if !strings.EqualFold(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // downloadRefusals is what refuses a recorded project's download beyond what
@@ -420,9 +469,13 @@ func protectedIn(uf *l5x.File, it OntoItem) string {
 func downloadRefusals(p *OntoPlan, uf *l5x.File, raw []byte) []string {
 	out := append([]string{}, p.Refusals...)
 	for _, it := range p.Differing {
-		if hid := protectedIn(uf, it); hid != "" {
-			out = append(out, fmt.Sprintf("%s differs from the project because of the source-protected program %s, which naut cannot carry: a download would take it out of the task. Leave the task as it is: edit online, or download from Studio", it.Name, hid))
-			continue
+		hid, rest := protectedIn(uf, it)
+		if len(hid) > 0 {
+			out = append(out, fmt.Sprintf("%s differs from the project because of the source-protected program %s, which naut cannot carry: a download would take it out of the task. Leave the task as it is for that program: edit online, or download from Studio", it.Name, strings.Join(hid, ", ")))
+			if len(rest) == 0 {
+				continue
+			}
+			it.Details = rest
 		}
 		out = append(out, fmt.Sprintf("%s differs from the project as it did at the import (%s): a download replaces it, so make the two the same, here or in Studio", it.Name, strings.Join(it.Details, "; ")))
 	}
