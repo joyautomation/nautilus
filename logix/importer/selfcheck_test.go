@@ -401,7 +401,7 @@ func TestSelfCheckSpellings(t *testing.T) {
 	types := map[string]string{"n": "DINT", "m": "DINT", "i": "INT", "d": "DINT", "r": "REAL", "q": "REAL"}
 	sp := &speller{
 		tt:      map[string]bool{"t": true},
-		typeOf:  func(a string) string { return types[a] },
+		typeOf:  func(a string) string { return types[nameRe.FindString(a)] }, // n + 1 is a DINT too
 		oneDim:  func(a string) bool { return a == "A" || a == "B" },
 		ioAlias: map[string]string{"Local:1:I.Data.4": "Local_1_I_Data_4"},
 		en:      map[string]bool{"en_r_g": true},
@@ -424,6 +424,7 @@ func TestSelfCheckSpellings(t *testing.T) {
 		{"3b CMP", "CMP(n > i)OTE(y)", "GT(n,i)OTE(y)", false},
 		{"3b CMP", "CMP(d > r)OTE(y)", "GT(d,r)OTE(y)", false},
 		{"3b CMP", "CMP(n + 1 > m)OTE(y)", "GT(n + 1,m)OTE(y)", false},
+		{"3b CMP", "CMP(n+1 > m)OTE(y)", "GT(n+1,m)OTE(y)", false},
 		{"3b CMP", "CMP(n > z)OTE(y)", "GT(n,z)OTE(y)", false}, // a type not known
 		{"3c COP", "XIC(a)COP(A,B,1)", "XIC(a)COP(A[0],B[0],1)", true},
 		{"3c COP", "XIC(a)COP(G,B,1)", "XIC(a)COP(G[0],B[0],1)", false},
