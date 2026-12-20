@@ -736,6 +736,20 @@ func TestSelfCheckSplitRule(t *testing.T) {
 			[]string{"XIC(a)XIC(b)OTE(x)", "XIC(a)SSV(Program,P,Mode,m)"}, 0},
 		{"a path that reads a status flag an earlier leg sets", "XIC(a)[ADD(n,1,n),XIO(S:V)OTE(x)]",
 			[]string{"XIC(a)XIO(S:V)OTE(x)", "XIC(a)ADD(n,1,n)"}, 0},
+		{"a path that reads S:Z an earlier leg sets", "XIC(a)[ADD(n,1,n),XIC(S:Z)OTE(x)]",
+			[]string{"XIC(a)XIC(S:Z)OTE(x)", "XIC(a)ADD(n,1,n)"}, 0},
+		{"a path that reads s:n an earlier leg sets", "XIC(a)[ADD(n,1,n),XIC(s:n)OTE(x)]",
+			[]string{"XIC(a)XIC(s:n)OTE(x)", "XIC(a)ADD(n,1,n)"}, 0},
+		{"a path that reads S:c an earlier leg sets", "XIC(a)[ADD(n,1,n),XIO(S:c)OTE(x)]",
+			[]string{"XIC(a)XIO(S:c)OTE(x)", "XIC(a)ADD(n,1,n)"}, 0},
+		{"a path that reads S:Minor an earlier leg sets", "XIC(a)[ADD(n,1,n),XIC(S:Minor)OTE(x)]",
+			[]string{"XIC(a)XIC(S:Minor)OTE(x)", "XIC(a)ADD(n,1,n)"}, 0},
+		{"a status flag on the path, the run's leg later", "XIC(S:V)[OTE(x),XIC(b)TON(t,?,?)]",
+			[]string{"XIC(S:V)OTE(x)", "XIC(S:V)XIC(b)TON(t,?,?)"}, 0},
+		{"the first-scan flag on the path", "XIC(S:FS)[OTE(x),XIC(b)TON(t,?,?)]",
+			[]string{"XIC(S:FS)OTE(x)", "XIC(S:FS)XIC(b)TON(t,?,?)"}, 2},
+		{"the first-scan flag in any spelling", "XIO(s:fs)[OTE(x),XIC(b)TON(t,?,?)]",
+			[]string{"XIO(s:fs)OTE(x)", "XIO(s:fs)XIC(b)TON(t,?,?)"}, 2},
 		{"the coil after a TND in its own leg still goes", "XIC(a)[XIC(b)OTE(x),XIC(c)TND()]",
 			[]string{"XIC(a)XIC(b)OTE(x)", "XIC(a)XIC(c)TND()"}, 2},
 	} {
@@ -960,6 +974,26 @@ func TestSelfCheckGuards(t *testing.T) {
 	for _, file := range []string{"P.ld", "P2.ld"} {
 		if src := string(p.Files[file]); src == "" || strings.Contains(src, "self-check") {
 			t.Errorf("%s: want the helper folded, no rung kept:\n%s", file, src)
+		}
+	}
+}
+
+// The first-scan flag is no arithmetic flag: no instruction sets it, so a
+// rung the writer splits on a path that reads it comes back as its two
+// rungs, and the routine is complete. An arithmetic flag there is not so.
+func TestSelfCheckFirstScanFlagSplits(t *testing.T) {
+	tags := []string{"b:BOOL", "x:BOOL", "t:TIMER=1000"}
+	for _, c := range []struct {
+		rung     string
+		complete bool
+	}{
+		{"XIC(S:FS)[OTE(x),XIC(b)TON(t,?,?)];", true},
+		{"XIO(s:fs)[OTE(x),XIC(b)TON(t,?,?)];", true},
+		{"XIC(S:V)[OTE(x),XIC(b)TON(t,?,?)];", false},
+	} {
+		p := importMini(t, tags, c.rung)
+		if r := mainResult(t, p); r.Complete != c.complete {
+			t.Errorf("%s: complete %v, want %v: %q\n%s", c.rung, r.Complete, c.complete, r.Reasons, p.Files["Main.ld"])
 		}
 	}
 }

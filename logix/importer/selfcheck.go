@@ -1054,8 +1054,10 @@ func (rt *routine) peelInto(s []l5x.Term, written []checkRung) int {
 var edgeIns = map[string]bool{"ONS": true, "OSR": true, "OSF": true}
 
 // statusRe is an operand that names an arithmetic status flag (S:V, S:Z,
-// S:N, S:C, S:MINOR), which an instruction sets without naming it.
-var statusRe = regexp.MustCompile(`(?i)(^|[^\w:])S:[A-Z]`)
+// S:N, S:C, S:MINOR), which an instruction sets without naming it. Not
+// another status name: the first-scan flag S:FS no instruction sets, so a
+// path may read it twice.
+var statusRe = regexp.MustCompile(`(?i)(^|[^\w:])S:(V|Z|N|C|MINOR)\b`)
 
 // peelSafe: the path only reads, and the run and what is ahead of it touch
 // nothing of each other's (peelBack); nothing ahead of it in an earlier leg
