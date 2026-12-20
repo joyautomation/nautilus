@@ -665,6 +665,43 @@ func TestLogixOnlineNewTagsMeasuredOnly(t *testing.T) {
 	}
 }
 
+// Logix gives a tag it makes OpcUaAccess="None" (Echo, 2026-12-20): a made
+// tag that holds what was sent gives no warning for it. Another value of it
+// puts the edit in doubt.
+func TestLogixOnlineMadeTagLogixOwn(t *testing.T) {
+	up := splitUpload(t)
+	for _, c := range []struct {
+		name, attr string
+		code       int
+	}{
+		{"as Logix makes it", ` OpcUaAccess="None"`, 0},
+		{"without it", "", 0},
+		{"another value", ` OpcUaAccess="ReadOnly"`, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			old := onlineNewTags
+			onlineNewTags = map[string]bool{"DINT/ST": true}
+			t.Cleanup(func() { onlineNewTags = old })
+			proj := lineProject(t, up)
+			editProject(t, proj, "Line_Calc.st", "END_VAR", "END_VAR\nVAR\n  Extra : DINT := 500;\nEND_VAR")
+			editProject(t, proj, "Line_Calc.st", "1000", "Extra")
+			f := newLineController(t, up)
+			f.onImport = func(s string) string {
+				return strings.Replace(s, `<Tag Name="Extra" `, `<Tag Name="Extra"`+c.attr+` `, 1)
+			}
+			out, stderr, code := f.edit(proj, "--routine", "Line/Calc")
+			if code != c.code || len(f.imports) != 1 || !strings.Contains(f.running, `<Tag Name="Extra"`+c.attr+` `) || strings.Contains(out+stderr, "only in its text") {
+				t.Fatalf("exit %d, want %d, %d import(s):\n%s%s", code, c.code, len(f.imports), out, stderr)
+			}
+			if c.code == 0 {
+				wantAll(t, out, "tag Line.Extra, made by this edit, holds 500, as sent", "done and verified")
+			} else {
+				wantAll(t, stderr, "OUTCOME UNKNOWN", `tag Line.Extra: differs in parts this comparison does not examine: upload <Tag Constant="false" DataType="DINT" ExternalAccess="Read/Write" OpcUaAccess="ReadOnly`)
+			}
+		})
+	}
+}
+
 // The types measured on Echo go as they are allowed in naut: a ladder timer
 // and counter, and an FBD block's backing tag, each with its preset in its
 // data alone, and no setting to change besides.

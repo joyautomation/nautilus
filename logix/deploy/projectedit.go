@@ -372,7 +372,12 @@ func (pe *preparedEdit) verify(ctx context.Context, e ProjectEdit, rep *Report, 
 	if err != nil {
 		return doubt(err)
 	}
-	v, err := differsFrom(pe.expected, after)
+	// A made tag holds what Logix gives every new one (Echo, 2026-12-20).
+	want, err := p.withLogixOwn(pe.expected, after)
+	if err != nil {
+		return doubt(err)
+	}
+	v, err := differsFrom(want, after)
 	if err != nil {
 		return doubt(err)
 	}
