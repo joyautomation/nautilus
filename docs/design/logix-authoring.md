@@ -1168,7 +1168,7 @@ after the nautilus rung too: the import folds the writer's helper rung into
 the call only when nothing in its scope names the helper but its coil and
 the call, its tag is declared as the writer declares one (a base BOOL of
 the program, Read/Write, or of the block, None; not constant, no
-description, no initial 1) and its rung has no comment (any other `en_`
+description; its value is not looked at) and its rung has no comment (any other `en_`
 tag is the program's, its coil rung kept and the call binding it by name),
 and when the export's helper names another rung
 the call's header says which, `@logix en-rung start`, written only where

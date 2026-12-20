@@ -224,9 +224,6 @@ func TestEnHelperNamedElsewhere(t *testing.T) {
 			return helperTag(doc, `ExternalAccess="Read/Write">`, `ExternalAccess="Read/Write">`+"\n<Description>\n<![CDATA[interlock to the packer]]>\n</Description>")
 		}, "Open := en_r0_g0", "interlock to the packer"},
 		{"read only from outside", func(doc string) string { return helperTag(doc, `"Read/Write"`, `"Read Only"`) }, "Open := en_r0_g0", "Read Only"},
-		{"an initial value of 1", func(doc string) string {
-			return helperTag(helperTag(doc, "<![CDATA[0]]>", "<![CDATA[1]]>"), `Value="0"`, `Value="1"`)
-		}, "Open := en_r0_g0", ""},
 		{"a controller tag nothing else names", func(doc string) string {
 			tag := regexp.MustCompile(`(?s)<Tag Name="en_r0_g0".*?</Tag>\n`).FindString(doc)
 			return strings.Replace(strings.Replace(doc, tag, "", 1), "<Tags>\n", "<Tags>\n"+tag, 1)
@@ -262,6 +259,31 @@ func TestEnHelperConstant(t *testing.T) {
 	r := enRoundTrip(t, gateProg(1), []string{gateLib}, func(doc string) string { return helperTag(doc, `Constant="false"`, `Constant="true"`) })
 	if !strings.Contains(r.src, "A B ( en_r0_g0 )") || strings.Contains(r.src, "@logix en-rung") {
 		t.Errorf("want the coil rung kept:\n%s", r.src)
+	}
+}
+
+// An upload has the helper as the plant left it: at 1 it imports exactly
+// as at 0, file for file, folded. The helper is written each scan right
+// before the call reads it, so its value says nothing.
+func TestEnHelperValueIgnored(t *testing.T) {
+	zero := enRoundTrip(t, gateProg(1), []string{gateLib}, nil)
+	one := enRoundTrip(t, gateProg(1), []string{gateLib}, func(doc string) string {
+		return helperTag(helperTag(doc, "<![CDATA[0]]>", "<![CDATA[1]]>"), `Value="0"`, `Value="1"`)
+	})
+	if !strings.Contains(one.doc, `<DataValue DataType="BOOL" Radix="Decimal" Value="1"/>`) {
+		t.Fatalf("the edit set no value of 1:\n%s", one.doc)
+	}
+	one.same(t, "at 1")
+	if !strings.Contains(one.src, "A B g0:Gate(Level := L)") {
+		t.Errorf("at 1: want the helper folded:\n%s", one.src)
+	}
+	if len(zero.p.Files) != len(one.p.Files) {
+		t.Errorf("at 1: %d files, at 0: %d", len(one.p.Files), len(zero.p.Files))
+	}
+	for name, b := range zero.p.Files {
+		if string(one.p.Files[name]) != string(b) {
+			t.Errorf("%s differs at 1:\n%s\nat 0:\n%s", name, one.p.Files[name], b)
+		}
 	}
 }
 

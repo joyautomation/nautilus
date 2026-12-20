@@ -716,12 +716,13 @@ func (rt *routine) writersEn(i int, h string) bool {
 }
 
 // writersDecl says t is declared as the Logix writer declares a tag it
-// makes (genTagMarked, which names the program always): a base BOOL of
-// the program, read and written from
-// outside, or a local of the block (inBlock), hidden from outside; not
-// constant, with no description, no operand comment and no initial value
-// but 0. A tag declared otherwise says something the project would not
-// carry once its coil rung is folded.
+// makes (genTagMarked, which names the program always): a base BOOL of the
+// program, read and written from outside, or a local of the block
+// (inBlock), hidden from outside; not constant, with no description and no
+// operand comment. A tag declared otherwise says something the project
+// would not carry once its coil rung is folded. Its value is not looked
+// at: an upload has the bit as the plant left it, and the helper is written
+// each scan right before the call reads it.
 func writersDecl(t *l5x.Tag, inBlock bool) bool {
 	if t == nil || t.Scope == "" || t.Constant || t.Description != "" || len(t.Comments) > 0 || t.Dimensions != "" {
 		return false
@@ -733,11 +734,7 @@ func writersDecl(t *l5x.Tag, inBlock bool) bool {
 	if inBlock {
 		access = "None"
 	}
-	if t.ExternalAccess != "" && !strings.EqualFold(t.ExternalAccess, access) {
-		return false
-	}
-	// l5x reads a BOOL's value as a bool
-	return t.Value == nil || t.Value == false
+	return t.ExternalAccess == "" || strings.EqualFold(t.ExternalAccess, access)
 }
 
 // enHelperFolded says a is an en_ helper the pre-pass folded (enFolded).
