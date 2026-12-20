@@ -69,3 +69,28 @@ func TestCopyAndPresetFoldsKeepTheScanOrder(t *testing.T) {
 		}
 	}
 }
+
+// An edge's one-shot the writer sets ahead of the rung reads its contact
+// there: where the rung writes the contact's tag ahead of the contact on
+// the one-shot's bit, the helper is no edge of the writer's, and stays a
+// one-shot of the program's own that nautilus runs where it stood. A write
+// after the contact folds as before.
+func TestEdgeWrittenAheadStaysARung(t *testing.T) {
+	tags := []string{"a:BOOL", "y:BOOL", "flags:DINT", "rt_r1_flags_3:BOOL", "rt_r1_flags_3_Q:BOOL"}
+	for _, c := range []struct {
+		name   string
+		rungs  []string
+		ladder string
+	}{
+		{"a box writes the word ahead", []string{"XIC(flags.3)OSR(rt_r1_flags_3,rt_r1_flags_3_Q);", "XIC(a)MOVE(0,flags)XIC(rt_r1_flags_3_Q)OTE(y);"},
+			"flags.3 ( P rt_r1_flags_3_Q ) ( rt_r1_flags_3 )"},
+		{"a box writes the word after", []string{"XIC(flags.3)OSR(rt_r1_flags_3,rt_r1_flags_3_Q);", "XIC(a)XIC(rt_r1_flags_3_Q)MOVE(0,flags)OTE(y);"},
+			"a +flags.3 { flags := 0 } ( y )"},
+	} {
+		p := mustImport(t, miniL5X(tags, c.rungs...))
+		src := string(p.Files["Main.ld"])
+		if !strings.Contains(src, "    "+c.ladder+"\n") || strings.Contains(src, "NOT deployable") {
+			t.Errorf("%s: want the line %s, complete:\n%s", c.name, c.ladder, src)
+		}
+	}
+}

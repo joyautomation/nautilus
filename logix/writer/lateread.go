@@ -45,13 +45,14 @@ func (c *rungCtx) checkLate() bool {
 	for k, txt := range texts {
 		terms, err := l5x.ParseRung(txt + ";")
 		if err != nil {
-			return true // not Logix the check can read; the rung's own diagnostics say why
+			c.lw.diag(ruleRungOrder, c.r.Line, c.r.Name, "cannot check the order of the rungs this rung becomes (%s: %v), which copy or set ahead what the rung names; report it, with the rung", txt, err)
+			return false
 		}
 		for _, in := range l5x.Instrs(terms) {
 			seq, rungOf = append(seq, in), append(rungOf, k)
 		}
 	}
-	nPre, nMain := len(c.pre), len(c.pre)+len(c.segments)
+	nMain := len(c.pre) + len(c.segments)
 	// callAt is where the call of inst runs: its instruction ahead of the
 	// copies, not a reset of it
 	callAt := func(inst string) int {
@@ -89,7 +90,7 @@ func (c *rungCtx) checkLate() bool {
 				between = append(between, seq[j])
 			}
 		}
-		if in := l5x.NamesTag(between, cp.target, c.lw.sameTag, false); in != nil {
+		if in := l5x.NamesTag(between, cp.target, c.lw.sameTag, nil); in != nil {
 			c.lw.diag(ruleRungOrder, c.r.Line, c.r.Name, "%s copies its %s to %s on a rung after this one, and %s, later on this rung, names %s: "+
 				"the controller runs it with %s as it was before the call, nautilus with the call's new value; read %s.%s there, or %s on a rung after this one",
 				cp.inst, cp.out, cp.target, in, cp.target, cp.target, cp.inst, cp.out, cp.target)
@@ -100,19 +101,21 @@ func (c *rungCtx) checkLate() bool {
 		if pre.ahead == "" {
 			continue
 		}
-		// where nautilus runs it: the first element of the rung's own
-		// segments that names what it serves (the block, the edge's bit)
+		// where nautilus runs it: the instruction after it that it serves,
+		// the block's own (TON(t3,...)) or the contact on the edge's bit
+		// (XIC(rt_r_B_Q)), on the rung or on a rung set ahead after it (an
+		// enable helper)
 		var ins []*l5x.Instr
 		at, end := -1, -1
 		for k, in := range seq {
-			if rungOf[k] == h {
+			switch {
+			case rungOf[k] == h:
 				ins, end = append(ins, in), k+1
-			}
-			if at < 0 && rungOf[k] >= nPre && rungOf[k] < nMain && l5x.NamesTag([]*l5x.Instr{in}, pre.ahead, nil, false) != nil {
+			case at < 0 && end >= 0 && rungOf[k] < nMain && len(in.Args) > 0 && strings.EqualFold(in.Args[0], pre.ahead) && !strings.EqualFold(in.Mnemonic, "RES"):
 				at = k
 			}
 		}
-		if at < end || end < 0 {
+		if at < 0 {
 			continue
 		}
 		own := map[string]bool{}
@@ -125,7 +128,7 @@ func (c *rungCtx) checkLate() bool {
 					if own[v] {
 						continue
 					}
-					if w := l5x.NamesTag(seq[end:at], v, c.lw.sameTag, true); w != nil {
+					if w := l5x.NamesTag(seq[end:at], v, c.lw.sameTag, c.lw.stores); w != nil {
 						c.lw.diag(ruleRungOrder, c.r.Line, c.r.Name, "the rung %s runs ahead of this one and reads %s, which %s writes earlier on this rung: "+
 							"the controller reads %s before that write, nautilus after it; set %s on a rung before this one",
 							pre.Text, a, w, a, a)
@@ -135,7 +138,7 @@ func (c *rungCtx) checkLate() bool {
 			}
 		}
 		for _, cp := range c.copies {
-			if k := callAt(cp.inst); k >= 0 && k < at && l5x.NamesTag(ins, cp.target, c.lw.sameTag, false) != nil {
+			if k := callAt(cp.inst); k >= 0 && k < at && l5x.NamesTag(ins, cp.target, c.lw.sameTag, nil) != nil {
 				c.lw.diag(ruleRungOrder, c.r.Line, c.r.Name, "the rung %s runs ahead of this one and reads %s, which %s copies from its %s earlier on this rung: "+
 					"the controller reads %s before the call, nautilus after it; set %s on a rung before this one",
 					pre.Text, cp.target, cp.inst, cp.out, cp.target, cp.target)
@@ -144,6 +147,21 @@ func (c *rungCtx) checkLate() bool {
 		}
 	}
 	return true
+}
+
+// stores are the operands in may store into (l5x.Written), for a call of
+// a block its instance and its Output and InOut operands (l5x.CallStores).
+func (lw *lowered) stores(in *l5x.Instr) []string {
+	if a := lw.aois[strings.ToLower(in.Mnemonic)]; a != nil {
+		var usages []string
+		for _, p := range a.Params {
+			if p.isRequired() {
+				usages = append(usages, p.Usage)
+			}
+		}
+		return l5x.CallStores(in, usages)
+	}
+	return l5x.Written(in)
 }
 
 // sameTag gives the names one controller tag has, lower case: b, the tag

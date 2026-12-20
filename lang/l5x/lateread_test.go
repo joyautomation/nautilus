@@ -42,15 +42,27 @@ func TestNamesTag(t *testing.T) {
 		{"MOVE(5,Cnt)", "Cnt", true, "MOVE(5,Cnt)"},
 		{"MOVE(5,Arr[Cnt])", "Cnt", true, ""},
 		{"ADD(Cnt,1,Cnt)", "Cnt", true, "ADD(Cnt,1,Cnt)"},
-		{"Tally(q,Cnt,R)", "Cnt", true, "Tally(q,Cnt,R)"},
+		{"Tally(q,Cnt,R)", "Cnt", true, ""},
+		{"Tally(q,R,Cnt)", "Cnt", true, "Tally(q,R,Cnt)"},
+		{"Tally(Cnt,R,D)", "Cnt.N", true, "Tally(Cnt,R,D)"},
+		{"Other(q,Cnt)", "Cnt", true, "Other(q,Cnt)"},
 		{"[XIC(A) ,MOVE(5,CntA) ]", "Cnt", true, "MOVE(5,CntA)"},
 	} {
 		terms, err := ParseRung(c.rung + ";")
 		if err != nil {
 			t.Fatal(err)
 		}
+		var stores func(*Instr) []string
+		if c.writes {
+			stores = func(in *Instr) []string {
+				if in.Mnemonic == "Tally" {
+					return CallStores(in, []string{"Input", "Output"})
+				}
+				return Written(in)
+			}
+		}
 		got := ""
-		if in := NamesTag(Instrs(terms), c.target, same, c.writes); in != nil {
+		if in := NamesTag(Instrs(terms), c.target, same, stores); in != nil {
 			got = in.String()
 		}
 		if got != c.want {

@@ -76,10 +76,11 @@ func BoxDest(in *Instr) string {
 	return strings.TrimSpace(in.Args[at])
 }
 
-// written are the operands of in that it may store into: a coil's
+// Written are the operands of in that it may store into: a coil's
 // operand, a data instruction's destination, and for any other that is
-// not a pure read every operand (in doubt it writes).
-func written(in *Instr) []string {
+// not a pure read every operand (in doubt it writes). CallStores says
+// more for a call of a block whose definition is known.
+func Written(in *Instr) []string {
 	switch m := strings.ToUpper(in.Mnemonic); {
 	case PureRead(in):
 		return nil
@@ -91,15 +92,29 @@ func written(in *Instr) []string {
 	return in.Args
 }
 
+// CallStores are the operands a call of a block stores into: its instance
+// (its members) and each operand for an Output or InOut parameter. usages
+// are the usages of the parameters its operands after the instance are for,
+// in order (AddOnInstruction.CallParams).
+func CallStores(in *Instr, usages []string) []string {
+	var out []string
+	for k, a := range in.Args {
+		if k == 0 || k <= len(usages) && usages[k-1] != "Input" {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
 // NamesTag is the first of ins that names tag t, nil for none: by any road,
 // a member, bit or element of it, the whole of it, an index into it at any
 // element (in doubt it is the same element), or a tag in t's own index
 // (a write there moves the copy). same gives the names one tag has in the
 // scope, aliases either way, lower case, the name itself among them (nil:
-// a tag has one name). writes counts only what an instruction may store
-// into (a coil's tag, a box's destination, every operand of a call): there
-// an index is read, so only the operand's base tag counts.
-func NamesTag(ins []*Instr, t string, same func(string) []string, writes bool) *Instr {
+// a tag has one name). With stores set, only what an instruction may store
+// into counts (Written, CallStores): there an index is read, so only the
+// operand's base tag counts.
+func NamesTag(ins []*Instr, t string, same func(string) []string, stores func(*Instr) []string) *Instr {
 	names := map[string]bool{}
 	for _, b := range OperandTags(t) {
 		names[b] = true
@@ -110,7 +125,7 @@ func NamesTag(ins []*Instr, t string, same func(string) []string, writes bool) *
 		}
 	}
 	for _, in := range ins {
-		if !writes {
+		if stores == nil {
 			for _, a := range in.Args {
 				for _, b := range OperandTags(a) {
 					if names[b] {
@@ -120,7 +135,7 @@ func NamesTag(ins []*Instr, t string, same func(string) []string, writes bool) *
 			}
 			continue
 		}
-		for _, a := range written(in) {
+		for _, a := range stores(in) {
 			if b := OperandTags(a); len(b) > 0 && names[b[0]] {
 				return in
 			}

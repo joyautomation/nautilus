@@ -28,6 +28,11 @@ func heldTrip(t *testing.T, rungs ...string) (p *Project, program string, back [
 <Tag Name="i" TagType="Base" DataType="DINT" Constant="false" ExternalAccess="Read/Write"/>
 <Tag Name="Arr" TagType="Base" DataType="DINT" Dimensions="4" Constant="false" ExternalAccess="Read/Write"/>
 <Tag Name="Inst" `, 1)
+	if strings.Contains(doc, "rt_r1_X") {
+		doc = strings.Replace(doc, `<Tag Name="A" `, `<Tag Name="rt_r1_X" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read/Write"/>
+<Tag Name="rt_r1_X_Q" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read/Write"/>
+<Tag Name="A" `, 1)
+	}
 	if strings.Contains(doc, "CntA") {
 		doc = strings.Replace(doc, `<Tag Name="A" `, `<Tag Name="CntA" TagType="Alias" Radix="Decimal" AliasFor="Cnt" ExternalAccess="Read/Write"/>
 <Tag Name="A" `, 1)
@@ -80,6 +85,9 @@ func TestAOIHeldCopyRoundTrip(t *testing.T) {
 		// later rung that writes it again runs after the copy on both
 		{"its target read ahead of the call", []string{"XIC(A)GT(Cnt,1)Tally(Inst,2)OTE(Y);", heldCnt}, "A GT(Cnt, 1) Inst:Tally(Limit := 2, N => Cnt) ( Y )"},
 		{"its target written again on the next rung", []string{"XIC(A)Tally(Inst,2)OTE(Y);", heldCnt, "MOVE(5,Cnt);"}, "A Inst:Tally(Limit := 2, N => Cnt) ( Y )"},
+		// a call's input is read, not written: a preset it names ahead of
+		// the timer folds
+		{"a later timer's preset the call's input", []string{"MOVE(i,T1.PRE);", "XIC(A)Tally(Inst,i)TON(T1,?,?);"}, "A Inst:Tally(Limit := i) T1:TON(PT := TO_TIME(i))"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p, program, back := heldTrip(t, c.rungs...)
@@ -124,6 +132,7 @@ func TestAOICopyThatIsNotTheWritersStays(t *testing.T) {
 		{"the target read through an alias", []string{"XIC(A)Tally(Inst,2)GT(CntA,1)OTE(Y);", heldCnt}, 1},
 		{"another element of the target's array read", []string{"XIC(A)Tally(Inst,2)GT(Arr[2],1)OTE(Y);", "XIC(Inst.EnableIn)MOVE(Inst.N,Arr[1]);"}, 1},
 		{"the target indexes an array read on the rung", []string{"XIC(A)Tally(Inst,2)GT(Arr[i],1)OTE(Y);", "XIC(Inst.EnableIn)MOVE(Inst.N,i);"}, 1},
+		{"the target an edge later on the rung reads", []string{"XIC(X)OSR(rt_r1_X,rt_r1_X_Q);", "XIC(A)Tally(Inst,2)XIC(rt_r1_X_Q)OTE(Y);", heldX}, 1},
 		{"the target set ahead as a later timer's preset", []string{"MOVE(i,T1.PRE);", "XIC(A)Tally(Inst,2)TON(T1,?,?);", "XIC(Inst.EnableIn)MOVE(Inst.N,i);"}, 1},
 		{"the instance called again", []string{"XIC(A)Tally(Inst,2)Tally(Inst,3)OTE(Y);", heldCnt, "MOVE(Inst.N,i);", heldX}, 1},
 		{"the instance called again, both copied", []string{"Tally(Inst,2)Tally(Inst,3);", "MOVE(Inst.N,Cnt);", "XIC(Inst.EnableIn)MOVE(Inst.N,i);"}, 1},

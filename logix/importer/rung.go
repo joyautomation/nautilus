@@ -438,7 +438,7 @@ func (rt *routine) prepass() {
 		if len(terms) == 2 {
 			if x := instrIs(terms[0], "XIC"); x != nil && len(x.Args) == 1 {
 				if os := instrIs(terms[1], "OSR", "OSF"); os != nil && len(os.Args) == 2 && rt.edgeHelper(os, x.Args[0]) &&
-					rt.namedElsewhere(os, 0, nil, nil) == "" && rt.namedElsewhere(os, 1, []string{"XIC"}, nil) == "" {
+					rt.namedElsewhere(os, 0, nil, nil) == "" && rt.namedElsewhere(os, 1, []string{"XIC"}, nil) == "" && !rt.edgeWrittenAhead(i, os.Args[1], x.Args[0]) {
 					sign := "+"
 					if strings.EqualFold(os.Mnemonic, "OSF") {
 						sign = "-"
@@ -855,7 +855,39 @@ func (rt *routine) writtenAhead(i, j int, inst, operand string) bool {
 			ins = append(ins, in)
 		}
 	}
-	return l5x.NamesTag(ins, operand, rt.aliasNames, true) != nil
+	return l5x.NamesTag(ins, operand, rt.aliasNames, rt.stores) != nil
+}
+
+// edgeWrittenAhead reports that the rungs after edge helper rung i, up to
+// the contact on its one-shot bit q, write x, the edge's contact: the
+// controller has taken the edge before that write, where nautilus would
+// take it at the contact, after (writtenAhead). The helper is then a rung
+// of the program's own, both its bits kept.
+func (rt *routine) edgeWrittenAhead(i int, q, x string) bool {
+	var ins []*l5x.Instr
+	for k := i + 1; k < len(rt.rungs) && k <= i+8; k++ {
+		for _, in := range l5x.Instrs(rt.rungs[k].terms) {
+			if len(in.Args) > 0 && strings.EqualFold(in.Args[0], q) {
+				return l5x.NamesTag(ins, x, rt.aliasNames, rt.stores) != nil
+			}
+			ins = append(ins, in)
+		}
+	}
+	return false
+}
+
+// stores are the operands in may store into (l5x.Written), for a call of
+// an Add-On Instruction its instance and its Output and InOut operands
+// (l5x.CallStores).
+func (rt *routine) stores(in *l5x.Instr) []string {
+	if a := rt.im.aois[strings.ToLower(in.Mnemonic)]; a != nil {
+		var usages []string
+		for _, p := range a.CallParams() {
+			usages = append(usages, p.Usage)
+		}
+		return l5x.CallStores(in, usages)
+	}
+	return l5x.Written(in)
 }
 
 // resetOf reports whether rung k is <cond>RES(inst).
@@ -1347,14 +1379,15 @@ func (rt *routine) foldOutputCopies(i int, terms []l5x.Term, body []string, ahea
 }
 
 // setAhead are the instructions of the rungs the pre-pass folded into the
-// blocks of a rung and its continuations (folded, by the block rung) that
-// the writer sets ahead of the block's rung (a preset MOVE, a timer's
-// reset), by the block's instance (instKey).
+// blocks of a rung and its continuations (folded, by the block rung), by
+// the block's instance (instKey): the preset MOVEs and timer resets the
+// writer sets ahead of the block's rung, and a counter's reset, which comes
+// after it and reads what the copies wrote anyway (in doubt, it counts).
 func setAhead(folded map[int][]*parsed) map[string][]*l5x.Instr {
 	out := map[string][]*l5x.Instr{}
-	for j, hs := range folded {
+	for _, hs := range folded {
 		for _, h := range hs {
-			if h.at >= j || len(h.terms) == 0 || h.terms[len(h.terms)-1].Instr == nil {
+			if len(h.terms) == 0 || h.terms[len(h.terms)-1].Instr == nil {
 				continue
 			}
 			last := h.terms[len(h.terms)-1].Instr
@@ -1390,7 +1423,7 @@ func (rt *routine) outputCopy(from int, terms []l5x.Term, body []string, copy []
 		}
 		held := aoiEnableOut(a) && rt.im.stopsPower(terms[:k])
 		out, target, ok := l5x.ReadOutputCopy(a, in.Args[0], copy, held)
-		if !ok || rt.copiedLate(terms[k+1:], in, target) || readAhead(terms[k+1:], ahead, target, rt.aliasNames) {
+		if !ok || rt.copiedLate(terms[k+1:], in, target) || rt.readAhead(terms[k+1:], ahead, target) {
 			continue
 		}
 		ref, err := rt.ref(target, "")
@@ -1410,11 +1443,19 @@ func (rt *routine) outputCopy(from int, terms []l5x.Term, body []string, copy []
 	return 0, false, nil
 }
 
-// readAhead reports that a rung the writer sets ahead of a block in after
-// (ahead, by the block's instance) names target.
-func readAhead(after []l5x.Term, ahead map[string][]*l5x.Instr, target string, same func(string) []string) bool {
+// readAhead reports that a rung the writer sets ahead of an element in
+// after names target: a preset or reset of a block (ahead, by the block's
+// instance), or the one-shot of an edge the pre-pass folded (rt.edges),
+// which reads its contact there.
+func (rt *routine) readAhead(after []l5x.Term, ahead map[string][]*l5x.Instr, target string) bool {
 	for _, in := range l5x.Instrs(after) {
-		if len(in.Args) > 0 && blockInstr[strings.ToUpper(in.Mnemonic)] && l5x.NamesTag(ahead[instKey(in.Args[0])], target, same, false) != nil {
+		if len(in.Args) == 0 {
+			continue
+		}
+		if blockInstr[strings.ToUpper(in.Mnemonic)] && l5x.NamesTag(ahead[instKey(in.Args[0])], target, rt.aliasNames, nil) != nil {
+			return true
+		}
+		if e := rt.edges[strings.ToLower(in.Args[0])]; e != "" && l5x.NamesTag([]*l5x.Instr{{Mnemonic: "XIC", Args: []string{e[1:]}}}, target, rt.aliasNames, nil) != nil {
 			return true
 		}
 	}
@@ -1426,7 +1467,7 @@ func readAhead(after []l5x.Term, ahead map[string][]*l5x.Instr, target string, s
 // (l5x.NamesTag), or calls the same instance again.
 func (rt *routine) copiedLate(after []l5x.Term, call *l5x.Instr, target string) bool {
 	ins := l5x.Instrs(after)
-	return l5x.NamesTag(ins, target, rt.aliasNames, false) != nil ||
+	return l5x.NamesTag(ins, target, rt.aliasNames, nil) != nil ||
 		slices.ContainsFunc(ins, func(in *l5x.Instr) bool {
 			return strings.EqualFold(in.Mnemonic, call.Mnemonic) && len(in.Args) > 0 && strings.EqualFold(in.Args[0], call.Args[0])
 		})

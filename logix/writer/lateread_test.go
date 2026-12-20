@@ -63,6 +63,10 @@ func TestRungOrderRefused(t *testing.T) {
 		{"a preset copied ahead", "A " + q + "N => D) k:CTU(PV := D) ( Y )", "the rung MOVE(D,k.PRE) runs ahead of this one and reads D, which q copies from its N earlier on this rung"},
 		{"a reset copied ahead", "A " + q + "Pass => B) t3:TONR(PT := T#1s, Reset := B) ( Y )", "the rung XIC(B)RES(t3) runs ahead of this one and reads B, which q copies from its Pass"},
 		{"an edge copied ahead", "A " + q + "Pass => B) +B ( Y )", "runs ahead of this one and reads B, which q copies from its Pass"},
+		{"an edge carried into an enable helper", "A " + q + "Pass => B) +B g:Gate() ( Y )", "runs ahead of this one and reads B, which q copies from its Pass"},
+		{"a reset carried into an enable helper", "A " + q + "Pass => B) t3:TONR(PT := T#1s, Reset := B) g:Gate() ( Y )", "the rung XIC(B)RES(t3) runs ahead of this one and reads B, which q copies from its Pass"},
+		{"the block's member read ahead of the write", "k.Q { D := 5 } k:CTU(PV := D) ( Y )", "the rung MOVE(D,k.PRE) runs ahead of this one and reads D, which MOVE(5,D) writes earlier on this rung"},
+		{"a required output written ahead of a preset", "A q:Tally(Req => D, Limit := 2) k:CTU(PV := D) ( Y )", "the rung MOVE(D,k.PRE) runs ahead of this one and reads D, which Tally(q,2,D) writes earlier on this rung"},
 	} {
 		got := fmt.Sprint(lateRung(t, c.rung, "", map[string]string{"CA": "C"}))
 		if !strings.Contains(got, c.want) || !strings.Contains(got, "[logix/rung-order]") {
@@ -94,6 +98,7 @@ func TestRungOrderPasses(t *testing.T) {
 		{"a preset read ahead of its block", "GT(D, 0) k:CTU(PV := D) ( Y )", ""},
 		{"a preset written after its block", "A k:CTU(PV := D) { D := 5 }", ""},
 		{"an element the preset's source indexes, written ahead", "A { Arr[D] := 5 } k:CTU(PV := D) ( Y )", ""},
+		{"an input of a call ahead of a preset", "A " + q + "Limit := D) k:CTU(PV := D) ( Y )", ""},
 	} {
 		if d := lateRung(t, c.rung, c.next, map[string]string{"CA": "C"}); len(d) > 0 {
 			t.Errorf("%s: %v", c.name, d)
