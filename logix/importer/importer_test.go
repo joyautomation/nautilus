@@ -15,7 +15,7 @@ import (
 	"github.com/joyautomation/nautilus/logix/writer"
 )
 
-var genName = regexp.MustCompile(`\b(rt|ft|en)_[A-Za-z0-9_]+`)
+var genName = regexp.MustCompile(`\ben_[A-Za-z0-9_]+`)
 
 func norm(s string) string { return genName.ReplaceAllString(s, "<gen>") }
 
@@ -72,7 +72,7 @@ func rungTexts(f *l5x.File, program, routine string) []string {
 }
 
 // identity imports doc, writes the imported program back and compares
-// the rung text with doc's, modulo generated names.
+// the rung text with doc's, modulo the name of an enable helper (en_…).
 func identity(t *testing.T, doc []byte, program, file string) *Project {
 	t.Helper()
 	orig, err := l5x.Parse(doc)

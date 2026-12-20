@@ -114,3 +114,35 @@ func TestEdgeStorage(t *testing.T) {
 		}
 	}
 }
+
+// The rung part of a writer-named storage bit, as the bit spells it, and
+// the header marker that names it, which never reaches the controller.
+func TestEdgeRung(t *testing.T) {
+	for _, c := range []struct {
+		instr, st, ref, want string
+		ok                   bool
+	}{
+		{"ONS", "rt_nested_Start", "Start", "nested", true},
+		{"OSR", "rt_Edges_Local_2", "Local", "Edges", true},
+		{"OSF", "ft_r0_Main_y", "Main_y", "r0", true},
+		{"OSF", "ft_r0_Main_y", "y", "r0_Main", true},
+		{"OSR", "rt_r3_x_2", "x_2", "r3", true},
+		{"OSR", "rt_x", "x", "", false},
+		{"OSF", "rt_r0_x", "x", "", false},
+	} {
+		got, ok := EdgeRungOf(c.instr, c.st, c.ref)
+		if got != c.want || ok != c.ok {
+			t.Errorf("EdgeRungOf(%s, %s, %s) = %q, %v; want %q, %v", c.instr, c.st, c.ref, got, ok, c.want, c.ok)
+		}
+	}
+	comment := "edges away from the head " + EdgeRungMarker("edges") + " @logix ONS Start=s1"
+	if got := EdgeRung(comment); got != "edges" {
+		t.Errorf("EdgeRung = %q", got)
+	}
+	if got := StripOneShots(comment); got != "edges away from the head" {
+		t.Errorf("StripOneShots = %q", got)
+	}
+	if got := EdgeRung("RUNG edges, no marker"); got != "" {
+		t.Errorf("EdgeRung without a marker = %q", got)
+	}
+}

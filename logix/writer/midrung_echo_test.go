@@ -339,3 +339,34 @@ func TestGeneratedStorageNamesNeverShared(t *testing.T) {
 		t.Errorf("distinct names: %v %v", diags, err)
 	}
 }
+
+// A rung's edge-rung marker names its edge bits after another rung, so a
+// copied rung, or a marker naming a rung with the same edge, would give two
+// one-shots one bit: refused by name, and the diagnostic names the marker
+// to change, which a person who copied the rung cannot see in the bit's name.
+func TestEdgeRungMarkerClashNamesTheMarker(t *testing.T) {
+	prog := func(rungs string) string {
+		return "PROGRAM p\nVAR_EXTERNAL A : BOOL; B : BOOL; X : BOOL; Y : BOOL; END_VAR\nLD\n" + rungs + "END_LD\nEND_PROGRAM\n"
+	}
+	for _, c := range []struct{ rungs, tag, want string }{
+		// a copied rung: both headers name nested
+		{"  RUNG r3 (* @logix edge-rung nested *)\n    +X ( Y )\n  RUNG r4 (* @logix edge-rung nested *)\n    +X ( A )\n",
+			"rt_nested_X", "rung r3's (* @logix edge-rung nested *) or rung r4's (* @logix edge-rung nested *)"},
+		// a marker naming a rung with the same edge
+		{"  RUNG nested\n    +X ( Y )\n  RUNG r4 (* @logix edge-rung nested *)\n    +X ( A )\n",
+			"rt_nested_X", "rung r4's (* @logix edge-rung nested *)"},
+		{"  RUNG r3 (* @logix edge-rung nested *)\n    A ( P X )\n  RUNG nested\n    B ( P X )\n",
+			"rt_nested_X", "rung r3's (* @logix edge-rung nested *)"},
+	} {
+		_, diags, err := Write(prog(c.rungs), Options{Controller: "C"})
+		got := fmt.Sprint(diags)
+		if err != nil || !strings.Contains(got, "generated tag "+c.tag+" is already the storage") || !strings.Contains(got, "edge-rung marker") || !strings.Contains(got, c.want) {
+			t.Errorf("%q: want %s naming %s and %s, got %v %v", c.rungs, ruleName, c.tag, c.want, diags, err)
+		}
+	}
+	// a clash with no marker in it says nothing of markers
+	_, diags, _ := Write(prog("  RUNG r A ( P X )\n  RUNG r B ( P X )\n"), Options{Controller: "C"})
+	if got := fmt.Sprint(diags); strings.Contains(got, "edge-rung") {
+		t.Errorf("no marker: %v", got)
+	}
+}

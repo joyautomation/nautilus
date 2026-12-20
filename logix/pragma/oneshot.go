@@ -101,14 +101,53 @@ func BadONSMarkers(comment string) []string {
 	return out
 }
 
-// StripOneShots is a header comment without its one-shot markers: they are
-// notes to the writer, not rung documentation, so they never reach the
-// controller.
+// StripOneShots is a header comment without its one-shot markers and its
+// edge-rung marker: they are notes to the writer, not rung documentation,
+// so they never reach the controller.
 func StripOneShots(comment string) string {
-	if !oneShotRe.MatchString(comment) {
+	if !oneShotRe.MatchString(comment) && !edgeRungRe.MatchString(comment) {
 		return comment
 	}
-	return strings.Join(strings.Fields(oneShotRe.ReplaceAllString(comment, " ")), " ")
+	comment = edgeRungRe.ReplaceAllString(oneShotRe.ReplaceAllString(comment, " "), " ")
+	return strings.Join(strings.Fields(comment), " ")
+}
+
+// The Logix writer names the storage bits of a rung's edges after the
+// rung (EdgeStorage). An import names its rungs r<number>, which an export
+// the writer made from rungs named otherwise does not match, so the rung's
+// header names the rung part the export's bits have,
+//
+//	RUNG r5 (* @logix edge-rung edges *)
+//	  Auto +Local -Remote ( Pulse )
+//
+// and the writer names them rt_edges_Local and ft_edges_Remote again.
+var edgeRungRe = regexp.MustCompile(`(?i)@logix\s+edge-rung\s+([A-Za-z_][A-Za-z0-9_]*)`)
+
+// EdgeRungMarker is the header text naming rung as the rung part of the
+// rung's edge storage bits.
+func EdgeRungMarker(rung string) string { return "@logix edge-rung " + rung }
+
+// EdgeRung is the rung part a header comment names for its edges' storage
+// bits (EdgeRungMarker), "" for none.
+func EdgeRung(comment string) string {
+	if m := edgeRungRe.FindStringSubmatch(comment); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// EdgeRungOf is the rung part of st, a storage bit of the writer's shape
+// for an edge on ref (EdgeStorage), spelled as st spells it.
+func EdgeRungOf(instr, st, ref string) (string, bool) {
+	if !EdgeStorage(instr, st, ref) {
+		return "", false
+	}
+	body := st[3:] // rt_ or ft_
+	suffix := "_" + strings.ToLower(SanitizeIdent(ref))
+	if m := repeatSuffix.FindStringIndex(body); m != nil && edgeBody(strings.ToLower(body[:m[0]]), suffix) {
+		return body[:m[0]-len(suffix)], true
+	}
+	return body[:len(body)-len(suffix)], true
 }
 
 // EdgeHelper reports whether XIC(x)OSR(st,q) (OSF for osf) has the names
