@@ -74,6 +74,43 @@ func (rw *stRewrite) aoiPass(text string, resolve func(string) string) string {
 	return splice(text, edits)
 }
 
+// noteHeld fills the scope's held from the ST text: the inputs each
+// instance's calls pass the instance's own parameter for (`p1.Speed`), as a
+// ladder routine's noteHeld does. The call stays bound to it, and the
+// instance starts at the export's stored value for it, not the default.
+func (rw *stRewrite) noteHeld(text string) {
+	rw.sc.held = map[string]map[string]bool{}
+	if len(rw.im.aois) == 0 {
+		return
+	}
+	toks, offs := tokens(text)
+	for i := 0; i+1 < len(toks); i++ {
+		if toks[i].Type != st.TokenIdent || toks[i+1].Type != st.TokenLParen || i > 0 && toks[i-1].Type == st.TokenDot {
+			continue
+		}
+		a := rw.im.aois[strings.ToLower(toks[i].Literal)]
+		end := closing(toks, i+1)
+		if a == nil || !statementStart(toks, i-1) || end < 0 || toks[end+1].Type != st.TokenSemicolon {
+			continue
+		}
+		args := splitArgs(text, toks, offs, i+1, end)
+		params := a.CallParams()
+		if len(args) != len(params)+1 {
+			continue
+		}
+		inst := strings.ToLower(args[0])
+		for j, p := range params {
+			if p.Usage != "Input" || !ownParam(args[j+1], inst, p) {
+				continue
+			}
+			if rw.sc.held[inst] == nil {
+				rw.sc.held[inst] = map[string]bool{}
+			}
+			rw.sc.held[inst][strings.ToLower(p.Name)] = true
+		}
+	}
+}
+
 func (rw *stRewrite) aoiStatement(a *l5x.AddOnInstruction, args []string, resolve func(string) string) (string, string) {
 	params := a.CallParams()
 	if len(args) != len(params)+1 {

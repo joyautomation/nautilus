@@ -1103,6 +1103,7 @@ func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 		im.proj.note(sc.owner, -1, "true-false-tag", literalTagWhy(n, "the ST text", "routine"))
 	}
 	rewritten, rw := im.rewriteST(sc, r.Text)
+	rw.noteHeld(rewritten)
 	for _, m := range identRe.FindAllStringSubmatch(rewritten, -1) {
 		name := m[1]
 		k := strings.ToLower(name)

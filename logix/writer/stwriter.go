@@ -644,11 +644,15 @@ func (w *stWriter) call(c *st.CallExpr, depth int) {
 		if pt, ok := inputs["PT"]; ok {
 			w.emitf(depth, "%s.PRE := %s;", inst, pt)
 		}
+		// A pin the call leaves out keeps its last value in nautilus
+		// (`t.IN := x; t(PT := T#1S);` runs the timer), so no line writes
+		// it: the member holds what an earlier statement put there.
 		in := inputs["IN"]
 		if in == "" {
-			in = "0"
+			in = inst + ".TimerEnable"
+		} else {
+			w.emitf(depth, "%s.TimerEnable := %s;", inst, in)
 		}
-		w.emitf(depth, "%s.TimerEnable := %s;", inst, in)
 		switch typ {
 		case "TON":
 			w.emitf(depth, "%s.Reset := NOT (%s);", inst, in)
@@ -674,16 +678,16 @@ func (w *stWriter) call(c *st.CallExpr, depth int) {
 		if pv, ok := inputs["PV"]; ok {
 			w.emitf(depth, "%s.PRE := %s;", inst, pv)
 		}
-		cu := inputs["CU"]
-		if cu == "" {
-			cu = "0"
+		if cu := inputs["CU"]; cu != "" { // left out: it keeps its last value, as above
+			w.emitf(depth, "%s.CUEnable := %s;", inst, cu)
 		}
-		w.emitf(depth, "%s.CUEnable := %s;", inst, cu)
-		r := inputs["R"]
-		if r == "" {
-			r = "0"
+		// R left out keeps its last value too: after a call that passed
+		// R := TRUE it stays reset in nautilus, and a line writing 0 would
+		// let the controller count again. A counter nothing ever resets
+		// has the member's own 0, which is nautilus's R of FALSE.
+		if r := inputs["R"]; r != "" {
+			w.emitf(depth, "%s.Reset := %s;", inst, r)
 		}
-		w.emitf(depth, "%s.Reset := %s;", inst, r)
 		w.emitf(depth, "CTUD(%s);", inst)
 	}
 	for _, ob := range c.OutputBindings {

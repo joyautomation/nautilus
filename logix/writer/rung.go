@@ -886,9 +886,16 @@ func (c *rungCtx) operand(a string, e ld.Element) (string, bool) {
 	if isRef(a) {
 		return c.ref(a)
 	}
+	if timeLitRe.MatchString(a) {
+		c.lw.diag(ruleOperand, c.r.Line, c.r.Name, "%s(%s): operand %q is a TIME literal; Logix has no time operand (a TIME input is a DINT of milliseconds that only a timer preset takes as a TIME). Where the input is a TIME, leave it out of the call and give the instance the value: `inst : Block := (Input := %s);`. An input that is not a TIME (a DINT) takes a number of milliseconds: write 1000, not T#1S", e.Fn, e.Args, a, a)
+		return "", false
+	}
 	c.lw.diag(ruleOperand, c.r.Line, c.r.Name, "%s(%s): operand %q is an expression; Logix v1 compares take a tag or a numeric literal — compute it into a tag first", e.Fn, e.Args, a)
 	return "", false
 }
+
+// timeLitRe is a TIME literal, T#0S or TIME#1500MS.
+var timeLitRe = regexp.MustCompile(`^(?i:T|TIME)#`)
 
 // typedNumRe is a number-typed literal, DINT#-1 or REAL#-1.5.
 var typedNumRe = regexp.MustCompile(`^(?i:(?:S|L)?INT|DINT|REAL|LREAL)#([+-]?\d+(\.\d*)?([eE][+-]?\d+)?)$`)
