@@ -38,7 +38,7 @@ public sealed record Expect(
     uint? Serial = null, ushort? Vendor = null, string? Product = null,
     string? Controller = null, string? State = null);
 
-/// <summary>Who a controller's Identity object says it is.</summary>
+/// <summary>Who a device's Identity object says it is.</summary>
 public sealed record Who(ushort Vendor, ushort DeviceType, ushort Status, uint Serial, string Product)
 {
     /// <summary>
@@ -49,13 +49,15 @@ public sealed record Who(ushort Vendor, ushort DeviceType, ushort Status, uint S
     /// takes nothing out of service. The keyswitch (bits 12-13) and the
     /// fault bits are not looked at.
     /// </summary>
-    public string? State => ((Status >> 4) & 0xF, Status >> 14) switch
+    public string? State => !IsController ? null : ((Status >> 4) & 0xF, Status >> 14) switch
     {
         (6, 0) => "run",
         (6, 2) => "stopped",
         (7, 0) => "stopped",
         _ => null,
     };
+
+    public bool IsController => DeviceType == 14;
 }
 
 /// <summary>What the controller answered, and why it did not.</summary>
@@ -68,12 +70,47 @@ public sealed record NotChecked(string What, string Why);
 public sealed record PlanChecked(IReadOnlyList<string> Checked, IReadOnlyList<NotChecked> NotChecked);
 
 /// <summary>The controller, the session or the file is not what the plan was
-/// made on: refused before the controller was asked to change.</summary>
-public sealed class PlanMismatchException(string message) : Exception(message);
+/// made on: refused before the controller was asked to change.
+/// <paramref name="differs"/> names the facts, as PlanChecked does: naut
+/// words its refusal by them.</summary>
+public sealed class PlanMismatchException(string message, IReadOnlyList<string> differs) : Exception(message)
+{
+    public IReadOnlyList<string> Differs => differs;
+}
 
 public static class PlanCheck
 {
     const string NotInPlan = "the plan does not have it";
+    const string RunState = "run state";
+
+    /// <summary>How long DemandAsync waits for a controller that naut has
+    /// stopped to say so, and how long between two reads.</summary>
+    public static readonly TimeSpan Patience = TimeSpan.FromSeconds(3), Pause = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>
+    /// Demand on what <paramref name="ask"/> answers. A controller that naut
+    /// stopped a moment ago may still say it runs: when that is the only
+    /// difference it is asked again, for up to <paramref name="patience"/>,
+    /// before it is refused. Only "stopped" ends the wait: silence after
+    /// "run" is no answer to it. Any other difference refuses at once.
+    /// </summary>
+    public static async Task<PlanChecked> DemandAsync(Expect e, string? sha256, int changes, string? commPath,
+        Func<Task<Live>> ask, TimeSpan patience, TimeSpan pause, CancellationToken ct)
+    {
+        PlanMismatchException? runs = null;
+        for (var t = System.Diagnostics.Stopwatch.StartNew(); ;)
+        {
+            var live = await ask();
+            try
+            {
+                var got = Demand(e, sha256, changes, commPath, live);
+                if (runs is null || live.Who?.State is not null) return got;
+            }
+            catch (PlanMismatchException ex) when (e.State == "stopped" && ex.Differs is [RunState]) { runs = ex; }
+            if (t.Elapsed >= patience) throw runs!;
+            await Task.Delay(pause, ct);
+        }
+    }
 
     /// <summary>
     /// Compares <paramref name="e"/> with what is here now and throws
@@ -85,6 +122,7 @@ public static class PlanCheck
     public static PlanChecked Demand(Expect e, string? sha256, int changes, string? commPath, Live live)
     {
         var differs = new List<string>();
+        var says = new List<string>();
         var done = new List<string>();
         var not = new List<NotChecked>();
         void Fact(string what, bool planned, bool known, string? why, Func<bool> same, Func<string> differ)
@@ -92,9 +130,12 @@ public static class PlanCheck
             if (!planned) not.Add(new(what, NotInPlan));
             else if (!known) not.Add(new(what, why ?? "no answer"));
             else if (same()) done.Add(what);
-            else differs.Add(differ());
+            else { differs.Add(what); says.Add(differ()); }
         }
         var path = CommGuard.Normalize(commPath);
+        // The SDK gives a path back as it was set (measured, v38), and takes
+        // either slash.
+        static string Slashes(string? p) => CommGuard.Normalize(p).Replace('/', '\\');
         var who = live.Who;
         Fact("file", !string.IsNullOrEmpty(e.Sha256), sha256 is not null, null,
             () => string.Equals(e.Sha256, sha256, StringComparison.OrdinalIgnoreCase),
@@ -103,26 +144,28 @@ public static class PlanCheck
             () => e.Changes == changes,
             () => $"the open project was changed {changes} time(s) since it was opened, and the plan has {e.Changes}");
         Fact("comm path", !string.IsNullOrWhiteSpace(e.CommPath), true, null,
-            () => string.Equals(CommGuard.Normalize(e.CommPath), path, StringComparison.OrdinalIgnoreCase),
+            () => string.Equals(Slashes(e.CommPath), Slashes(path), StringComparison.OrdinalIgnoreCase),
             () => $"the open project points at {path}, and the plan is for {CommGuard.Normalize(e.CommPath)}");
-        // A serial is unique within one vendor only (#1762).
+        // Whatever answers is compared: a bridge there now is not the plan's
+        // controller. A serial is unique within one vendor only (#1762).
+        var what = who is { IsController: false } ? $"device at {path}, a {who.Product} and no controller," : $"controller at {path}";
         Fact("serial", e.Serial is not null, who is not null, live.NoWho,
             () => e.Serial == who!.Serial && (e.Vendor is null || e.Vendor == who.Vendor),
-            () => $"the controller at {path} is {Serial(who!.Serial)} (vendor {who.Vendor}), and the plan was made on {Serial(e.Serial!.Value)}"
+            () => $"the {what} is {Serial(who!.Serial)} (vendor {who.Vendor}), and the plan was made on {Serial(e.Serial!.Value)}"
                   + (e.Vendor is null ? "" : $" (vendor {e.Vendor})"));
         Fact("product", !string.IsNullOrEmpty(e.Product), who is not null, live.NoWho,
             () => e.Product == who!.Product,
-            () => $"the controller at {path} is a {who!.Product}, and the plan was made on a {e.Product}");
+            () => $"the {what} is a {who!.Product}, and the plan was made on a {e.Product}");
         Fact("project name", !string.IsNullOrEmpty(e.Controller), live.Controller is not null, live.NoController,
             () => string.Equals(e.Controller, live.Controller, StringComparison.OrdinalIgnoreCase),
             () => $"the controller at {path} holds project {live.Controller}, and the plan was made on {e.Controller}");
-        Fact("run state", !string.IsNullOrEmpty(e.State), who?.State is not null,
-            who is null ? live.NoWho : $"its status {who.Status:x4} is not one logixd knows",
+        Fact(RunState, !string.IsNullOrEmpty(e.State), who?.State is not null,
+            who is null ? live.NoWho : !who.IsController ? $"the {what} has none" : $"its status {who.Status:x4} is not one logixd knows",
             () => e.State == who!.State,
             () => who!.State == "run"
                 ? "the controller runs, and naut expects it stopped"
                 : "the controller is stopped, and naut expects it running");
-        if (differs.Count > 0) throw new PlanMismatchException(string.Join("; ", differs));
+        if (differs.Count > 0) throw new PlanMismatchException(string.Join("; ", says), differs);
         return new(done, not);
     }
 
@@ -206,7 +249,7 @@ public static class PlanCheck
         // Header, item count, one item (type 0x0C, length), then the protocol
         // version and the socket address before the identity itself.
         if (reply.Length < 30 + 18 || U16(reply, 0) != 0x0063 || U16(reply, 2) != reply.Length - 24
-            || U16(reply, 24) < 1 || U16(reply, 26) != 0x000C || 30 + U16(reply, 28) > reply.Length)
+            || U16(reply, 24) < 1 || U16(reply, 26) != 0x000C || U16(reply, 28) < 18 || 30 + U16(reply, 28) > reply.Length)
             return (null, "the reply is not an identity");
         return Identity(reply[48..(30 + U16(reply, 28))]);
     }
@@ -214,9 +257,8 @@ public static class PlanCheck
     static (Who?, string?) Identity(byte[] d)
     {
         if (d.Length < 15 || 15 + d[14] > d.Length) return (null, "the identity is cut off");
-        var who = new Who(U16(d, 0), U16(d, 2), U16(d, 8), BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(10)),
-            Encoding.Latin1.GetString(d, 15, d[14]));
-        return who.DeviceType == 14 ? (who, null) : (null, $"the device at the end of the comm path is a {who.Product}, not a controller");
+        return (new Who(U16(d, 0), U16(d, 2), U16(d, 8), BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(10)),
+            Encoding.Latin1.GetString(d, 15, d[14])), null);
     }
 
     /// <summary>

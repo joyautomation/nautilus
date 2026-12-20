@@ -71,9 +71,12 @@ const (
 	// the controller in Program mode for it: the old program, stopped. Its
 	// result is error: refused says nothing was changed.
 	outcomeNotDownloadedStopped = "not downloaded, the controller is stopped"
-	outcomeUnknown              = "outcome unknown"
-	outcomeNothingToSay         = "nothing sent"
-	outcomeModeChanged          = "mode changed"
+	// outcomeNotDownloadedAfterStop is the same where logixd found the
+	// controller running again, or another one: stopped is not known.
+	outcomeNotDownloadedAfterStop = "not downloaded, after naut had stopped the controller"
+	outcomeUnknown                = "outcome unknown"
+	outcomeNothingToSay           = "nothing sent"
+	outcomeModeChanged            = "mode changed"
 	// outcomeImported: an online push the agent took, not read back.
 	outcomeImported = "imported, not verified"
 )
@@ -451,11 +454,14 @@ func (a *downloadAudit) deployOutcome(rep *deploy.Report, err error) {
 		a.Outcome(audit.ResultUnknown, outcomeUnknown, map[string]any{"step": ou.Step, "reason": capText(err.Error(), 2000)})
 	case errors.As(err, &pm) && pm.Stopped:
 		// Not downloaded, but naut had stopped the controller for it.
-		extra := map[string]any{"reason": capText(err.Error(), 2000)}
+		outcome, extra := outcomeNotDownloadedAfterStop, map[string]any{"reason": capText(err.Error(), 2000)}
+		if pm.StillStopped() {
+			outcome = outcomeNotDownloadedStopped
+		}
 		if rep != nil {
 			extra["modeBefore"], extra["modeAfter"] = rep.ModeBefore, rep.ModeAfter
 		}
-		a.Outcome(audit.ResultError, outcomeNotDownloadedStopped, extra)
+		a.Outcome(audit.ResultError, outcome, extra)
 	case err != nil && (a.intent == "" || pm != nil || errors.As(err, &ks) || errors.As(err, &ss) || errors.As(err, &pr)):
 		// Before the intent nothing was sent; after it, only a refusal
 		// known to come before the write began (the keyswitch kept it in

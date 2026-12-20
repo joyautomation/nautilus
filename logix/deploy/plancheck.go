@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/joyautomation/nautilus/logix/logixd"
@@ -25,13 +26,39 @@ import (
 // downloaded.
 type PlanMismatchError struct {
 	Why string
+	// Differs names what differs, as the agent does: none when it did not say.
+	Differs []string
 	// Stopped says naut had put the controller in Program mode for this
 	// download before it was refused. naut does not start it again by itself.
 	Stopped bool
-	// Controller and Serial are the plan's: the controller that is stopped.
-	Controller, Serial string
-	// RunCommand is Options.RunCommand.
-	RunCommand string
+	// Controller, Serial and CommPath are the plan's, Mode what naut read
+	// back after its stop.
+	Controller, Serial, CommPath, Mode string
+	// RunCommand and ModeCommand are Options'.
+	RunCommand, ModeCommand string
+}
+
+// StillStopped is whether the controller is known to be as naut's stop left
+// it: the agent found another file or a changed project, and no difference
+// in the controller.
+func (e *PlanMismatchError) StillStopped() bool { return e.Stopped && e.about() == logixd.FactFile }
+
+// about is what a refusal after the stop is worded by: FactFile,
+// FactRunState, or "" for another controller, the least said of it. A fact
+// naut does not know, or none named, counts as that.
+func (e *PlanMismatchError) about() string {
+	about := ""
+	for _, d := range e.Differs {
+		switch {
+		case d == logixd.FactRunState:
+			about = d
+		case d != logixd.FactFile && d != logixd.FactChanges:
+			return ""
+		case about == "":
+			about = logixd.FactFile
+		}
+	}
+	return about
 }
 
 func (e *PlanMismatchError) Error() string {
@@ -42,25 +69,36 @@ func (e *PlanMismatchError) Error() string {
 	if e.Serial != "" {
 		who += " (serial " + e.Serial + ")"
 	}
-	run := e.RunCommand
-	if run == "" {
-		run = "naut logix mode --yes run <project directory>"
+	cmd := func(c, args string) string {
+		if c == "" {
+			c = "naut logix mode " + args + "<project directory>"
+		}
+		return "\n  " + c
 	}
-	return "download refused: " + e.Why + ". Nothing was downloaded, but naut had already put the controller in Program mode for it: " +
-		who + " IS STOPPED, with its old program. naut does not start it again by itself. When the process is ready, put it back in Run:\n  " + run +
+	said := "download refused: " + e.Why + ". Nothing was downloaded, but naut had already put "
+	switch e.about() {
+	case "":
+		return said + "the controller that answered at " + e.CommPath + " then in Program mode for it, and what answers there now may be another one than the plan's, " +
+			who + ". Look at both before you run anything: the one naut stopped may still be stopped, and naut does not start it again by itself"
+	case logixd.FactRunState:
+		return said + "the controller in Program mode for it (it read back " + e.Mode + "), and after that " + who +
+			" answered that it runs. Read its mode before anything else:" + cmd(e.ModeCommand, "")
+	}
+	return said + "the controller in Program mode for it: " +
+		who + " IS STOPPED, with its old program. naut does not start it again by itself. When the process is ready, put it back in Run:" + cmd(e.RunCommand, "--yes run ") +
 		"\n(the project needs target.logix.writes: allowed for that; the keyswitch or Studio 5000 does it too)"
 }
 
 // mismatch is err as a PlanMismatchError when the agent refused the plan,
 // nil for any other error.
-func mismatch(err error, p *DownloadPlan, stopped bool, run string) *PlanMismatchError {
+func mismatch(err error, p *DownloadPlan) *PlanMismatchError {
 	var le *logixd.Error
 	if !logixd.IsPlanMismatch(err) || !errors.As(err, &le) {
 		return nil
 	}
-	e := &PlanMismatchError{Why: le.Message, Stopped: stopped, RunCommand: run}
+	e := &PlanMismatchError{Why: le.Message, Differs: le.Differs}
 	if p != nil {
-		e.Controller, e.Serial = p.Confirmation(), p.Serial
+		e.Controller, e.Serial, e.CommPath = p.Confirmation(), p.Serial, p.CommPath
 	}
 	return e
 }
@@ -127,19 +165,34 @@ func checksPlan(ctx context.Context, c *logixd.Client) string {
 
 // checkedLine says what the agent compared right before the download. The
 // answer decides it, never what was sent: an older agent reads past that.
-func checkedLine(got *logixd.PlanChecked) string {
+// atStop is notChecked of the switch to Program mode before it.
+func checkedLine(got *logixd.PlanChecked, atStop string) string {
 	if got == nil {
 		return "NOT CHECKED by this logixd right before the download: whether the file and the controller were still the plan's"
 	}
 	line := "logixd checked right before the download: " + strings.Join(got.Checked, ", ")
-	if len(got.NotChecked) == 0 {
-		return line
+	if not := notChecked(got); not != "" {
+		line += ". NOT CHECKED: " + not
 	}
+	if atStop != "" {
+		line += ". NOT CHECKED before the controller was stopped: " + atStop
+	}
+	return line
+}
+
+// notChecked lists what the agent did not compare but for skip, and why: ""
+// for nothing, and from an agent that does not say (the plan's line says
+// that one checks nothing).
+func notChecked(got *logixd.PlanChecked, skip ...string) string {
 	var not []string
-	for _, n := range got.NotChecked {
-		not = append(not, n.What+" ("+n.Why+")")
+	if got != nil {
+		for _, n := range got.NotChecked {
+			if !slices.Contains(skip, n.What) {
+				not = append(not, n.What+" ("+n.Why+")")
+			}
+		}
 	}
-	return line + ". NOT CHECKED: " + strings.Join(not, ", ")
+	return strings.Join(not, ", ")
 }
 
 // Open opens the staged file for the download.
@@ -153,10 +206,10 @@ func (a *ACDPlan) Open(ctx context.Context) (*logixd.Session, error) {
 func (a *ACDPlan) Send(ctx context.Context, s *logixd.Session, mode string) (checked string, evs []logixd.Event, err error) {
 	got, evs, err := s.Download(ctx, a.o.ProgramMode, a.sending(mode, a.SHA256))
 	if err != nil {
-		if m := mismatch(err, a.DownloadPlan, false, ""); m != nil {
+		if m := mismatch(err, a.DownloadPlan); m != nil {
 			return "", evs, m
 		}
 		return "", evs, err
 	}
-	return checkedLine(got), evs, nil
+	return checkedLine(got, ""), evs, nil
 }

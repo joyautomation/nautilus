@@ -232,9 +232,10 @@ type Options struct {
 	// RunAfter puts the controller back in Run once the download is
 	// verified, and only if it was in Run before.
 	RunAfter bool
-	// RunCommand is the command that puts the controller back in Run, for a
-	// download refused after naut had stopped it (PlanMismatchError).
-	RunCommand string
+	// RunCommand is the command that puts the controller back in Run, and
+	// ModeCommand the one that reads its mode, for a download refused after
+	// naut had stopped it (PlanMismatchError).
+	RunCommand, ModeCommand string
 	// Keep, when set, receives every artifact: the generated L5X files,
 	// the built ACD, the controller's before/after exports.
 	Keep func(name string, raw []byte)
@@ -1156,23 +1157,30 @@ func downloadBuilt(ctx context.Context, o Options, rep *Report, rel func(string)
 	wctx, cancel := committed(ctx)
 	defer cancel()
 	// now is the mode naut expects: the one it read, or put it in.
-	now, stopped := rep.ModeBefore, false
+	now, stopped, atStop := rep.ModeBefore, false, ""
 	if o.ProgramMode && hadProject && (inRun(rep.ModeBefore) || rep.ModeBefore == "") {
 		// Program mode as a step of its own, read back: a controller that
 		// will not leave Run (its keyswitch) is refused with nothing
 		// downloaded, instead of a download that fails in doubt.
-		mode, err := toProgram(wctx, c, rel("before.ACD"), t.CommPath, rep.ModeBefore, rep.Plan)
+		mode, check, err := toProgram(wctx, c, rel("before.ACD"), t.CommPath, rep.ModeBefore, rep.Plan)
 		if err != nil {
 			return done(err)
 		}
 		now, stopped = mode, true
+		// The project open for the stop is the upload, not the file it sends.
+		if atStop = notChecked(check, logixd.FactFile, logixd.FactChanges); atStop != "" {
+			logf("NOT CHECKED by logixd before the controller was stopped: %s", atStop)
+		}
 		logf("the controller at %s is in %s mode for the download", t.CommPath, mode)
 	}
 	checked, evs, err := s.Download(wctx, o.ProgramMode, rep.Plan.sending(now, rep.sends))
 	if err != nil {
 		// Refused before the download: the controller is as naut left it.
-		if m := mismatch(err, rep.Plan, stopped, o.RunCommand); m != nil {
-			rep.ModeAfter = now
+		if m := mismatch(err, rep.Plan); m != nil {
+			m.Stopped, m.Mode, m.RunCommand, m.ModeCommand = stopped, now, o.RunCommand, o.ModeCommand
+			if m.StillStopped() {
+				rep.ModeAfter = now
+			}
 			return done(m)
 		}
 		err = withEvents("download", err, evs)
@@ -1193,12 +1201,12 @@ func downloadBuilt(ctx context.Context, o Options, rep *Report, rel func(string)
 	_, _ = s.GoOffline(context.Background())
 	rep.Applied, rep.ModeAfter = Download, string(mode)
 	logf("downloaded %s to %s — controller is %s (the SDK does not put it back in Run)", rep.Controller, t.CommPath, mode)
-	logf("%s", checkedLine(checked))
+	logf("%s", checkedLine(checked, atStop))
 	if _, err := verify(wctx); err != nil || !o.RunAfter {
 		return rep, err
 	}
 	// Verified, and asked to: back to Run, as it was before.
-	if now, err := setMode(wctx, c, rel("after.ACD"), t.CommPath, logixd.ModeRun, nil); err != nil {
+	if now, _, err := setMode(wctx, c, rel("after.ACD"), t.CommPath, logixd.ModeRun, nil); err != nil {
 		rep.ModeWarning = "the download is verified, but putting the controller back in Run failed (" + err.Error() + "): it is STOPPED; put it in Run when the process is ready"
 		logf("warning: %s", rep.ModeWarning)
 	} else if !inRun(now) {
@@ -1255,24 +1263,24 @@ func planFor(ctx context.Context, o Options, written string, gen, before *l5x.Fi
 
 // setMode changes the controller's mode through a project correlated
 // with it (its upload, acdRel) and reads the mode back. e, when set, is the
-// controller it must be.
-func setMode(ctx context.Context, c *logixd.Client, acdRel, commPath string, m logixd.RequestedMode, e *logixd.Expect) (string, error) {
+// controller it must be, and the answer names what was compared.
+func setMode(ctx context.Context, c *logixd.Client, acdRel, commPath string, m logixd.RequestedMode, e *logixd.Expect) (string, *logixd.PlanChecked, error) {
 	s, err := c.Open(ctx, acdRel)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer s.Close(context.Background())
 	if _, err := s.SetCommPath(ctx, commPath); err != nil {
-		return "", err
+		return "", nil, err
 	}
-	now, err := s.SetModeExpecting(ctx, m, e)
+	now, check, err := s.SetModeExpecting(ctx, m, e)
 	if err != nil {
 		if read, rerr := s.Mode(ctx); rerr == nil {
-			return string(read), err
+			return string(read), nil, err
 		}
-		return "", err
+		return "", nil, err
 	}
-	return string(now), nil
+	return string(now), check, nil
 }
 
 // toProgram puts the controller, in mode was when last read, in Program
@@ -1280,18 +1288,18 @@ func setMode(ctx context.Context, c *logixd.Client, acdRel, commPath string, m l
 // controller still in Run after it is refused (KeyswitchError): nothing
 // changed, and so is one that is not the plan's (PlanMismatchError). Any
 // other failure is in doubt: the controller may have stopped.
-func toProgram(ctx context.Context, c *logixd.Client, acdRel, commPath, was string, p *DownloadPlan) (string, error) {
-	mode, err := setMode(ctx, c, acdRel, commPath, logixd.ModeProgram, p.expect(was))
-	if m := mismatch(err, p, false, ""); m != nil {
-		return mode, m
+func toProgram(ctx context.Context, c *logixd.Client, acdRel, commPath, was string, p *DownloadPlan) (string, *logixd.PlanChecked, error) {
+	mode, check, err := setMode(ctx, c, acdRel, commPath, logixd.ModeProgram, p.expect(was))
+	if m := mismatch(err, p); m != nil {
+		return mode, nil, m
 	}
 	switch {
 	case inRun(mode):
-		return mode, &KeyswitchError{Mode: mode, Err: err}
+		return mode, nil, &KeyswitchError{Mode: mode, Err: err}
 	case err != nil:
-		return mode, &OutcomeUnknownError{Step: "program mode", Err: err}
+		return mode, nil, &OutcomeUnknownError{Step: "program mode", Err: err}
 	}
-	return mode, nil
+	return mode, check, nil
 }
 
 // PutInRun puts a controller back in Run after a verified download: the

@@ -2283,14 +2283,17 @@ claims:
       project name and run state. A difference refuses the download. What
       does not answer, and an older logixd, refuse nothing and are named as
       not checked. A deploy refused after naut stopped the controller says
-      it is stopped with its old program and prints the command that puts
-      it back in Run; naut does not start it, and its audit entry is an
+      it is stopped with its old program, and prints the command that puts
+      it back in Run, only where the controller still is the plan's and does
+      not say it runs; naut does not start it, and its audit entry is an
       error, not a refusal.
     source: "#checked-once-more-by-logixd"
     tests:
       - go ./logix/deploy TestDownloadSendsWhatItWasPlannedOn
       - go ./logix/deploy TestDownloadRefusedBeforeTheStop
       - go ./logix/deploy TestDownloadRefusedAfterTheStop
+      - go ./logix/deploy TestRefusalAfterTheStopWithoutNames
+      - go ./logix/deploy TestWhatWasNotCheckedAtTheStopIsSaid
       - go ./logix/deploy TestDownloadToAStoppedController
       - go ./logix/deploy TestDownloadRefusesAFileSwappedBeforeItIsOpened
       - go ./logix/deploy TestDownloadThroughAnOlderAgent
@@ -2305,6 +2308,7 @@ claims:
       tools/logixd.Tests (CI job logixd-guard). On an Echo
       controller (v38, 2026-12-20) each wrong fact alone was refused with the
       controller unchanged, a deploy and an ACD download went with all of
-      them compared, and one refused after the stop was put back in Run by
-      the printed command. Not on real hardware, nor with an empty or a
+      them compared, and two were refused after the stop, for another
+      serial and for a controller started in between, neither told as
+      stopped. The refusal for another file after the stop ran in CI only. Not on real hardware, nor with an empty or a
       faulted controller.

@@ -169,7 +169,7 @@ $env:LOGIXD_COMM_ALLOW = "backplane\0,AB_ETHIP-1\10.0.0.5\Backplane\0"
 | `LOGIXD_ADDR` | `http://127.0.0.1:8188` | Bind address. |
 | `LOGIXD_TOKEN` | — | Bearer token. **Binding a non-loopback address without one is refused at startup.** |
 | `LOGIXD_WORKDIR` | `C:\logixd-work` | Every path in the API is relative to this, and escaping it is rejected. |
-| `LOGIXD_COMM_ALLOW` | empty | Comma-separated comm paths this agent may reach. Agent-side config, never a request parameter. Checked against the path a caller sets **and** the path stored in the opened project, before every controller call. Empty: reads reach any controller, and controller **writes are refused** (on any bind) until it is set. |
+| `LOGIXD_COMM_ALLOW` | empty | Comma-separated comm paths this agent may reach. Agent-side config, never a request parameter. Checked against the path a caller sets **and** the path stored in the opened project, before every controller call. Empty: reads reach any controller, and controller **writes are refused** (on any bind) until it is set. Spell a path in the manifest as it is here: case does not matter, but `/` is not `\`. |
 | `LOGIXD_IDLE_MINUTES` | `30` | Idle sessions are closed; a leaked one pins a project server-side. |
 
 ### Gotcha: it must survive the shell that started it
@@ -365,14 +365,17 @@ it with what is there (`PlanCheck.cs`). Every field is optional:
 |---|---|
 | `sha256` | the file, hashed at `POST /v1/sessions` while it was held against writers and the SDK copied it. The SDK never reads the file again |
 | `changes` | how many calls changed the open project since: imports and tag writes, failed ones too (not a build, not a comm path) |
-| `commPath` | the path stored in the open project |
-| `serial`, `vendor`, `product` | the Identity object of the controller at the end of that path |
+| `commPath` | the path stored in the open project; case does not matter, nor `/` or `\` |
+| `serial`, `vendor`, `product` | the Identity object of whatever device answers at the end of that path |
 | `controller` | the name of the project it holds: class 0x64, instance 1 |
-| `state` | `run` or `stopped`, from the Identity's status word |
+| `state` | `run` or `stopped`, from a controller's Identity status word |
 
 Anything that answers and differs is 409 `plan_mismatch`, every difference in
-the message, and the controller was not asked to change. Anything that does not
-answer, or that `expect` leaves out, is no refusal: `/download` answers `check`,
+the message and named in `differs`, and the controller was not asked to change.
+With `state: stopped` expected, a controller whose only difference is that it
+says it runs is asked again for about 3 s first: it may have been stopped a
+moment ago. Anything that does not
+answer, or that `expect` leaves out, is no refusal: both calls answer `check`,
 with `checked` and `notChecked` (each with why). A request without `expect`
 goes as it always did. `/v1/health` says `checksPlan: true`; an older logixd
 ignores `expect`.

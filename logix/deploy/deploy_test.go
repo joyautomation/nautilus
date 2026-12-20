@@ -256,7 +256,11 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 		if !f.keyswitchRun {
 			f.mode = fmt.Sprint(body["mode"])
 		}
-		ok(map[string]any{"mode": f.mode})
+		data := map[string]any{"mode": f.mode}
+		if f.plan.answer != nil {
+			data["check"] = f.plan.answer
+		}
+		ok(data)
 	case strings.HasSuffix(r.URL.Path, "/mode"):
 		ok(map[string]any{"mode": f.mode})
 	case r.URL.Path == "/v1/route-identity":

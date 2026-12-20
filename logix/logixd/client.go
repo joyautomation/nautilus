@@ -106,12 +106,14 @@ func (e Event) String() string {
 
 // Error is a failure reported by the agent or the SDK beneath it.
 type Error struct {
-	Kind    string  `json:"kind"`
-	Message string  `json:"message"`
-	Type    string  `json:"type"`
-	Fatal   bool    `json:"fatal"`
-	Status  int     `json:"-"`
-	Events  []Event `json:"-"`
+	Kind    string `json:"kind"`
+	Message string `json:"message"`
+	Type    string `json:"type"`
+	Fatal   bool   `json:"fatal"`
+	// Differs names the facts a plan_mismatch is about (expect.go).
+	Differs []string `json:"differs"`
+	Status  int      `json:"-"`
+	Events  []Event  `json:"-"`
 }
 
 func (e *Error) Error() string {
@@ -606,21 +608,24 @@ func (s *Session) Mode(ctx context.Context) (ControllerMode, error) {
 
 // SetMode changes the controller's mode.
 func (s *Session) SetMode(ctx context.Context, m RequestedMode) (ControllerMode, error) {
-	return s.SetModeExpecting(ctx, m, nil)
+	mode, _, err := s.SetModeExpecting(ctx, m, nil)
+	return mode, err
 }
 
 // SetModeExpecting is SetMode on the controller e describes: another one is
-// refused before it changes (IsPlanMismatch).
-func (s *Session) SetModeExpecting(ctx context.Context, m RequestedMode, e *Expect) (ControllerMode, error) {
+// refused before it changes (IsPlanMismatch). It answers what the agent
+// compared, as Download does.
+func (s *Session) SetModeExpecting(ctx context.Context, m RequestedMode, e *Expect) (ControllerMode, *PlanChecked, error) {
 	var r struct {
-		Mode string `json:"mode"`
+		Mode  string       `json:"mode"`
+		Check *PlanChecked `json:"check"`
 	}
 	body := map[string]any{"mode": string(m)}
 	if e != nil {
 		body["expect"] = e
 	}
 	_, err := s.c.doWith(ctx, AuditHeaders(ctx), http.MethodPost, s.path("/mode"), body, &r)
-	return ControllerMode(r.Mode), err
+	return ControllerMode(r.Mode), r.Check, err
 }
 
 // Download sends the whole project to the controller.

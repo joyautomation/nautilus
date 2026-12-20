@@ -279,7 +279,7 @@ static IResult Fail(Exception ex, CollectingLogger? log, int[]? before = null)
     return Results.Json(new
     {
         ok = false,
-        error = new { kind, message = ex.Message, type = ex.GetType().Name, fatal, chain },
+        error = new { kind, message = ex.Message, type = ex.GetType().Name, fatal, chain, differs = (ex as PlanMismatchException)?.Differs },
         events = log?.Drain(),
     }, statusCode: status);
 }
@@ -318,8 +318,8 @@ async Task<PlanChecked?> DemandPlan(Session s, Expect? e, CancellationToken ct)
 {
     if (e is null) return null;
     var path = await s.Project.GetCommunicationsPathAsync(ct);
-    var live = await IdentityProbe.WhoAsync(path, commGuard.Allowlist, LinxXml, IdentityProbe.Port, ct);
-    return PlanCheck.Demand(e, s.Sha256, s.Changes, path, live);
+    return await PlanCheck.DemandAsync(e, s.Sha256, s.Changes, path,
+        () => IdentityProbe.WhoAsync(path, commGuard.Allowlist, LinxXml, IdentityProbe.Port, ct), PlanCheck.Patience, PlanCheck.Pause, ct);
 }
 
 static IResult Forbidden(string why) =>
@@ -783,14 +783,14 @@ app.MapPost("/v1/sessions/{id}/mode", async (string id, ModeReq req, HttpRequest
     {
         var mode = ParseEnum(req.Mode, LogixProject.RequestedControllerMode.Program);
         await GuardController(s, ControllerAccess.Write, ct);
-        await DemandPlan(s, req.Expect, ct);
+        var check = await DemandPlan(s, req.Expect, ct);
         await ControllerWrite("mode " + mode, s, ct, async w =>
         {
             await s.Project.ChangeControllerModeAsync(mode, w);
             return null;
         }, AuditOf(http));
         // The read-back is a read: a caller that has gone needs no answer.
-        return new { mode = (await s.Project.ReadControllerModeAsync(ct)).ToString() };
+        return new { mode = (await s.Project.ReadControllerModeAsync(ct)).ToString(), check };
     }, ct));
 
 // A download STOPS the controller and resets tags to project values, and —

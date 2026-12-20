@@ -880,6 +880,7 @@ logix-acd-download-logixd). Before its tag:
     is updated. This naut with an older logixd downloads as before, and the plan
     and the output say `NOT CHECKED by this logixd`, "it is older than this
     check; update it". An older naut with this logixd downloads as before too,
-    unchecked.
+    unchecked. This logixd refuses to open a project file that another program
+    holds open for writing: close it there first.
 
 After that release, remove this paragraph.

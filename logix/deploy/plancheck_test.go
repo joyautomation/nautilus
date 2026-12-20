@@ -146,7 +146,7 @@ func (f *fakeAgent) planned(w http.ResponseWriter, r *http.Request, body map[str
 		}
 	}
 	compare("file", "sha256", now.sha, true)
-	compare("changes", "changes", float64(now.changes), true)
+	compare(logixd.FactChanges, "changes", float64(now.changes), true)
 	compare("comm path", "commPath", now.commPath, true)
 	compare("serial", "serial", float64(now.serial), !now.silent)
 	compare("product", "product", now.product, !now.silent)
@@ -155,7 +155,7 @@ func (f *fakeAgent) planned(w http.ResponseWriter, r *http.Request, body map[str
 	if len(differs) > 0 {
 		w.WriteHeader(http.StatusConflict)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": map[string]any{
-			"kind": "plan_mismatch", "message": "differs: " + strings.Join(differs, ", "), "fatal": false}})
+			"kind": "plan_mismatch", "message": "differs: " + strings.Join(differs, ", "), "fatal": false, "differs": differs}})
 		return true
 	}
 	f.plan.answer = got
@@ -225,7 +225,7 @@ func TestDownloadSendsWhatItWasPlannedOn(t *testing.T) {
 			if a := f.plan.answer; a == nil || len(a.Checked) != 7 || len(a.NotChecked) != 0 {
 				t.Errorf("compared %+v", a)
 			}
-			if all := strings.Join(lines, "\n"); !strings.Contains(all, "logixd checked right before the download: file, changes, comm path, serial, product, project name, run state") {
+			if all := strings.Join(lines, "\n"); !strings.Contains(all, "logixd checked right before the download: file, changes to the open project, comm path, serial, product, project name, run state") {
 				t.Errorf("the log does not say what was compared:\n%s", all)
 			}
 			if rep.Plan.NotRechecked != "" {
@@ -256,26 +256,34 @@ func TestDownloadRefusedBeforeTheStop(t *testing.T) {
 }
 
 // One swapped, started or changed between naut's stop and the download is
-// refused there, and the refusal says the controller is stopped, with its
-// old program, and the command that puts it back in Run. naut does not.
+// refused there, and the refusal says what is known: that the controller is
+// stopped, with the command that puts it back in Run, only where it is still
+// the plan's and nothing says it runs. naut does not start it.
 func TestDownloadRefusedAfterTheStop(t *testing.T) {
+	const modeIt = "naut logix mode ./skid"
+	stopped := []string{"(serial 16#00C0_FFEE) IS STOPPED, with its old program", "does not start it again by itself", "\n  " + runIt + "\n", "target.logix.writes: allowed"}
+	runs := []string{"it read back Program", "(serial 16#00C0_FFEE) answered that it runs", "Read its mode before anything else:\n  " + modeIt}
+	another := []string{"what answers there now may be another one than the plan's", "(serial 16#00C0_FFEE)", "Look at both before you run anything"}
 	swaps := []struct {
 		what string
 		is   func(*found)
+		says []string
 	}{
-		{"file", func(n *found) { n.sha = hashOf([]byte("another")) }},
-		{"changes", func(n *found) { n.changes++ }},
-		{"comm path", func(n *found) { n.commPath += `\Backplane\1` }},
-		{"serial", func(n *found) { n.serial++ }},
-		{"product", func(n *found) { n.product = "1756-L81E" }},
-		{"project name", func(n *found) { n.controller = "Other" }},
-		{"run state", func(n *found) { n.state = "run" }},
+		{"file", func(n *found) { n.sha = hashOf([]byte("another")) }, stopped},
+		{"changes to the open project", func(n *found) { n.changes++ }, stopped},
+		{"comm path", func(n *found) { n.commPath += `\Backplane\1` }, another},
+		{"serial", func(n *found) { n.serial++ }, another},
+		{"product", func(n *found) { n.product = "1756-L81E" }, another},
+		{"project name", func(n *found) { n.controller = "Other" }, another},
+		{"run state", func(n *found) { n.state = "run" }, runs},
+		{"file, run state", func(n *found) { n.sha, n.state = "x", "run" }, runs},
+		{"serial, run state", func(n *found) { n.serial++; n.state = "run" }, another},
 	}
 	for _, tc := range downloads {
 		for _, sw := range swaps {
 			t.Run(tc.name+", "+sw.what, func(t *testing.T) {
 				f, o, run := tc.run(t)
-				o.RunCommand, o.RunAfter = runIt, true
+				o.RunCommand, o.ModeCommand, o.RunAfter = runIt, modeIt, true
 				if tc.name == "a recorded project" {
 					o.RunAfter = false // not in the plan it confirms
 				}
@@ -290,17 +298,67 @@ func TestDownloadRefusedAfterTheStop(t *testing.T) {
 				if !errors.As(err, &pm) || !pm.Stopped || errors.As(err, new(*OutcomeUnknownError)) {
 					t.Fatalf("err = %v", err)
 				}
-				for _, want := range []string{"differs: " + sw.what + ".", "Nothing was downloaded", "(serial 16#00C0_FFEE) IS STOPPED, with its old program",
-					"does not start it again by itself", "\n  " + runIt + "\n", "target.logix.writes: allowed"} {
+				for _, want := range append([]string{"differs: " + sw.what + ".", "Nothing was downloaded"}, sw.says...) {
 					if !strings.Contains(err.Error(), want) {
 						t.Errorf("the refusal does not say %q:\n%v", want, err)
 					}
 				}
-				if fmt.Sprint(f.modeSets) != "[Program]" || f.mode != "Program" || string(f.running) != before || rep.Applied == Download || rep.ModeBefore != "Run" || rep.ModeAfter != "Program" {
-					t.Errorf("modes set %v, mode %s, applied %v, reported %s then %s", f.modeSets, f.mode, rep.Applied, rep.ModeBefore, rep.ModeAfter)
+				left := "Program"
+				if &sw.says[0] != &stopped[0] {
+					left = ""
+					if strings.Contains(err.Error(), "IS STOPPED") || strings.Contains(err.Error(), runIt) || strings.Contains(err.Error(), "--yes") {
+						t.Errorf("says it is stopped, or how to start it:\n%v", err)
+					}
+				}
+				if pm.StillStopped() != (left != "") || rep.ModeBefore != "Run" || rep.ModeAfter != left {
+					t.Errorf("still stopped %v, reported %s then %q, want %q", pm.StillStopped(), rep.ModeBefore, rep.ModeAfter, left)
+				}
+				if fmt.Sprint(f.modeSets) != "[Program]" || f.mode != "Program" || string(f.running) != before || rep.Applied == Download {
+					t.Errorf("modes set %v, mode %s, applied %v", f.modeSets, f.mode, rep.Applied)
 				}
 			})
 		}
+	}
+}
+
+// An agent that does not name what differs, or names something this naut does
+// not know: nothing is said of the controller but its path.
+func TestRefusalAfterTheStopWithoutNames(t *testing.T) {
+	for _, differs := range [][]string{nil, {"firmware"}, {logixd.FactFile, "firmware"}} {
+		e := &PlanMismatchError{Why: "the reason in words", Stopped: true, Differs: differs, Controller: "Line", CommPath: `AB_ETH-1\192.0.2.1`, Mode: "Program", RunCommand: runIt}
+		for _, want := range []string{"the reason in words. Nothing was downloaded", `answered at AB_ETH-1\192.0.2.1 then`, "Look at both"} {
+			if !strings.Contains(e.Error(), want) {
+				t.Errorf("%v: does not say %q:\n%v", differs, want, e)
+			}
+		}
+		if e.StillStopped() || strings.Contains(e.Error(), "IS STOPPED") || strings.Contains(e.Error(), runIt) {
+			t.Errorf("%v: says too much:\n%v", differs, e)
+		}
+	}
+	// In any order, a controller that says it runs is not told as stopped.
+	if e := (&PlanMismatchError{Stopped: true, Differs: []string{logixd.FactRunState, logixd.FactFile}}); e.StillStopped() {
+		t.Errorf("told as stopped: %v", e)
+	}
+}
+
+// What was not compared at the stop is said there, before the stop's own
+// line, and on the result: the download's check says nothing of it.
+func TestWhatWasNotCheckedAtTheStopIsSaid(t *testing.T) {
+	f, o, run := downloads[0].run(t)
+	f.plan.is = func(call string, now *found) { now.silent = call == "mode" }
+	var lines []string
+	o.Log = func(format string, a ...any) { lines = append(lines, fmt.Sprintf(format, a...)) }
+	if _, err := run(o); err != nil {
+		t.Fatal(err)
+	}
+	const not = "serial (no answer), product (no answer), project name (no answer), run state (no answer)"
+	at := slices.Index(lines, "NOT CHECKED by logixd before the controller was stopped: "+not)
+	stop := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "is in Program mode for the download") })
+	if at < 0 || stop != at+1 {
+		t.Errorf("line %d, the stop's is %d:\n%s", at, stop, strings.Join(lines, "\n"))
+	}
+	if !slices.Contains(lines, "logixd checked right before the download: file, changes to the open project, comm path, serial, product, project name, run state. NOT CHECKED before the controller was stopped: "+not) {
+		t.Errorf("the result does not say it:\n%s", strings.Join(lines, "\n"))
 	}
 }
 
@@ -388,7 +446,7 @@ func TestDownloadToAControllerThatDoesNotAnswer(t *testing.T) {
 	if _, err := run(o); err != nil {
 		t.Fatal(err)
 	}
-	if all := strings.Join(lines, "\n"); !strings.Contains(all, "file, changes, comm path. NOT CHECKED: serial (no answer), product (no answer), project name (no answer), run state (no answer)") {
+	if all := strings.Join(lines, "\n"); !strings.Contains(all, "file, changes to the open project, comm path. NOT CHECKED: serial (no answer), product (no answer), project name (no answer), run state (no answer)") {
 		t.Errorf("the log:\n%s", all)
 	}
 }

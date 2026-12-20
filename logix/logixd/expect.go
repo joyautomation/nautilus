@@ -30,6 +30,14 @@ const (
 	StateStopped = "stopped"
 )
 
+// The facts naut tells apart by name, as the agent names them in PlanChecked
+// and in Error.Differs. The others are about the controller.
+const (
+	FactFile     = "file"
+	FactChanges  = "changes to the open project"
+	FactRunState = "run state"
+)
+
 // PlanChecked is what the agent compared, and what it could not.
 type PlanChecked struct {
 	Checked    []string     `json:"checked"`

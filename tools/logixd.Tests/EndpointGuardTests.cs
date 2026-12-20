@@ -64,7 +64,7 @@ public class EndpointGuardTests
     // plan (PlanCheck.cs). It asks Identity.cs's own rules which paths it may
     // take, and is called by DemandPlan alone, whose body and callers
     // ThePlanIsComparedAfterTheGuardAndBeforeTheWrite pins.
-    static readonly string[] PlanReads = { "WhoAsync" };
+    static readonly string[] PlanReads = { "WhoAsync", "DemandAsync" };
 
     // Not the SDK: the session store, streams, HTTP, semaphores.
     static readonly string[] NotSdk =
@@ -209,14 +209,14 @@ public class EndpointGuardTests
             @"async Task<PlanChecked\?> DemandPlan\(Session s, Expect\? e, CancellationToken ct\)\n\{\n" +
             @"\s*if \(e is null\) return null;\n" +
             @"\s*var path = await s\.Project\.GetCommunicationsPathAsync\(ct\);\n" +
-            @"\s*var live = await IdentityProbe\.WhoAsync\(path, commGuard\.Allowlist, LinxXml, IdentityProbe\.Port, ct\);\n" +
-            @"\s*return PlanCheck\.Demand\(e, s\.Sha256, s\.Changes, path, live\);\n\}"), src);
+            @"\s*return await PlanCheck\.DemandAsync\(e, s\.Sha256, s\.Changes, path,\n" +
+            @"\s*\(\) => IdentityProbe\.WhoAsync\(path, commGuard\.Allowlist, LinxXml, IdentityProbe\.Port, ct\), PlanCheck\.Patience, PlanCheck\.Pause, ct\);\n\}"), src);
         Assert.Single(SourceFiles().SelectMany(f => Calls(Src(f))), c => c.Method == "WhoAsync");
         var eps = Split().Endpoints;
         foreach (var route in new[] { "POST /v1/sessions/{id}/download", "POST /v1/sessions/{id}/mode" })
             Assert.Matches(new Regex(
                 @"await GuardController\(s, ControllerAccess\.Write, ct\);\n" +
-                @"\s*(?:var check = )?await DemandPlan\(s, req\??\.Expect, ct\);\n" +
+                @"\s*var check = await DemandPlan\(s, req\??\.Expect, ct\);\n" +
                 @"\s*(?:return )?await ControllerWrite\("), eps.Single(x => x.Route == route).Body);
         Assert.Equal(2, eps.Count(x => x.Body.Contains("DemandPlan(")));
     }
@@ -236,6 +236,17 @@ public class EndpointGuardTests
                 $"{route} changes the open project without s.Changing() before it");
         }
         Assert.Equal(4, Regex.Matches(Src("Program.cs"), @"s\.Changing\(\);").Count);
+    }
+
+    // What naut reads (logix/logixd, pinned in expect_test.go): it words a
+    // refusal by "differs", and names what "check" could not compare.
+    [Fact]
+    public void ARefusalNamesWhatDiffersAndBothCallsSayWhatWasChecked()
+    {
+        var src = Src("Program.cs");
+        Assert.Contains("differs = (ex as PlanMismatchException)?.Differs }", src);
+        Assert.Contains("(await s.Project.ReadControllerModeAsync(ct)).ToString(), check };", src);
+        Assert.Contains("elapsedMs = sw.ElapsedMilliseconds, check };", src);
     }
 
     // What is hashed is what the SDK copied: the file is held from before the

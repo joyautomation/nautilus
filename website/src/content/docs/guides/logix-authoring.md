@@ -1635,19 +1635,30 @@ v0.24):
   since;
 - the comm path;
 - the controller's serial number, vendor and product, the name of the project
-  it holds, and whether it runs.
+  it holds, and whether it runs. On a comm path that ends at its first address
+  (a CompactLogix 5380, no `Backplane`), the project's name is not read.
 
-Anything that answers and differs refuses the download. What does not answer
-(an older controller, a path logixd may not read) refuses nothing: the download
-goes, and its output names it as `NOT CHECKED`. With a logixd older than v0.24
+Anything that answers and differs refuses the download, another device at the
+end of the path included. What does not answer (an older controller, a path
+logixd may not read) refuses nothing: the download goes, and its output names it
+as `NOT CHECKED`, for the switch to Program mode and for the download. With a logixd older than v0.24
 nothing is compared, and the plan says so.
 
 `naut logix deploy` stops the controller in a step of its own, and the check runs
 at both steps. Refused at the first, the controller runs on. Refused at the
-second, nothing is downloaded but **the controller is stopped**, with its old
-program. naut says that, with the reason and the command that puts it back in
-Run (`naut logix mode --yes run <project>`, which needs `writes: allowed`), and
-does not start it by itself. `naut logix download` stops and downloads in one
+second, nothing is downloaded but naut had stopped the controller, and it does
+not start it by itself. It says why, and what is known of the controller:
+
+- Another file, or a changed project: **the controller is stopped**, with its
+  old program. naut prints the command that puts it back in Run
+  (`naut logix mode --yes run <project>`, which needs `writes: allowed`).
+- The controller answered that it runs (logixd asks again for about 3 s
+  first): somebody may have started it. naut prints the command that reads its
+  mode.
+- Another controller answers there: look at both, since the one naut stopped may
+  still be stopped. naut prints no command, which would go to the other one.
+
+`naut logix download` stops and downloads in one
 step, so a refusal there leaves the controller as it was.
 
 Two things the check can't see. logixd reads the controller over a connection
@@ -1680,7 +1691,9 @@ checkout, which is thrown away.
   not read the controller back), `refused` (the SDK or logixd refused it before it
   began, and nothing was changed), `not downloaded, the controller is stopped`
   (logixd refused it after naut had stopped the controller for it: the result is
-  `error`, with the mode before and after) or `outcome unknown` (it may have changed the controller). An
+  `error`, with the mode before and after), `not downloaded, after naut had
+  stopped the controller` (also an `error`, where the controller runs again or
+  another one answers, so the entry has no mode after) or `outcome unknown` (it may have changed the controller). An
   intent that no entry resolves is a command killed while the download
   ran: its outcome is unknown, and the controller should be checked first.
 - A download a check refuses before anything is sent leaves one
@@ -1891,9 +1904,10 @@ The controller stays in Program mode afterwards, and this command does not
 read it back.
 A download call that fails is **OUTCOME UNKNOWN**: the controller may hold
 part of the project and be stopped in Program mode, so check what it runs
-before anything else. Only two failures changed nothing: the SDK's refusal of a plain download to a
-controller in Run (no `--program-mode`), and logixd's when the file or the
-controller is [no longer the plan's](#checked-once-more-by-logixd).
+before anything else. Only two failures are certain: the SDK's refusal of a plain download to a
+controller in Run (no `--program-mode`), which changed nothing, and logixd's when the file or the
+controller is [no longer the plan's](#checked-once-more-by-logixd), which
+downloaded nothing but may come after naut had stopped the controller.
 
 Every path ends by uploading the controller's program again and comparing
 its logic with what was sent (`naut logix drift --logic`). `--keep DIR`

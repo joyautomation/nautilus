@@ -60,6 +60,81 @@ public class PlanCheckTests
             what == "changes" ? 1 : 0, what == "path" ? @"EmulateEthernet\192.0.2.99\Backplane\0" : Path, live));
         Assert.Contains(says, ex.Message);
         Assert.DoesNotContain("; ", ex.Message);
+        Assert.Equal([what switch { "changes" => All[1], "path" => All[2], "vendor" => "serial", "name" => "project name", "state" => "run state", _ => what }], ex.Differs);
+    }
+
+    // The same path spelled otherwise is the same path: the SDK gives back
+    // what it was set to, and takes either slash.
+    [Theory]
+    [InlineData("EmulateEthernet/192.0.2.21/Backplane/0")]
+    [InlineData(@"emulateethernet\192.0.2.21/BACKPLANE\0/")]
+    public void TheOtherSlashIsTheSamePath(string spelled)
+    {
+        Assert.Contains("comm path", PlanCheck.Demand(Plan with { CommPath = spelled }, "ab12", 0, Path, Here).Checked);
+        Assert.Contains("comm path", PlanCheck.Demand(Plan, "ab12", 0, spelled, Here).Checked);
+    }
+
+    // Whatever answers is compared. Only the run state needs a controller.
+    [Fact]
+    public void AnotherDeviceAtTheEndOfThePathRefuses()
+    {
+        var bridge = Here with { Who = new(1, 12, 0x3060, 7, "Bridge"), Controller = null, NoController = "CIP status 05" };
+        var ex = Assert.Throws<PlanMismatchException>(() => PlanCheck.Demand(Plan, "ab12", 0, Path, bridge));
+        Assert.Equal(["serial", "product"], ex.Differs);
+        Assert.Contains($"the device at {Path}, a Bridge and no controller, is serial 16#0000_0007 (vendor 1), and the plan was made on serial 16#00C0_FFEE", ex.Message);
+        var r = PlanCheck.Demand(new Expect(Serial: 7, State: "run"), null, 0, Path, bridge);
+        Assert.Equal(["serial"], r.Checked);
+        Assert.Contains("no controller, has none", r.NotChecked.Single(n => n.What == "run state").Why);
+    }
+
+    // Right after naut's stop the status word may still say Run. It is asked
+    // again, and only "stopped" lets the download go.
+    static readonly Expect Stopped = Plan with { State = "stopped" };
+    static readonly Live Runs = Here, Stands = Here with { Who = Echo with { Status = 0x3070 } };
+
+    static async Task<(PlanChecked? Got, PlanMismatchException? No, int Asked)> Wait(Expect e, int patience, params Live[] answers)
+    {
+        var asked = 0;
+        Task<Live> Next() => Task.FromResult(answers[Math.Min(asked++, answers.Length - 1)]);
+        try { return (await PlanCheck.DemandAsync(e, "ab12", 0, Path, Next, TimeSpan.FromMilliseconds(patience), TimeSpan.FromMilliseconds(1), default), null, asked); }
+        catch (PlanMismatchException ex) { return (null, ex, asked); }
+    }
+
+    [Fact]
+    public async Task AStatusThatLagsIsReadAgain()
+    {
+        var silent = new Live(null, "no answer", null, "no answer");
+        var r = await Wait(Stopped, 10_000, Runs, Runs, silent, Here with { Who = Echo with { Status = 0x7060 } }, Stands);
+        Assert.Equal((null, 5), (r.No, r.Asked));
+        Assert.Equal(All, r.Got!.Checked);
+        // One that is stopped, or never answered, is asked once.
+        Assert.Equal(1, (await Wait(Stopped, 10_000, Stands)).Asked);
+        Assert.Equal(1, (await Wait(Stopped, 10_000, silent)).Asked);
+    }
+
+    [Fact]
+    public async Task OneThatGoesOnRunningIsRefused()
+    {
+        var silent = new Live(null, "no answer", null, "no answer");
+        foreach (var then in new[] { Runs, silent, Here with { Who = Echo with { Status = 0x7060 } } })
+        {
+            var r = await Wait(Stopped, 30, Runs, then);
+            Assert.Equal(["run state"], r.No!.Differs);
+            Assert.Contains("the controller runs, and naut expects it stopped", r.No.Message);
+            Assert.True(r.Asked > 1);
+        }
+    }
+
+    [Fact]
+    public async Task AnyOtherDifferenceIsRefusedAtOnce()
+    {
+        var other = Here with { Who = Echo with { Serial = 7 } };
+        Assert.Equal((2, 1), ((await Wait(Stopped, 10_000, other)).No!.Differs.Count, (await Wait(Stopped, 10_000, other)).Asked));
+        var r = await Wait(Stopped, 10_000, Runs, Stands with { Controller = "Line2" });
+        Assert.Equal(("project name", 2), (r.No!.Differs.Single(), r.Asked));
+        // Planned running and found stopped: no stop of naut's to wait for.
+        r = await Wait(Plan, 10_000, Stands);
+        Assert.Equal(("run state", 1), (r.No!.Differs.Single(), r.Asked));
     }
 
     // A deploy that stopped the controller itself says "stopped": that is no
@@ -209,6 +284,11 @@ public class PlanCheckTests
     [InlineData("81000000", "09004C696E6531", null)]         // longer than the reply
     [InlineData("81000000", "02000102", null)]               // no name's characters
     [InlineData("81000000", "0200314C", null)]               // a digit first
+    [InlineData("81000000", "04004D6F74F6", null)]           // not ASCII
+    [InlineData("81000000", "0300612062", null)]             // a space
+    [InlineData("81000000", "08", null)]                     // one byte
+    [InlineData("81000000", "0844656D6F4C696E650000", null)] // a length of one byte
+    [InlineData("81000000", "29006161616161616161616161616161616161616161616161616161616161616161616161616161616161", null)] // 41 characters
     public void AnOddReplyIsNoAnswerAndNeverAName(string cip, string data, string? says)
     {
         var (name, why) = PlanCheck.RoutedProjectName(Routed(cip, Convert.FromHexString(data)));
@@ -233,8 +313,27 @@ public class PlanCheckTests
     }
 
     [Fact]
-    public void ADeviceThatIsNoControllerIsNoAnswer() =>
-        Assert.Contains("a Bridge, not a controller", PlanCheck.RoutedIdentity(Routed("81000000", Identity(12, "Bridge"))).Why);
+    public void ADeviceThatIsNoControllerSaysWhoItIs()
+    {
+        var who = PlanCheck.RoutedIdentity(Routed("81000000", Identity(12, "Bridge"))).Who!;
+        Assert.Equal(("Bridge", 0x00C0FFEEu, false, null), (who.Product, who.Serial, who.IsController, who.State));
+    }
+
+    // An item too short for its own address: a reason, not an exception.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(10)]
+    [InlineData(17)]
+    [InlineData(18)]
+    [InlineData(32)]
+    public void AShortListedItemIsNoAnswer(int item)
+    {
+        var b = Listed(Identity());
+        BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(28), (ushort)item);
+        var (who, why) = PlanCheck.ListedIdentity(b);
+        Assert.Null(who);
+        Assert.Contains(item < 18 ? "not an identity" : "cut off", why);
+    }
 
     static byte[] Listed(byte[] identity)
     {
