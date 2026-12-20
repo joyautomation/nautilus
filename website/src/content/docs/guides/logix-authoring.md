@@ -1248,8 +1248,13 @@ names its controller the same way (every verified download or online edit
 writes it). An online edit of another controller does not believe those
 presets: it judges as with no record, refusing a preset the project and the
 controller differ on, and says so; a verified download or online edit then
-records them for that controller. For a renamed one,
-`naut logix base --controller NewName --from now.L5X` works on this file too.
+records them for that controller. A file that names no controller (an older
+one) is believed as before, and an online edit does not name it while a kept
+tune is in it: it is named when every entry was read from this controller (a
+download, or an edit that keeps no tune), or by the command below. For a
+renamed one, `naut logix base --controller NewName --from now.L5X` works on
+this file too (the plain restamp: it changes the name and no entry, and says
+how many presets the file now vouches for).
 
 A project without the file, or with one that does not read (a merge conflict left
 in it, a format this version does not know), counts as having no base. A routine

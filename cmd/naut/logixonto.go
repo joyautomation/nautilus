@@ -592,9 +592,14 @@ func runLogixBase(args []string) int {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", who, err)
 		return 2
 	}
-	m, err := recordedProject(*dir)
-	if err != nil {
-		return fail(err)
+	// The plain restamp changes no entry and reads no project record, so a
+	// one-routine project (which records no programs) can run it too.
+	var m *project.Manifest
+	if *accept != "" {
+		var err error
+		if m, err = recordedProject(*dir); err != nil {
+			return fail(err)
+		}
 	}
 	upload, uf, err := readUpload(*from)
 	if err != nil {
@@ -691,6 +696,7 @@ func restampBase(dir, controller string, uf *l5x.File) int {
 	default:
 		fmt.Printf("%s was made from controller %q: it is now for controller %q; nothing else changed\n", deploy.BaseName, was, uf.Controller.Name)
 	}
+	fmt.Printf("%s now vouches for %d preset(s) at controller %q\n", deploy.BaseName, len(b.Settings), uf.Controller.Name)
 	fmt.Println("wrote", filepath.Join(dir, deploy.BaseName))
 	return 0
 }

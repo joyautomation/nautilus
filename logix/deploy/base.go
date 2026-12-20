@@ -703,8 +703,8 @@ func (e *ControllerMismatch) Error() string {
 
 // CheckController says whether the base is for the controller of uf.
 func (b *Base) CheckController(uf *l5x.File) error {
-	if b == nil || b.Controller == "" || uf == nil || uf.Controller == nil {
-		return nil
+	if b == nil || b.Controller == "" || uf == nil || uf.Controller == nil || uf.Controller.Name == "" {
+		return nil // an upload with no name is "not known": no mismatch
 	}
 	if strings.EqualFold(b.Controller, uf.Controller.Name) {
 		return nil

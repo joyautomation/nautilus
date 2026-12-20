@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/logix/writer"
 )
 
@@ -468,4 +469,23 @@ func TestAVerifiedTransferNamesTheControllerOfItsRecord(t *testing.T) {
 		t.Errorf("download: err = %v, record of %q, want DemoLine", err, rep.PresetController)
 	}
 	_ = f
+}
+
+// An upload with no controller name is "not known": no mismatch, no stamp.
+func TestAnUploadWithNoControllerNameIsNotAMismatch(t *testing.T) {
+	b := NewBase()
+	b.Controller = "Line"
+	b.Settings["Fill.d.PRE"] = "2000"
+	uf := &l5x.File{Controller: &l5x.Controller{}}
+	if err := b.CheckController(uf); err != nil {
+		t.Errorf("an unnamed upload is a mismatch: %v", err)
+	}
+	if nb, note := believedBase(b, uf); nb != b || note != "" {
+		t.Errorf("an unnamed upload made the base not believed: %q", note)
+	}
+	var r Report
+	r.stampPresets(uf)
+	if r.PresetController != "" {
+		t.Errorf("an unnamed upload stamps %q", r.PresetController)
+	}
 }

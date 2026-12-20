@@ -292,7 +292,7 @@ func (o Options) presetBase(logf func(string, ...any)) *Base {
 
 // stampPresets names the controller the held presets are of.
 func (r *Report) stampPresets(f *l5x.File) {
-	if f != nil && f.Controller != nil {
+	if f != nil && f.Controller != nil && f.Controller.Name != "" {
 		r.PresetController, r.PresetProcessor = f.Controller.Name, f.Controller.ProcessorType
 	}
 }

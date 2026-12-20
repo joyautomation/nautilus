@@ -222,7 +222,9 @@ type presetJudgement struct {
 func believedBase(base *Base, have *l5x.File) (*Base, string) {
 	err := base.CheckController(have)
 	var mm *ControllerMismatch
-	if !errors.As(err, &mm) {
+	if !errors.As(err, &mm) || len(base.Settings) == 0 {
+		// A record with no entries holds nothing to believe: no line, and the
+		// next verified transfer stamps it.
 		return base, ""
 	}
 	return nil, fmt.Sprintf("%s records presets of controller %q, and this is controller %q: they are not believed, so a preset the project and the controller differ on is refused; a verified download or online edit records them for this one, and if the controller was only renamed, `naut logix base --controller %s --from UPLOAD.L5X` takes this one as the file's own", BaseName, mm.Base, mm.Upload, mm.Upload)
