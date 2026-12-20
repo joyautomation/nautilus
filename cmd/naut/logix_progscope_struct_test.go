@@ -556,3 +556,41 @@ func TestLogixProgramScopeStructureAndArrayInAnFBDRoutineStartAtTheirValues(t *t
 		t.Errorf("after the edit, H = %#v", v)
 	}
 }
+
+// progScopeFBDStringL5X is progScopeFBDL5X with a structure tag Lb that holds
+// text in a STRING member.
+func progScopeFBDStringL5X() string {
+	src := progScopeFBDL5X()
+	src = strings.Replace(src, "</DataTypes>", `<DataType Name="Label" Family="NoFamily" Class="User">
+<Members>
+<Member Name="On" DataType="BOOL" Dimension="0" Radix="Decimal" Hidden="false" ExternalAccess="Read/Write"/>
+<Member Name="Text" DataType="STRING" Dimension="0" Radix="NullType" Hidden="false" ExternalAccess="Read/Write"/>
+</Members>
+</DataType>
+</DataTypes>`, 1)
+	src = strings.Replace(src, `<Tag Name="Alarm" TagType="Base"`, `<Tag Name="Lb" TagType="Base" DataType="Label" Constant="false" ExternalAccess="Read/Write"><Data Format="Decorated"><Structure DataType="Label"><DataValueMember Name="On" DataType="BOOL" Value="1"/><StructureMember Name="Text" DataType="STRING"><DataValueMember Name="LEN" DataType="DINT" Radix="Decimal" Value="3"/><DataValueMember Name="DATA" DataType="STRING" Radix="ASCII"><![CDATA['Wet']]></DataValueMember></StructureMember></Structure></Data></Tag>
+<Tag Name="Alarm" TagType="Base"`, 1)
+	return src
+}
+
+// A program tag with text in a STRING member (the Logix target writes a string
+// empty, #1842, so the write refuses the tag by name and with it the whole
+// routine) stays the program's VAR, noted by name, in a program of one FBD
+// routine as in a ladder one: the routine writes, its diff is not refused.
+func TestLogixProgramScopeStructureWithStringTextStaysTheProgramsVar(t *testing.T) {
+	proj, up, said := progScopeImport(t, progScopeFBDStringL5X())
+	tags := readText(t, filepath.Join(proj, "tags", "logix.yaml"))
+	if strings.Contains(tags, "Line_Lb") || !strings.Contains(tags, "Line_H") {
+		t.Errorf("Lb is promoted, or H is not:\n%s", tags)
+	}
+	if want := "Lb (Label): the export's start values are not carried, because its member Text holds text"; !strings.Contains(said, want) {
+		t.Errorf("the import does not say %q:\n%s", want, said)
+	}
+	if out, code := capture(t, func() int { return runCheck([]string{"--target", "logix", proj}) }); code != 0 {
+		t.Fatalf("naut check: exit %d\n%s", code, out)
+	}
+	out, errOut, _ := diffRun(t, proj, up)
+	if strings.Contains(out+errOut, "REFUSED         routine") {
+		t.Errorf("the diff refuses the routine:\n%s%s", out, errOut)
+	}
+}

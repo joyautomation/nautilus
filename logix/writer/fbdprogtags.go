@@ -50,6 +50,12 @@ func (w *fbdWriter) projectProgramTag(v fbd.VarDecl) (owned *ownTag, refused boo
 		return nil, true
 	}
 	o := &ownTag{from: v.Name, name: pt.Name}
+	if d, _, ok := ir.Lookup(w.opts.Descs, v.Name); ok {
+		o.own.desc = d
+	}
+	if a, _, ok := ir.Lookup(w.opts.LogixAttrs, v.Name); ok {
+		o.own.attrs = a
+	}
 	if iv, _, ok := ir.Lookup(w.opts.Inits, v.Name); ok && iv != nil {
 		switch iv.(type) {
 		case []any, map[string]any:
@@ -59,12 +65,6 @@ func (w *fbdWriter) projectProgramTag(v fbd.VarDecl) (owned *ownTag, refused boo
 			return o, false
 		}
 		o.init = fmt.Sprint(iv)
-	}
-	if d, _, ok := ir.Lookup(w.opts.Descs, v.Name); ok {
-		o.own.desc = d
-	}
-	if a, _, ok := ir.Lookup(w.opts.LogixAttrs, v.Name); ok {
-		o.own.attrs = a
 	}
 	return o, false
 }

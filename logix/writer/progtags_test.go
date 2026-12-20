@@ -186,8 +186,8 @@ END_PROGRAM
 `
 	opts := func() Options {
 		return Options{Controller: "Mini", Program: "Line", Routine: "Logic", Libs: []string{lib},
-			Tags:  map[string]string{"Flag": "BOOL", "Line_H": "Hist", "Line_Vs": "ARRAY [0..2] OF DINT"},
-			Inits: map[string]any{"Line_H": map[string]any{"Vals": []any{11, 0, 0}, "Lvl": 2.5}, "Line_Vs": []any{0, 7}},
+			Tags:        map[string]string{"Flag": "BOOL", "Line_H": "Hist", "Line_Vs": "ARRAY [0..2] OF DINT"},
+			Inits:       map[string]any{"Line_H": map[string]any{"Vals": []any{11, 0, 0}, "Lvl": 2.5}, "Line_Vs": []any{0, 7}},
 			ProgramTags: map[string]ProgramTag{"line_h": {"Line", "H"}, "line_vs": {"Line", "Vs"}}}
 	}
 	raw, diags, err := WriteRoutine("program.fbd", src, opts())
@@ -228,5 +228,44 @@ END_PROGRAM
 				t.Errorf("%s of %s with %v: want a refusal naming it, got %v %v", what, name, init, d, err)
 			}
 		}
+	}
+}
+
+// A marked program tag with start values keeps the project's attributes on
+// both paths: the write (description, access, radix, constant) and the
+// deploy's online partial (the shape and the attributes, no value).
+func TestFBDProgramTagWithStartValuesKeepsItsAttributesOnBothPaths(t *testing.T) {
+	src := `PROGRAM Line_Logic
+VAR_EXTERNAL
+  Flag : BOOL;
+  Line_Vs : ARRAY [0..2] OF DINT;
+END_VAR
+FBD
+  NETWORK
+  Flag := GT(DINT_TO_REAL(Line_Vs[1]), 3.0)
+END_FBD
+END_PROGRAM
+`
+	opts := Options{Controller: "Mini", Program: "Line", Routine: "Logic",
+		Tags:        map[string]string{"Flag": "BOOL", "Line_Vs": "ARRAY [0..2] OF DINT"},
+		Inits:       map[string]any{"Line_Vs": []any{0, 7}},
+		Descs:       map[string]string{"Line_Vs": "Setpoints"},
+		LogixAttrs:  map[string]TagAttrs{"Line_Vs": {ExternalAccess: "None", Radix: "Hex", Constant: true}},
+		ProgramTags: map[string]ProgramTag{"line_vs": {"Line", "Vs"}}}
+	raw, diags, err := WriteRoutine("program.fbd", src, opts)
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("%v %v", err, diags)
+	}
+	for _, want := range []string{`<Tag Name="Vs" TagType="Base" DataType="DINT" Dimensions="3" Radix="Hex" Constant="true" ExternalAccess="None">`, "<![CDATA[Setpoints]]>"} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("write lacks %s:\n%s", want, raw)
+		}
+	}
+	online, _, diags, err := WriteFBDOnline(src, opts)
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("online: %v %v", err, diags)
+	}
+	if want := `<Tag Name="Vs" TagType="Base" DataType="DINT" Dimensions="3" Radix="Hex" Constant="true" ExternalAccess="None"/>`; !strings.Contains(string(online), want) {
+		t.Errorf("online lacks %s:\n%s", want, online)
 	}
 }
