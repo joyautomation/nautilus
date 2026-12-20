@@ -568,6 +568,10 @@ func (rt *routine) prepass() {
 							pr.refused = refuse("RES", "%s", why)
 							continue
 						}
+						if why := rt.resetReadsCount(j, i, res.Args[0], terms[:n-1]); why != "" {
+							pr.refused = refuse("RES", "%s", why)
+							continue
+						}
 						rt.resetCond[siteKey(j, c)] = cond
 						rt.resetRung[siteKey(j, c)] = i
 						rt.resetNote(pr, res.Args[0])
@@ -590,9 +594,12 @@ func (rt *routine) prepass() {
 							why = rt.resetAway(i, res.Args[0])
 						}
 						if j := rt.blockRung(res.Args[0]); why == "" && j > i {
+							if rt.namedAhead(i, j, res.Args[0], res.Args[0], nil) {
+								why = fmt.Sprintf("the rungs that run timer %s read it ahead of its TON, after this reset, where nautilus's Reset pin would reset it at the TON, after that read; give that read a tag set on a rung before this reset, here or by hand in nautilus", res.Args[0])
+							}
 							for _, in := range l5x.Instrs(terms[:n-1]) {
 								for _, a := range in.Args {
-									if why == "" && rt.writtenAhead(i, j, res.Args[0], a) {
+									if why == "" && rt.namedAhead(i, j, res.Args[0], a, rt.stores) {
 										why = fmt.Sprintf("the rungs that run timer %s write %s ahead of its TON, after this reset reads it, where nautilus's Reset pin would read it after that write", res.Args[0], a)
 									}
 								}
@@ -951,7 +958,7 @@ func (rt *routine) presetFoldable(i, j int, inst, v string) bool {
 			return false
 		}
 	}
-	if v != "" && rt.writtenAhead(i, j, inst, v) {
+	if v != "" && rt.namedAhead(i, j, inst, v, rt.stores) || rt.namedAhead(i, j, inst, inst+".PRE", nil) {
 		return false
 	}
 	for h := j - 1; h >= j-2 && h >= 0; h-- {
@@ -966,11 +973,13 @@ func (rt *routine) presetFoldable(i, j int, inst, v string) bool {
 	return true
 }
 
-// writtenAhead reports that the rungs after rung i, up to the block of inst
-// on rung j, write a tag operand names (l5x.NamesTag): a rung the writer
-// sets ahead of the block's rung read it before that write, where nautilus
-// reads it at the block. inst's own reset (resetOf) is not counted.
-func (rt *routine) writtenAhead(i, j int, inst, operand string) bool {
+// namedAhead reports that the rungs after rung i, up to the block of inst
+// on rung j, name a tag operand names (l5x.NamesTag); with stores set, only
+// a store into it counts. A rung the writer sets ahead of the block's rung
+// reads before such a store, where nautilus reads at the block; and what
+// that rung writes, a read there sees, where nautilus reads before the
+// call. inst's own reset (resetOf) is not counted.
+func (rt *routine) namedAhead(i, j int, inst, operand string, stores func(*l5x.Instr) []string) bool {
 	var ins []*l5x.Instr
 	for k := i + 1; k <= j && k < len(rt.rungs); k++ {
 		if k < j && rt.resetOf(k, inst) {
@@ -983,7 +992,7 @@ func (rt *routine) writtenAhead(i, j int, inst, operand string) bool {
 			ins = append(ins, in)
 		}
 	}
-	return l5x.NamesTag(ins, operand, rt.aliasOf, rt.stores) != nil
+	return l5x.NamesTag(ins, operand, rt.aliasOf, stores) != nil
 }
 
 // edgeWrittenAhead reports that the rungs after edge helper rung i, up to
@@ -1049,6 +1058,30 @@ func (rt *routine) resetAfter(j, i int, c string) string {
 	if i+1 < len(rt.rungs) && rt.contOf(i+1, i-1) {
 		if t := rt.rungs[i+1].terms; !rt.endsRoutine(i+1) && (len(t) != 2 || instrIs(t[1], "OTE") == nil) {
 			return fmt.Sprintf("the reset of counter %s comes before a rung that continues its CTU on rung %d, and nautilus would write it after that rung: other rungs would see the counter at another point of the scan", c, rt.rungs[j].rg.Number)
+		}
+	}
+	return ""
+}
+
+// resetReadsCount is why the reset of counter c on rung i, whose
+// condition is cond, does not fold into the R pin of its CTU on rung j, or
+// "": the condition reads what the CTU or the rungs between write (its own
+// done bit), which the reset reads after the count, where R would read it
+// at the call, before.
+func (rt *routine) resetReadsCount(j, i int, c string, cond []l5x.Term) string {
+	var ins []*l5x.Instr
+	for k := j; k < i; k++ {
+		for _, in := range l5x.Instrs(rt.rungs[k].terms) {
+			if len(ins) > 0 || k > j || strings.EqualFold(in.Mnemonic, "CTU") && instKey(in.Args[0]) == instKey(c) {
+				ins = append(ins, in)
+			}
+		}
+	}
+	for _, in := range l5x.Instrs(cond) {
+		for _, a := range in.Args {
+			if w := l5x.NamesTag(ins, a, rt.aliasOf, rt.stores); w != nil {
+				return fmt.Sprintf("the reset of counter %s reads %s after %s writes it, where nautilus's R pin would read it at the CTU, before the count: the controller resets in the scan that writes it, nautilus a scan later; bind R := on the CTU by hand where a reset one scan later is right", c, a, w)
+			}
 		}
 	}
 	return ""
