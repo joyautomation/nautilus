@@ -911,6 +911,12 @@ The first release that keeps a structure's values by name where its bits moved
     imported from an export that has one cannot be read by an older naut, which
     stops at `field protected not found in type project.LogixProgram`: do not
     downgrade past it. Export without one: unchanged.
+  - **A controller with source-protected code can be edited online and downloaded
+    to again.** Logix encodes such code differently in every upload, and naut took
+    that for a change: each online edit of a project with several routines ended in
+    `OUTCOME UNKNOWN`, and its download was refused. Now the name, header and
+    parameters of that code are compared, and the output says that the code itself
+    was not.
   - **A MOVE onto a timer's preset imports as it was written (#2044).** `MOVE(n,t.PRE)`
     ahead of `TON(t)` used to make `n` a TIME: where `n` is a controller tag
     that failed `naut check` ("VAR_EXTERNAL n : TIME disagrees"), and in an

@@ -177,8 +177,7 @@ target:
   has stays a tag, and an `en_` helper or a one-shot storage bit is kept as
   it is. `naut logix write --onto` an upload keeps the routine as the
   controller has it. A write with no `--onto`, a one-routine write and a
-  download name it and say what they leave out. (The export's shape for a
-  protected routine is assumed, not yet seen.) A naut from before this
+  download name it and say what they leave out. A naut from before this
   release refuses such a manifest: `field protected not found in type
   project.LogixProgram`.
 - The program's own tags are tags of the project named `<Program>_<Tag>`,

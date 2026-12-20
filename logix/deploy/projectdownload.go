@@ -231,6 +231,13 @@ func RunProjectDownload(ctx context.Context, o Options, e ProjectDownload) (*Rep
 	if len(unread) > 0 {
 		dp.Notes = append(dp.Notes, "NOT CHECKED: "+strings.Join(unread, ", ")+": naut cannot read it and finds no bytes of it to compare, so the read-back and the verify leave it out")
 	}
+	locked, err := diff.Protected(expected)
+	if err != nil {
+		return done(err)
+	}
+	if len(locked) > 0 {
+		dp.Notes = append(dp.Notes, fmt.Sprintf("source-protected: %d. Their code goes back as this plan's upload copied it; the read-back and the verify compare their name, header and parameters only, since nothing but Logix reads the code", len(locked)))
+	}
 	if !rep.signalOK {
 		// The comm path's controller could not be bound to the counters.
 		return refuse("the controller's change counters cannot be read for the controller at the comm path (" + rep.signalNote + "), and a download of such a project needs them")
@@ -340,6 +347,7 @@ func RunProjectDownload(ctx context.Context, o Options, e ProjectDownload) (*Rep
 
 	// The download, and the verify against the plan's document.
 	var after []byte
+	var protected, resized []string // what the verify compared, but not by code, and its warning
 	watched := func(ctx context.Context, name string) (*l5x.File, []byte, error) {
 		f, r, err := upload(ctx, name)
 		after = r
@@ -351,6 +359,7 @@ func RunProjectDownload(ctx context.Context, o Options, e ProjectDownload) (*Rep
 		if err != nil {
 			return []string{"the controller's upload after the download does not compare: " + err.Error()}
 		}
+		protected, resized = v.protected, v.otherLength()
 		out := append([]string{}, v.diffs...)
 		for _, it := range v.text {
 			if !p.sends(it.Name) {
@@ -375,6 +384,10 @@ func RunProjectDownload(ctx context.Context, o Options, e ProjectDownload) (*Rep
 	}
 	if rep.Verified && len(unread) > 0 {
 		rep.Warnings = append(rep.Warnings, "verified, but NOT CHECKED: "+strings.Join(unread, ", ")+" (naut cannot read it and finds no bytes of it to compare)")
+	}
+	if rep.Verified && len(protected) > 0 {
+		logf("of it %s; the code is the copy this plan's upload made", notByCode(protected))
+		rep.Warnings = append(rep.Warnings, resized...)
 	}
 	if rep.Verified && e.Settled != nil {
 		if err := e.Settled(p, after); err != nil {
@@ -925,6 +938,12 @@ func projectReadBack(expected, built []byte, p *OntoPlan) (notes []string, err e
 	}
 	if len(v.unread) > 0 {
 		notes = append(notes, "not compared, because naut cannot read it: "+strings.Join(v.unread, ", "))
+	}
+	if s := notByCode(v.protected); s != "" {
+		notes = append(notes, "read back "+s)
+	}
+	for _, s := range v.otherLength() {
+		notes = append(notes, "WARNING: read back "+s)
 	}
 	ef, err := l5x.Parse(expected)
 	if err != nil {

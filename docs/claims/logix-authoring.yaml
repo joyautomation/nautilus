@@ -1678,7 +1678,10 @@ claims:
       took.
       Afterwards the whole controller is compared with the upload plus that
       routine, and only then is the edit recorded in logix-base.json; an
-      earlier one that the upload proves is recorded with it. A routine the import did not carry whole is never sent.
+      earlier one that the upload proves is recorded with it.
+      Source-protected code is compared by name, header, parameters and texts,
+      not by code, and the verified line names it; beside such code, change
+      counters that moved by more than the edit leave the result unknown. A routine the import did not carry whole is never sent.
     source: "#online-edit-of-one-routine"
     tests:
       - go ./cmd/naut TestLogixOnlineProjectSendsOneRoutine
@@ -1703,11 +1706,16 @@ claims:
       - go ./cmd/naut TestLogixOnlineProjectARefusedImportIsLookedUp
       - go ./logix/deploy TestTakeLoadedLeavesANoteTheProjectWentBackOn
       - go ./cmd/naut TestLogixOnlineProjectSeesWhatElseMoved
+      - go ./logix/deploy TestVerifyComparesProtectedCodeByItsClearPart
+      - go ./logix/deploy TestOnlineEditBesideProtectedCode
     partial: true
     note: >-
       In CI against a stand-in for logixd and the controller. Run by hand on
       one emulated 5580 (38.11) in Run, 2026-12-16: a ladder, an ST and an FBD
       routine, one after the other.
+      Beside source-protected blocks and routines
+      on 2026-12-20: ladder and ST edits verified, and one with a second
+      edit in the same seconds was reported as unknown.
   - id: LGA-072
     claim: >-
       A one-file `naut logix deploy --online` with target.logix.host set reads
@@ -2030,6 +2038,7 @@ claims:
       - go ./cmd/naut TestLogixDownloadProjectInDoubtLeavesTheBase
       - go ./cmd/naut TestLogixDownloadProjectUnreadableBase
       - go ./logix/deploy TestProjectDownloadSaysWhatItCannotCheck
+      - go ./logix/deploy TestProjectDownloadBesideProtectedCode
       - go ./logix/deploy TestDownloadTokenCoversWhatGoes
       - go ./logix/deploy TestDownloadRefusals
       - go ./logix/deploy TestPlanFreshRefusesAnOldUpload
