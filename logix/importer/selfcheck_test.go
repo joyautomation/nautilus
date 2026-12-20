@@ -283,6 +283,53 @@ func TestSelfCheckNeverBreaksAnImport(t *testing.T) {
 	}
 }
 
+// A rung the writer adds after the last, or a rung it does not write, is
+// found, and keeping the rung does not make it go away: the routine is
+// marked.
+func TestSelfCheckFindsARungAddedOrLeftOut(t *testing.T) {
+	for _, c := range []struct {
+		name, says string
+		change     func([]writer.WrittenRung) []writer.WrittenRung
+	}{
+		{"one added", "the Logix writer writes XIC(b)OTE(z) after the last rung", func(w []writer.WrittenRung) []writer.WrittenRung {
+			return append(w, writer.WrittenRung{Text: "XIC(b)OTE(z)"})
+		}},
+		{"the last left out", "rung 1 does not come back from the Logix writer", func(w []writer.WrittenRung) []writer.WrittenRung {
+			return w[:len(w)-1]
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			withSeam(t, func(src, block, program string, own map[string]writer.ProgramTag, libs ...string) ([]writer.WrittenRung, []writer.Diag, error) {
+				rungs, diags, err := writer.WrittenRungs(src, block, program, own, libs...)
+				return c.change(rungs), diags, err
+			}, nil)
+			p := importMini(t, selfTags, "XIC(a)OTE(x);", "XIC(b)OTE(y);")
+			if r := mainResult(t, p); r.Complete || !strings.Contains(strings.Join(r.Reasons, "\n"), c.says) {
+				t.Errorf("want marked, saying %q: %+v", c.says, r)
+			}
+		})
+	}
+}
+
+// The copy respelling (3c) is for an array of one dimension only.
+func TestSelfCheckCopySpellingOneDimension(t *testing.T) {
+	f, err := l5x.Parse(miniL5X([]string{"a:BOOL", "A:DINT[6]", "M:DINT[2,3]", "n:DINT"}, "XIC(a)OTE(a);"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	im, err := lowerExport(f, Options{}, map[rungAt]*refusal{}, map[*l5x.Routine]*finding{})
+	if err != nil || len(im.ladders) != 1 {
+		t.Fatalf("%v, %d ladders", err, len(im.ladders))
+	}
+	p := im.ladders[0].p
+	sp := (&routine{im: im, sc: p.sc, src: p.src}).newSpeller(p.src)
+	for tag, want := range map[string]bool{"A": true, "M": false, "n": false, "A[2]": false} {
+		if got := sp.oneDim(tag); got != want {
+			t.Errorf("oneDim(%s) = %v, want %v", tag, got, want)
+		}
+	}
+}
+
 // Every lowering the import keeps is checked, the one after the last pass
 // too: what a check finds from the last pass on is kept as Logix text and
 // marks its routine, and the reason names every rung that differs. Here
@@ -836,6 +883,8 @@ func TestSelfCheckGuards(t *testing.T) {
 		{"TT of a TON a MOVE writes over", []string{"XIC(a)TON(t,?,?);", "XIC(t.TT)OTE(y);", "XIC(z)CLR(t);"}, true},
 		{"TT of a TON whose ACC a MOVE writes", []string{"XIC(a)TON(t,?,?);", "XIC(t.TT)OTE(y);", "XIC(z)MOVE(0,t.ACC);"}, false},
 		{"TT of another TON's DN written", []string{"XIC(a)TON(t,?,?);", "XIC(t.TT)OTE(y);", "XIC(z)OTE(u.DN);"}, false},
+		{"TT of a TON whose EN a coil writes", []string{"XIC(a)TON(t,?,?);", "XIC(t.TT)OTE(y);", "XIC(z)OTE(t.EN);"}, true},
+		{"TT of a TON whose TT a coil writes", []string{"XIC(a)TON(t,?,?);", "XIC(t.TT)OTE(y);", "XIC(z)OTL(t.TT);"}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := importMini(t, tags, c.rungs...)
