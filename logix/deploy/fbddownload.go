@@ -324,6 +324,10 @@ func (d *fbdDownload) withData(partial []byte, upload *l5x.File, uploadRaw []byt
 		}
 		label := tagName(ut)
 		us := upSpan[s.key]
+		if ut.TagType == "Alias" {
+			elems[s.key] = uploadRaw[us.start:us.end] // it has no data of its own
+			continue
+		}
 		if len(us.data) == 0 {
 			why = append(why, fmt.Sprintf("tag %s: the controller's export carries no data for it, and the import would reset it", label))
 			continue

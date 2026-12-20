@@ -435,7 +435,7 @@ the writer gives it back on that alias tag, so the tag keeps its identity.
 It's for an alias tag (one with `alias:`) only. Logix Designer drops the
 GUID from any other tag when it imports the project, so on a base tag the
 key is an error, and so is a value that isn't a GUID. `naut logix diff`
-compares only whether the GUID is there, not its value.
+[compares the GUID by its value](/guides/logix-diff/#it-fails-closed).
 
 A fifth key, `message`, carries a MESSAGE tag that no `MSG` sends (a CIP
 Generic message, or any message with no `READ`/`WRITE` form): its
@@ -1093,7 +1093,10 @@ It writes three things:
 
 - **routines**, changed or new. The generated main routine is one of them, so
   moving an entry in `tasks:` is written too;
-- **new tags**, with their values;
+- **new tags**, with their values. A new program tag with the name of a
+  controller tag is refused while an alias or another routine of that program
+  means the controller's, because Logix looks in the program first: give it
+  another name;
 - **block settings** the source states: a timer's or counter's preset, or an FBD
   block's stored value.
 
@@ -2091,8 +2094,16 @@ Nothing is sent, and the reason is named, for:
 - anything that refuses `naut logix write --onto`, and an item that differed at the
   import (a download would replace it);
 - a new tag that no routine of the download names;
-- a routine that names an alias tag: what an import does to an alias is not
-  measured yet, so change such a routine in Studio;
+- an alias tag whose import is not measured: one of a produced or consumed tag,
+  a block instance, a MESSAGE or a program parameter that a changed routine
+  names, and one of an I/O point with comments of its own;
+- an alias tag of another program with comments of its own, when a changed
+  routine names its target: the import would lose them;
+- a new alias tag of a tag or a module that the controller does not have and the
+  download does not add. A member, a bit, an element or a point that does not
+  exist is not checked here: Logix's build fails on it, and nothing is sent either;
+- an alias tag (`alias:`) moved to another target: change it in Studio and import
+  again;
 - a definition no program uses that a write of the whole project refuses (its
   source edited since the import, say);
 - `--yes` without the plan's `--plan` token: plan first;

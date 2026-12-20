@@ -571,31 +571,31 @@ func TestLogixDownloadProjectKeptDefinitionBuiltOnAReshapedOne(t *testing.T) {
 	wantAll(t, out+stderr, "download refused, nothing sent", "LevelWatch goes back as the controller had it, and is built on Pulse, which the project now sends with another shape")
 }
 
-// A routine that names an alias tag is refused by name, with the true
-// reason: what an overwrite import does to an alias is not measured yet.
-func TestLogixDownloadProjectAliasRefused(t *testing.T) {
+// A routine that names an alias tag goes: the partial carries the alias as the
+// controller has it, behind its target, and the plan says so (the kinds, and
+// what is refused: logix/deploy, downloadalias_test.go).
+func TestLogixDownloadProjectAlias(t *testing.T) {
 	up := splitUpload(t)
+	alias := `<Tag Name="RunA" TagType="Alias" Radix="Decimal" AliasFor="Run" ExternalAccess="Read/Write"/>`
 	editFile(t, up, func(s string) string {
 		run := regexp.MustCompile(`(?s)<Tag Name="Run" [^>]*>.*?</Tag>`).FindString(s)
 		if run == "" {
 			t.Fatal("no tag Run in the fixture")
 		}
-		s = strings.Replace(s, run, run+"\n"+`<Tag Name="RunA" TagType="Alias" AliasFor="Run" Radix="Decimal" ExternalAccess="Read/Write"/>`, 1)
+		s = strings.Replace(s, run, alias+"\n"+run, 1)
 		return strings.Replace(s, "XIC(Run)OTE(Lamp);", "XIC(RunA)OTE(Lamp);", 1)
 	})
 	proj := downloadProject(t, up)
 	d := newLineDownloader(t, up)
-	editFile(t, filepath.Join(proj, "Line_Manual.ld"), func(s string) string { return strings.Replace(s, "( Lamp )", "( Flag )", 1) })
+	editFile(t, filepath.Join(proj, "Line_Manual.ld"), func(s string) string { return strings.Replace(s, "( Lamp )", "( Run )", 1) })
 	out, stderr, code := d.deploy(proj, "--download")
-	if code != 2 || planTokenRe.MatchString(stderr) || len(d.partials) != 0 {
+	if code != 2 || !planTokenRe.MatchString(stderr) || len(d.partials) != 1 { // 2: planned, and not confirmed
 		t.Fatalf("exit %d, %d import(s):\n%s%s", code, len(d.partials), out, stderr)
 	}
-	wantAll(t, out+stderr, "download refused, nothing sent", "alias tag RunA: routine Line/Manual names it, and what an overwrite import does to an alias is not measured yet, so such a routine is not downloaded; change it in Studio")
-	if strings.Contains(stderr, "online edit") {
-		t.Errorf("the refusal advises an online edit of it, which is not measured either:\n%s", stderr)
-	}
-	if strings.Contains(stderr, "carries no data") {
-		t.Errorf("the refusal gives the wrong reason:\n%s", stderr)
+	wantAll(t, out+stderr, "1 alias tag(s) go along and stay as the controller has them: RunA")
+	target, at := strings.Index(d.partials[0], `<Tag Name="Run" `), strings.Index(d.partials[0], alias)
+	if target < 0 || at < target {
+		t.Errorf("the alias does not stand whole behind its target (%d, %d):\n%s", at, target, d.partials[0])
 	}
 }
 

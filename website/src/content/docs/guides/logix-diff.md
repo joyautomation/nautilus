@@ -105,10 +105,13 @@ reported as `EQUIVALENT-TEXT` when it differs. Whitespace inside quoted
 string data counts: two spaces are two characters.
 
 A `DataExchangeId` (on the controller, an alias tag or a module) is
-compared by its value: another GUID is `CHANGED`. One the upload alone
-has on the controller is the one Logix Designer gives every project it
-imports without one, so it is `EQUIVALENT-TEXT` with a note. Anywhere
-else, a GUID on one side only is `CHANGED`. The export dates and the
+compared by its value: another GUID is `CHANGED`. Logix gives the
+controller and each alias tag one when it imports a project that states
+none. So one that only the upload has, on the controller or on an alias
+tag, is `EQUIVALENT-TEXT` with a note. A write or download of the whole
+project gives such an alias another GUID; import the controller again to
+record the one it has (`data-exchange-id` in `nautilus.yaml`). A GUID that
+only the project has is `CHANGED`, and so is a module's on one side only. The export dates and the
 project serial number (`ProjectSN`) belong to the export and the
 controller, not the project, and are never compared.
 

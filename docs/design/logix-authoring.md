@@ -2928,7 +2928,10 @@ the online edit, the editor and the download are to use the same plan.
   and an `OpcUaInfo` for no port are what Studio v38 writes into every export.
   Measured on a 5580 (38.11, 2026-12-16): a project imported without them comes
   back with exactly these values. The diff calls an item that differs in their
-  presence alone EQUIVALENT-TEXT and says so; the plan does not list it.
+  presence alone EQUIVALENT-TEXT and says so; the plan does not list it. An alias
+  tag's `DataExchangeId` that only the upload has is judged the same way: Logix
+  gives an alias one when it imports it without (the same controller,
+  2026-12-20). Two different ones, and one only the project has, are a change.
 - **`<Dependencies>` is derived.** An export lists in each type and Add-On
   Instruction the ones it uses. Measured on the same controller: a project
   imported without the lists comes back with them. The diff leaves a list out
@@ -3057,13 +3060,41 @@ refuses it).
   the upload's, so the upload may be at most 15 minutes old, checked when the
   plan is confirmed and again right before the send; connections drop; the
   prescan runs.
+- A new tag is compared with what Logix makes of it: `OpcUaAccess="None"` and an
+  alias's `DataExchangeId`, which the import gives it, are taken from the built
+  copy as the plan's, and the verify then holds the controller to them.
 - A block setting on a tag that no changed routine names rides with an
   unchanged routine that names it, sent as the controller has it, and the plan
   says which.
+- **An alias tag goes along as the controller has it.** The import retargets an
+  alias without a warning when the partial names another target, and an alias
+  loses its own comments (on a bit or a member) when its target is in the partial
+  and the alias is missing or stands ahead of it (measured with the SDK, v38,
+  2026-12-20). So each partial carries its base tags first, then the aliases the
+  routine names and every other alias that reaches one of its tags, each whole
+  and behind its target, and the plan counts them. A new alias goes when its
+  target is on the controller or goes with it. Only the tag and the module are
+  looked up: for a member, a bit, an array element or a point that does not
+  exist, a point of a chassis module named by its name instead of its slot, or
+  an output of an input card, the import says nothing and the build fails (measured with the SDK, v38, 2026-12-20), so
+  nothing is sent. Refused, because it cannot be
+  carried: an alias of another program with comments of its own, when its target
+  is in the partial. Refused, because nobody measured it: an alias of a produced
+  or consumed tag, of a block instance or a MESSAGE, of a program parameter, and
+  one with comments of its own on an I/O point. An alias that names a program's
+  tag from outside (`\P.R`) is followed to it, and refused in the same way. The
+  one-routine FBD download still refuses a routine that names an alias, and ends
+  at the read-back for one that names only the target of an alias with comments.
+- **A new program tag must not hide a controller tag the program uses.** Logix
+  looks in the program first. So `write --onto` and a download refuse a new
+  program tag of a controller tag's name while an alias of that program names
+  the controller's, or a routine of it, sent or left as it is, whose file does
+  not declare the name itself. No read-back can see it: the text of the alias and
+  of the routine is the same before and after. An online edit adds no tag. A
+  source-protected routine of the program is not looked into.
 - **It refuses, by name, nothing sent**: what the plan refuses; a known
   difference (`differing`), since a download replaces it; a new tag no sent
-  routine names; a routine that names an alias tag (what an overwrite import
-  does to an alias is not measured yet); what a write of the whole project
+  routine names; an alias tag it cannot carry (below); what a write of the whole project
   refuses of the definitions no program uses (#1962); a confirmation without
   the plan's token ("plan first"); pending or test edits, forced values, a
   safety controller;

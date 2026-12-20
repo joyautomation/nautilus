@@ -28,11 +28,10 @@ func aliasX(id string) string {
 }
 
 // A DataExchangeId is compared by its value. The same GUID on both sides
-// is the same; two GUIDs are a change. A controller GUID the upload alone
-// has is the one Logix Designer gives a project it imports without one:
-// EQUIVALENT, with a note. Any other one only one side has is a change:
-// an alias tag's, and a controller GUID the project gives that the
-// controller lacks.
+// is the same; two GUIDs are a change. One the upload alone has, the
+// controller's or an alias tag's, is the one Logix gives it when it imports it
+// without (an alias: measured 2026-12-20, 38.11): EQUIVALENT, with a note. One
+// the project gives and the controller lacks is a change.
 func TestDataExchangeIDsAreComparedByValue(t *testing.T) {
 	for _, c := range []struct {
 		name         string
@@ -46,7 +45,7 @@ func TestDataExchangeIDsAreComparedByValue(t *testing.T) {
 		{"a controller GUID in the upload alone", idA, "", "", "", EquivalentText, Same},
 		{"a controller GUID in the project alone", "", idA, "", "", Changed, Same},
 		{"another alias tag GUID", "", "", idA, idB, Same, Changed},
-		{"an alias tag GUID in the upload alone", "", "", idA, "", Same, Changed},
+		{"an alias tag GUID in the upload alone", "", "", idA, "", Same, EquivalentText},
 		{"an alias tag GUID in the project alone", "", "", "", idA, Same, Changed},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -62,10 +61,30 @@ func TestDataExchangeIDsAreComparedByValue(t *testing.T) {
 			if c.ctrl != Same && !strings.Contains(strings.Join(ctrl.Details, "\n"), "DataExchangeId") {
 				t.Errorf("the controller's details do not name the DataExchangeId: %v", ctrl.Details)
 			}
+			if tag := verdictOf(t, r, "tag", "A"); c.tag != Same && !strings.Contains(strings.Join(tag.Details, "\n"), "DataExchangeId") {
+				t.Errorf("the alias's details do not name the DataExchangeId: %v", tag.Details)
+			}
 			if c.ctrl == Changed && c.upID != "" && !strings.Contains(strings.Join(ctrl.Details, "\n"), c.prID) {
 				t.Errorf("the details do not quote both GUIDs: %v", ctrl.Details)
 			}
 		})
+	}
+}
+
+// What naut logix diff prints of an alias tag's id that only the controller
+// has: the verdict, where the id comes from, and what keeps it. Exit 0.
+func TestAliasDataExchangeIDInTheDiffsOutput(t *testing.T) {
+	r, err := CompareXML(sections{tags: aliasX(idA)}.xml(), sections{tags: aliasX("")}.xml(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	r.Write(&out, false)
+	const want = "EQUIVALENT-TEXT tag A\n" +
+		"    DataExchangeId only in the upload: Logix gives an alias one when it imports it without. " +
+		"A write or download of the whole project gives the alias another one; importing again (naut logix import) records the one it has\n"
+	if !strings.Contains(out.String(), want) || r.ExitCode() != ExitSame {
+		t.Errorf("exit %d, no %q in:\n%s", r.ExitCode(), want, out.String())
 	}
 }
 
@@ -104,6 +123,23 @@ func TestDataExchangeIDAcrossRenders(t *testing.T) {
 			t.Fatal(err)
 		}
 		want(t, verdictOf(t, r, "controller", "C"), c.want)
+	}
+}
+
+// An alias tag's is the declarations piece's, and judged the same way.
+func TestAliasDataExchangeIDAcrossRenders(t *testing.T) {
+	up := sections{tags: aliasX(idA), programs: prog2(routineIn("R", "XIC(A)OTE(A);"))}.xml()
+	for _, c := range []struct {
+		id   string
+		want Verdict
+	}{{idA, Same}, {idB, Changed}, {"", EquivalentText}} {
+		decls := pieceDoc(aliasX(c.id), prog2(routineIn("R", "NOP();")))
+		program := pieceDoc(aliasX(c.id), prog2(routineIn("R", "XIC(A)OTE(A);")))
+		r, err := CompareRenders(up, []Piece{{XML: program, Part: PartProgram}, {XML: decls, Part: PartDecls}}, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want(t, verdictOf(t, r, "tag", "A"), c.want)
 	}
 }
 
