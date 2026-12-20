@@ -114,6 +114,8 @@ logix/program-tag
 logix/programs
 logix/rail
 logix/reset
+logix/reset-after
+logix/reset-unused
 logix/restart
 logix/rung-order
 logix/st
