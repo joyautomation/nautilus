@@ -682,7 +682,8 @@ func TestBranchOutputsAndHoistedBlocks(t *testing.T) {
 
 // Data instructions come across as assignments and write back as the
 // same instructions; CPT and CMP expressions survive with their function
-// names translated both ways.
+// names translated both ways. An XPY the writer gives back as a CPT: the
+// import's self-check keeps its rung as its Logix text.
 func TestDataInstructionsImportAndWriteBack(t *testing.T) {
 	tags := []string{"a:BOOL", "b:BOOL", "n:DINT", "m:DINT", "r:REAL", "q:REAL"}
 	doc := miniL5X(tags,
@@ -696,7 +697,7 @@ func TestDataInstructionsImportAndWriteBack(t *testing.T) {
 	)
 	p := mustImport(t, doc)
 	for _, nt := range p.Notes {
-		if nt.Rung >= 0 {
+		if nt.Rung >= 0 && (nt.Reason != "self-check" || nt.Rung != 5) {
 			t.Errorf("note: %s", nt)
 		}
 	}
@@ -707,7 +708,7 @@ func TestDataInstructionsImportAndWriteBack(t *testing.T) {
 		"a { n := (n + 3) * m - 7 } { r := SQRT(q) + ABS(r) ** 2.0 } { n := n MOD 4 } { r := TRUNC(q) }",
 		"GT(n + 1, m) LE(r * 2.0, q) EQ(n MOD 2, 0) ( b )",
 		"a [ { n := 1 } | b { n := 2 } ] ( b )",
-		"a { n := 0 (* @logix CLR *) } { r := 0.0 (* @logix CLR *) } { n := -m (* @logix NEG *) } { q := r ** 2.0 }",
+		"@logix verbatim text: 'XIC(a)CLR(n)CLR(r)NEG(m,n)XPY(r,2.0,q);'",
 		"GE(n, 0) LE(n, 100) ( b )",
 	} {
 		if !strings.Contains(src, want) {
@@ -726,7 +727,7 @@ func TestDataInstructionsImportAndWriteBack(t *testing.T) {
 		"XIC(a)CPT(n,((n + 3) * m) - 7)CPT(r,SQR(q) + (ABS(r) ** 2.0))CPT(n,n MOD 4)CPT(r,TRN(q));",
 		"CMP(n + 1 > m)CMP(r * 2.0 <= q)CMP(n MOD 2 = 0)OTE(b);",
 		"XIC(a)[MOVE(1,n) ,XIC(b) MOVE(2,n) ]OTE(b);",
-		"XIC(a)CLR(n)CLR(r)NEG(m,n)CPT(q,r ** 2.0);",
+		"XIC(a)CLR(n)CLR(r)NEG(m,n)XPY(r,2.0,q);",
 		"LIMIT(0,n,100)OTE(b);",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

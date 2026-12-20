@@ -98,11 +98,7 @@ func TestNegativeBaseOfAPower(t *testing.T) {
 		rung, want, back string
 		value            float64
 	}{
-		{"XPY(-2,2,r);", "{ r := REAL#-2 ** 2 }", "CPT(r,(-2) ** 2);", 4},
-		{"MOVE(2,i);XPY(-2,i,r);", "{ r := REAL#-2 ** i }", "CPT(r,(-2) ** i);", 4},
 		{"MOVE(2,i);CPT(r,(-2) ** i);", "{ r := REAL#-2 ** i }", "CPT(r,(-2) ** i);", 4},
-		{"XPY(2,-1,r);", "{ r := 2 ** REAL#-1 }", "CPT(r,2 ** -1);", 0.5},
-		{"CPT(r,XPY(-2,2));", "{ r := REAL#-2 ** 2 }", "CPT(r,(-2) ** 2);", 4},
 		{"CPT(r,(-2) ** 2);", "{ r := REAL#-2 ** 2 }", "CPT(r,(-2) ** 2);", 4},
 		{"CPT(r,-2 ** 2);", "{ r := -2 ** 2 }", "CPT(r,-(2 ** 2));", -4},
 		{"MOVE(-3,r);CPT(r,(-r) ** 2);", "{ r := (-r) ** 2 }", "CPT(r,(-r) ** 2);", 9},
@@ -120,6 +116,19 @@ func TestNegativeBaseOfAPower(t *testing.T) {
 		}
 		if _, back, _ := pl.back(t, p); back[len(back)-1] != c.back {
 			t.Errorf("%s: written back %v, want %s", c.rung, back, c.back)
+		}
+	}
+	// An XPY, as a box or in a CPT, the writer gives back as the CPT's
+	// **: the import's self-check keeps the rung as its Logix text.
+	for _, rung := range []string{"XPY(-2,2,r);", "XPY(-2,i,r);", "XPY(2,-1,r);", "CPT(r,XPY(-2,2));"} {
+		pl := pulsePlace{"program", func(rungs ...string) []byte { return miniL5X([]string{"i:INT", "r:REAL"}, rungs...) }, "Main.ld"}
+		p := mustImport(t, pl.doc(rung))
+		if src := string(p.Files[pl.file]); !strings.Contains(src, "@logix verbatim text: '"+rung+"'") || !strings.Contains(src, "reason: 'self-check: rung 0 comes back as CPT(") {
+			t.Errorf("%s: want the rung kept by the self-check:\n%s", rung, src)
+			continue
+		}
+		if _, back, _ := pl.back(t, p); back[len(back)-1] != rung {
+			t.Errorf("%s: written back %v", rung, back)
 		}
 	}
 }
