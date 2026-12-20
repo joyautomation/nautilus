@@ -881,7 +881,7 @@ func TestOutputCapturesAndResetConditions(t *testing.T) {
 		"XIC(t.DN)OTE(Y);",
 		"MOVE(t.ACC,E);",
 		"XIC(Y)ONS(rt_b_Y)CTU(c,?,?);",
-		"XIC(R1)XIO(R2)RES(c);",
+		"XIC(R1)XIO(R2)CLR(c.ACC)OTU(c.DN);",
 		"XIC(c.DN)OTE(L);",
 		"MOVE(c.ACC,N);",
 	}
@@ -946,7 +946,7 @@ func TestAddOnInstructionFromLadderBlock(t *testing.T) {
 		"XIC(Reset)OTU(FailToRun);",
 		"EQ(Mode,1)OTE(InHand);",
 		"XIC(FailToRun)ONS(rt_lockout_FailToRun)CTU(c1,?,?);",
-		"XIC(Reset)XIC(LockedOut)RES(c1);",
+		"XIC(Reset)XIC(LockedOut)CLR(c1.ACC)OTU(c1.DN);",
 		"XIC(c1.DN)OTE(LockedOut);",
 	} {
 		if !logic[text] {

@@ -168,7 +168,7 @@ func TestONSPulseFolds(t *testing.T) {
 		{"a timer and its done bit", []string{"XIC(a)XIC(b)ONS(st)TON(t,?,?)XIC(t.DN)OTE(y);"}, "a b st_trig:R_TRIG() t:TON(PT := T#1S) ( y )"},
 		{"a timer ahead", []string{"XIC(a)TON(t2,?,?)XIC(t2.DN)ONS(st)OTL(y);"}, "a t2:TON(PT := T#500MS) st_trig:R_TRIG() ( S y )"},
 		{"a counter", []string{"XIC(a)XIC(b)ONS(st)CTU(k,?,?);"}, "a b st_trig:R_TRIG() k:CTU(PV := 5)"},
-		{"a counter, its done bit and its reset", []string{"XIC(a)XIC(b)ONS(st)CTU(k,?,?);", "XIC(k.DN)OTE(y);", "XIC(c)RES(k);"}, "a b st_trig:R_TRIG() k:CTU(PV := 5, R := c)"},
+		{"a counter, its reset and its done bit", []string{"XIC(a)XIC(b)ONS(st)CTU(k,?,?);", "XIC(c)RES(k);", "XIC(k.DN)XIC(a)OTE(y);"}, "a b st_trig:R_TRIG() k:CTU(PV := 5, R := c) a ( y )"},
 		{"the rung after a counter", []string{"XIC(a)CTU(k,?,?);", "XIC(k.DN)XIC(c)ONS(st)MOVE(4,m);"}, ""},
 		{"the rung after an off-delay timer", []string{"XIC(a)TOF(t,?,?);", "XIC(t.DN)XIC(c)ONS(st)MOVE(4,m);"}, "a t:TOF(PT := T#1S) c st_trig:R_TRIG() { m := 4 }"},
 		{"a bit of a tag", []string{"XIC(a)XIC(b)ONS(flags.3)OTL(y);"}, "a b flags_3_trig:R_TRIG() ( S y )"},

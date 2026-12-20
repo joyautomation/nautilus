@@ -194,6 +194,9 @@ func (im *importer) lowerRoutine(sc *scope, r *l5x.Routine, p *pou) {
 	}
 	rt.counts = rt.countInstances()
 	rt.prepass()
+	if len(rt.sc.resetRES) > 0 {
+		im.proj.note(rt.sc.owner, -1, "reset-res", "counters "+strings.Join(rt.sc.resetRES, ", ")+": reset with RES, which clears the count-up bit too, so on the controller an input still on at the reset counts once more, and in nautilus it does not; @logix reset: RES keeps RES on the way back")
+	}
 	rt.scanPresetWrites()
 	for i, pr := range rt.rungs {
 		if pr.drop {
@@ -551,13 +554,28 @@ func (rt *routine) prepass() {
 		// as one, and one reset bound to two calls as two (resetOnce).
 		// Or each count has a RES of its own right behind it, which binds
 		// to that call (resetsPaired).
+		// The writer's own reset, <cond>CLR(c.ACC)OTU(c.DN), which leaves
+		// CU alone, folds the same; a RES keeps its form by the pragma
+		// reset: RES on the counter. Where that pair does not fold, or a
+		// RES of its declaration does (one declaration, one form), it is
+		// the logic it was, never refused.
 		if n := len(terms); n >= 2 {
-			if res := instrIs(terms[n-1], "RES"); res != nil && len(res.Args) == 1 {
+			res, nc := resetIn(terms)
+			clr := res != nil && res.Mnemonic == "CLR"
+			if clr && rt.resBase(baseOf(res.Args[0])) {
+				res = nil
+			}
+			refuseRes := func(why string) {
+				if !clr {
+					pr.refused = refuse("RES", "%s", why)
+				}
+			}
+			if res != nil && len(res.Args) == 1 {
 				c := strings.ToLower(res.Args[0])
-				if f := rt.sc.lookup(res.Args[0]); f != nil && strings.EqualFold(f.dtype, "COUNTER") && rt.countRungBefore(i, c) {
-					if cond, ok := rt.boolCond(terms[:n-1]); ok {
+				if f := rt.sc.lookup(baseOf(res.Args[0])); f != nil && strings.EqualFold(f.dtype, "COUNTER") && rt.countRungBefore(i, c) {
+					if cond, ok := rt.boolCond(terms[:nc]); ok {
 						if why := rt.resetOnce(res.Args[0]); why != "" && !rt.resetsPaired(res.Args[0]) {
-							pr.refused = refuse("RES", "%s", why)
+							refuseRes(why)
 							continue
 						}
 						j := rt.countRungAt(i, c)
@@ -565,12 +583,15 @@ func (rt *routine) prepass() {
 							continue // its CTU rung keeps its Logix text: so does the RES (lower)
 						}
 						if why := rt.resetAfter(j, i, res.Args[0]); why != "" {
-							pr.refused = refuse("RES", "%s", why)
+							refuseRes(why)
 							continue
 						}
-						if why := rt.resetReadsCount(j, i, res.Args[0], terms[:n-1]); why != "" {
-							pr.refused = refuse("RES", "%s", why)
+						if why := rt.resetReadsCount(j, i, res.Args[0], terms[:nc]); why != "" {
+							refuseRes(why)
 							continue
+						}
+						if base := baseOf(res.Args[0]); !clr && !slices.ContainsFunc(rt.sc.resetRES, func(b string) bool { return strings.EqualFold(b, base) }) {
+							rt.sc.resetRES = append(rt.sc.resetRES, base)
 						}
 						rt.resetCond[siteKey(j, c)] = cond
 						rt.resetRung[siteKey(j, c)] = i
@@ -880,6 +901,9 @@ func (rt *routine) countInstances() map[string]*instCounts {
 		return n[k]
 	}
 	for _, pr := range rt.rungs {
+		if res, _ := resetIn(pr.terms); res != nil && res.Mnemonic == "CLR" && !rt.resBase(baseOf(res.Args[0])) {
+			at(res.Args[0]).resets++
+		}
 		walkTerms(pr.terms, func(in *l5x.Instr) {
 			m := strings.ToUpper(in.Mnemonic)
 			switch {
@@ -1027,38 +1051,52 @@ func (rt *routine) stores(in *l5x.Instr) []string {
 	return l5x.Written(in)
 }
 
-// resetOf reports whether rung k is <cond>RES(inst).
+// resetOf reports whether rung k is a reset of inst (resetIn).
 func (rt *routine) resetOf(k int, inst string) bool {
-	t := rt.rungs[k].terms
-	if len(t) < 2 {
-		return false
-	}
-	res := instrIs(t[len(t)-1], "RES")
+	res, _ := resetIn(rt.rungs[k].terms)
 	return res != nil && len(res.Args) == 1 && instKey(res.Args[0]) == instKey(inst)
 }
 
-// resetAfter is why the RES of counter c on rung i is not where the writer
-// writes the reset of the CTU on rung j, or "": right after the CTU's rung
-// and the rungs that continue it (XIC(c.DN)…), ahead of a capture of its
-// done bit (XIC(c.DN)OTE(x), which the import binds as Q => x), and the
-// CTU ends its rung (the writer splits off what follows it, after the
-// reset).
+// resBase reports whether a rung of the routine resets base, or an
+// element of it, with RES.
+func (rt *routine) resBase(base string) bool {
+	for _, pr := range rt.rungs {
+		if res, _ := resetIn(pr.terms); res != nil && res.Mnemonic == "RES" && strings.EqualFold(baseOf(res.Args[0]), base) {
+			return true
+		}
+	}
+	return false
+}
+
+// resetIn is the reset rung t ends in, after its condition t[:n]: RES(x),
+// or the writer's CLR(x.ACC)OTU(x.DN), which it gives as CLR(x).
+func resetIn(t []l5x.Term) (res *l5x.Instr, n int) {
+	if n = len(t) - 1; n < 1 {
+		return nil, 0
+	}
+	if res = instrIs(t[n], "RES"); res != nil || n < 2 {
+		return res, n
+	}
+	u, cl := instrIs(t[n], "OTU"), instrIs(t[n-1], "CLR")
+	if u == nil || cl == nil || len(u.Args) != 1 || len(cl.Args) != 1 || !strings.HasSuffix(strings.ToUpper(cl.Args[0]), ".ACC") {
+		return nil, 0
+	}
+	if x := cl.Args[0][:len(cl.Args[0])-4]; strings.EqualFold(u.Args[0], x+".DN") {
+		return &l5x.Instr{Mnemonic: "CLR", Args: []string{x}}, n - 1
+	}
+	return nil, 0
+}
+
+// resetAfter is why the reset of counter c on rung i is not where the
+// writer writes the reset of the CTU on rung j, or "": on the rung right
+// after the CTU's, ahead of what continues it, and the CTU ends its rung
+// (the writer splits off what follows it, after the reset).
 func (rt *routine) resetAfter(j, i int, c string) string {
 	if t := rt.rungs[j].terms; len(t) == 0 || instrIs(t[len(t)-1], "CTU") == nil {
 		return fmt.Sprintf("the CTU of counter %s on rung %d is not the last instruction of its rung: nautilus would write the rest of that rung as a rung of its own, after the reset", c, rt.rungs[j].rg.Number)
 	}
-	for k := j + 1; k < i; k++ {
-		if !rt.contOf(k, k-1) {
-			return fmt.Sprintf("the reset of counter %s is not right after its CTU on rung %d and the rungs that continue it, where nautilus would write it: other rungs would see the counter at another point of the scan", c, rt.rungs[j].rg.Number)
-		}
-		if rt.endsRoutine(k) {
-			return fmt.Sprintf("the reset of counter %s comes after rung %d, which ends the routine (TND) once the counter is done, so on the controller the reset does not run then, where nautilus's R pin would: the reset is not carried", c, rt.rungs[k].rg.Number)
-		}
-	}
-	if i+1 < len(rt.rungs) && rt.contOf(i+1, i-1) {
-		if t := rt.rungs[i+1].terms; !rt.endsRoutine(i+1) && (len(t) != 2 || instrIs(t[1], "OTE") == nil) {
-			return fmt.Sprintf("the reset of counter %s comes before a rung that continues its CTU on rung %d, and nautilus would write it after that rung: other rungs would see the counter at another point of the scan", c, rt.rungs[j].rg.Number)
-		}
+	if i != j+1 {
+		return fmt.Sprintf("the reset of counter %s is not on the rung right after its CTU on rung %d, where nautilus would write it, ahead of the rungs that read the counter: they would see it at another point of the scan; move the reset there to import it", c, rt.rungs[j].rg.Number)
 	}
 	return ""
 }

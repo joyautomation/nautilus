@@ -81,6 +81,7 @@ const (
 	ruleONSStorage     = "logix/ons-storage"     // an @logix ONS marker that fits no edge, or a storage bit something else names
 	ruleRail           = "logix/rail"            // a rung, or a leg at the right rail, that ends in an input instruction
 	ruleVerbatimRung   = "logix/verbatim-rung"   // a rung kept as Logix text (@logix verbatim); ld.VerbatimRule
+	ruleResetUnused    = "logix/reset-unused"    // an @logix reset: RES on a counter no rung resets
 	ruleMember         = "logix/member"          // an accessor into a type with no Logix shape
 	ruleST             = "logix/st"              // an ST statement or function with no Logix form
 	ruleDataOp         = "logix/data-op"         // an assignment with no Logix data instruction or expression
@@ -116,6 +117,7 @@ var Rules = []struct{ ID, Description string }{
 	{ruleMessage, "a READ or WRITE is an MSG on a ladder rung: ID a channel of type cip, VAR_1 a constant tag path, RD_1 / SD_1 a tag, one call per instance"},
 	{ruleGlobalInstance, "a global READ/WRITE instance: a message is a tag of the program that sends it"},
 	{ruleFBPin, "timers bind PT (TONR also Reset), counters PV and R, user blocks their declared parameters, each input of an ST call a tag, a member or element of one, or a literal (an expression fails the Logix build); the rung's power drives IN, or a user block's first unbound BOOL input"},
+	{ruleResetUnused, "a warning: a counter's @logix reset: RES (an import's RES, written back as RES) where no rung binds the counter's R, so the pragma has nothing to write"},
 	{ruleVerbatimRung, "a warning: a rung kept as Logix text (@logix verbatim, from an import that could not carry it) is written back unchanged, and nautilus does not run or simulate it"},
 	{ruleVerbatimOperands, "a rung kept as Logix text names exactly its operands: the tags its text names are the pragma's operands: '...' (nautilus names, folded), each a declared variable, and no rack point; otherwise the text would no longer say what the program means"},
 	{ruleFBNoOutput, "a rung must not end on a call of a user block that declares no VAR_OUTPUT (the Logix build wants an output instruction at the right rail): give the block a VAR_OUTPUT, which may stay unwired, or put a coil after the call"},

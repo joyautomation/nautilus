@@ -19,8 +19,9 @@ type rungCtx struct {
 	lw   *lowered
 	r    ld.Rung
 	seen map[string]int
-	pre  []rungOut // helper rungs that run before this one
-	post []rungOut // helper rungs that run after it (RES)
+	pre  []rungOut         // helper rungs that run before this one
+	post []rungOut         // helper rungs that run after it (the copies)
+	mid  map[int][]rungOut // a counter's reset, after the segment it ends
 	// segments collects the rung texts a TOF split produces; the first is
 	// the rung itself, each later one is headed by XIC(t.DN).
 	segments []string
@@ -91,9 +92,10 @@ func (lw *lowered) rung(r ld.Rung, notes string) {
 
 	comment := rungComment(notes, r.Comment)
 	// A ( RETURN ) is a TND, which ends the routine: the helpers that run
-	// after the call (a counter's reset) go ahead of the segment that holds
+	// after the call (the output copies) go ahead of the segment that holds
 	// it, or the controller would return before them. A counter splits its
-	// rung, so its call is never in that last segment.
+	// rung, so its call, and the reset after it, is never in that last
+	// segment.
 	last := -1
 	if len(c.post) > 0 && c.returns() {
 		last = len(c.segments) - 1
@@ -107,7 +109,7 @@ func (lw *lowered) rung(r ld.Rung, notes string) {
 		if i == 0 {
 			out.Comment = comment
 		}
-		lw.rungs = append(lw.rungs, out)
+		lw.rungs = append(append(lw.rungs, out), c.mid[i]...)
 	}
 	if last < 0 {
 		lw.rungs = append(lw.rungs, c.post...)
@@ -458,7 +460,11 @@ func (c *rungCtx) checkHelpers() {
 		return
 	}
 	named := map[string]string{}
-	for _, h := range append(append([]rungOut{}, c.pre...), c.post...) {
+	hs := append([]rungOut{}, c.pre...)
+	for i := 0; i <= len(c.segments); i++ {
+		hs = append(hs, c.mid[i]...)
+	}
+	for _, h := range append(hs, c.post...) {
 		for _, b := range operandBases(h.Text) {
 			if _, ok := named[strings.ToLower(b)]; !ok {
 				named[strings.ToLower(b)] = h.Text
@@ -1160,9 +1166,20 @@ func (c *rungCtx) block(e ld.Element, top, isLast bool) (text, cont string, ok b
 			// Logix free-running-pulse shape, XIC(t.DN)RES(t) then TON(t).
 			c.pre = append(c.pre, rungOut{Text: cond + "RES(" + e.Inst + ")", Source: c.r.Name, Line: c.r.Line, ahead: e.Inst})
 		} else {
-			// After the count, so a reset in the same scan as a count edge
-			// wins — R is dominant in the IEC block.
-			c.post = append(c.post, rungOut{Text: cond + "RES(" + e.Inst + ")", Source: c.r.Name, Line: c.r.Line})
+			// Right after the count, so a reset in the same scan as a count
+			// edge wins (R is dominant in the IEC block) and what continues
+			// the rung reads the counter as reset. Not RES, which clears CU
+			// too, so an input still on would count once more; unless the
+			// pragma keeps an imported RES.
+			text := cond + "CLR(" + e.Inst + ".ACC)OTU(" + e.Inst + ".DN)"
+			if base, _ := splitRef(e.Inst); c.lw.hasResetRES(base) {
+				text = cond + "RES(" + e.Inst + ")"
+				c.lw.resetRES[strings.ToLower(base)] = -1
+			}
+			if c.mid == nil {
+				c.mid = map[int][]rungOut{}
+			}
+			c.mid[len(c.segments)] = append(c.mid[len(c.segments)], rungOut{Text: text, Source: c.r.Name, Line: c.r.Line, reset: e.Inst})
 		}
 	}
 	// Captures copy the block's state as the IEC call leaves it: after

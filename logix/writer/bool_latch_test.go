@@ -146,7 +146,7 @@ func TestBoolLatchIsCheckedAsAMidRungCoil(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			_, got, diags := latchWrite(t, c.rung)
 			if c.want == "" {
-				if len(diags) > 0 || len(got) != 3 || !strings.Contains(got[1], "OTL(F)") {
+				if len(diags) > 0 || len(got) != 3 || !strings.Contains(got[2], "OTL(F)") {
 					t.Errorf("rungs %q, diagnostics %+v", got, diags)
 				}
 				return

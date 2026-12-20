@@ -534,7 +534,10 @@ type lowered struct {
 	movedPre map[string]bool
 	// preOf maps a variable the @logix pre-of: pragma names to the
 	// instance whose .PRE it stands for (preof.go).
-	preOf    map[string]preAlias
+	preOf map[string]preAlias
+	// resetRES names the counters whose @logix pragma says reset: RES,
+	// with the pragma's declaration line, -1 once a rung has written it.
+	resetRES map[string]int
 	genNames map[string]string
 	// genMarkers maps a generated bit to the header marker (edge-rung,
 	// en-rung) of the rung that took it, for the clash's diagnostic.
@@ -680,6 +683,8 @@ type rungOut struct {
 	// block a preset MOVE or a reset is for, the bit an edge's one-shot
 	// gives the rung (checkLate). "" for any other rung.
 	ahead string
+	// reset is the counter a reset rung (rungCtx.mid) resets.
+	reset string
 }
 
 func lowerSrc(m *ld.Model, src string, opts Options) *lowered {
@@ -735,6 +740,7 @@ func lowerSrc(m *ld.Model, src string, opts Options) *lowered {
 		lw.rung(r, notes[r.Line])
 	}
 	lw.checkPreOfBound()
+	lw.checkResetBound()
 	lw.dropUnusedClocks()
 	lw.checkMessages()
 	lw.checkCarriedMessages()
@@ -859,7 +865,7 @@ func (lw *lowered) declare(v ld.VarDecl) {
 	typ := strings.TrimSpace(v.Type)
 	if !external && !lw.inAOI && v.POU == "" && lw.src != "" {
 		// A program tag's @logix pragma (ExternalAccess, Radix, Constant).
-		if pf, has := lw.pragmaAt(lw.src, v.Line); has {
+		if pf, has := lw.pragmaAt(lw.src, v.Line); has && lw.takeReset(&pf, v) {
 			if !lw.checkPragmaFor(pf, v.Type, "tag "+v.Name, false, true, "external-access", "radix", "constant", "pre-of") {
 				return
 			}

@@ -53,6 +53,9 @@ type scope struct {
 	// (lower-cased) keeps at its stored value in a ladder routine: a call
 	// passes the instance's own parameter (noteHeld).
 	held map[string]map[string]bool
+	// resetRES are the counters whose RES folds into their R: the pragma
+	// reset: RES keeps that form (localPragma), and a note says so.
+	resetRES []string
 }
 
 // found is one resolved operand base.
@@ -1605,10 +1608,13 @@ func localPragma(sc *scope, f *found) string {
 		return ""
 	}
 	aoi := strings.HasPrefix(sc.owner, "AOI:")
-	if !aoi && f.ext {
-		return ""
-	}
 	var a pragma.Attrs
+	for _, c := range sc.resetRES {
+		a.ResetRES = a.ResetRES || strings.EqualFold(c, f.tag.Name)
+	}
+	if !aoi && f.ext {
+		return a.Text()
+	}
 	def := "Read/Write"
 	if aoi {
 		def = "None"

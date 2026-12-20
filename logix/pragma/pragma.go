@@ -65,6 +65,11 @@ type Attrs struct {
 	// from a data instruction that writes t.PRE (#700), and the writer
 	// writes t.PRE again where the variable is used, and no tag for it.
 	PreOf string
+	// ResetRES, on a CTU instance (reset: RES), says the counter's R is
+	// written as RES, as the controller's export had it, which clears the
+	// count-up bit too: the importer states it where it folds a RES; the
+	// writer's own form leaves that bit as the count set it.
+	ResetRES bool
 	// Bit, on a BOOL member of a type, is the bit of the hidden SINT host
 	// Studio keeps it in: ZZZZZZZZZZPanel1.0. The importer states it
 	// (lang/l5x, BitHosts), and the writer puts the host back.
@@ -254,8 +259,8 @@ var allowedKeys = map[string][]string{
 	"type":   {"not-carried"},
 	"member": {"external-access", "radix", "hidden", "bit"},
 	"param":  {"external-access", "radix", "required", "visible", "enable-out"},
-	"local":  {"external-access", "radix", "pre-of"},
-	"tag":    {"external-access", "radix", "constant", "pre-of"},
+	"local":  {"external-access", "radix", "pre-of", "reset"},
+	"tag":    {"external-access", "radix", "constant", "pre-of", "reset"},
 }
 
 // keyNames is every key the parser takes, for its messages: the union of
@@ -419,6 +424,11 @@ func parseBody(body string, f *Found) string {
 				return fmt.Sprintf("pre-of %q: use a timer or counter instance, t or Ts[2]", v)
 			}
 			f.PreOf = v
+		case "reset":
+			if v != "RES" {
+				return fmt.Sprintf("reset %q: the one form is RES, on a CTU", v)
+			}
+			f.ResetRES = true
 		case "bit":
 			if !bitRe.MatchString(v) {
 				return fmt.Sprintf("bit %q: use the host and the bit, like ZZZZZZZZZZPanel1.0 (bits 0 to 7)", v)
@@ -615,6 +625,9 @@ func (a Attrs) Text() string {
 	}
 	if a.PreOf != "" {
 		parts = append(parts, "pre-of: "+q(a.PreOf))
+	}
+	if a.ResetRES {
+		parts = append(parts, "reset: RES")
 	}
 	if a.Revision != "" {
 		parts = append(parts, "revision: "+q(a.Revision))

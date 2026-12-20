@@ -42,8 +42,8 @@ func TestLogixCounterResetBehindTheTNDIsNotFolded(t *testing.T) {
 
 // The TND may sit in a branch, at any depth: the write puts one beside another
 // output (`( Y ) ( RETURN )` is XIC(k.DN)[OTE(Y) ,TND() ]). That text imports
-// back as the same rungs, with the reset pin; a reset behind such a rung is
-// not folded, as behind a plain TND.
+// back as the same rungs, with the reset pin; a reset behind such a rung, or
+// behind any rung after the counter's, is not folded.
 func TestLogixCounterResetAndATNDInABranch(t *testing.T) {
 	for name, c := range map[string]struct {
 		rungs string
@@ -55,7 +55,8 @@ func TestLogixCounterResetAndATNDInABranch(t *testing.T) {
 		"contact and TND, reset ahead":  {"XIC(Go)CTU(Ts,?,?);|XIC(Out)RES(Ts);|XIC(Ts.DN)XIC(Go)TND();", true},
 		"leg with a condition, behind":  {"XIC(Go)CTU(Ts,?,?);|XIC(Ts.DN)[XIC(Ix)TND() ,OTE(Go) ];|XIC(Out)RES(Ts);", false},
 		"nested branch, behind":         {"XIC(Go)CTU(Ts,?,?);|XIC(Ts.DN)[OTE(Go) ,[XIC(Ix)TND() ,OTE(Out2) ] ];|XIC(Out)RES(Ts);", false},
-		"another rung between, ahead":   {"XIC(Go)CTU(Ts,?,?);|XIC(Ts.DN)OTE(Out2);|XIC(Out)RES(Ts);|XIC(Ts.DN)[OTE(Go) ,TND() ];", true},
+		"another rung after, ahead":     {"XIC(Go)CTU(Ts,?,?);|XIC(Out)RES(Ts);|XIC(Ts.DN)OTE(Out2);|XIC(Ts.DN)[OTE(Go) ,TND() ];", true},
+		"another rung between, ahead":   {"XIC(Go)CTU(Ts,?,?);|XIC(Ts.DN)OTE(Out2);|XIC(Out)RES(Ts);|XIC(Ts.DN)[OTE(Go) ,TND() ];", false},
 		"another rung between, behind":  {"XIC(Go)CTU(Ts,?,?);|XIC(Ts.DN)OTE(Out2);|XIC(Ts.DN)[OTE(Go) ,TND() ];|XIC(Out)RES(Ts);", false},
 	} {
 		c := c

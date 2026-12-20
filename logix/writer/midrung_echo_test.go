@@ -221,7 +221,7 @@ func TestMidRungCoilAndHelperRungs(t *testing.T) {
 		return "PROGRAM p\nVAR_EXTERNAL A : BOOL; B : BOOL; X : BOOL; Y : BOOL; END_VAR\nVAR c1 : CTU; t : TON; END_VAR\nLD\n  RUNG r " + rung + "\nEND_LD\nEND_PROGRAM\n"
 	}
 	for rung, helper := range map[string]string{
-		"A ( X ) c1:CTU(PV := 2, R := X) ( Y )":     "( X ) is a coil mid-rung on X, which the helper rung XIC(X)RES(c1) names",
+		"A ( X ) c1:CTU(PV := 2, R := X) ( Y )":     "( X ) is a coil mid-rung on X, which the helper rung XIC(X)CLR(c1.ACC)OTU(c1.DN) names",
 		"A ( X ) t:TON(PT := T#1S, Q => X) B ( Y )": "( X ) is a coil mid-rung on X, which the helper rung XIC(t.DN)OTE(X) names",
 		"A ( P X ) +X ( Y )":                        "( P X ) is a coil mid-rung on X, which the helper rung XIC(X)OSR(rt_r_X_2,rt_r_X_2_Q) names",
 	} {
@@ -238,7 +238,7 @@ func TestMidRungCoilAndHelperRungs(t *testing.T) {
 	for _, rg := range writtenRungs(t, doc, "p") {
 		got = append(got, rg.Text)
 	}
-	if want := "XIC(A)OTE(X)CTU(c1,?,?);\nXIC(c1.DN)OTE(Y);\nXIC(B)RES(c1);"; strings.Join(got, "\n") != want {
+	if want := "XIC(A)OTE(X)CTU(c1,?,?);\nXIC(B)CLR(c1.ACC)OTU(c1.DN);\nXIC(c1.DN)OTE(Y);"; strings.Join(got, "\n") != want {
 		t.Errorf("written:\n%s\nwant:\n%s", strings.Join(got, "\n"), want)
 	}
 
