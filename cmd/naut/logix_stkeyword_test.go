@@ -43,6 +43,9 @@ const stKeywordL5X = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Line Number="1">
 <![CDATA[Type := Constant.To + Type; (* Constant.To *)]]>
 </Line>
+<Line Number="2">
+<![CDATA[type := CONSTANT.to;]]>
+</Line>
 </STContent>
 </Routine>
 </Routines>
@@ -68,7 +71,7 @@ func TestLogixImportSpellsAKeywordMemberInST(t *testing.T) {
 	}
 	proj := importOf(t, up)
 	src := readText(t, filepath.Join(proj, "Main.st"))
-	for _, want := range []string{"// Type counts the To of Constant, as 'Type To'.", "(* Constant.To *)", "Type_ := Constant_.To_ + Type_;"} {
+	for _, want := range []string{"// Type counts the To of Constant, as 'Type To'.", "(* Constant.To *)", "Type_ := Constant_.To_ + Type_;", "Type_ := Constant_.to_;"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("the project's ST lacks %q:\n%s", want, src)
 		}
@@ -81,7 +84,7 @@ func TestLogixImportSpellsAKeywordMemberInST(t *testing.T) {
 		t.Fatalf("write: exit %d\n%s", code, out)
 	}
 	doc := readText(t, back)
-	for _, want := range []string{"// Type counts the To of Constant, as 'Type To'.", "Type := Constant.To + Type; (* Constant.To *)"} {
+	for _, want := range []string{"// Type counts the To of Constant, as 'Type To'.", "Type := Constant.To + Type; (* Constant.To *)", "Type := Constant.to;"} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("the write lacks %q:\n%s", want, doc)
 		}

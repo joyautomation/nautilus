@@ -945,7 +945,8 @@ var identRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_]*)`)
 // `naut check`'s to report line by line.
 func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 	seen := map[string]bool{}
-	renames := map[string]string{}
+	renames := map[string]string{} // by lower-cased name: Logix names ignore case
+	spelled := map[string]string{} // the first spelling of each
 	refused := false
 	rewritten, rw := im.rewriteST(sc, r.Text)
 	for _, m := range identRe.FindAllStringSubmatch(rewritten, -1) {
@@ -971,15 +972,16 @@ func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 		}
 		im.declareFound(sc, p, f, "")
 		if f.name != name {
-			renames[name] = f.name
+			renames[k] = f.name
+			spelled[k] = name
 		}
 	}
 	// A promoted program tag, an escaped keyword, a member: the text
 	// follows the declaration, identifier by identifier.
 	text := respellST(rewritten, renames)
 	back := map[string]string{}
-	for from, to := range renames {
-		back[strings.ToLower(to)] = from
+	for k, to := range renames {
+		back[strings.ToLower(to)] = spelled[k]
 	}
 	text = rw.aoiPass(text, func(n string) string {
 		if o, ok := back[strings.ToLower(n)]; ok {
@@ -1496,7 +1498,7 @@ func (im *importer) sealedLocals(a *l5x.AddOnInstruction) string {
 }
 
 // respellST follows the declarations in an ST routine's code, identifier by
-// identifier: a tag named in renames (a promoted program tag, an escaped
+// identifier: a tag named in renames (by lower-cased name; a promoted program tag, an escaped
 // keyword) as its declaration is, and a member after a dot as the member's
 // declaration is (Constant.To is Constant_.To_). Comments and string
 // literals stay byte for byte.
@@ -1543,7 +1545,7 @@ func respellST(text string, renames map[string]string) string {
 			word := text[i:j]
 			if afterDot {
 				word = l5x.Ident(word)
-			} else if to, ok := renames[word]; ok {
+			} else if to, ok := renames[strings.ToLower(word)]; ok {
 				word = to
 			}
 			b.WriteString(word)
