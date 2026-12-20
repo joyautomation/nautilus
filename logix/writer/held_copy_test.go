@@ -76,7 +76,7 @@ func rungTexts(r *l5x.Routine) (got []string) {
 
 func heldFile(t *testing.T, rung string) (*l5x.File, []Diag) {
 	t.Helper()
-	vars := "q : Tally; q2 : Tally; p : Plain; g : Gate; o : Outer; t : TOF; t2 : TON; k : CTU;"
+	vars := "q : Tally; q2 : Tally; p : Plain; g : Gate; o : Outer; t : TOF; t2 : TON; k : CTU; t3 : TONR;"
 	if strings.Contains(rung, "rd:") {
 		vars += " rd : READ;" // refused when no rung calls it
 	}
