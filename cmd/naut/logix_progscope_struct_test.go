@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/logix/writer"
 )
 
 // A program of one routine keeps a structure tag's start values: the import
@@ -193,10 +195,9 @@ func TestLogixProgramScopeStructureAtZeroStaysTheProgramsVar(t *testing.T) {
 	src = strings.NewReplacer(`Value="11"`, `Value="0"`, `Value="2.5"`, `Value="0.0"`, `Value="4"`, `Value="0"`).Replace(src)
 	proj, _, said := progScopeImport(t, src)
 	tags := readText(t, filepath.Join(proj, "tags", "logix.yaml"))
-	man := readText(t, filepath.Join(proj, "nautilus.yaml"))
 	prog := readText(t, filepath.Join(proj, "Main.ld"))
-	if strings.Contains(tags, "Main_H") || strings.Contains(man, "\n    program:") || !strings.Contains(prog, "\n    H ") || strings.Contains(said, "start values") {
-		t.Errorf("a zero structure is promoted:\n%s\n%s\n%s\n%s", tags, man, prog, said)
+	if strings.Contains(tags, "Main_H") || !strings.Contains(prog, "\n    H ") || strings.Contains(said, "start values") {
+		t.Errorf("a zero structure is promoted:\n%s\n%s\n%s", tags, prog, said)
 	}
 }
 
@@ -283,5 +284,223 @@ func TestLogixProgramScopeStructureInAProjectOfTwoPrograms(t *testing.T) {
 		if !strings.Contains(said, want) {
 			t.Errorf("the import does not say %q:\n%s", want, said)
 		}
+	}
+}
+
+// progArrayTag is a program-scope array tag of the given elements, as an
+// export lists them (every element).
+func progArrayTag(name, typ, radix string, elems ...string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `<Tag Name="%s" TagType="Base" DataType="%s" Dimensions="%d" Radix="%s" Constant="false" ExternalAccess="Read/Write"><Data Format="Decorated"><Array DataType="%s" Dimensions="%d" Radix="%s">`, name, typ, len(elems), radix, typ, len(elems), radix)
+	for i, e := range elems {
+		fmt.Fprintf(&b, `<Element Index="[%d]" Value="%s"/>`, i, e)
+	}
+	b.WriteString("</Array></Data></Tag>\n")
+	return b.String()
+}
+
+// progScopeArraysL5X is arrayL5X with array tags of several element types
+// in the program, each listing every element as an export does.
+func progScopeArraysL5X() string {
+	bools := make([]string, 32)
+	for i := range bools {
+		bools[i] = "0"
+	}
+	bools[3] = "1"
+	tags := progArrayTag("Bs", "BOOL", "Decimal", bools...) + progArrayTag("Ss", "SINT", "Decimal", "1", "-2", "0", "0") +
+		progArrayTag("Is", "INT", "Decimal", "0", "300", "0") + progArrayTag("Rs", "REAL", "Float", "0.0", "1.5", "0.0") +
+		progArrayTag("Zs", "DINT", "Decimal", "0", "0")
+	return strings.Replace(arrayL5X, "UseAsFolder=\"false\">\n<Tags>\n", "UseAsFolder=\"false\">\n<Tags>\n"+tags, 1)
+}
+
+const progScopeArrayTags = `- { name: Main_Bs, role: input, type: "ARRAY [0..31] OF BOOL", init: [false, false, false, true], logix: { program: "Main" } }
+- { name: Main_Is, role: input, type: "ARRAY [0..2] OF INT", init: [0, 300], logix: { program: "Main" } }
+- { name: Main_Loc, role: input, type: "ARRAY [0..1] OF DINT", init: [9], logix: { program: "Main" } }
+- { name: Main_Rs, role: input, type: "ARRAY [0..2] OF REAL", init: [0.0, 1.5], logix: { program: "Main" } }
+- { name: Main_Ss, role: input, type: "ARRAY [0..3] OF SINT", init: [1, -2], logix: { program: "Main" } }
+`
+
+// A program's array tag with start values (BOOL, SINT, INT, REAL, DINT) is a
+// tag of the project, as a structure is; one at zero stays the program's VAR.
+func TestLogixProgramScopeArraysStartAtTheirValues(t *testing.T) {
+	proj, up, said := progScopeImport(t, progScopeArraysL5X())
+	tags := readText(t, filepath.Join(proj, "tags", "logix.yaml"))
+	for _, want := range strings.Split(strings.TrimSpace(progScopeArrayTags), "\n") {
+		if !strings.Contains(tags, want) {
+			t.Errorf("the tag file lacks %s:\n%s", want, tags)
+		}
+	}
+	prog := readText(t, filepath.Join(proj, "Main.ld"))
+	if strings.Contains(tags, "Main_Zs") || !strings.Contains(prog, "\n    Zs ") || strings.Contains(said, "Loc: a program's array starts at zero") {
+		t.Errorf("a zero array is promoted, or Loc is still noted:\n%s\n%s", prog, said)
+	}
+	out, errOut, _ := diffRun(t, proj, up)
+	for _, name := range []string{"Main.Bs", "Main.Ss", "Main.Is", "Main.Rs", "Main.Zs", "Main.Loc"} {
+		if strings.Contains(out, "tag "+name+"\n") {
+			t.Errorf("tag %s is not SAME:\n%s%s", name, out, errOut)
+		}
+	}
+	back := progScopeWrite(t, proj)
+	for name, want := range map[string]any{
+		"Is":  []any{int64(0), int64(300), int64(0)},
+		"Rs":  []any{0.0, 1.5, 0.0},
+		"Loc": []any{int64(9), int64(0)},
+	} {
+		if v, ok := programTagValue(back, name); !ok || !reflect.DeepEqual(v, want) {
+			t.Errorf("program tag %s = %#v (found %v), want %#v", name, v, ok, want)
+		}
+	}
+	for _, tg := range back.Controller.Tags {
+		if strings.HasPrefix(tg.Name, "Main_") {
+			t.Errorf("controller tag %s", tg.Name)
+		}
+	}
+	// An edit of the start value in the tag file reaches the write.
+	editOnce(t, filepath.Join(proj, "tags", "logix.yaml"), "init: [0, 300]", "init: [0, 301]")
+	if v, _ := programTagValue(progScopeWrite(t, proj), "Is"); !reflect.DeepEqual(v, []any{int64(0), int64(301), int64(0)}) {
+		t.Errorf("after the edit, Is = %#v", v)
+	}
+}
+
+// What an array of a kind the tag file cannot carry stays as it was: the
+// program's VAR, noted by name. A two-dimensional array has no nautilus
+// declaration, an array of strings is not in the Logix subset, and an array
+// of TIMERs is the program's block instances.
+func TestLogixProgramScopeArraysOfOtherKindsStayAsTheyWere(t *testing.T) {
+	timers := `<Tag Name="Ts" TagType="Base" DataType="TIMER" Dimensions="2" Constant="false" ExternalAccess="Read/Write"><Data Format="Decorated"><Array DataType="TIMER" Dimensions="2"><Element Index="[0]"><Structure DataType="TIMER"><DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="2000"/><DataValueMember Name="ACC" DataType="DINT" Radix="Decimal" Value="0"/><DataValueMember Name="EN" DataType="BOOL" Value="0"/><DataValueMember Name="TT" DataType="BOOL" Value="0"/><DataValueMember Name="DN" DataType="BOOL" Value="0"/></Structure></Element><Element Index="[1]"><Structure DataType="TIMER"><DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="500"/><DataValueMember Name="ACC" DataType="DINT" Radix="Decimal" Value="0"/><DataValueMember Name="EN" DataType="BOOL" Value="0"/><DataValueMember Name="TT" DataType="BOOL" Value="0"/><DataValueMember Name="DN" DataType="BOOL" Value="0"/></Structure></Element></Array></Data></Tag>
+`
+	twoD := `<Tag Name="Td" TagType="Base" DataType="DINT" Dimensions="2 3" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"><Data Format="Decorated"><Array DataType="DINT" Dimensions="2 3" Radix="Decimal"><Element Index="[0,0]" Value="5"/><Element Index="[0,1]" Value="0"/><Element Index="[0,2]" Value="0"/><Element Index="[1,0]" Value="0"/><Element Index="[1,1]" Value="0"/><Element Index="[1,2]" Value="0"/></Array></Data></Tag>
+`
+	strs := `<Tag Name="Names" TagType="Base" DataType="STRING" Dimensions="2" Constant="false" ExternalAccess="Read/Write"><Data Format="Decorated"><Array DataType="STRING" Dimensions="2"><Element Index="[0]"><Structure DataType="STRING"><DataValueMember Name="LEN" DataType="DINT" Radix="Decimal" Value="2"/><DataValueMember Name="DATA" DataType="STRING" Radix="ASCII"><![CDATA['ab']]></DataValueMember></Structure></Element><Element Index="[1]"><Structure DataType="STRING"><DataValueMember Name="LEN" DataType="DINT" Radix="Decimal" Value="0"/><DataValueMember Name="DATA" DataType="STRING" Radix="ASCII"><![CDATA['']]></DataValueMember></Structure></Element></Array></Data></Tag>
+`
+	src := strings.Replace(arrayL5X, "UseAsFolder=\"false\">\n<Tags>\n", "UseAsFolder=\"false\">\n<Tags>\n"+timers+twoD+strs, 1)
+	proj, _, said := progScopeImport(t, src)
+	tags := readText(t, filepath.Join(proj, "tags", "logix.yaml"))
+	prog := readText(t, filepath.Join(proj, "Main.ld"))
+	for _, n := range []string{"Main_Ts", "Main_Td", "Main_Names"} {
+		if strings.Contains(tags, n) {
+			t.Errorf("%s is promoted:\n%s", n, tags)
+		}
+	}
+	flat := strings.Join(strings.Fields(prog), " ")
+	for _, want := range []string{"Ts : ARRAY [0..1] OF TON", "Names : ARRAY [0..1] OF STRING"} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the program lacks %q:\n%s", want, prog)
+		}
+	}
+	for _, want := range []string{"Names: a program's array starts at zero in nautilus; the export's values for it are not carried", "Td (DINT[2 3]): no rung names it, and nautilus has no declaration for its type, so it is not carried"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("the import does not say %q:\n%s", want, said)
+		}
+	}
+}
+
+// A program array named like the controller tag it would become stays the
+// program's VAR, noted; in a project of two programs it is noted too.
+func TestLogixProgramScopeArrayClashAndTwoPrograms(t *testing.T) {
+	clash := strings.Replace(progScopeArraysL5X(), "<Tags>\n<Tag Name=\"Flags\"", `<Tags>
+<Tag Name="Main_Is" TagType="Base" DataType="DINT" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"><Data Format="Decorated"><DataValue DataType="DINT" Radix="Decimal" Value="0"/></Data></Tag>
+<Tag Name="Flags"`, 1)
+	proj, _, said := progScopeImport(t, clash)
+	tags := readText(t, filepath.Join(proj, "tags", "logix.yaml"))
+	if !strings.Contains(said, "Is (INT[3]): the export's start values are not carried, because Main_Is is a controller tag's name (Main_Is)") || !strings.Contains(tags, "- { name: Main_Is, role: input, type: DINT, init: 0 }") || !strings.Contains(tags, "Main_Bs") {
+		t.Errorf("the clash:\n%s\n%s", said, tags)
+	}
+	two := strings.Replace(progScopeArraysL5X(), "</Programs>", `<Program Name="Aux" TestEdits="false" MainRoutineName="MainRoutine" Disabled="false" UseAsFolder="false">
+<Routines><Routine Name="MainRoutine" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text><![CDATA[OTE(Lamp);]]></Text></Rung></RLLContent></Routine></Routines>
+</Program>
+</Programs>`, 1)
+	two = strings.Replace(two, `<ScheduledProgram Name="Main"/>`, `<ScheduledProgram Name="Main"/><ScheduledProgram Name="Aux"/>`, 1)
+	proj, _, said = progScopeImport(t, two)
+	if tags := readText(t, filepath.Join(proj, "tags", "logix.yaml")); strings.Contains(tags, "Main_Bs") {
+		t.Errorf("promoted in a project of two programs:\n%s", tags)
+	}
+	for _, want := range []string{"Bs (BOOL[32]): the export's start values are not carried, as the project has more than one program", "Rs (REAL[3]): the export's start values are not carried, as the project has more than one program"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("the import does not say %q:\n%s", want, said)
+		}
+	}
+}
+
+// An ST routine that spells an array tag in another case.
+func TestLogixProgramScopeArrayInAnSTRoutine(t *testing.T) {
+	src := progScopeArraysL5X()
+	i := strings.Index(src, `<Routine Name="MainRoutine" Type="RLL">`)
+	j := strings.Index(src, "</Routine>") + len("</Routine>")
+	src = src[:i] + `<Routine Name="MainRoutine" Type="ST">
+<STContent>
+<Line Number="0"><![CDATA[// Is keeps the counts, as 'Is[1]'.]]></Line>
+<Line Number="1"><![CDATA[LV := Is[1]; is[2] := 4;]]></Line>
+</STContent>
+</Routine>` + src[j:]
+	proj, _, _ := progScopeImport(t, src)
+	text := readText(t, filepath.Join(proj, "Main.st"))
+	for _, want := range []string{"// Is keeps the counts, as 'Is[1]'.", "LV := Main_Is[1]; Main_Is[2] := 4;"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the ST lacks %q:\n%s", want, text)
+		}
+	}
+	if out, code := capture(t, func() int { return runCheck([]string{"--target", "logix", proj}) }); code != 0 {
+		t.Errorf("naut check: exit %d\n%s", code, out)
+	}
+	out := filepath.Join(t.TempDir(), "back.L5X")
+	if said, code := capture(t, func() int { return runLogix([]string{"write", "-o", out, filepath.Join(proj, "Main.st")}) }); code != 0 {
+		t.Fatalf("write: exit %d\n%s", code, said)
+	}
+	if doc := readText(t, out); !strings.Contains(doc, "LV := Is[1]; Is[2] := 4;") {
+		t.Errorf("the write lacks the controller's text:\n%s", doc)
+	}
+}
+
+// progScopeFBDL5X is oneTaskFBD with a structure tag H and an array tag Vs
+// (both with start values) in the program, each read by the sheet.
+func progScopeFBDL5X() string {
+	src := oneTaskFBD
+	src = strings.Replace(src, "<DataTypes/>", `<DataTypes>
+<DataType Name="Hist" Family="NoFamily" Class="User">
+<Members>
+<Member Name="Vals" DataType="DINT" Dimension="3" Radix="Decimal" Hidden="false" ExternalAccess="Read/Write"/>
+</Members>
+</DataType>
+</DataTypes>`, 1)
+	src = strings.Replace(src, `<Tag Name="Alarm" TagType="Base"`, `<Tag Name="H" TagType="Base" DataType="Hist" Constant="false" ExternalAccess="Read/Write"><Data Format="Decorated"><Structure DataType="Hist"><ArrayMember Name="Vals" DataType="DINT" Dimensions="3" Radix="Decimal"><Element Index="[0]" Value="11"/><Element Index="[1]" Value="0"/><Element Index="[2]" Value="0"/></ArrayMember></Structure></Data></Tag>
+`+progArrayTag("Vs", "DINT", "Decimal", "7", "0", "0")+`<Tag Name="Alarm" TagType="Base"`, 1)
+	src = strings.Replace(src, `<IRef ID="1" X="60" Y="200" Operand="LevelHi" HideDesc="false"/>`, `<IRef ID="1" X="60" Y="200" Operand="LevelHi" HideDesc="false"/>
+<IRef ID="2" X="60" Y="300" Operand="H.Vals[0]" HideDesc="false"/>
+<IRef ID="3" X="60" Y="400" Operand="Vs[0]" HideDesc="false"/>
+<ORef ID="11" X="700" Y="300" Operand="Alarm2" HideDesc="false"/>
+<Block Type="GT" ID="21" X="420" Y="300" Operand="GT_02" VisiblePins="SourceA SourceB Dest" HideDesc="false"/>
+<Wire FromID="2" ToID="21" ToParam="SourceA"/>
+<Wire FromID="3" ToID="21" ToParam="SourceB"/>
+<Wire FromID="21" FromParam="Dest" ToID="11"/>`, 1)
+	src = strings.Replace(src, `<Tags>
+<Tag Name="LevelHi"`, `<Tags>
+<Tag Name="Alarm2" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"><Data Format="Decorated"><DataValue DataType="BOOL" Radix="Decimal" Value="0"/></Data></Tag>
+<Tag Name="LevelHi"`, 1)
+	return src
+}
+
+// A program of one FBD routine keeps its structure and array tags the
+// program's VAR, as it did: the FBD writer refuses a program tag's start
+// values (the diff and the write of the whole routine would be refused), so
+// the values are named as not carried, never zeroed in silence. The import
+// passes naut check and the routine writes.
+func TestLogixProgramScopeStructureAndArrayInAnFBDRoutineStayVars(t *testing.T) {
+	proj, _, said := progScopeImport(t, progScopeFBDL5X())
+	if tags := readText(t, filepath.Join(proj, "tags", "logix.yaml")); strings.Contains(tags, "Line_") {
+		t.Errorf("a tag is promoted:\n%s", tags)
+	}
+	for _, want := range []string{"H (Hist): the export's start values are not carried, as the FBD writer does not write a program tag's start values yet", "Vs (DINT[3]): the export's start values are not carried, as the FBD writer does not write a program tag's start values yet"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("the import does not say %q:\n%s", want, said)
+		}
+	}
+	if out, code := capture(t, func() int { return runCheck([]string{"--target", "logix", proj}) }); code != 0 {
+		t.Fatalf("naut check: exit %d\n%s", code, out)
+	}
+	opts := writer.Options{Controller: "Mini", Program: "Line", Routine: "Logic", Libs: []string{readText(t, filepath.Join(proj, "lib", "logix_types.st"))}}
+	doc, diags, err := writer.WriteRoutine("Line.fbd", readText(t, filepath.Join(proj, "Line.fbd")), opts)
+	if err != nil || len(diags) > 0 || !strings.Contains(string(doc), `Operand="H.Vals[0]"`) || !strings.Contains(string(doc), `Operand="Vs[0]"`) {
+		t.Errorf("the routine does not write: %v %v\n%s", err, diags, doc)
 	}
 }

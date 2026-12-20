@@ -147,18 +147,11 @@ func TestLogixImportSeedsArraysFromTheExport(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("import: exit %d\n%s", code, out)
 	}
-	// What still starts at zero says so: a program's own array (a local,
-	// so it exists, but not at its values). An array of structures is
-	// carried now (#1844).
-	if strings.Contains(out, "HA: starts at zero") {
-		t.Errorf("the import notes the array of structures as lost:\n%s", out)
-	}
-	for _, want := range []string{
-		"Loc: a program's array starts at zero in nautilus; the export's values for it are not carried",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("the import does not note %q:\n%s", want, out)
-		}
+	// A program's own array with start values is a tag of the project (the
+	// program's, Main_Loc), so none starts at zero unsaid. An array of
+	// structures is carried too (#1844).
+	if strings.Contains(out, "HA: starts at zero") || strings.Contains(out, "starts at zero in nautilus") {
+		t.Errorf("the import notes an array as lost:\n%s", out)
 	}
 	tags, err := os.ReadFile(filepath.Join(proj, "tags", "logix.yaml"))
 	if err != nil {
@@ -171,6 +164,8 @@ func TestLogixImportSeedsArraysFromTheExport(t *testing.T) {
 		`- { name: Flags, role: input, type: "ARRAY [0..31] OF BOOL", init: [false, false, false, true] }`,
 		// A structure's member arrays are carried.
 		`- { name: H, role: input, type: Hist, init: { Lvls: [0.0, 2.5], Vals: [11] } }`,
+		// A program's own array is the program's tag of the project.
+		`- { name: Main_Loc, role: input, type: "ARRAY [0..1] OF DINT", init: [9], logix: { program: "Main" } }`,
 		// An array of structures is too, element by element.
 		`- { name: HA, role: input, type: "ARRAY [0..1] OF Hist", init: [{ Vals: [4] }] }`,
 	} {
