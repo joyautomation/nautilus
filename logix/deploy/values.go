@@ -44,6 +44,13 @@ import (
 //     accumulators included. Reported with the presets that changed. If
 //     the export has no Decorated form, or one that lists a local, the
 //     instance is reset whole instead, also reported.
+//   - by name: a structure whose type has the same members on both sides
+//     and is packed otherwise (a bit at another number) goes without the
+//     packed L5K form, which would put its values on other members; the
+//     Decorated form has them by name (packing.go). It is reset instead,
+//     with the reason, where that form does not hold the whole value. An
+//     Add-On Instruction instance with such a type in a local keeps its
+//     parameters and starts its locals at the definition, as for a preset.
 //   - reset (to the project's value, with the reason reported): the type,
 //     the dimensions or the type's definition changed, the project marks
 //     the tag constant, or the controller's export carries no data for it.
@@ -62,12 +69,18 @@ import (
 type ValuePlan struct {
 	// Kept are the tags whose controller values the download keeps.
 	Kept []string
+	// ByName are the Kept tags whose type is packed otherwise than on the
+	// controller, so that their values go by the members' names alone, one
+	// line per reason: "2 kept by name: Panel is packed otherwise than on
+	// the controller (p1, p2)".
+	ByName []string
 	// Reset are tags the controller has but whose value goes back to the
 	// project's, each with the reason: "Spare: DINT → REAL".
 	Reset []string
 	// Fresh are Add-On Instruction instances that keep their parameters
 	// while their locals start at the new definition, because a literal
-	// preset in the block's body changed: "MainProgram.dly: parameters
+	// preset in the block's body changed, or a local's type is packed
+	// otherwise: "MainProgram.dly: parameters
 	// kept, locals start at the new definition (Delay's local t1.PRE 5000
 	// → 2000)".
 	Fresh []string
@@ -91,6 +104,9 @@ func (p *ValuePlan) Summary() string {
 		return "tag values: not kept"
 	}
 	s := fmt.Sprintf("tag values: %d kept from the controller", len(p.Kept))
+	if len(p.ByName) > 0 {
+		s += " (" + strings.Join(p.ByName, "; ") + ")"
+	}
 	if len(p.Reset) > 0 {
 		s += fmt.Sprintf(", %d reset to the project's value (%s)", len(p.Reset), strings.Join(p.Reset, "; "))
 	}
@@ -142,6 +158,7 @@ func PlanValues(project *l5x.File, running []byte) (*ValuePlan, error) {
 		}
 	}
 	seen := map[string]bool{}
+	named := map[string][]string{} // why a tag goes by name → the tags
 	for _, pt := range scopedTags(project) {
 		t := pt.tag
 		if t.TagType == "Alias" {
@@ -170,16 +187,66 @@ func PlanValues(project *l5x.File, running []byte) (*ValuePlan, error) {
 		case rawData[pt.key] == nil:
 			reason = "the controller's export carries no value for it"
 		}
+		var moved []string
 		if reason == "" {
-			if changed := localPresetChanges(have, project, t.DataType, nil); len(changed) > 0 {
-				why := strings.Join(changed, "; ")
-				if data, ok := paramsOnly(rawData[pt.key], aoiLocals(project, t.DataType)); ok && dims(t.Dimensions) == "" {
-					p.data[pt.key] = data
-					p.Fresh = append(p.Fresh, label+": parameters kept, locals start at the new definition ("+why+")")
-					continue
-				}
-				reason = "its locals start at the new definition (" + why + ") and the controller's export does not carry its parameters apart from them"
+			moved = repacked(have, project, t.DataType)
+		}
+		switch isAOI := aoiOf(project, t.DataType) != nil; {
+		case reason != "":
+		case isAOI:
+			changed := localPresetChanges(have, project, t.DataType, nil)
+			if len(moved) > 0 {
+				changed = append(changed, "in its locals "+packedOtherwise(moved))
 			}
+			if len(changed) == 0 {
+				break
+			}
+			why := strings.Join(changed, "; ")
+			data, ok := paramsOnly(rawData[pt.key], aoiLocals(project, t.DataType))
+			lost := "the controller's export does not carry its parameters apart from them"
+			if ok {
+				if l := unreadable(data); l != "" {
+					ok, lost = false, l
+				}
+			}
+			if ok && dims(t.Dimensions) == "" {
+				p.data[pt.key] = data
+				p.Fresh = append(p.Fresh, label+": parameters kept, locals start at the new definition ("+why+")")
+				continue
+			}
+			reason = "its locals start at the new definition (" + why + ") and " + lost + ", so its running value is lost"
+		case len(moved) > 0 && encodedOf(project, t.DataType) != nil:
+			// Where the block keeps the type is in its protected part, so
+			// its packed data may hold one. Not measured: that Logix starts
+			// the locals it is not sent at the definition, as it does for a
+			// block in the clear.
+			why := "in what the protected block " + t.DataType + " uses, " + packedOtherwise(moved)
+			data, ok := protectedParams(encodedOf(project, t.DataType), rawData[pt.key])
+			lost := "the controller's export does not show every parameter of it"
+			if ok {
+				if l := unreadable(data); l != "" {
+					ok, lost = false, l
+				}
+			}
+			if ok && dims(t.Dimensions) == "" {
+				p.data[pt.key] = data
+				p.Fresh = append(p.Fresh, label+": parameters kept, locals not sent, so they should start at the definition, which is not measured for a protected block ("+why+")")
+				continue
+			}
+			reason = why + ", and " + lost + ", so its running value is lost"
+		case len(moved) > 0:
+			why := packedOtherwise(moved)
+			data, left, lost := byName(have, project, t.DataType, rawData[pt.key])
+			if lost == "" {
+				if len(left) > 0 {
+					why += ", and " + strings.Join(left, " and ") + " are left out"
+				}
+				p.data[pt.key] = data
+				p.Kept = append(p.Kept, label)
+				named[why] = append(named[why], label)
+				continue
+			}
+			reason = why + ", and " + lost + ", so its running value is lost"
 		}
 		if reason == "" {
 			data, ok := keptData(t, rawData[pt.key])
@@ -216,7 +283,11 @@ func PlanValues(project *l5x.File, running []byte) (*ValuePlan, error) {
 			p.Dropped = append(p.Dropped, tagName(ht.tag))
 		}
 	}
-	for _, l := range [][]string{p.Kept, p.Reset, p.Fresh, p.Inputs, p.InputsKept, p.New, p.Dropped} {
+	for why, labels := range named {
+		sort.Strings(labels)
+		p.ByName = append(p.ByName, fmt.Sprintf("%d kept by name: %s (%s)", len(labels), why, strings.Join(labels, ", ")))
+	}
+	for _, l := range [][]string{p.Kept, p.ByName, p.Reset, p.Fresh, p.Inputs, p.InputsKept, p.New, p.Dropped} {
 		sort.Strings(l)
 	}
 	return p, nil
@@ -308,7 +379,8 @@ func shape(t *l5x.Tag) string {
 // typeSig is a type's layout as a comparable string: a built-in type is its
 // name; a UDT its visible members (name, type, dimension), nested types
 // expanded; an Add-On Instruction its parameters and local tags. Two sides
-// with equal signatures lay a tag's data out the same way.
+// with equal signatures have the same members; whether they also pack them
+// the same way is packing's to say.
 func typeSig(f *l5x.File, name string, seen map[string]bool) string {
 	lname := strings.ToLower(name)
 	if f == nil || f.Controller == nil {

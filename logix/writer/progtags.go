@@ -33,7 +33,6 @@ const ruleProgramTag = "logix/program-tag"
 // them in the rungs and the ST text. Runs at the end of lowering, after
 // every tag is made, so the emitters see program tags like any other.
 func (lw *lowered) programTagsBack() {
-	lw.refuseProgramTagWords()
 	if len(lw.opts.ProgramTags) == 0 {
 		return
 	}
@@ -89,23 +88,6 @@ func (lw *lowered) programTagsBack() {
 		// the same way.
 		lw.stTree = strings.Split(renameIdents(strings.Join(lw.stTree, "\n"), rename, true), "\n")
 		lw.recheckST()
-	}
-}
-
-// refuseProgramTagWords is refuseSTWords for the Logix program's own tags an
-// ST routine names (Line_by_ is program Line's By). It runs before the
-// rename: after it the tag's name in the text is the word itself.
-func (lw *lowered) refuseProgramTagWords() {
-	if len(lw.stLines) == 0 {
-		return
-	}
-	for _, t := range lw.ctrlTags {
-		for _, tags := range []map[string]ProgramTag{lw.opts.ProgramTags, lw.opts.checkTags} {
-			pt, ok := tags[strings.ToLower(t.Name)]
-			if ok && logixSTWords[strings.ToUpper(pt.Name)] && namedIn(lw.stLines, t.Name) {
-				lw.diag(ruleName, t.Line, "", "%s", stWordWhy(programTagShown(t.Name, pt), pt.Name, "the routine"))
-			}
-		}
 	}
 }
 

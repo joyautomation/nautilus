@@ -662,6 +662,20 @@ func LogixDate(v string) (date string, ok bool) {
 	return "", false
 }
 
+// LogixSoftwareRevision is an Add-On Instruction's software revision as
+// a software-revision takes it, the shape Logix writes (v38.01): as it is
+// in that shape, or with its v put back where an export has none (33.00).
+// ok is false for a revision in neither, "" then.
+func LogixSoftwareRevision(v string) (rev string, ok bool) {
+	switch {
+	case v == "" || softwareRevRe.MatchString(v):
+		return v, true
+	case softwareRevRe.MatchString("v" + v):
+		return "v" + v, true
+	}
+	return "", false
+}
+
 // Escape spells text as a pragma's quoted value: $ is the escape, so a
 // quote, a line break and the `*)` or `(*` that would end or nest the
 // comment all survive.

@@ -558,6 +558,8 @@ and checks the right rail. Before its tag:
 
 After that release, remove this paragraph.
 
+`naut logix write` now refuses by name and source line the 25 words Logix refuses as the name of a tag, type, block, parameter or local (`if_`, `return_`, `and_`, … `mod_`), where it used to send them and let the controller's import fail without a line, a type called like one of Logix's own (`Timer` or `Counter` with members other than the import's stand-in, `Int`, `Real`, `Bool`, `String`, `Dint`, `Lreal`) and a block called like one of those, `Time`, `Sint`, `Lint`, `Uint` or an instruction the writer emits (`Xic`, `Ons`, `Move` …). A type's member may be any word: a member `Mod_` or `And_` is written as `Mod` and `And`, and a project imported from a controller with such a member now writes back the same (it used to be refused, and the type kept as the controller's). `TRUE` and `FALSE` stay refused for every name (Logix takes them as a name; nautilus does not, since `TRUE` is a literal here). A program's own tag called one of the 25 words is refused whenever the tag is written, however it is named. A hand-written project that named a tag, type, block, parameter or local like one of the 25 words is refused until it is renamed. Remove this line after that release.
+
 An Add-On Instruction written in structured text goes to the controller as its own text, as a program's does since #1968: its comments, its layout and the parentheses its author wrote, where `naut logix write` gave it back as the tree's text (every operation in parentheses, no comments). `naut logix diff` of an untouched import now says SAME for the block's routine, where it said CHANGED (`ST has 6 tokens in the upload, 8 in the project`) or EQUIVALENT-TEXT (comments), but only when every statement can go as its own text. A statement the tree writes otherwise (a `NOT` beside an `AND` or `OR`, `MOD`, a unary minus beside an operator, a comparison beside a comparison, a block call the importer respelled) keeps the tree's parentheses, and a body with one still reads CHANGED, as before. The `ENO := TRUE;` an import puts ahead of a block that has an EnableOut is never sent. A controller that holds the text an older naut wrote for a block (parentheses round every operation) reads EQUIVALENT-TEXT for it, and a project imported by that naut is not refused for it: the plans take what it recorded as nobody's change. A block's text that no longer reads as the tree says (a control character in a comment, say) goes out as the tree's, with the `logix/st-source` warning, as a program's does. Remove this line after that release.
 
 `logix-base.json` names the controller it was made from (`controller`, and `processorType` for the message): `naut logix import` and `naut logix base --accept` write them, and a plan (`write --onto`, an online edit, a download) refuses an upload of a controller of another name, saying which two; the processor type is never judged. A renamed controller: `naut logix base --controller CONTROLLER --from UPLOAD.L5X` (without `--accept` it restamps and changes nothing else; with `--accept` it does both). A one-routine project's preset record is stamped too, by every verified download or online edit, and an online edit that reads a record of another controller's name does not believe it: it judges as with no record (a preset the project and the controller differ on is refused) and says so in one line naming both; a verified download or online edit records the presets for the controller it reached. A base without the fields works as before, and takes them at the next `base --accept` (or the next verified download or online edit of a one-routine project), which says so. An older naut that writes the file (a write, a send, a settle, `base --accept`) drops the name without a word, and the base is unchecked from then on. Remove this line after that release.
@@ -755,5 +757,45 @@ skipped (task logix-copy-rung-false). Before its tag:
     download began, or the editor's session reading the routine back unchanged);
     any other failed transfer leaves it cleared and says so, so a failed
     transfer can leave a changed `logix-base.json` to commit.
+
+After that release, remove this paragraph.
+
+The first release that keeps a structure's values by name where its bits moved
+(task logix-kept-values-bit-layout). Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries this line:**
+  - **A Logix download says when a type's bits sit in other places than on the
+    controller**, after you edited a `@logix bit` number, or somebody changed
+    the type in Studio since the import. It used to say "kept" and send the
+    controller's packed data under the new layout, so the download failed, or a
+    block's local could start with a value on the wrong bit. Now the plan says
+    "kept by name", and each value goes to the member of that name. A block with
+    such a type in a local keeps its parameters, and its locals start at the
+    definition. A value that cannot go by name starts at the project's value,
+    and the plan names the tag and says its running value is lost.
+  - **A project imported before `@logix bit` existed** does not say where a
+    type's BOOLs sit. You can tell by its `lib/logix_types.st`: types with
+    BOOL members and no `@logix bit` anywhere. Its first download writes each
+    such type on the controller over as plain BOOLs, and the plan names each
+    type ("packed otherwise than on the controller"). What that does to the
+    values:
+    - A structure with such a type goes "by name" and keeps its values.
+    - A block with such a type in a local keeps its parameters, and its locals
+      start at the definition. The same goes for a source-protected block that
+      uses such a type anywhere, since nautilus cannot see whether it stores
+      one. It sends no locals then; that Logix starts those at the definition
+      is not measured for a protected block.
+    - **These lose their running values and start at the project's:** an array
+      of such block instances, a structure with an Add-On Instruction in it,
+      and a structure with a hidden member of its own, a TIME, or a member of
+      type ALARM_DIGITAL, PIDE, MESSAGE or a module's.
+
+    The plan lists each tag before you confirm. To avoid it, import the
+    controller again from a fresh export, into a new folder, and carry your
+    edits over: an import writes its files over the ones in its folder. The new
+    import states the controller's layout, so all of these are kept, but for a
+    type its report lists as `bit-host` (its bits are not as Studio lays them
+    out). Without it this happens once: after that download the controller has
+    the project's layout.
 
 After that release, remove this paragraph.

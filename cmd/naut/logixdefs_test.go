@@ -253,23 +253,23 @@ func TestLogixUnusedDefinitionThatBecomesUsed(t *testing.T) {
 
 	proj, up = defsVariant(t, memberMod...)
 	line := filepath.Join(proj, "Line.ld")
-	// BatchPlan's StepData has a member nautilus cannot write (mod_), so
+	// BatchPlan's StepData has a member nautilus cannot write (true_), so
 	// a program that uses BatchTotal is refused by the writer itself.
 	types := filepath.Join(proj, "lib", "logix_types.st")
 	editOnce(t, line, "    Level : REAL;", "    b1    : BatchTotal;\n    p1    : BatchPlan;\n    Level : REAL;")
 	editOnce(t, line, "( Lamp )\n", "( Lamp )\n\n  RUNG r1\n    b1:BatchTotal(Plan := p1)\n")
-	if doc, said, code := writeLine(t, proj); code == 0 || doc != "" || !strings.Contains(said, "mod_: on the controller this would be called MOD") {
+	if doc, said, code := writeLine(t, proj); code == 0 || doc != "" || !strings.Contains(said, "true_: on the controller this would be called TRUE") {
 		t.Errorf("exit %d:\n%s", code, said)
 	}
-	editOnce(t, types, "mod_ : BOOL;", "keep : BOOL;")
-	editOnce(t, filepath.Join(proj, "lib", "BatchTotal.ld"), "/Plan.Steps[0].mod_", "/Plan.Steps[0].keep")
+	editOnce(t, types, "true_ : BOOL;", "keep : BOOL;")
+	editOnce(t, filepath.Join(proj, "lib", "BatchTotal.ld"), "/Plan.Steps[0].true_", "/Plan.Steps[0].keep")
 	// StepData and BatchTotal are edited now, and the project's own go:
 	// BatchPlan was not, and comes out as the controller has it.
 	doc, said, code = writeLine(t, proj)
 	if code != 0 || !strings.Contains(element(t, doc, "StepData"), `Name="keep"`) || !strings.Contains(element(t, doc, "BatchTotal"), "Plan.Steps[0].keep") {
 		t.Errorf("an edited definition a program uses is not the project's (exit %d):\n%s", code, said)
 	}
-	if out, code := diffAll(t, proj, up); code != 1 || !regexp.MustCompile(`CHANGED\s+udt-member StepData.mod\n`).MatchString(out) {
+	if out, code := diffAll(t, proj, up); code != 1 || !regexp.MustCompile(`CHANGED\s+udt-member StepData.true\n`).MatchString(out) {
 		t.Errorf("exit %d, want the edit CHANGED:\n%s", code, out)
 	}
 }
