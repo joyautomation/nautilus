@@ -3262,9 +3262,16 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound boo
 			// BOOL left out where the rung's power would land on it (no EN,
 			// and no BOOL before it takes the power) stays bound.
 			continue
-		case v == "1" && p.Usage == "Input" && strings.EqualFold(p.DataType, "BOOL") && rt.im.aoiENO(a.Name):
+		case v == "1" && p.Usage == "Input" && strings.EqualFold(p.DataType, "BOOL") && !hasEN && rt.im.aoiENO(a.Name):
 			// Power is the rung's, as the block's execution control, so a
-			// BOOL input bound to 1 is just that input.
+			// BOOL input bound to 1 is just that input. (A block that
+			// declares EN has its power pin: below.)
+			binds = append(binds, l5x.Ident(p.Name)+" := TRUE")
+			continue
+		case v == "1" && p.Usage == "Input" && strings.EqualFold(p.DataType, "BOOL") && hasEN && !isPowerEN(p):
+			// A block with EN takes the rung's power on EN, whatever its
+			// order: another BOOL passed 1 is that input bound to TRUE, and
+			// EN passed 1 is the power (unbound), never `EN := TRUE`.
 			binds = append(binds, l5x.Ident(p.Name)+" := TRUE")
 			continue
 		case v == "1" && p.Usage == "Input" && strings.EqualFold(p.DataType, "BOOL") && !powerBound:

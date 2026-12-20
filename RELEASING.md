@@ -874,3 +874,5 @@ The first release that keeps a structure's values by name where its bits moved
     downgrade past it. Export without one: unchanged.
 
 After that release, remove this paragraph.
+
+#2041: `naut logix write` no longer writes a pin an ST call of a TON, TOF or CTU leaves out as 0 after the statements that set it (`t.IN := x; t(PT := T#1S);` wrote `t.TimerEnable := 0`, so the Logix timer never ran where nautilus's did); the pin keeps what an earlier statement put there. A TIME literal bound to a block's input in a ladder call is refused with a text that says to leave the input out and give the instance the value. `naut logix import` keeps an Add-On Instruction instance's stored value for a Required input that an ST call passes its own parameter for (it came back at the parameter's default), and a block with an EN input and another BOOL passed 1 comes in as ladder (the other BOOL bound TRUE, EN the rung's power) where it was kept as Logix text. Remove this line after that release.
