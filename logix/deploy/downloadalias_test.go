@@ -433,6 +433,7 @@ func TestDownloadTakesWhatLogixGivesANewTag(t *testing.T) {
 		"access for OPC UA": {`OpcUaAccess="None"`, `OpcUaAccess="Read Only"`, "tag n2: it has a OpcUaAccess (Read Only) it did not have"},
 		"another attribute": {` DataExchangeId="{n1}"`, ` DataExchangeId="{n1}" CanForce="true"`, "tag n1: it has a CanForce (true) it did not have"},
 		"an id on no alias": {`ExternalAccess="Read/Write" OpcUaAccess="None">` + "\n<Data", `ExternalAccess="Read/Write" OpcUaAccess="None" DataExchangeId="{x}">` + "\n<Data", "tag n2: it has a DataExchangeId ({x}) it did not have"},
+		"an existing tag":   {`<Tag Name="A" TagType="Base"`, `<Tag Name="A" OpcUaAccess="None" TagType="Base"`, "tag A: it has a OpcUaAccess (None) it did not have"},
 		"its target":        {`AliasFor="A"`, `AliasFor="B"`, "tag n1: its AliasFor changed (A → B)"},
 	} {
 		t.Run(name, func(t *testing.T) {

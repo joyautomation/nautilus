@@ -109,6 +109,23 @@ func TestDataExchangeIDAcrossRenders(t *testing.T) {
 	}
 }
 
+// An alias tag's is the declarations piece's, and judged the same way.
+func TestAliasDataExchangeIDAcrossRenders(t *testing.T) {
+	up := sections{tags: aliasX(idA), programs: prog2(routineIn("R", "XIC(A)OTE(A);"))}.xml()
+	for _, c := range []struct {
+		id   string
+		want Verdict
+	}{{idA, Same}, {idB, Changed}, {"", EquivalentText}} {
+		decls := pieceDoc(aliasX(c.id), prog2(routineIn("R", "NOP();")))
+		program := pieceDoc(aliasX(c.id), prog2(routineIn("R", "XIC(A)OTE(A);")))
+		r, err := CompareRenders(up, []Piece{{XML: program, Part: PartProgram}, {XML: decls, Part: PartDecls}}, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want(t, verdictOf(t, r, "tag", "A"), c.want)
+	}
+}
+
 // A controller already changed for another reason stays CHANGED, and its
 // details still name a DataExchangeId difference; a GUID only the upload
 // has does not soften it.
