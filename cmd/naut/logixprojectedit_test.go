@@ -496,7 +496,8 @@ func TestLogixOnlineProjectMadeTagInDoubt(t *testing.T) {
 	if code != 1 || len(f.imports) != 1 || strings.Contains(out, "done and verified") {
 		t.Fatalf("exit %d, %d import(s):\n%s%s", code, len(f.imports), out, stderr)
 	}
-	wantAll(t, stderr, "OUTCOME UNKNOWN", "tag Line.Extra, made by this edit, does not hold what was sent, and no routine writes it: 500 → 0")
+	wantAll(t, stderr, "OUTCOME UNKNOWN", "tag Line.Extra, made by this edit, does not hold what was sent, and no routine writes it: 500 → 0",
+		"A tag this edit makes that the controller does not hold then is not made online again: that needs a download")
 	if b := baseOf(t, proj); b.Routines["Line/Calc"].Sent == nil || len(b.SentTags) != 1 {
 		t.Errorf("the base lost the note of what was sent: %+v, %v", b.Routines["Line/Calc"], b.SentTags)
 	}
@@ -547,6 +548,28 @@ func TestLogixOnlineProjectMadeTagRefused(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A refused import that made a timer all the same, its preset dropped: the
+// next plan does not know who set the preset, and refuses it by name.
+func TestLogixOnlineProjectMadeTagRefusedPresetDropped(t *testing.T) {
+	up := splitUpload(t)
+	proj := lineProject(t, up)
+	editProject(t, proj, "Line_Ladder.ld", "    T1 : TON;\n", "    T1 : TON;\n    NewT : TON;\n")
+	editProject(t, proj, "Line_Ladder.ld", "END_LD", "\n  RUNG r2\n    Run NewT:TON(PT := T#60S)\nEND_LD")
+	f := newLineController(t, up)
+	f.failImport, f.tagsAnyway = `{"ok":false,"error":{"kind":"operation_failed","message":"the import was cancelled due to errors"},"events":[]}`, true
+	drop := regexp.MustCompile(`(?s)(<Tag Name="NewT".*?)\[0,60000,0\](.*?Name="PRE" DataType="DINT" Radix="Decimal" Value=")60000`)
+	f.onUpload = func() { f.running = drop.ReplaceAllString(f.running, "${1}[0,0,0]${2}0") }
+	if out, stderr, code := f.edit(proj); code != 1 || !strings.Contains(stderr, "It made tag Line.NewT all the same") {
+		t.Fatalf("exit %d:\n%s%s", code, out, stderr)
+	}
+	f.failImport, f.tagsAnyway, f.onUpload = "", false, nil
+	out, stderr, code := f.edit(proj)
+	if code != 1 || len(f.imports) != 0 {
+		t.Fatalf("exit %d, %d import(s):\n%s%s", code, len(f.imports), out, stderr)
+	}
+	wantAll(t, stderr, "online edit refused, nothing sent: Line.NewT.PRE is 0 on the controller and 60000 in the project, and which of them changed it is not known")
 }
 
 // An edit that made a tag, taken back in Studio: the tag stays on the

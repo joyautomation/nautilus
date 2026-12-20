@@ -297,6 +297,9 @@ func (up *PreparedEdit) send(ctx context.Context, o Options, e ProjectEdit, rep 
 	}
 	if ou := (*OutcomeUnknownError)(nil); errors.As(err, &ou) {
 		ou.Check = checkRoutine(name)
+		if len(p.Tags) > 0 {
+			ou.Check += ". A tag this edit makes that the controller does not hold then is not made online again: that needs a download"
+		}
 		return err
 	}
 	if err != nil {
