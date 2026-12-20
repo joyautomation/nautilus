@@ -1620,9 +1620,8 @@ any other value.
 path and say `downloads: allowed`. Without `--comm-path` it downloads to
 the manifest's path, through the manifest's logixd by default, and, with
 `target.logix.serial` set, it reads the controller's serial first and
-refuses another unit or a serial it cannot read (exit status 1). This
-command shows no plan and still goes in one command; for a download you
-review first, use `naut logix deploy --download`.
+refuses another unit or a serial it cannot read (exit status 1). It takes
+two commands too: see [Restoring a whole project](#restoring-a-whole-project).
 
 #### Its audit entry
 
@@ -1732,6 +1731,12 @@ confirms it, sends nothing and exits with status 1. A script that downloaded
 in one command now takes two: `naut logix deploy --download` for the plan,
 then, once someone has read it, the command it ends with.
 
+**Breaking (v0.24):** `naut logix download --yes --confirm NAME project.ACD`
+without `--plan` no longer downloads either. It prints what the controller
+would lose and the command that confirms it, sends nothing and exits with
+status 1. It now refuses a safety controller, and pending online edits unless
+you pass `--discard-edits`.
+
 `--program-mode` puts the controller in Program mode as a step of its
 own, and reads the mode back. A controller that stays in Run (its
 keyswitch in RUN) is refused, nothing downloaded and still running. The
@@ -1782,16 +1787,73 @@ value for it, or create it on the controller first), and a setting whose
 place in the tag's packed data is not known (a `BOOL` pin's, an Add-On
 Instruction's parameter: keep the controller's value in the source).
 
-`naut logix download <project.ACD>`, which sends a Logix Designer project
-as it is, shows no plan and goes in one command. It needs
-`--yes --confirm <controller>` too, and
-`--project <dir>`: a project whose `target.logix` names the controller
-(`controller:` is the ACD's name, `comm-path:` is where it goes; a
+#### Restoring a whole project
+
+`naut logix download <project.ACD>` sends a Logix Designer project as it
+is: a backup, or one made in Studio. Nothing on the controller is kept, so
+it goes in two commands (new in v0.24):
+
+```bash
+naut logix download --project line backup.ACD
+naut logix download --yes --program-mode --project line --confirm DemoLine --plan 9c938026f3647f31-tqch6c backup.ACD
+```
+
+The first uploads the controller, prints the plan and sends nothing (exit
+status 2). The plan names the controller (name, processor, serial, mode) and
+the file, and then what the download does: what only the controller has and
+**loses** (tasks, programs, routines, tags, types, modules), what the file has
+otherwise, the online edits pending on the controller, the tags that are
+forced, and how many tags differ in their value alone. Every tag starts at
+the file's value. An export does not say whether forces are enabled, and the
+plan says so. It ends with the second command.
+
+Source-protected code can't be read, and Logix can encode the same code
+differently in another export. So the plan compares what stands in the clear (the
+header with a block's revision and edit date, its parameters, its texts) and
+counts the rest: `source-protected: 3 on both sides, whether their code is the same
+can't be told`. A change to such code after the plan shows in the token only when the
+header changes with it, and otherwise in the change counters (`target.logix.host`).
+
+The plan also keeps what is on the controller now, as an ACD with its values,
+and prints where: `$XDG_STATE_HOME/nautilus/<project>/logix-before/`
+(`~/.local/state/...` without that variable), or the directory `--keep` names.
+The second command keeps a fresh one right before it sends, says where it is
+when it ends, and sends nothing when it can't write it. It ends with
+the command that plans putting that file back.
+
+The token (`--plan`) holds for 15 minutes, and only for this file, these
+options and the controller as the plan read it: its logic, modules, tag set,
+pending edits, forces, identity, and whether it runs, never a tag's value. With
+`target.logix.host` set it also covers the change counters, which are read once
+more just before the send. `--yes` without `--plan`, or with a token that no longer holds, prints the
+new plan and its command, sends nothing and exits with status 1.
+
+The plan is refused, and no token lets it through, when:
+
+- the controller, or the file, is a safety project: use Logix Designer;
+- the file is for another processor (a controller with no project is asked for
+  its own), or `target.logix.serial` pins another
+  unit;
+- online edits are pending on the controller, unless you pass
+  `--discard-edits`;
+- the controller holds a project of another name than the file's, unless you
+  name it with `--replaces NAME`. This also lets a file of another name go to
+  the controller your `target.logix.controller` names.
+
+A controller with no project has nothing to lose: the plan says so, and its
+token still covers the file and the unit. This case has not been tried on a
+real controller, and the plan says that too.
+
+When the controller's mode can't be read, the plan tells you to take it that it
+runs and stops. If it can be read before the send and the controller runs, the
+download is refused and you plan again.
+
+It needs `--project <dir>`: a project whose `target.logix` names the
+controller (`controller:` is the ACD's name, `comm-path:` is where it goes; a
 `--comm-path` is refused when it is not the target's) and says
-`downloads: allowed`. Without one it is refused, nothing sent, exit
-status 4. The name is checked against the controller (uploaded first) and
-the project before anything is sent, and a project for another controller
-or processor is refused.
+`downloads: allowed`. Without one it is refused, nothing sent, exit status 4.
+The controller stays in Program mode afterwards, and this command does not
+read it back.
 A download call that fails is **OUTCOME UNKNOWN**: the controller may hold
 part of the project and be stopped in Program mode, so check what it runs
 before anything else. Only the SDK's refusal of a plain download to a

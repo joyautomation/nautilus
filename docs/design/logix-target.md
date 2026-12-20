@@ -594,7 +594,12 @@ the VM as its starting point.
 - `naut logix pull` — upload → normalize → workspace.
 - `naut logix diff` / `--check` — drift gate for CI, mirroring
   `naut pull --check`.
-- `naut logix download` — gated, confirmed, mode-checked.
+- `naut logix download` — gated, confirmed, mode-checked. In two runs since
+  v0.24: the first uploads the controller, prints what the ACD would replace
+  (logix/deploy/acddownload.go) and keeps the upload, the second needs that
+  plan's token. The token carries its own time (15 minutes): restoring the
+  project the controller already runs leaves nothing else to tell the second
+  restore from the first. logixd does not check it.
 
 ### Phase 3 — `lang/l5x`, the reader (pure Go, no Windows)
 

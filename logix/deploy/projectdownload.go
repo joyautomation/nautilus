@@ -406,17 +406,12 @@ func downloadRefusals(p *OntoPlan, uf *l5x.File, raw []byte) []string {
 	for _, it := range p.Differing {
 		out = append(out, fmt.Sprintf("%s differs from the project as it did at the import (%s): a download replaces it, so make the two the same, here or in Studio", it.Name, strings.Join(it.Details, "; ")))
 	}
-	l, err := layoutOf(raw)
+	edited, err := editedRoutines(uf, raw)
 	if err != nil {
 		return append(out, "the controller's export: "+err.Error())
 	}
-	for _, pg := range uf.Controller.Programs {
-		for _, r := range pg.Routines {
-			at, ok := l.routines[strings.ToLower(pg.Name+"/"+r.Name)]
-			if !ok || editMarkRe.Match(raw[at.start:at.end]) {
-				out = append(out, fmt.Sprintf("routine %s/%s has pending or test edits on the controller: accept or cancel them in Studio first", pg.Name, r.Name))
-			}
-		}
+	for _, r := range edited {
+		out = append(out, fmt.Sprintf("routine %s has pending or test edits on the controller: accept or cancel them in Studio first", r))
 	}
 	if forceRe.Match(raw) {
 		out = append(out, "the controller's upload holds forced values: remove the forces in Studio first; a download of such a project does not carry them")

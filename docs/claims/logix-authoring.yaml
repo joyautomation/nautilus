@@ -1311,11 +1311,10 @@ claims:
       refused: the plan is printed and the download refused, nothing sent,
       exit status 4. Allowed, it still needs --confirm with the
       controller's name, whatever the mode, and every check of the
-      download still applies; `naut logix deploy --download --yes` also
-      needs the token of a plan an earlier run printed (--plan), and
-      without one prints the plan and the command that confirms it, sends
-      nothing and exits 1 (`naut logix download` has no plan and goes in
-      one command); a --comm-path that is not the target's is
+      download still applies; both also need the token of a plan an
+      earlier run printed (--plan), and without one print the plan and
+      the command that confirms it, send nothing and exit 1; a
+      --comm-path that is not the target's is
       refused, and so is a logixd that is not target.logix.agent when the
       manifest sets one. A loud DOWNLOAD CONFIRMED BY FLAGS line naming
       the controller, its path and the logixd goes out after the build
@@ -2236,3 +2235,43 @@ claims:
     tests:
       - go ./logix/writer TestAllTagsSkipsWhatLogixCannotCarry
       - go ./cmd/naut TestLogixTagNotWritten
+  - id: LGA-097
+    claim: >-
+      `naut logix download` of an ACD goes in two runs. The first uploads
+      the controller, prints what the download loses, replaces and adds,
+      the pending online edits, the forced tags, the count of values that
+      differ alone and what it cannot check, and sends nothing. The second
+      needs that plan's token, good for 15 minutes and only for the same
+      file, options and controller (logic, modules, pending edits, forces,
+      identity, run state and, with target.logix.host, change counters;
+      never a tag's value). A safety controller or project, another
+      processor and another pinned serial are refused whatever the token;
+      pending edits without --discard-edits and a project of another name
+      without --replaces too. The controller's own project is kept as an
+      ACD before anything is sent, or nothing is.
+    source: "#restoring-a-whole-project"
+    tests:
+      - go ./logix/deploy TestACDPlanSaysWhatIsLost
+      - go ./logix/deploy TestACDPlanTokenGoesStale
+      - go ./logix/deploy TestACDPlanTokenHoldsPendingEdits
+      - go ./logix/deploy TestACDPlanRefusals
+      - go ./logix/deploy TestACDPlanOfAnEmptyController
+      - go ./logix/deploy TestACDPlanProtectedItems
+      - go ./logix/deploy TestACDPlanEmptyControllersProcessor
+      - go ./logix/deploy TestACDPlanRecheck
+      - go ./cmd/naut TestLogixDownloadPlansFirst
+      - go ./cmd/naut TestLogixDownloadKeepsTheControllersProjectFirst
+      - go ./cmd/naut TestLogixDownloadToAnEmptyController
+      - go ./cmd/naut TestLogixDownloadReplacesAnotherProject
+      - go ./cmd/naut TestLogixDownloadOptInCoversItsController
+      - go ./cmd/naut TestLogixDownloadChecksTheModeBeforeTheSend
+    partial: true
+    note: >-
+      In CI against a fake agent. On an Echo controller (v38, 2026-12-20) a
+      plan held while the controller ran and its download read back with
+      the same logic; a used token, and one from before an online edit,
+      were refused with nothing sent; an edit accepted but not assembled
+      was named, refused, and lost only with --discard-edits. An empty or
+      a safety controller was not tried. Forces neither: that an upload
+      shows a forced tag by a ForceData element is taken from the format,
+      not seen on a controller.

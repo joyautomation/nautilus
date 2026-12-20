@@ -454,6 +454,26 @@ logix-ons-storage-name: A Logix import of an export the Logix writer made keeps 
 
 #1998: `naut logix write` writes a BOOL assigned TRUE or FALSE in a ladder rung (a tag, a bit of a word, a structure member, an Add-On Instruction's parameter) as a latch or unlatch (OTL/OTU) that holds the target while the rung is false, where it used to write a MOVE the controller's build refuses for a member; a BOOL assigned from anything else is refused by name. Remove this line after that release.
 
+logix-acd-download-plan: the first release where `naut logix download` of an
+ACD needs its plan. Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries this line, first (before #1986's):**
+  - **BREAKING: `naut logix download --yes --confirm NAME project.ACD` no longer
+    downloads in one command.** Restore and commissioning scripts are affected:
+    they now get the plan and the command that confirms it, nothing sent, exit
+    status 1. It takes two commands:
+    `naut logix download --project DIR project.ACD` prints what the controller
+    would lose and a token, and
+    `naut logix download --yes --program-mode --project DIR --confirm NAME --plan TOKEN project.ACD`
+    sends it, within 15 minutes. It now refuses a safety controller or a safety
+    project outright, and pending online edits unless you pass
+    `--discard-edits`; `--replaces NAME` replaces a project of another name.
+    What was on the controller is kept as an ACD, and the command says where
+    (`--keep DIR` to choose). A download to a controller with no project has
+    not been tried on a real one.
+
+After that release, remove this paragraph.
+
 #1986: the first release where a one-file Logix download confirmed by
 flags needs its plan. Before its tag:
 
@@ -463,9 +483,7 @@ flags needs its plan. Before its tag:
     one command are affected: they now get the plan and the command that
     confirms it, nothing sent, exit status 1. Run `naut logix deploy
     --download` first, read the plan, then run the command it ends with
-    (`--confirm NAME --plan TOKEN`). `naut logix download` of an ACD shows
-    no plan and still goes in one command; `naut logix deploy --download`
-    is the reviewed way. VS Code's Download Project is unchanged.
+    (`--confirm NAME --plan TOKEN`). VS Code's Download Project is unchanged.
 
 After that release, remove this paragraph.
 

@@ -893,13 +893,17 @@ func (e *ModeChangedError) Error() string {
 	if now == "" {
 		now = "a mode that could not be read"
 	}
+	if e.Plan == "" {
+		return fmt.Sprintf("the plan could not read the controller's mode, and it is in %s now: nothing sent; plan again and confirm what it says", now)
+	}
 	return fmt.Sprintf("the controller was in %s mode for the plan and is in %s now: nothing sent; plan again and confirm what it says", e.Plan, now)
 }
 
 // modeMoved refuses a download whose controller left its plan's state.
-// A plan made on an unread mode already asked for the name typed.
+// One made on an unread mode did not know that the download stops a running
+// controller: it holds only while that controller is stopped, or still unread.
 func modeMoved(plan, now string) error {
-	if runState(plan) == "unread" || runState(plan) == runState(now) {
+	if runState(plan) == runState(now) || runState(plan) == "unread" && !inRun(now) {
 		return nil
 	}
 	return &ModeChangedError{Plan: plan, Now: now}
