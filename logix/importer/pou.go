@@ -127,10 +127,14 @@ type decl struct {
 // pou is one emitted POU: a PROGRAM per routine, a FUNCTION_BLOCK per
 // Add-On Instruction.
 type pou struct {
-	kind     string // "PROGRAM" | "FUNCTION_BLOCK"
-	name     string
-	header   []string // comment lines under the POU line
-	pragma   string   // the (* @logix ... *) text on the line above the POU line
+	kind   string // "PROGRAM" | "FUNCTION_BLOCK"
+	name   string
+	header []string // comment lines under the POU line
+	pragma string   // the (* @logix ... *) text on the line above the POU line
+	// aoi and lost: for a block, the definition it comes from and the names
+	// of its local tags no declaration was made for (not-carried).
+	aoi      *l5x.AddOnInstruction
+	lost     map[string]bool
 	decls    []*decl
 	declIdx  map[string]*decl
 	rungs    []outRung
@@ -561,6 +565,18 @@ func (im *importer) declareUnused(sc *scope, tags []*l5x.Tag, p *pou, unit strin
 		if sc.named[strings.ToLower(t.Name)] {
 			continue
 		}
+		// The block is here without this local: a write that sends the
+		// block would take it out of the controller's (not-carried).
+		markLost := func(p *pou) {
+			if p.aoi == nil {
+				return
+			}
+			if p.lost == nil {
+				p.lost = map[string]bool{}
+			}
+			p.lost[strings.ToLower(t.Name)] = true
+			p.pragma = aoiPragmaText(p.aoi, im.sealedLocals(p.aoi, p.lost))
+		}
 		f := sc.lookup(t.Name)
 		if f == nil || f.tag != t {
 			continue
@@ -571,6 +587,7 @@ func (im *importer) declareUnused(sc *scope, tags []*l5x.Tag, p *pou, unit strin
 			for _, o := range tags {
 				if o != t && strings.EqualFold(l5x.Ident(o.Name), f.name) {
 					im.proj.note(sc.owner, -1, "tag", fmt.Sprintf("%s: no %s names it, and it is not carried: its nautilus name %s is %s's", t.Name, unit, f.name, o.Name))
+					markLost(p)
 					break
 				}
 			}
@@ -578,10 +595,12 @@ func (im *importer) declareUnused(sc *scope, tags []*l5x.Tag, p *pou, unit strin
 		}
 		if f.refused != nil {
 			im.proj.note(sc.owner, -1, "tag", t.Name+": no "+unit+" names it, and it is not carried: "+f.refused.text)
+			markLost(p)
 			continue
 		}
 		if !im.declareFound(sc, p, f, "") {
 			im.proj.note(sc.owner, -1, "tag", fmt.Sprintf("%s (%s): no %s names it, and nautilus has no declaration for its type, so it is not carried", t.Name, logixTypeOf(t), unit))
+			markLost(p)
 			continue
 		}
 		added = true
@@ -724,7 +743,7 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 		return
 	}
 	sc.enableOut = eno
-	p := &pou{kind: "FUNCTION_BLOCK", name: l5x.Ident(a.Name), gap: aoiScanGap(a), pragma: aoiPragmaText(a, im.sealedLocals(a))}
+	p := &pou{kind: "FUNCTION_BLOCK", name: l5x.Ident(a.Name), gap: aoiScanGap(a), pragma: aoiPragmaText(a, im.sealedLocals(a, nil)), aoi: a}
 	if p.gap != "" {
 		im.proj.note(owner, -1, "aoi-scan", p.gap)
 	}
@@ -1487,10 +1506,13 @@ func aoiPragmaText(a *l5x.AddOnInstruction, notCarried string) string {
 // Instruction of the export, "H : Sealed1, K : Sealed2[4]": the export holds
 // such a type encoded, so nautilus has nothing to declare the tag with, and
 // the block goes into the project without it.
-func (im *importer) sealedLocals(a *l5x.AddOnInstruction) string {
+//
+// lost names more of a's locals (lower case) that nothing declared, a
+// CONTROL no rung names: the block is without them as well.
+func (im *importer) sealedLocals(a *l5x.AddOnInstruction, lost map[string]bool) string {
 	var out []string
 	for _, t := range a.LocalTags {
-		if slices.ContainsFunc(im.file.Controller.EncodedAOIs, func(e *l5x.EncodedAOI) bool { return strings.EqualFold(e.Name, t.DataType) }) {
+		if lost[strings.ToLower(t.Name)] || slices.ContainsFunc(im.file.Controller.EncodedAOIs, func(e *l5x.EncodedAOI) bool { return strings.EqualFold(e.Name, t.DataType) }) {
 			out = append(out, t.Name+" : "+logixTypeOf(t))
 		}
 	}

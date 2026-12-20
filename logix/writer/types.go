@@ -37,6 +37,10 @@ type udt struct {
 	Desc    string
 	Members []udtMember
 	Line    int
+	// NotCarried names the members the controller's type has and this one
+	// is without ("Hm : Hidden1"): the import had no declaration for their
+	// type. A write that sends the type is refused (refuseUnsendable).
+	NotCarried string
 	// Start is a value of the type as the runtime starts it (ir.Zero:
 	// every member's declared initial value, `SpeedSP : REAL := 50.0;`,
 	// else its type's zero), for the data of every tag of the type.
@@ -111,6 +115,9 @@ func (lw *lowered) resolveType(name string, line int, use string) (*udt, bool) {
 	lw.types[key] = nil // guards recursion
 	src := lw.typeSrc[key]
 	u := &udt{Name: td.Name, Line: td.Pos.Line, Desc: src.trailingComment(td.Pos.Line)}
+	if pf, has := lw.pragmaAt(src.src, td.Pos.Line); has && pf.Kind == "type" {
+		u.NotCarried = pf.NotCarried
+	}
 	// STRUCT EXTENDS is flattened: a Logix UDT has no inheritance, so it
 	// gets the base's members first, then its own. A chain that cannot be
 	// flattened (a missing or non-struct base, a cycle, a member that repeats

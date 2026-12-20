@@ -51,7 +51,9 @@ type Attrs struct {
 	// all five header keys, and an empty one means the attribute was not
 	// in the export (the writer leaves it out, never invents it).
 	HeaderSet bool
-	// NotCarried, on a FUNCTION_BLOCK, names the local tags of the
+	// NotCarried, on a STRUCT type, names the members of the controller's
+	// type that nautilus has no declaration for ("Hm : Hidden1"); on a
+	// FUNCTION_BLOCK, the local tags of the
 	// controller's Add-On Instruction that nautilus has no declaration for,
 	// with their types: "H : Sealed1, K : Sealed2[4]". The importer states
 	// it, and the writer does not write a project that would send the block
@@ -76,7 +78,7 @@ type Found struct {
 	Bind int // the declaration line it binds to
 	// FB is true when it binds to a FUNCTION_BLOCK line.
 	FB bool
-	// Kind is what the declaration is: "fb", "member", "param", "local" or
+	// Kind is what the declaration is: "fb", "type", "member", "param", "local" or
 	// "tag" (a program's own VAR).
 	Kind string
 	// Keys are the keys it states, in order.
@@ -93,11 +95,12 @@ func (e Error) Error() string { return fmt.Sprintf("line %d: %s", e.Line, e.Msg)
 
 var (
 	// rungHeadRe is a RUNG header up to its header comment.
-	rungHeadRe = regexp.MustCompile(`(?i)^\s*RUNG(\s+[A-Za-z_][A-Za-z0-9_]*)?\s*$`)
-	revisionRe = regexp.MustCompile(`^[0-9]+\.[0-9]+$`)
-	declRe     = regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_]*(\s*,\s*[A-Za-z_][A-Za-z0-9_]*)*)\s*:([^=]|$)`)
-	fbRe       = regexp.MustCompile(`(?i)^\s*FUNCTION_BLOCK\s+[A-Za-z_]`)
-	radixes    = []string{"Decimal", "Hex", "Binary", "Octal", "ASCII", "Float", "Exponential", "Date/Time", "Date/Time (ns)"}
+	rungHeadRe   = regexp.MustCompile(`(?i)^\s*RUNG(\s+[A-Za-z_][A-Za-z0-9_]*)?\s*$`)
+	revisionRe   = regexp.MustCompile(`^[0-9]+\.[0-9]+$`)
+	declRe       = regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_]*(\s*,\s*[A-Za-z_][A-Za-z0-9_]*)*)\s*:([^=]|$)`)
+	structOpenRe = regexp.MustCompile(`(?i)^\s*[A-Za-z_][A-Za-z0-9_]*\s*:\s*STRUCT\b`)
+	fbRe         = regexp.MustCompile(`(?i)^\s*FUNCTION_BLOCK\s+[A-Za-z_]`)
+	radixes      = []string{"Decimal", "Hex", "Binary", "Octal", "ASCII", "Float", "Exponential", "Date/Time", "Date/Time (ns)"}
 )
 
 type comment struct {
@@ -176,6 +179,9 @@ func Scan(src string) ([]Found, []Error) {
 				continue
 			}
 			kind = ctxs[bind-1]
+			if kind == "" && structOpenRe.MatchString(decl) {
+				kind = "type" // `Name : STRUCT`, where a TYPE begins
+			}
 		default:
 			errs = append(errs, Error{c.line, c.col, "@logix binds to nothing: line " + fmt.Sprint(bind) + " is not a declaration (a member or variable, or FUNCTION_BLOCK)"})
 			continue
@@ -244,6 +250,7 @@ func isAttrPragma(body string) bool {
 
 var allowedKeys = map[string][]string{
 	"fb":     {"revision", "vendor", "class", "description", "created-by", "created-date", "edited-by", "edited-date", "software-revision", "not-carried"},
+	"type":   {"not-carried"},
 	"member": {"external-access", "radix", "hidden", "bit"},
 	"param":  {"external-access", "radix", "required", "visible", "enable-out"},
 	"local":  {"external-access", "radix", "pre-of"},
@@ -268,7 +275,7 @@ var keyNames = func() []string {
 	return out
 }()
 
-var kindName = map[string]string{"fb": "a FUNCTION_BLOCK", "member": "a UDT member", "param": "a block parameter", "local": "a block local", "tag": "a program tag"}
+var kindName = map[string]string{"fb": "a FUNCTION_BLOCK", "type": "a STRUCT type", "member": "a UDT member", "param": "a block parameter", "local": "a block local", "tag": "a program tag"}
 
 var (
 	sectionRe = regexp.MustCompile(`(?i)^\s*(VAR(?:_[A-Z_]+)?)\b`)

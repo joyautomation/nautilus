@@ -467,6 +467,10 @@ After that release, remove this paragraph.
 
 An imported structured-text routine now spells a member named like an IEC keyword as its declaration is (`Constant.To` is `Constant_.To_`), where it used to leave it, so `naut check` failed; a word inside a comment or a string literal is no longer respelled, and `naut logix write` gives back the controller's text. Re-import to get it. Remove this line after that release.
 
+A user-defined type with a member of a type nautilus cannot declare (an Add-On Instruction's, a source-protected one), and an Add-On Instruction with a local tag it left out (a CONTROL no rung names), now says so in the project (`@logix not-carried`), and every write that would send the type or block (`naut logix write`, a deploy, a download) is refused naming it, the member and its type; it used to be written one member short with exit 0. A write of routines only (`--onto`, an online edit) is not affected. A project imported by an earlier release has no note, so a write still sends the type or block short until it has one; a re-import overwrites edited programs, so import into a fresh directory and copy the `@logix not-carried` line over, or add `(* @logix not-carried: "Name : Type" *)` by hand directly above the STRUCT (or the block). Remove this line after that release.
+
+A ladder or ST `out => tag` of a builtin's integer output with no declared width (LOCAL_TIME's YEAR, a counter's CV) into a SINT, USINT or INT now stores what `tag := fb.out` does, the value cut to the tag's width; it used to store it whole, a value the tag cannot hold. What check accepts is unchanged. Remove this line after that release.
+
 #1894: the first release where a tag-value write to a running Logix
 controller needs `target.logix.writes`. Before its tag:
 
@@ -486,6 +490,8 @@ controller needs `target.logix.writes`. Before its tag:
 After that release, remove this paragraph.
 
 #2000: `naut logix write` copies a ladder `LOCAL_TIME` call's `PIN => tag` outputs right after its clock read (MOVE, and a DIV by 1000 for MILLISECOND), so a rung that is false leaves the tag alone; it used to write the clock read and drop the copy without a word. A target the data box `{ tag := out }` would refuse (a BOOL, a SINT or INT, a number or expression, MILLISECOND into a REAL), an output the instance has not, an input and an ST `lt(YEAR => D)` are refused by name. Remove this line after that release.
+
+#2001: `naut logix write` and the variables panels read a declaration whole, up to its `;`, so a name, its colon, its type or a comma on another line is no longer dropped without a word; a panel deletes only a declaration it can cut on its own line and says why when it cannot. Remove this line after that release.
 
 #1912: the first release where the Logix writer writes a mid-rung coil
 and checks the right rail. Before its tag:

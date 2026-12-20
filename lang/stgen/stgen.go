@@ -112,6 +112,9 @@ type StructDef struct {
 	Base    string
 	Fields  []FieldDef
 	Comment string
+	// Pragma, when set, is a pragma comment on the line above the type
+	// (`(* Pragma *)`), for a target that reads attributes there.
+	Pragma string
 }
 
 // Struct builds a UDT from ordered fields.
@@ -132,6 +135,9 @@ func (s *StructDef) renderBody() string {
 	extends := ""
 	if s.Base != "" {
 		extends = " EXTENDS " + s.Base
+	}
+	if s.Pragma != "" {
+		fmt.Fprintf(&b, "  (* %s *)\n", s.Pragma)
 	}
 	fmt.Fprintf(&b, "  %s : STRUCT%s%s\n", s.Name, extends, trailingComment(s.Comment, "  "))
 	for _, f := range s.Fields {

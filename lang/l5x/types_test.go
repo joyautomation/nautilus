@@ -38,8 +38,12 @@ func TestTypesRendersUserUDTs(t *testing.T) {
 	if len(unresolved) != 1 || unresolved[0] != "REF_TO_AXIS_VIRTUAL" {
 		t.Errorf("unresolved = %v, want just the opaque motion handle", unresolved)
 	}
-	if strings.Contains(src, "Axis") {
+	if regexp.MustCompile(`(?m)^\s*Axis\b`).MatchString(src) {
 		t.Errorf("a member of an unrenderable type must be omitted, not guessed:\n%s", src)
+	}
+	// ... and the type says it is without it, so a write can refuse to send it.
+	if !strings.Contains(src, `(* @logix not-carried: "Axis : REF_TO_AXIS_VIRTUAL" *)`+"\n  Analog_Input : STRUCT") {
+		t.Errorf("the type does not name the member it is without:\n%s", src)
 	}
 }
 
