@@ -723,6 +723,54 @@ func TestSelfCheckSpellings(t *testing.T) {
 
 // The import's guards for TT and the en_ helper, both ways: a timer whose
 // bits something else writes, or that a TOF runs, keeps its XIC(t.TT); an
+
+// The TT guard sees a timer's status bits written through an alias (of a
+// bit, of the whole timer, an alias of an alias), and a timer a structured
+// text routine names: then the TT rung is kept as its Logix text. A read
+// of another member there, or an alias of another timer's bit, leaves it.
+func TestSelfCheckTTGuardThroughAliasesAndText(t *testing.T) {
+	alias := func(name, of string) string {
+		return `<Tag Name="` + name + `" TagType="Alias" Radix="Decimal" AliasFor="` + of + `" ExternalAccess="Read/Write"/>` + "\n"
+	}
+	st := func(text string) string {
+		return `<Routine Name="Sub" Type="ST"><STContent><Line Number="0"><![CDATA[` + text + `]]></Line></STContent></Routine>` + "\n"
+	}
+	tags := []string{"a:BOOL", "y:BOOL", "y2:DINT", "z:BOOL", "t:TIMER=1000", "u:TIMER=1000"}
+	for _, c := range []struct {
+		name, tags, routine, write string
+		kept                       bool
+	}{
+		{"an alias of its DN", alias("tDone", "t.DN"), "", "XIC(z)OTE(tDone);", true},
+		{"an alias of an alias of its TT", alias("tRun", "t.TT") + alias("tRun2", "tRun"), "", "XIC(z)OTE(tRun2);", true},
+		{"an alias of the whole timer", alias("tAll", "t"), "", "XIC(z)OTE(tAll.EN);", true},
+		{"an alias of another timer's DN", alias("uDone", "u.DN"), "", "XIC(z)OTE(uDone);", false},
+		{"structured text writes its DN", "", st("t.DN := 1;"), "XIC(z)OTE(y);", true},
+		{"structured text names the whole timer", "", st("TONR(t);"), "XIC(z)OTE(y);", true},
+		{"structured text reads its ACC", "", st("y2 := t.ACC;"), "XIC(z)OTE(y);", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			doc := string(miniL5X(tags, "XIC(a)TON(t,?,?);", "XIC(t.TT)OTE(y);", c.write))
+			doc = strings.Replace(doc, "</Tags>\n<Programs>", c.tags+"</Tags>\n<Programs>", 1)
+			doc = strings.Replace(doc, "</Routine>\n</Routines>", "</Routine>\n"+c.routine+"</Routines>", 1)
+			f, err := l5x.Parse([]byte(doc))
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := Import(f, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			src := string(p.Files["Main.ld"])
+			if src == "" {
+				src = string(p.Files["Main_MainRoutine.ld"])
+			}
+			if got := strings.Contains(src, "self-check: rung 1 comes back as XIC(t.EN)XIO(t.DN)OTE(y)"); got != c.kept {
+				t.Errorf("kept by the self-check: %v, want %v\n%s", got, c.kept, src)
+			}
+		})
+	}
+}
+
 // en_ helper anything else names keeps its name.
 func TestSelfCheckGuards(t *testing.T) {
 	tags := []string{"a:BOOL", "y:BOOL", "z:BOOL", "t:TIMER=1000", "u:TIMER=1000"}

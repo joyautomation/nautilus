@@ -739,16 +739,51 @@ func ttTimers(r *l5x.Routine, unsafe map[string]bool) map[string]bool {
 
 // ttUnsafe are the timers whose TT the import's lowering (EN and not DN)
 // may not hold for, lower-cased: one a TOF runs anywhere in the export, in
-// a program's ladder or an Add-On Instruction's, and one whose EN, TT or
-// DN, or the whole timer, a rung writes itself (a coil, a box's
-// destination, a one-shot's bit).
+// a program's ladder or an Add-On Instruction's; one whose EN, TT or DN,
+// or the whole timer, a rung writes itself (a coil, a box's destination, a
+// one-shot's bit), also through an alias; and one whose status bits or
+// whole self a structured text, function block diagram or chart names at
+// all (a read is not told from a write there).
 func (im *importer) ttUnsafe() map[string]bool {
 	if im.ttBad != nil {
 		return im.ttBad
 	}
 	im.ttBad = map[string]bool{}
-	visit := func(r *l5x.Routine) {
+	ctrlAlias := map[string]string{}
+	c := im.file.Controller
+	if c != nil {
+		for _, t := range c.Tags {
+			if a := strings.TrimSpace(t.AliasFor); a != "" {
+				ctrlAlias[strings.ToLower(t.Name)] = a
+			}
+		}
+	}
+	mark := func(d string, alias map[string]string) {
+		d = strings.TrimSpace(d)
+		for range 8 { // an alias of an alias
+			base := baseOf(d)
+			a, ok := alias[strings.ToLower(base)]
+			if !ok {
+				a, ok = ctrlAlias[strings.ToLower(base)]
+			}
+			if !ok {
+				break
+			}
+			d = a + d[len(base):]
+		}
+		if t := timerOf(d); t != "" {
+			im.ttBad[t] = true
+		}
+	}
+	visit := func(r *l5x.Routine, alias map[string]string) {
 		if r.Type != "RLL" {
+			text := r.Text
+			if r.Type != "ST" {
+				text = string(r.Raw)
+			}
+			for _, m := range namedRe.FindAllString(text, -1) {
+				mark(m, alias)
+			}
 			return
 		}
 		for _, rg := range r.Rungs {
@@ -772,27 +807,35 @@ func (im *importer) ttUnsafe() map[string]bool {
 					dests = append(dests, in.Args[1])
 				}
 				for _, d := range dests {
-					if t := timerOf(d); t != "" {
-						im.ttBad[t] = true
-					}
+					mark(d, alias)
 				}
 			})
 		}
 	}
-	if c := im.file.Controller; c != nil {
+	if c != nil {
 		for _, p := range c.Programs {
+			alias := map[string]string{}
+			for _, t := range p.Tags {
+				if a := strings.TrimSpace(t.AliasFor); a != "" {
+					alias[strings.ToLower(t.Name)] = a
+				}
+			}
 			for _, r := range p.Routines {
-				visit(r)
+				visit(r, alias)
 			}
 		}
 		for _, a := range c.AOIs {
 			for _, r := range a.Routines {
-				visit(r)
+				visit(r, nil)
 			}
 		}
 	}
 	return im.ttBad
 }
+
+// namedRe is a tag a text names, with its index and one member: t, t[i],
+// t.DN.
+var namedRe = regexp.MustCompile(`[A-Za-z_]\w*(?:\[[^\]]*\])?(?:\.[A-Za-z_]\w*)?`)
 
 // timerOf is the tag a write onto d may be a timer's bits of, lower-cased:
 // t for t, t[i], t.EN, t.TT or t.DN; "" for any other member.
