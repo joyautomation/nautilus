@@ -854,8 +854,12 @@ func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool)
 		if len(partsBefore) == 0 && top {
 			enable = "1"
 		} else {
-			en := "en_" + sanitizeIdent(c.r.Name) + "_" + sanitizeIdent(e.Inst)
-			c.lw.genTag(en, c.r.Line, c.r.Name)
+			en := "en_" + sanitizeIdent(enRung(c.r)) + "_" + sanitizeIdent(e.Inst)
+			marker := ""
+			if n := pragma.EnRung(c.r.Comment); n != "" {
+				marker = pragma.EnRungMarker(n)
+			}
+			c.lw.genTagMarked(en, c.r.Line, c.r.Name, marker)
 			c.pre = append(c.pre, rungOut{Text: join(partsBefore, top) + "OTE(" + en + ")", Source: c.r.Name, Line: c.r.Line})
 			enable = en
 		}

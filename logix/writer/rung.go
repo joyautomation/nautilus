@@ -919,7 +919,20 @@ func sanitizeIdent(s string) string { return pragma.SanitizeIdent(s) }
 // genEdgeTag declares the storage (or output) bit of one of the rung's
 // edges, named after the rung its header's edge-rung marker names, if any.
 func (c *rungCtx) genEdgeTag(name string) {
-	c.lw.genTagMarked(name, c.r.Line, c.r.Name, pragma.EdgeRung(c.r.Comment))
+	marker := ""
+	if n := pragma.EdgeRung(c.r.Comment); n != "" {
+		marker = pragma.EdgeRungMarker(n)
+	}
+	c.lw.genTagMarked(name, c.r.Line, c.r.Name, marker)
+}
+
+// enRung is the rung name the enable helpers of r's calls take: the one
+// its header names (an import's, pragma.EnRung), else its own.
+func enRung(r ld.Rung) string {
+	if n := pragma.EnRung(r.Comment); n != "" {
+		return n
+	}
+	return r.Name
 }
 
 // edgeRung is the rung name the storage bits of r's edges take: the one its
