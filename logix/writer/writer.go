@@ -1114,7 +1114,7 @@ func instanceInit(a *aoiDef, name, text string, external bool, inits map[string]
 }
 
 func (lw *lowered) addTag(t tagDef) {
-	if t.Desc == "" {
+	if t.Desc == "" && !lw.inAOI { // the manifest's descriptions are the controller tags'
 		t.Desc, _, _ = ir.Lookup(lw.opts.Descs, t.Name)
 	}
 	if t.Desc == "" && lw.declName != "" && strings.ToLower(t.Name) == lw.declName {

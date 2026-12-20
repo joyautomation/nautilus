@@ -622,7 +622,7 @@ func isComposite(v any) bool {
 	return false
 }
 
-// declDescription is the description a program variable's declaration gives
+// declDescription is the description a program's or block's variable declaration gives
 // its tag: its trailing comment, the same rule as a UDT member's, less what
 // `naut logix import` says there by itself (l5x.DescriptionOf). A comment
 // counts only after the declaration's `;`; a VAR_EXTERNAL one is none. A line
@@ -632,7 +632,7 @@ func (lw *lowered) declDescription(cs *fbcatalog.CommentSrc, vars []ld.VarDecl, 
 		return "" // the controller tag's description is the tag file's
 	}
 	for _, o := range vars {
-		if o.POU == "" && o.Line == v.Line && !strings.EqualFold(o.Name, v.Name) {
+		if o.POU == v.POU && o.Line == v.Line && !strings.EqualFold(o.Name, v.Name) {
 			return ""
 		}
 	}

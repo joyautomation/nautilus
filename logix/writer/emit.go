@@ -882,6 +882,7 @@ func emitAOIs(b *strings.Builder, lw *lowered, o Options) {
 					req, ext = false, "Read Only"
 				}
 				w(`<Parameter Name="%s" TagType="Base" DataType="%s"%s Usage="%s" Radix="%s" Required="%t" Visible="%t" ExternalAccess="%s">`, attr(p.Name), p.DataType, dims, p.Usage, prx, pflag(p.required, req), pflag(p.visible, true), pext(ext))
+				emitDescription(w, p.Desc)
 				def := paramDefault(p)
 				w(`<DefaultData Format="L5K">`)
 				w(`%s`, cdata(l5kScalar(p.DataType, def)))
@@ -891,6 +892,12 @@ func emitAOIs(b *strings.Builder, lw *lowered, o Options) {
 				w(`</DefaultData>`)
 				w(`</Parameter>`)
 			case "InOut":
+				if p.Desc != "" {
+					w(`<Parameter Name="%s" TagType="Base" DataType="%s"%s Usage="InOut" Required="%t" Visible="%t"%s>`, attr(p.Name), p.DataType, dims, pflag(p.required, true), pflag(p.visible, true), inOutExt(p))
+					emitDescription(w, p.Desc)
+					w(`</Parameter>`)
+					break
+				}
 				w(`<Parameter Name="%s" TagType="Base" DataType="%s"%s Usage="InOut" Required="%t" Visible="%t"%s/>`, attr(p.Name), p.DataType, dims, pflag(p.required, true), pflag(p.visible, true), inOutExt(p))
 			}
 		}
@@ -967,6 +974,7 @@ func emitLocalTag(b *strings.Builder, t tagDef) {
 	} else {
 		w(`<LocalTag Name="%s" DataType="%s"%s ExternalAccess="%s">`, attr(t.Name), t.DataType, dims, ext)
 	}
+	emitDescription(w, t.Desc)
 	if t.AOI && t.AOIData != nil {
 		w(`<DefaultData Format="Decorated">`)
 		writeAOIStructure(w, t.DataType, t.AOIData)
@@ -1322,4 +1330,14 @@ func LocalOnlyModulesXML(processor, major, minor string) string {
 	o := Options{ProcessorType: processor, MajorRev: major, MinorRev: minor}.withDefaults("")
 	lm, _ := localModuleFor(o.ProcessorType, o.MajorRev)
 	return generatedModules(o, lm, false)
+}
+
+// emitDescription writes an element's <Description>, none for "".
+func emitDescription(w func(string, ...any), desc string) {
+	if desc == "" {
+		return
+	}
+	w(`<Description>`)
+	w(`%s`, cdata(desc))
+	w(`</Description>`)
 }

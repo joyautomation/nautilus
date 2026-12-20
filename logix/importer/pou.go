@@ -796,6 +796,11 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 	}
 	sc.enableOut = eno
 	p := &pou{kind: "FUNCTION_BLOCK", name: l5x.Ident(a.Name), gap: aoiScanGap(a), pragma: aoiPragmaText(a, im.sealedLocals(a, nil)), aoi: a}
+	for _, d := range []struct{ what, v string }{{"CreatedDate", a.CreatedDate}, {"EditedDate", a.EditedDate}} {
+		if _, ok := pragma.LogixDate(d.v); !ok {
+			im.proj.note(owner, -1, "aoi-date", fmt.Sprintf("%s %q is in no shape the Logix writer reads (2026-01-01T00:00:00.000Z): not carried, and the write-back has none", d.what, d.v))
+		}
+	}
 	if p.gap != "" {
 		im.proj.note(owner, -1, "aoi-scan", p.gap)
 	}
@@ -829,7 +834,9 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 		if sec == "" {
 			continue
 		}
-		p.declare(decl{Name: l5x.Ident(pr.Name), Type: typ, Section: sec, Init: paramDefault(pr), Comment: firstLine(pr.Description), Pragma: paramPragma(pr, func(s string) { im.proj.note(owner, -1, "radix", s) })})
+		d := decl{Name: l5x.Ident(pr.Name), Type: typ, Section: sec, Init: paramDefault(pr), Pragma: paramPragma(pr, func(s string) { im.proj.note(owner, -1, "radix", s) })}
+		im.describe(owner, &d, pr.Description)
+		p.declare(d)
 	}
 	if eno {
 		// Power leaves the block on ENO, which the body presets to TRUE
@@ -1561,7 +1568,9 @@ func aoiPragmaText(a *l5x.AddOnInstruction, notCarried string) string {
 	}
 	// The header as the export has it, Description included, so the write-
 	// back stamps nothing of its own on an imported definition.
-	at.CreatedBy, at.CreatedDate, at.EditedBy, at.EditedDate = a.CreatedBy, a.CreatedDate, a.EditedBy, a.EditedDate
+	at.CreatedBy, at.EditedBy = a.CreatedBy, a.EditedBy
+	at.CreatedDate, _ = pragma.LogixDate(a.CreatedDate)
+	at.EditedDate, _ = pragma.LogixDate(a.EditedDate)
 	at.SoftwareRev = a.SoftwareRevision
 	at.Description, at.DescriptionSet, at.HeaderSet = a.Description, true, true
 	return at.Text()

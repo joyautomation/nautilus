@@ -82,6 +82,9 @@ type aoiParam struct {
 	AOI *aoiDef
 	// Str marks a string (strings.go): a structure on Logix, so InOut.
 	Str bool
+	// Desc is the parameter's Logix description: its declaration's trailing
+	// comment (declDescription).
+	Desc string
 	// IEC is the declared type (TIME for a DINT of milliseconds); Init
 	// the declared initial value's text, "" for none.
 	IEC  string
@@ -320,6 +323,7 @@ func (c *lowered) aoiParams(block string, vars []ld.VarDecl, line int) ([]aoiPar
 	var params []aoiParam
 	good := true
 	blockSrc, _ := c.blockSource(block)
+	cs := fbcatalog.NewCommentSrc(blockSrc)
 	for _, v := range vars {
 		sec := strings.ToUpper(v.Section)
 		switch sec {
@@ -337,8 +341,9 @@ func (c *lowered) aoiParams(block string, vars []ld.VarDecl, line int) ([]aoiPar
 				}
 				c.declAttrs = &pf
 			}
+			c.declName, c.declDesc = strings.ToLower(v.Name), c.declDescription(cs, vars, v)
 			c.declare(v)
-			c.declAttrs = nil
+			c.declName, c.declDesc, c.declAttrs = "", "", nil
 			continue
 		case "VAR_EXTERNAL":
 			c.diag(ruleFunctionBlock, v.Line, "", "block %s: VAR_EXTERNAL %s has no Logix equivalent (an Add-On Instruction cannot reach a controller tag); promote it to a VAR_INPUT or VAR_IN_OUT", block, v.Name)
@@ -353,7 +358,7 @@ func (c *lowered) aoiParams(block string, vars []ld.VarDecl, line int) ([]aoiPar
 			good = false
 			continue
 		}
-		p := aoiParam{Name: v.Name, Init: strings.TrimSpace(v.Init)}
+		p := aoiParam{Name: v.Name, Init: strings.TrimSpace(v.Init), Desc: c.declDescription(cs, vars, v)}
 		typ := strings.TrimSpace(v.Type)
 		if m := arrayRe.FindStringSubmatch(typ); m != nil {
 			lo, hi := atoiSafe(m[1]), atoiSafe(m[2])
