@@ -145,17 +145,39 @@ func overlaps(x, y string) bool {
 		}
 		x, y = x[len(px[0]):], y[len(py[0]):]
 		switch {
-		case px[1] != "" && py[1] != "" && px[1] != py[1]:
+		case px[1] != "" && py[1] != "" && number(px[1]) != number(py[1]):
 			return false
-		case px[1] == "" && py[1] == "" && literal(px[2]) && literal(py[2]) && strings.ReplaceAll(px[2], " ", "") != strings.ReplaceAll(py[2], " ", ""):
+		case px[1] == "" && py[1] == "" && literal(px[2]) && literal(py[2]) && number(px[2]) != number(py[2]):
 			return false
 		}
 	}
 	return true
 }
 
+// literal reports an index of plain decimal numbers only (1, or 0, 1).
 func literal(index string) bool {
-	return strings.Trim(index, "0123456789, ") == ""
+	for _, n := range strings.Split(index, ",") {
+		if n = strings.TrimSpace(n); n == "" || strings.Trim(n, "0123456789") != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// number is a member name, a bit number or an index as compared: each
+// plain decimal number in it without its leading zeros (Wd.00 is Wd.0).
+func number(s string) string {
+	parts := strings.Split(s, ",")
+	for k, n := range parts {
+		n = strings.TrimSpace(n)
+		if n != "" && strings.Trim(n, "0123456789") == "" {
+			if n = strings.TrimLeft(n, "0"); n == "" {
+				n = "0"
+			}
+		}
+		parts[k] = n
+	}
+	return strings.Join(parts, ",")
 }
 
 // NamesTag is the first of ins that names operand t, nil for none: by any

@@ -56,13 +56,13 @@ func (c *rungCtx) checkLate() bool {
 		}
 	}
 	nMain := len(c.pre) + len(c.segments)
-	// callAt is where the call of inst runs: its last instruction ahead of
-	// the copies, not a reset of it (a call after the one that copies is
-	// refused, calledAgain)
+	// callAt is where the call of inst runs: the last block instruction on
+	// it (a call after the one that copies is refused, calledAgain), not a
+	// COP, a coil or a reset that names the instance
 	callAt := func(inst string) int {
 		at := -1
 		for k, in := range seq {
-			if rungOf[k] < nMain && len(in.Args) > 0 && strings.EqualFold(in.Args[0], inst) && !strings.EqualFold(in.Mnemonic, "RES") {
+			if rungOf[k] < nMain && c.lw.isCall(in, inst) {
 				at = k
 			}
 		}
@@ -95,6 +95,7 @@ func (c *rungCtx) checkLate() bool {
 			switch {
 			case rungOf[j] == nMain+cp.at:
 				copied = append(copied, seq[j])
+			case rungOf[j] > nMain+cp.at: // after the copy on both
 			case copyRung[rungOf[j]] || r != "" && callAt(r) >= 0 && callAt(r) <= k:
 			default:
 				between = append(between, seq[j])
@@ -118,7 +119,7 @@ func (c *rungCtx) checkLate() bool {
 		// the controller copies that store, nautilus the call's value
 		for _, in := range copied {
 			for _, a := range in.Args {
-				if b := l5x.OperandTags(a); len(b) == 0 || b[0] != strings.ToLower(cp.inst) {
+				if b := l5x.OperandTags(a); len(b) == 0 || b[0] != strings.ToLower(cp.inst) || strings.HasSuffix(strings.ToLower(a), ".enablein") {
 					continue
 				}
 				if w := l5x.NamesTag(between, a, c.lw.aliasOf, c.lw.stores); w != nil {
@@ -144,7 +145,7 @@ func (c *rungCtx) checkLate() bool {
 			switch {
 			case rungOf[k] == h:
 				ins, end = append(ins, in), k+1
-			case at < 0 && end >= 0 && rungOf[k] < nMain && len(in.Args) > 0 && strings.EqualFold(in.Args[0], pre.ahead) && !strings.EqualFold(in.Mnemonic, "RES"):
+			case at < 0 && end >= 0 && rungOf[k] < nMain && (c.lw.isCall(in, pre.ahead) || strings.EqualFold(in.Mnemonic, "XIC") && strings.EqualFold(in.Args[0], pre.ahead)):
 				at = k
 			}
 		}
@@ -178,6 +179,19 @@ func (c *rungCtx) checkLate() bool {
 		}
 	}
 	return true
+}
+
+// isCall reports that in is a call of block instance inst: a timer's or a
+// counter's instruction, or an Add-On Instruction's, on it.
+func (lw *lowered) isCall(in *l5x.Instr, inst string) bool {
+	if len(in.Args) == 0 || !strings.EqualFold(in.Args[0], inst) {
+		return false
+	}
+	switch m := strings.ToUpper(in.Mnemonic); m {
+	case "TON", "TOF", "CTU":
+		return true
+	}
+	return lw.aois[strings.ToLower(in.Mnemonic)] != nil
 }
 
 // stores are the operands in may store into (l5x.Written), for a call of

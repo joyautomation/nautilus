@@ -133,6 +133,7 @@ func TestAOICopyThatIsNotTheWritersStays(t *testing.T) {
 		// the target by any road (l5x.NamesTag)
 		{"the target read through an alias", []string{"XIC(A)Tally(Inst,2)GT(CntA,1)OTE(Y);", heldCnt}, 1},
 		{"an element of the target's array at an index a tag gives read", []string{"XIC(A)Tally(Inst,2)GT(Arr[i],1)OTE(Y);", "XIC(Inst.EnableIn)MOVE(Inst.N,Arr[1]);"}, 1},
+		{"the target's element read at an index with a leading zero", []string{"XIC(A)Tally(Inst,2)GT(Arr[01],1)OTE(Y);", "XIC(Inst.EnableIn)MOVE(Inst.N,Arr[1]);"}, 1},
 		{"the copied output stored into on the rung", []string{"XIC(A)Tally(Inst,2)MOVE(0,Inst.N)OTE(Y);", heldCnt}, 1},
 		{"the target indexes an array read on the rung", []string{"XIC(A)Tally(Inst,2)GT(Arr[i],1)OTE(Y);", "XIC(Inst.EnableIn)MOVE(Inst.N,i);"}, 1},
 		{"the target an edge later on the rung reads", []string{"XIC(X)OSR(rt_r1_X,rt_r1_X_Q);", "XIC(A)Tally(Inst,2)XIC(rt_r1_X_Q)OTE(Y);", heldX}, 1},

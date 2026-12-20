@@ -10,7 +10,7 @@ import (
 // next is set) and gives its diagnostics; aliases are the manifest's.
 func lateRung(t *testing.T, rung, next string, aliases map[string]string) []Diag {
 	t.Helper()
-	vars := "q : Tally; q2 : Tally; p : Plain; g : Gate; t : TOF; t2 : TON; k : CTU; t3 : TONR;"
+	vars := "q : Tally; q2 : Tally; p : Plain; g : Gate; t : TOF; t2 : TON; k : CTU; k2 : CTU; t3 : TONR;"
 	src := "PROGRAM P\nVAR_EXTERNAL A, B, F, Y : BOOL; C, D, R, i, Wd : DINT; Arr : ARRAY [0..3] OF DINT; CA, SA : DINT; S, S2 : St; Sa : ARRAY [0..3] OF St; END_VAR\n" +
 		"VAR " + vars + " END_VAR\nLD\n  RUNG r\n    " + rung + "\n"
 	if next != "" {
@@ -56,6 +56,15 @@ func TestRungOrderRefused(t *testing.T) {
 		{"the member an alias stands for", "A " + q + "N => SA) GT(S.a, 1) ( Y )", "and GT(S.a,1), later on this rung, names SA (an alias of S.a)"},
 		{"the copied member stored into", "A " + q + "N => C) { q.N := 0 } ( Y )", "q copies its N to C on a rung after this one, and MOVE(0,q.N), later on this rung, writes q.N: the controller copies that write to C, nautilus the call's value; write q.N on a rung after this one"},
 		{"the copied member a second call's output", "A " + q + "N => C) q2:Tally(Req => q.N) ( Y )", "and Tally(q2,q2.Limit,q.N), later on this rung, writes q.N"},
+		{"a late read with a copy of the instance behind it", "A " + q + "N => C) GT(C, 1) { q2 := q } ( Y )", "and GT(C,1), later on this rung, names C"},
+		{"a late read with a coil on the instance behind it", "A k:CTU(PV := 3, CV => C) GT(C, 1) ( R k ) ( Y )", "k copies its CV to C on a rung after this one, and GT(C,1), later on this rung, names C"},
+		{"a late write with a copy of the instance behind it", "A " + q + "N => C) { C := 0 } { q2 := q } ( Y )", "and MOVE(0,C), later on this rung, names C"},
+		{"a preset copied ahead with a copy of the instance behind it", "A " + q + "N => D) k:CTU(PV := D) { q2 := q } ( Y )", "the rung MOVE(D,k.PRE) runs ahead of this one and reads D, which q copies from its N earlier on this rung"},
+		{"the copied member stored into with a copy of the instance behind it", "A " + q + "N => C) { q.N := 0 } { q2 := q } ( Y )", "and MOVE(0,q.N), later on this rung, writes q.N"},
+		{"the whole instance stored into, a held copy", "A " + q + "Pass => B) { q := q2 } ( Y )", "and COP(q2,q,1), later on this rung, writes q.Pass"},
+		{"a preset copied ahead with a copy of its counter in front", "A { k2 := k } " + q + "N => D) k:CTU(PV := D) ( Y )", "the rung MOVE(D,k.PRE) runs ahead of this one and reads D, which q copies from its N earlier on this rung"},
+		{"an index with a leading zero", "A " + q + "N => Arr[1]) GT(Arr[01], 1) ( Y )", "and GT(Arr[01],1), later on this rung, names Arr[1]"},
+		{"a bit number with a leading zero", "A " + q + "Pass => Wd.0) Wd.00 ( Y )", "and XIC(Wd.00), later on this rung, names Wd.0"},
 		{"a counter's count stored into", "A k:CTU(PV := 1, CV => C) { k.CV := 0 } ( Y )", "and MOVE(0,k.ACC), later on this rung, writes k.ACC"},
 		{"an array the target indexes", "A " + q + "N => i) GT(Arr[i], 1) ( Y )", "and GT(Arr[i],1), later on this rung, names i"},
 		{"an alias of the target", "A " + q + "N => C) GT(CA, 1) ( Y )", "and GT(CA,1), later on this rung, names C"},
@@ -118,6 +127,8 @@ func TestRungOrderPasses(t *testing.T) {
 		{"another literal element", "A " + q + "N => Arr[1]) GT(Arr[2], 1) ( Y )", ""},
 		{"another member than the one an alias stands for", "A " + q + "N => SA) GT(S.b, 1) ( Y )", ""},
 		{"the reset of a block called ahead", "A k:CTU(PV := 3, R := B) " + q + "Pass => B) ( Y )", ""},
+		{"the reset of a block called after the call", "A " + q + "Pass => B) k:CTU(PV := 3, R := B) ( Y )", ""},
+		{"the resets of blocks called ahead and after", "A k:CTU(PV := 3, R := B) " + q + "Pass => B) k2:CTU(PV := 3, R := B) ( Y )", ""},
 		{"another member of the instance stored into", "A " + q + "N => C) { q.Limit := 0 } ( Y )", ""},
 	} {
 		if d := lateRung(t, c.rung, c.next, map[string]string{"CA": "C", "SA": "S.a"}); len(d) > 0 {
