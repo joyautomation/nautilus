@@ -100,7 +100,7 @@ func (im *importer) selfCheck() (map[rungAt]*refusal, map[*l5x.Routine]*finding)
 			rungs, diags, err := writeRoutine(src, "", p.sc.promoted, own, libs...)
 			return writer.BlockWrite{Rungs: rungs, Diags: diags, Err: err}
 		})
-		im.judgeWritten(p, w, bad, found)
+		im.judgeGuarded(p, w, bad, found)
 	}
 	if len(blocks) == 0 {
 		return bad, found
@@ -122,9 +122,30 @@ func (im *importer) selfCheck() (map[rungAt]*refusal, map[*l5x.Routine]*finding)
 				return writer.BlockWrite{Rungs: rungs, Diags: diags, Err: err}
 			})
 		}
-		im.judgeWritten(p, w, bad, found)
+		im.judgeGuarded(p, w, bad, found)
 	}
 	return bad, found
+}
+
+// judge is judgeWritten; a variable, so a test can make the check fail.
+var judge = (*importer).judgeWritten
+
+// judgeGuarded is judge, a panic of the check's own code a finding that
+// marks p alone, its value in the note: the check never breaks an import.
+func (im *importer) judgeGuarded(p *pou, w writer.BlockWrite, bad map[rungAt]*refusal, found map[*l5x.Routine]*finding) {
+	defer func() {
+		v := recover()
+		if v == nil {
+			return
+		}
+		for r := range bad {
+			if r.routine == p.src {
+				delete(bad, r)
+			}
+		}
+		found[p.src] = &finding{why: fmt.Sprintf("the self-check could not check this routine: %v", v), text: fmt.Sprintf("panic: %v", v), final: true}
+	}()
+	judge(im, p, w, bad, found)
 }
 
 // ownTags is the tags of the split program p's routine is one of that its

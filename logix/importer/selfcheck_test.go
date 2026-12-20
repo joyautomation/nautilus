@@ -245,6 +245,44 @@ func TestSelfCheckNoteNeverHidesAFinding(t *testing.T) {
 // The check runs at most three times. A writer that changes one more rung
 // each time leaves the routine not complete after the third: the rungs it
 // changed are kept as Logix text (not ladder a write could send changed),
+// The check's own code never breaks an import: a written rung no source
+// rung is named for, in a routine with none to compare, is a finding; and a
+// panic of the check marks that routine alone, its value in the note.
+func TestSelfCheckNeverBreaksAnImport(t *testing.T) {
+	stray := func(string, string, string, map[string]writer.ProgramTag, ...string) ([]writer.WrittenRung, []writer.Diag, error) {
+		return []writer.WrittenRung{{Text: "XIC(a)OTE(x)"}}, nil, nil
+	}
+	for _, rungs := range [][]string{nil, {"XIC(a)RTO(t,?,?);"}} {
+		withSeam(t, stray, nil)
+		p := importMini(t, append([]string{"t:TIMER=1000"}, selfTags...), rungs...)
+		if r := mainResult(t, p); r.Complete || !strings.Contains(strings.Join(r.Reasons, "\n"), "self-check: the Logix writer writes XIC(a)OTE(x) after the last rung") {
+			t.Errorf("%q: want not complete, for the stray rung: %+v", rungs, r)
+		}
+	}
+	withSeam(t, nil, nil)
+	j := judge
+	t.Cleanup(func() { judge = j })
+	judge = func(im *importer, p *pou, w writer.BlockWrite, bad map[rungAt]*refusal, found map[*l5x.Routine]*finding) {
+		bad[rungAt{p.src, 0}] = refuse("self-check", "half done")
+		panic("index out of range [-1]")
+	}
+	p := importMini(t, selfTags, "XIC(a)OTE(x);", "XIC(b)OTE(y);")
+	r := mainResult(t, p)
+	if r.Complete || !strings.Contains(strings.Join(r.Reasons, "\n"), "self-check: the self-check could not check this routine: index out of range [-1]") {
+		t.Errorf("want marked with the panic: %+v", r)
+	}
+	if src := string(p.Files["Main.ld"]); strings.Contains(src, "@logix verbatim") || writer.IncompleteImport(src) == nil {
+		t.Errorf("want no rung kept, and the write refused:\n%s", src)
+	}
+	found := false
+	for _, n := range p.Notes {
+		found = found || n.Reason == "self-check" && n.Text == "panic: index out of range [-1]"
+	}
+	if !found {
+		t.Errorf("no note with the panic: %v", p.Notes)
+	}
+}
+
 // Every lowering the import keeps is checked, the one after the last pass
 // too: what a check finds from the last pass on is kept as Logix text and
 // marks its routine, and the reason names every rung that differs. Here
