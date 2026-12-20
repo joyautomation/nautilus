@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/logix/writer"
 )
 
@@ -113,7 +114,9 @@ func TestWriterEdgeHelperStillFolds(t *testing.T) {
 		{"XIC(x)OSR(a,rt_r1_x_Q);", "RUNG r0 (* @logix OSR a *)\n    x ( P rt_r1_x_Q ) ( a )"},
 		{"XIC(x)OSR(rt_r1_x,y);", "RUNG r0 (* @logix OSR rt_r1_x *)\n    x ( P y ) ( rt_r1_x )"},
 		{"XIC(x)OSF(rt_r1_x,rt_r1_x_Q);", "RUNG r0 (* @logix OSF rt_r1_x *)\n    x ( N rt_r1_x_Q ) ( rt_r1_x )"},
-		{"XIC(x)OSR(rt_r0_y,y);", "RUNG r0\n    x ( P y )"},
+		// the writer gives a rising edge coil at the end back as
+		// ONS(st)OTE(y): the self-check keeps the OSR as its Logix text
+		{"XIC(x)OSR(rt_r0_y,y);", "RUNG r0 (* @logix verbatim text: 'XIC(x)OSR(rt_r0_y,y);', operands: 'x, rt_r0_y, y', reason: 'self-check: rung 0 comes back as XIC(x)ONS(rt_r0_y)OTE(y)' *)"},
 		{"XIC(x)OSF(ft_r0_y,y);", "RUNG r0\n    x ( N y )"},
 	} {
 		p := mustImport(t, miniL5X(tags, c.helper))
@@ -130,12 +133,16 @@ func TestWriterEdgeHelperStillFolds(t *testing.T) {
 
 // A nautilus edge coil the writer wrote as a one-shot on its own storage
 // bit (rt_…, ft_…) comes back as the edge coil it was: the writer names the
-// bit again, so nothing is declared and no storage coil is added.
+// bit again, so nothing is declared and no storage coil is added. Where
+// the writer would give the bit another name (a rising edge coil at the
+// end comes back as +A ( X ), whose bit is named after A), or write the
+// rung otherwise (past the one-shot), the import's self-check keeps the
+// rung as its Logix text: the bit holds state.
 func TestWrittenEdgeCoilComesBackAsItself(t *testing.T) {
-	for _, c := range []struct{ name, rungs string }{
-		{"falling at the end", "RUNG r0\n    A ( N X )"},
-		{"rising at the end", "RUNG r0\n    A ( P X )"},
-		{"rising mid-rung", "RUNG r0\n    A ( P X ) B ( Y )"},
+	for _, c := range []struct{ name, rungs, kept string }{
+		{"falling at the end", "RUNG r0\n    A ( N X )", ""},
+		{"rising at the end", "RUNG r0\n    A ( P X )", "XIC(A)ONS(rt_r0_A)OTE(X)"},
+		{"rising mid-rung", "RUNG r0\n    A ( P X ) B ( Y )", "XIC(A)ONS(rt_r0_X)OTE(X)"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			src := "PROGRAM Main\nVAR_EXTERNAL\n    A : BOOL;\n    B : BOOL;\n    X : BOOL;\n    Y : BOOL;\nEND_VAR\nLD\n  " + c.rungs + "\nEND_LD\nEND_PROGRAM\n"
@@ -145,11 +152,21 @@ func TestWrittenEdgeCoilComesBackAsItself(t *testing.T) {
 			}
 			p := mustImport(t, out)
 			back := string(p.Files["Main.ld"])
+			if c.kept != "" {
+				doc, _ := l5x.Parse(out)
+				exported := rungTexts(doc, "Main", "MainRoutine")
+				if !strings.Contains(back, "reason: 'self-check: rung 0 comes back as "+c.kept+"'") {
+					t.Errorf("want the rung kept by the self-check, got\n%s", back)
+				}
+				if got := rungTexts(writeBackL5X(t, p), "Main", "MainRoutine"); strings.Join(got, "\n") != strings.Join(exported, "\n") {
+					t.Errorf("written back as %q, exported %q", got, exported)
+				}
+				return
+			}
 			if strings.Contains(back, "@logix OS") || strings.Contains(back, "rt_") || strings.Contains(back, "ft_") {
 				t.Errorf("want the edge coil back with no storage bit, got\n%s", back)
 			}
-			// ( P X ) at the end comes back as +A ( X ), as before
-			if c.name == "falling at the end" && !strings.Contains(back, "A ( N X )\n") {
+			if !strings.Contains(back, "A ( N X )\n") {
 				t.Errorf("want %q back, got\n%s", c.rungs, back)
 			}
 		})

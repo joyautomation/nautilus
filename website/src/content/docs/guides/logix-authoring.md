@@ -643,6 +643,15 @@ name. A rung with no nautilus form is never guessed at:
   reason it was not kept.
 - The import's summary counts the kept rungs by reason.
 
+The import checks its own ladder: it writes each imported ladder routine and
+Add-On Instruction back through the Logix writer and compares every rung with
+the export's. A rung that does not come back as the controller has it is kept
+as its Logix text (reason `self-check`), or as a comment where Logix text can't
+hold it (a rung that names a timer, counter or block instance), and then the
+routine is not complete. A routine the writer refuses comes in as not complete
+too. Structured text and function block diagram routines are not checked this
+way.
+
 `--comm-path` and `--host` fill in how to reach the controller.
 
 A ladder `TND` comes in as the `( RETURN )` coil and goes back out as `TND`:
