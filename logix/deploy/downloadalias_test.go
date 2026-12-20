@@ -263,7 +263,7 @@ func TestDownloadCarriesAliases(t *testing.T) {
 		"a name both scopes have":        {ctl: ctlAB + aliasTag("a1", "A", ".5"), prog: baseTag("A", "DINT", "5") + aliasTag("p1", "A", ".6"), body: "B := A;", carries: "B P.A P.p1"},
 		"nothing it names":               {ctl: ctlAB + aliasTag("a1", "A", ".5"), body: "B := 1;", carries: "B"},
 		"another program's, no comments": {ctl: ctlAB, other: aliasTag("q1", "A", ""), body: "A := 1;", carries: "A"},
-		// Without comments a kind nobody measured stays when it is left out.
+		// Without comments it stays as it is when it is left out.
 		"of a block, not named":       {ctl: ctlAB + baseTag("V", "Valve", "[0]") + aliasTag("v1", "V.Cmd", ""), body: "V.Cmd := A;", carries: "A V"},
 		"new":                         {ctl: ctlAB, newCtl: aliasTag("n1", "A", ""), body: "B := n1;", carries: "B n1", says: "new tag n1: alias for A"},
 		"new, of the routine's":       {ctl: ctlAB, newProg: aliasTag("n1", "A.2", ""), body: "A := n1;", carries: "A P.n1"},

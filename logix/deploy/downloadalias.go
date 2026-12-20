@@ -142,7 +142,8 @@ func (m *aliasMap) context(routine, program string, named []string) (keys, why [
 				why = append(why, fmt.Sprintf("alias tag %s (for %s) of another program has comments of its own, and an import of routine %s, which names %s, loses them; %s", tagName(t), t.AliasFor, routine, tagName(m.tags[reached[at]]), aliasInstead))
 			}
 		case kind != "":
-			// The same: without comments it stays as it is when left out.
+			// The same: without comments it stays as it is when left out (one of
+			// a block or a produced tag: measured with the SDK).
 			if len(t.Comments) > 0 {
 				why = append(why, fmt.Sprintf("alias tag %s (for %s) has comments of its own and goes with routine %s, which names %s; what an import does to an alias of %s is not measured; %s", tagName(t), t.AliasFor, routine, tagName(m.tags[reached[at]]), kind, aliasInstead))
 			}
