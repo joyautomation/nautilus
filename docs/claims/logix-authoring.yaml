@@ -461,8 +461,9 @@ claims:
   - id: LGA-024
     claim: >-
       Alias tags and rack points the logic names directly become tags with
-      `alias:`, and a `RES` on a timer run by `TON` imports as `dialect:
-      logix` `TONR`. A rung that names an alias tag comes in like any other:
+      `alias:`, and a `RES` right ahead of the rung of the one `TON` that
+      runs its timer imports as `dialect: logix` `TONR`. A rung that names
+      an alias tag comes in like any other:
       the tag takes its target's type, whether the target is a tag, a member
       of a UDT or Add-On Instruction instance, an array element, a bit or a
       rack point's bit. An alias the export cannot type, such as one of a

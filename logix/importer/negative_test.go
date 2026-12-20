@@ -45,6 +45,8 @@ func TestNegativeConstantsRunAndWriteBack(t *testing.T) {
 		{"ABS(-5,n);", "{ n := ABS(DINT#-5) }", "n", 5},
 		{"MOVE(9,n);MOD(n,-4,n);", "{ n := n MOD DINT#-4 (* @logix MOD *) }", "n", 1},
 		{"CPT(n,-1);", "{ n := DINT#-1 (* @logix CPT *) }", "n", -1},
+		{"CPT(s,-1);", "{ s := SINT#-1 (* @logix CPT *) }", "s", -1},
+		{"CPT(r,-1.5 * 2);", "{ r := REAL#-1.5 * 2 (* @logix CPT *) }", "r", -3},
 		{"MOVE(3,n);CPT(r,n * -2);", "{ r := DINT_TO_REAL(n * DINT#-2) (* @logix CPT *) }", "r", -6},
 		{"MOVE(3,r);CPT(r,(r * -2) + n);", "{ r := r * REAL#-2 + DINT_TO_REAL(n) }", "r", -6},
 		{"MOVE(3,r);CPT(r,(n + r) * -2);", "{ r := (DINT_TO_REAL(n) + r) * REAL#-2 }", "r", -6},

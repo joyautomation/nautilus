@@ -946,7 +946,15 @@ after the count to `R := cond`; the DN-headed continuation after a TOF or
 CTU back onto the block's rung; the `en_` helper rung back to the AOI
 call's condition (a refused call rung takes its helper with it: both are
 kept as comments, `enable-helper` the helper's reason); the capture rung `XIC(c.DN)OTE(x)` after a folded
-reset to `Q => x`. People's idioms the writer never emits map too: a
+reset to `Q => x`. Such a helper folds only where the writer puts it, so
+it comes back in its place: the one RES of an instance one block rung
+runs (a counter's right after its rung and the rungs that continue it, a
+timer's on the rung right ahead of the TON's), and a MOVE that is the one
+write of a preset one block rung takes, right ahead of it (a literal one
+only on an element of an array run at a computed index, where each call's
+MOVE folds into that call). Any other RES stays a comment, with its
+reason; any other MOVE is a rung that sets the instance's preset
+variable. People's idioms the writer never emits map too: a
 one-shot at the head of a leg of the rung's first branch is `+x` (and
 the writer now inlines ONS there as well); a one-shot of the whole
 condition driving one OTE is the `( P x )` coil — **edge coils joined
@@ -1303,8 +1311,10 @@ it. `nautilus` adds nothing; `siemens` and `codesys` are accepted and
 empty. The first `logix` block is **`TONR`** — a TON with a `Reset` pin,
 the `RES(t)` idiom: the writer emits `<Reset>RES(t)` ahead of the timer's
 rung (ladder) or `t.Reset := NOT(IN) OR (Reset)` with `TONR(t)` (ST); the
-importer folds `XIC(x)RES(t)` on a TON-run timer into `t:TONR(Reset :=
-x)` and sets `dialect: logix` in the manifest it writes.
+importer folds `XIC(x)RES(t)` right ahead of the rung of the one TON
+that runs the timer into `t:TONR(Reset := x)` and sets `dialect: logix`
+in the manifest it writes (a RES elsewhere stays a comment: other rungs
+would see the timer at another point of the scan).
 
 **Built: tag aliases.** A manifest tag may carry `alias:` — the Logix
 alias tag's target, how a Logix program names a rack point or another
