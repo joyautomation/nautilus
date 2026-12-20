@@ -88,6 +88,9 @@ type fbdTag struct {
 	set []fbdSetting
 	// own is set for a program tag the project marks (Options.ProgramTags).
 	own *fbdOwn
+	// def is the ladder and ST writer's definition of a program tag with
+	// an array's or a structure's start values (declareOwnedData).
+	def *tagDef
 }
 
 // fbdSetting is one stored setting the source states: the backing tag's
@@ -427,6 +430,11 @@ func (w *fbdWriter) declare() {
 			continue
 		}
 		init := strings.TrimSpace(v.Init)
+		if owned != nil && owned.data {
+			owneds = append(owneds, owned)
+			w.declareOwnedData(v, owned)
+			continue
+		}
 		if owned != nil {
 			init = owned.init
 			owneds = append(owneds, owned)
@@ -1752,6 +1760,10 @@ func (w *fbdWriter) emitTags(b *strings.Builder, scope string, online bool) {
 	wr(`<Tags Use="Context">`)
 	for _, project := range list {
 		ext, rx, cst := w.tagAttrs(project)
+		if project.def != nil && !online {
+			emitTag(b, *project.def)
+			continue
+		}
 		t := project.forLogix()
 		rdx := radixOrDecimal(t.dataType)
 		if rx != "" {
