@@ -778,9 +778,11 @@ logix-download-alias). Before its tag:
   - **A Logix download of such a project with a new tag goes through.** On a
     38.11 controller it always ended at the read-back, nothing sent, because
     Logix writes `OpcUaAccess="None"` on the new tag.
-  - **`naut logix diff` calls an alias tag the same when only the controller gives
-    it a `DataExchangeId`** (it says EQUIVALENT-TEXT, and did say CHANGED): Logix
-    gives an alias one when it imports it.
+  - **A verdict of `naut logix diff` changed: an alias tag's `DataExchangeId` that
+    only the upload has reads EQUIVALENT-TEXT, no longer CHANGED**, so it alone
+    makes the exit code 0 instead of 1. Logix gives an alias one when it imports
+    it without. A write or download of the whole project gives the alias another
+    one; import the controller again to record the one it has.
   - **It also takes a routine that names only the target of an alias with
     comments of its own** (on a bit or a member). Such a download used to end at
     the read-back, nothing sent, with "its Comments changed". One case stays

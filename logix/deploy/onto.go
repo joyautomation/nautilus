@@ -739,6 +739,10 @@ func (p *OntoPlan) differs(it diff.Item) {
 	what := strings.Join(it.Details, "; ")
 	var was BaseItem
 	known, looked := false, false
+	newTarget := "" // what to do about an alias the project names another target for
+	if slices.ContainsFunc(it.Details, func(d string) bool { return strings.HasPrefix(d, "alias target: ") }) {
+		newTarget = "; for the project's target, change the alias in Studio and import the controller again"
+	}
 	blind := it.UploadSum == "" || it.ProjectSum == ""
 	if b := p.in.Base; b != nil {
 		_, was, known = find(b.Differing, name)
@@ -752,7 +756,7 @@ func (p *OntoPlan) differs(it diff.Item) {
 	case known && ours && theirs:
 		p.Differing = append(p.Differing, OntoItem{name, it.Details})
 	case known && theirs:
-		p.refuse("%s: %s; the project changed it since the import, and %s: put the project back, or change it in Studio", name, what, only)
+		p.refuse("%s: %s; the project changed it since the import, and %s: put the project back, or change it in Studio%s", name, what, only, newTarget)
 	case known && ours:
 		p.refuse("%s: %s; it was %s: import the controller again", name, what, controllerMoved)
 	case known:
@@ -760,9 +764,9 @@ func (p *OntoPlan) differs(it diff.Item) {
 	case blind && it.InUpload && it.InProject:
 		p.refuse("%s: %s; it has no fingerprint, so nobody can tell whether it changed since the import, and %s: make the two the same, here or in Studio", name, what, only)
 	case looked:
-		p.refuse("%s: %s; the project or the controller changed it since the import, and %s: put the project back, or import again if it was the controller", name, what, only)
+		p.refuse("%s: %s; the project or the controller changed it since the import, and %s: put the project back, or import again if it was the controller%s", name, what, only, newTarget)
 	default:
-		p.refuse("%s: %s; this project has no record of whether it differed at the import, and %s: import again, or put the project back", name, what, only)
+		p.refuse("%s: %s; this project has no record of whether it differed at the import, and %s: import again, or put the project back%s", name, what, only, newTarget)
 	}
 }
 

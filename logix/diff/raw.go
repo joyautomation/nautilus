@@ -842,7 +842,7 @@ func (c *cmp) backstop(up, pr *rawItems) {
 				c.items[i].Verdict, c.items[i].OnlyOff = EquivalentText, true
 			}
 			if uid != pid {
-				c.items[i].Details = append(c.items[i].Details, "DataExchangeId only in the upload: Logix gives an alias one when it imports it without")
+				c.items[i].Details = append(c.items[i].Details, "DataExchangeId only in the upload: Logix gives an alias one when it imports it without. A write or download of the whole project gives the alias another one; importing again (naut logix import) records the one it has")
 			}
 			side, what := "upload", strings.Join(up.off[key], ", ")
 			if len(up.off[key]) < len(pr.off[key]) {

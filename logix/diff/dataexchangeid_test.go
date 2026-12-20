@@ -71,6 +71,23 @@ func TestDataExchangeIDsAreComparedByValue(t *testing.T) {
 	}
 }
 
+// What naut logix diff prints of an alias tag's id that only the controller
+// has: the verdict, where the id comes from, and what keeps it. Exit 0.
+func TestAliasDataExchangeIDInTheDiffsOutput(t *testing.T) {
+	r, err := CompareXML(sections{tags: aliasX(idA)}.xml(), sections{tags: aliasX("")}.xml(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	r.Write(&out, false)
+	const want = "EQUIVALENT-TEXT tag A\n" +
+		"    DataExchangeId only in the upload: Logix gives an alias one when it imports it without. " +
+		"A write or download of the whole project gives the alias another one; importing again (naut logix import) records the one it has\n"
+	if !strings.Contains(out.String(), want) || r.ExitCode() != ExitSame {
+		t.Errorf("exit %d, no %q in:\n%s", r.ExitCode(), want, out.String())
+	}
+}
+
 // A module's DataExchangeId is part of the module: another GUID is a change.
 func TestModuleDataExchangeIDIsCompared(t *testing.T) {
 	mod := func(id string) string {

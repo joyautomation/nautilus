@@ -347,7 +347,7 @@ func TestDownloadKeepsTheControllersAlias(t *testing.T) {
 		want     []string
 		refused  bool
 	}{
-		"another target":      {`AliasFor="A"`, `AliasFor="B"`, []string{"tag a1", `alias target: upload "A", project "B"`, "put the project back"}, true},
+		"another target":      {`AliasFor="A"`, `AliasFor="B"`, []string{"tag a1", `alias target: upload "A", project "B"`, "import again, or put the project back; for the project's target, change the alias in Studio and import the controller again"}, true},
 		"another description": {"the a1", "another text", []string{"NOT sent, the controller's stays: tag a1: only its text differs, and that is changed in Studio"}, false},
 		"other comments":      {"by a1", "another text", []string{"NOT sent, the controller's stays: tag a1: only its text differs, and that is changed in Studio"}, false},
 	} {
