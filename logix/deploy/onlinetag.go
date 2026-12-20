@@ -150,3 +150,35 @@ func spliceMade(partial []byte, made map[string][]byte) ([]byte, error) {
 	}
 	return out, nil
 }
+
+// hidingOnline is what checkHiding cannot see of program prog and says no
+// to, for an online edit that makes tag (folded) there: what naut cannot
+// read and a MESSAGE tag's configuration that names it. That the routine
+// sent read the controller's tag before refuses the plan by itself.
+func (p *OntoPlan) hidingOnline(uf *l5x.File, l *layout, made, prog, tag, ctl string) []string {
+	var who []string
+	for _, pg := range uf.Controller.Programs {
+		if !strings.EqualFold(pg.Name, prog) {
+			continue
+		}
+		for _, r := range pg.EncodedRoutines {
+			who = append(who, "routine "+pg.Name+"/"+r.Name+" (source-protected: naut cannot read what it names)")
+		}
+		for _, r := range pg.Routines {
+			if t := strings.ToUpper(r.Type); t != "RLL" && t != "ST" && t != "FBD" {
+				who = append(who, fmt.Sprintf("routine %s/%s (%s: naut cannot read what it names)", pg.Name, r.Name, r.Type))
+			}
+		}
+		for _, t := range pg.Tags {
+			for _, a := range t.Message {
+				if names([]byte(`<a AliasFor="` + a.Value + `"/>`))[tag] {
+					who = append(who, fmt.Sprintf("MESSAGE tag %s.%s (its %s)", pg.Name, t.Name, a.Name.Local))
+				}
+			}
+		}
+	}
+	if s, ok := l.routines[strings.ToLower(p.in.Only)]; ok && names(p.in.Upload[s.start:s.end])[tag] {
+		p.refuse("routine %s reads the controller's tag %s on the controller now, and this edit makes program tag %s: once it goes, the routine reads the new tag instead. Give the new tag another name, or download", p.in.Only, ctl, made)
+	}
+	return who
+}

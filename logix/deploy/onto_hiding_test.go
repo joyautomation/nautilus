@@ -101,3 +101,55 @@ func TestPlanOntoRefusesATagThatHidesTheControllers(t *testing.T) {
 		})
 	}
 }
+
+// An online edit that makes a program tag of a controller tag's name says no
+// also to what checkHiding cannot read in the program, and to the routine it
+// sends having read the controller's tag until now.
+func TestPlanOntoOnlineRefusesATagThatHides(t *testing.T) {
+	flow := baseTag("FlowAlm", "DINT", "0")
+	const says = "new tag P.FlowAlm has the name of the controller's tag FlowAlm, and in program P these mean the controller's: "
+	const sent = "routine P/Main reads the controller's tag FlowAlm on the controller now, and this edit makes program tag P.FlowAlm: once it goes, the routine reads the new tag instead. Give the new tag another name, or download"
+	msg := `<Tag Name="M1" TagType="Base" DataType="MESSAGE" ExternalAccess="Read/Write">` + "\n" +
+		`<Data Format="Message"><MessageParameters MessageType="CIP Data Table Read" RemoteElement="Src" LocalElement="flowalm[0]"/></Data>` + "\n</Tag>\n"
+	for name, c := range map[string]struct {
+		ptags, upMain, extra string // the controller's program
+		want                 string
+	}{
+		"nobody else names it":     {upMain: "B := 1;"},
+		"the routine read it":      {upMain: "B := FlowAlm;", want: sent},
+		"the routine read it, ci":  {upMain: "B := FLOWALM;", want: sent},
+		"in a comment":             {upMain: "B := 1; (* FlowAlm *)"},
+		"a source-protected one":   {upMain: "B := 1;", extra: `<EncodedData EncodedType="Routine" Name="Enc" Type="RLL">AAAA</EncodedData>` + "\n", want: says + "routine P/Enc (source-protected: naut cannot read what it names)"},
+		"an SFC":                   {upMain: "B := 1;", extra: `<Routine Name="Seq" Type="SFC">` + "\n<SFCContent/>\n</Routine>\n", want: says + "routine P/Seq (SFC: naut cannot read what it names)"},
+		"a MESSAGE":                {ptags: msg, upMain: "B := 1;", want: says + "MESSAGE tag P.M1 (its LocalElement)"},
+		"a MESSAGE of another tag": {ptags: strings.Replace(msg, "flowalm[0]", "B", 1), upMain: "B := 1;"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			up := strings.Replace(hidingDoc(c.ptags, c.upMain, ""), "</Routines>", c.extra+"</Routines>", 1)
+			in := OntoInput{Upload: []byte(up), Base: NewBase(), Only: "P/Main", Online: true, OnlineNew: map[string]bool{"DINT/ST": true}}
+			in.Pieces = []diff.Piece{{XML: []byte(hidingDoc(c.ptags+flow, "FlowAlm := 5;", ""))}}
+			sums, err := diff.Fingerprints([]byte(up))
+			if err != nil {
+				t.Fatal(err)
+			}
+			in.Base.Had = &BaseNames{}
+			in.Base.Routines["P/Main"] = BaseRoutine{Controller: sums["p/main"].Sum, Project: sums["p/main"].Sum}
+			p, err := PlanOnto(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(p.Replace) != 1 || !slices.ContainsFunc(p.Tags, func(it OntoItem) bool { return strings.EqualFold(it.Name, "P.FlowAlm") }) {
+				t.Fatalf("the plan sends %v and makes %v; not sent: %v; refused: %q", p.Replace, p.Tags, p.NotSent, p.Refusals)
+			}
+			var want []string
+			if c.want == sent {
+				want = []string{sent}
+			} else if c.want != "" {
+				want = []string{c.want + ". Logix looks in the program first, so they could come to mean the new tag; give the new tag another name"}
+			}
+			if !slices.Equal(p.Refusals, want) {
+				t.Errorf("refusals\n%q\nwant\n%q", p.Refusals, want)
+			}
+		})
+	}
+}

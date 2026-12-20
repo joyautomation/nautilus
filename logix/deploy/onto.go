@@ -785,6 +785,9 @@ func (p *OntoPlan) checkHiding(uf *l5x.File, items []diff.Item) error {
 				means(it.Name, p.bodies[key], own[key][h.tag])
 			}
 		}
+		if p.in.Only != "" {
+			who = append(who, p.hidingOnline(uf, l, h.it, h.prog, h.tag, ctl[h.tag])...)
+		}
 		if len(who) > 0 {
 			p.refuse("new tag %s has the name of the controller's tag %s, and in program %s these mean the controller's: %s. Logix looks in the program first, so they could come to mean the new tag; give the new tag another name", h.it, ctl[h.tag], h.prog, strings.Join(who, ", "))
 		}
