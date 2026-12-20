@@ -3060,10 +3060,22 @@ refuses it).
 - A block setting on a tag that no changed routine names rides with an
   unchanged routine that names it, sent as the controller has it, and the plan
   says which.
+- **An alias tag goes along as the controller has it.** The import retargets an
+  alias without a warning when the partial names another target, and an alias
+  loses its own comments (on a bit or a member) when its target is in the partial
+  and the alias is missing or stands ahead of it (measured with the SDK, v38,
+  2026-12-20). So each partial carries its base tags first, then the aliases the
+  routine names and every other alias that reaches one of its tags, each whole
+  and behind its target, and the plan counts them. A new alias goes when its
+  target is on the controller or goes with it. Refused, because it cannot be
+  carried: an alias of another program with comments of its own, when its target
+  is in the partial. Refused, because nobody measured it: an alias of a produced
+  or consumed tag, of a block instance or a MESSAGE, of a program parameter, and
+  one with comments of its own on an I/O point. The one-routine FBD download
+  still refuses a routine that names an alias.
 - **It refuses, by name, nothing sent**: what the plan refuses; a known
   difference (`differing`), since a download replaces it; a new tag no sent
-  routine names; a routine that names an alias tag (what an overwrite import
-  does to an alias is not measured yet); what a write of the whole project
+  routine names; an alias tag it cannot carry (below); what a write of the whole project
   refuses of the definitions no program uses (#1962); a confirmation without
   the plan's token ("plan first"); pending or test edits, forced values, a
   safety controller;

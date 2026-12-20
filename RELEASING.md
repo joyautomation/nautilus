@@ -760,6 +760,24 @@ skipped (task logix-copy-rung-false). Before its tag:
 
 After that release, remove this paragraph.
 
+The first release whose Logix download carries alias tags (task
+logix-download-alias). Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries this line:**
+  - **A Logix download of a project that records its programs now takes a
+    routine that names an alias tag.** It was refused before. Each alias goes as
+    the controller has it, and the plan says how many go along. A new alias goes
+    too, when what it names is on the controller or goes with it. An alias that
+    nobody measured (of a produced or consumed tag, a block instance, a MESSAGE,
+    a program parameter, or with comments of its own on an I/O point) is still
+    refused, by name.
+  - **It also takes a routine that names only the target of an alias with
+    comments of its own** (on a bit or a member). Such a download used to end at
+    the read-back, nothing sent, with "its Comments changed". One case stays
+    refused: the alias belongs to another program.
+
+After that release, remove this paragraph.
+
 The first release that keeps a structure's values by name where its bits moved
 (task logix-kept-values-bit-layout). Before its tag:
 

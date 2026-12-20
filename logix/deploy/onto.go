@@ -139,7 +139,9 @@ type OntoPlan struct {
 	// carriers say which unchanged routines a download sends again, to carry
 	// a setting no changed routine names (downloadPartials).
 	carriers []string
-	mine     map[string]diff.RoutineSum // what the project holds
+	// along are the controller's alias tags a download's partials carry.
+	along []string
+	mine  map[string]diff.RoutineSum // what the project holds
 	// What the controller holds, for TakeLoaded.
 	theirs struct {
 		routines map[string]diff.RoutineSum

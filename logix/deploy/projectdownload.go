@@ -43,11 +43,14 @@ import (
 // context, every tag its routine names exactly as the plan's document has it
 // (withData: the upload's element whole, or the plan's own for a new tag or
 // a changed setting), and no definition at all: the plan never sends one.
+// An alias tag it names goes the same way, behind its target, and with it
+// every other alias that reaches a tag of the partial (downloadalias.go).
 //
 // Refused by name, nothing sent: everything the plan refuses; a difference
 // the import kept (the plan's Differing: a download would replace it); a
 // routine with pending online edits, forced values in the upload, a safety
-// controller; a new tag no sent routine names; a controller with no project,
+// controller; a new tag no sent routine names; an alias tag no import was
+// measured to leave as it is, or a new one of nothing; a controller with no project,
 // --reset-values; change counters that cannot be read; a plan whose upload is
 // older than planMaxAge when it is confirmed or sent; and whatever a
 // download's plan refuses (another name, processor or serial, modules).
@@ -465,6 +468,14 @@ func (p *OntoPlan) downloadNotes() []string {
 		out = append(out, line)
 	}
 	out = append(out, p.carriers...)
+	if n := len(p.along); n > 0 {
+		slices.Sort(p.along)
+		line := fmt.Sprintf("%d alias tag(s) go along and stay as the controller has them", n)
+		if n <= 20 {
+			line += ": " + strings.Join(p.along, ", ")
+		}
+		out = append(out, line)
+	}
 	for _, it := range p.NotSent {
 		out = append(out, "NOT sent, the controller's stays: "+it.String())
 	}
@@ -505,7 +516,8 @@ func (p *OntoPlan) downloadToken(parts []projectPartial) string {
 // sends, the generated main routine of each program last. Each carries the
 // routine the plan compared, and as context every tag it names as expected
 // (the plan's document) holds it: the upload's own element, whole, or the
-// plan's for a new tag or a changed setting (withData). why are refusals.
+// plan's for a new tag or a changed setting (withData); the aliases among
+// them as aliasMap.context says. why are refusals.
 func (p *OntoPlan) downloadPartials(uf *l5x.File, expected []byte) ([]projectPartial, []string, error) {
 	ef, err := l5x.Parse(expected)
 	if err != nil {
@@ -538,21 +550,25 @@ func (p *OntoPlan) downloadPartials(uf *l5x.File, expected []byte) ([]projectPar
 	for _, s := range spans {
 		span[s.key] = s
 	}
+	aliases, err := newAliasMap(ef, expected, span, p.tags, aois)
+	if err != nil {
+		return nil, nil, err
+	}
 	// What a routine names, seen from its program: the program's own tag
-	// first, else the controller's.
-	scopeKeys := func(pg *l5x.Program, body []byte) (ctlKeys, progKeys []string) {
+	// first, else the controller's; and a new tag one of them is an alias for.
+	keysOf := func(pg *l5x.Program, body []byte) (keys []string) {
 		own := map[string]bool{}
 		for _, tg := range pg.Tags {
 			own[strings.ToLower(tg.Name)] = true
 		}
 		for _, w := range sortedNames(names(body)) {
 			if own[w] {
-				progKeys = append(progKeys, tagKey(pg.Name, w))
+				keys = append(keys, tagKey(pg.Name, w))
 			} else if _, ok := ctl[w]; ok {
-				ctlKeys = append(ctlKeys, tagKey("", w))
+				keys = append(keys, tagKey("", w))
 			}
 		}
-		return ctlKeys, progKeys
+		return aliases.withNewTargets(keys)
 	}
 	type job struct {
 		name string // "Program/Routine"
@@ -562,8 +578,7 @@ func (p *OntoPlan) downloadPartials(uf *l5x.File, expected []byte) ([]projectPar
 	var jobs []job
 	named := map[string]bool{} // tag keys some partial carries
 	carry := func(j job) {
-		c, pk := scopeKeys(j.pg, j.body)
-		for _, k := range append(c, pk...) {
+		for _, k := range keysOf(j.pg, j.body) {
 			named[k] = true
 		}
 		jobs = append(jobs, j)
@@ -606,7 +621,7 @@ func (p *OntoPlan) downloadPartials(uf *l5x.File, expected []byte) ([]projectPar
 						continue
 					}
 					body := expected[at.start:at.end]
-					if c, pk := scopeKeys(pg, body); slices.Contains(c, k) || slices.Contains(pk, k) {
+					if slices.Contains(keysOf(pg, body), k) {
 						found = true
 						carry(job{pg.Name + "/" + r.Name, pg, body})
 						p.carriers = append(p.carriers, fmt.Sprintf("routine %s/%s goes again as the controller has it, to carry the setting of %s", pg.Name, r.Name, span[k].label))
@@ -629,12 +644,21 @@ func (p *OntoPlan) downloadPartials(uf *l5x.File, expected []byte) ([]projectPar
 	d := &fbdDownload{sent: map[string]bool{}}
 	var out []projectPartial
 	for _, j := range jobs {
-		ctlKeys, progKeys := scopeKeys(j.pg, j.body)
-		if aliases := aliasesIn(expected, span, append(slices.Clone(ctlKeys), progKeys...)); len(aliases) > 0 {
-			for _, a := range aliases {
-				why = append(why, fmt.Sprintf("alias tag %s: routine %s names it, and what an overwrite import does to an alias is not measured yet, so such a routine is not downloaded; change it in Studio", a, j.name))
-			}
+		keys, refused := aliases.context(j.name, j.pg.Name, keysOf(j.pg, j.body))
+		if len(refused) > 0 {
+			why = append(why, refused...)
 			continue
+		}
+		var ctlKeys, progKeys []string
+		for _, k := range keys {
+			if strings.HasPrefix(k, "/") {
+				ctlKeys = append(ctlKeys, k)
+			} else {
+				progKeys = append(progKeys, k)
+			}
+			if aliases.is(k) && !aliases.added[k] && !slices.Contains(p.along, span[k].label) {
+				p.along = append(p.along, span[k].label)
+			}
 		}
 		doc, err := routinePartial(ef, j.pg.Name, j.body, ctlKeys, progKeys, expected, span, types, aois)
 		if err != nil {
@@ -659,26 +683,12 @@ func (p *OntoPlan) downloadPartials(uf *l5x.File, expected []byte) ([]projectPar
 	return out, why, nil
 }
 
-// aliasesIn names the alias tags among keys, as the document spells them.
-func aliasesIn(expected []byte, span map[string]tagSpan, keys []string) []string {
-	var out []string
-	for _, k := range keys {
-		s, ok := span[k]
-		if !ok {
-			continue
-		}
-		if st, _, err := openTag(expected[s.start:s.end]); err == nil && attrOf(st, "TagType") == "Alias" {
-			out = append(out, s.label)
-		}
-	}
-	return out
-}
-
 // routinePartial is a Routine-target partial of one routine of program: its
 // element as the plan wrote it, and as context the tags keyed in ctlKeys and
-// progKeys. Each tag stands as its bare element, for withData to fill (a
-// routine that names an alias is refused before). Each type a tag names
-// is listed as a stub, as Studio's own partial lists it; no definition goes.
+// progKeys, in their order (an alias behind its target: aliasMap.context).
+// Each tag stands as its bare element, for withData to fill. Each type a tag
+// names is listed as a stub, as Studio's own partial lists it; no definition
+// goes.
 func routinePartial(ef *l5x.File, program string, body []byte, ctlKeys, progKeys []string, expected []byte, span map[string]tagSpan, types map[string]string, aois map[string]bool) ([]byte, error) {
 	open, _, err := openTag(body)
 	if err != nil {
