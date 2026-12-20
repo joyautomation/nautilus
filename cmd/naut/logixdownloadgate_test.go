@@ -79,10 +79,14 @@ func TestLogixDownloadNameGate(t *testing.T) {
 			if c.confirm != "" {
 				args = append(args, "--confirm", c.confirm)
 			}
+			args = append(args, proj)
+			if c.code == 0 {
+				args = withACDPlan(t, args...)
+			}
 			var code int
 			errOut := ""
 			captureStdout(t, func() int {
-				errOut, code = captureStderr(t, func() int { return runLogixDownload(append(args, proj)) })
+				errOut, code = captureStderr(t, func() int { return runLogixDownload(args) })
 				return code
 			})
 			if code != c.code || !strings.Contains(errOut, c.want) {
@@ -132,10 +136,11 @@ func TestLogixDownloadFailureIsInDoubt(t *testing.T) {
 			if c.program {
 				args = append(args, "--program-mode")
 			}
+			args = withACDPlan(t, append(args, writeTemp(t, "Skid.ACD", "x"))...)
 			var code int
 			errOut := ""
 			captureStdout(t, func() int {
-				errOut, code = captureStderr(t, func() int { return runLogixDownload(append(args, writeTemp(t, "Skid.ACD", "x"))) })
+				errOut, code = captureStderr(t, func() int { return runLogixDownload(args) })
 				return code
 			})
 			if code != 1 || !strings.Contains(errOut, c.fails) || strings.Contains(errOut, "OUTCOME UNKNOWN") != c.inDoubt {

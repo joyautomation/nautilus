@@ -15,6 +15,7 @@
 	import { worstAlarmByAsset, alarmAsset } from '../alarms.js';
 	import { DEFAULT_PALETTE, paletteFromTheme, paperPalette, type Palette } from '../palette.js';
 	import { PerfSampler } from '../perf.svelte.js';
+	import { createRenderer } from '../renderer.js';
 	import type { PlacedNode } from '../context.js';
 	import type { ViewState } from './view.js';
 	import Scene3D from './Scene3D.svelte';
@@ -31,6 +32,7 @@
 		grid,
 		environment,
 		perf = false,
+		antialias,
 		inspector = true,
 		look = $bindable(),
 		selected = $bindable(null),
@@ -50,6 +52,11 @@
 		camera?: SceneCamera;
 		grid?: SceneGrid;
 		environment?: SceneEnvironment;
+		/** Smooth the edges with multisampling. Absent: on, except on a browser
+		 * that paints WebGL on the CPU (a headless browser, a PC with no
+		 * graphics driver), where it costs seconds a frame. Set it true for a
+		 * capture that must be smooth wherever it runs. */
+		antialias?: boolean;
 		/** Show the fps / latency HUD. */
 		perf?: boolean;
 		/** Open the asset drawer on a pick. */
@@ -172,7 +179,7 @@
 			</ul>
 		</div>
 	{:else}
-		<Canvas>
+		<Canvas createRenderer={(canvas) => createRenderer(canvas, antialias)}>
 			<Scene3D
 				doc={shown}
 				registry={withComponents.registry}

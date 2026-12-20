@@ -418,9 +418,6 @@ func termsText(terms []l5x.Term) string {
 //     GE(n,10);
 //   - a whole one-dimension array as a COP's or CPS's source or destination
 //     its element 0, where the copy starts;
-//   - an en_ helper of enHelpers, and on the written side one the writer
-//     made (no name of the export's), "en_?": the writer names the helper
-//     after its own rung;
 //   - a rack point the logic names directly the alias tag the import made
 //     for it, whose target is exactly that rack point;
 //   - at the end of the rung, what only reads (XIC, XIO, a compare of plain
@@ -430,8 +427,6 @@ func termsText(terms []l5x.Term) string {
 //     branch passes on.
 type speller struct {
 	tt      map[string]bool
-	en      map[string]bool             // en_ helpers written under the writer's name (enHelpers)
-	uses    func(string) int            // how often the export names a name (usesFor): an en_ name it never names is the writer's
 	typeOf  func(operand string) string // nautilus type, "" when not known
 	oneDim  func(tag string) bool
 	ioAlias map[string]string // rack point -> its alias tag
@@ -576,9 +571,6 @@ func (sp *speller) respell(terms []l5x.Term) []l5x.Term {
 				if x, ok := sp.ioAlias[a]; ok {
 					in.Args[i] = x
 				}
-				if sp.en != nil && genEn.MatchString(a) && (sp.en[strings.ToLower(a)] || sp.uses(a) == 0) {
-					in.Args[i] = "en_?"
-				}
 			}
 			switch in.Mnemonic {
 			case "TON", "TOF", "RTO", "CTU", "CTD":
@@ -623,7 +615,7 @@ func (sp *speller) respell(terms []l5x.Term) []l5x.Term {
 
 // newSpeller is the speller of r, the routine rt lowered.
 func (rt *routine) newSpeller(r *l5x.Routine) *speller {
-	sp := &speller{tt: ttTimers(r, rt.im.ttUnsafe()), ioAlias: map[string]string{}, en: rt.enHelpers(r), uses: rt.im.usesFor(r)}
+	sp := &speller{tt: ttTimers(r, rt.im.ttUnsafe()), ioAlias: map[string]string{}}
 	for name, operand := range rt.im.ioAliases {
 		sp.ioAlias[operand] = name
 	}
@@ -640,56 +632,9 @@ func (rt *routine) newSpeller(r *l5x.Routine) *speller {
 	return sp
 }
 
-// enHelpers are the en_ helpers of r the self-check lets the writer name
-// anew, lower-cased: a rung C OTE(h) right ahead of a rung whose first
-// instruction is an Add-On Instruction's call that takes h, where nothing
-// else in the export names h (the rung and the call are its only two
-// mentions in its scope: usesFor) and nothing in r jumps or turns a zone of rungs off,
-// so the helper is written each scan right before the call reads it. The
-// writer writes the helper for the call under its own name for the rung;
-// one with any other use keeps its name, and the rung is marked. (An HMI
-// reading the old name cannot be seen from the export.)
-func (rt *routine) enHelpers(r *l5x.Routine) map[string]bool {
-	var terms [][]l5x.Term
-	for _, rg := range r.Rungs {
-		t, _ := l5x.ParseRung(rg.Text)
-		terms = append(terms, t)
-		if jumpRe.MatchString(rg.Text) {
-			return nil
-		}
-	}
-	uses := rt.im.usesFor(r)
-	out := map[string]bool{}
-	for i := 0; i+1 < len(terms); i++ {
-		t, next := terms[i], terms[i+1]
-		if len(t) < 2 || len(next) == 0 {
-			continue
-		}
-		ote := instrIs(t[len(t)-1], "OTE")
-		if ote == nil || len(ote.Args) != 1 || !genEn.MatchString(ote.Args[0]) {
-			continue
-		}
-		call := next[0].Instr
-		if call == nil || rt.im.aois[strings.ToLower(call.Mnemonic)] == nil {
-			continue
-		}
-		h := strings.ToLower(ote.Args[0])
-		takes := 0
-		for _, a := range call.Args {
-			if strings.EqualFold(strings.TrimSpace(a), h) {
-				takes++
-			}
-		}
-		if takes == 1 && uses(h) == 2 {
-			out[h] = true
-		}
-	}
-	return out
-}
-
 // nameCounts are the names the export's logic names, lower-cased, by
 // scope: each program's (its routines' rungs and text, FBD and SFC XML
-// included, and its tags' alias targets), each Add-On Instruction's, and
+// and pending test edits included, and its tags' alias targets), each Add-On Instruction's, and
 // the controller tags' alias targets.
 type nameCounts struct {
 	prog     map[*l5x.Program]map[string]int
@@ -719,6 +664,7 @@ func (im *importer) nameUses() *nameCounts {
 				count(into, rg.Text)
 			}
 			count(into, r.Text)
+			count(into, string(r.TestEditsRaw))    // the pending edits of a test, any language
 			if r.Type != "RLL" && r.Type != "ST" { // FBD, SFC: their XML names them
 				count(into, string(r.Raw))
 			}
@@ -1054,8 +1000,10 @@ func (rt *routine) peelInto(s []l5x.Term, written []checkRung) int {
 var edgeIns = map[string]bool{"ONS": true, "OSR": true, "OSF": true}
 
 // statusRe is an operand that names an arithmetic status flag (S:V, S:Z,
-// S:N, S:C, S:MINOR), which an instruction sets without naming it.
-var statusRe = regexp.MustCompile(`(?i)(^|[^\w:])S:[A-Z]`)
+// S:N, S:C, S:MINOR), which an instruction sets without naming it. Not
+// another status name: the first-scan flag S:FS no instruction sets, so a
+// path may read it twice.
+var statusRe = regexp.MustCompile(`(?i)(^|[^\w:])S:(V|Z|N|C|MINOR)\b`)
 
 // peelSafe: the path only reads, and the run and what is ahead of it touch
 // nothing of each other's (peelBack); nothing ahead of it in an earlier leg

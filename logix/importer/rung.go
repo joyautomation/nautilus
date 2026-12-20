@@ -105,12 +105,21 @@ type routine struct {
 	// header names the part when it is not the rung's own (edgeMarker).
 	edgeParts   map[string]string
 	helperParts map[string]string
+	// enParts maps an Add-On Instruction call of the rung being lowered
+	// whose en_ helper the pre-pass folded to the rung part of the
+	// helper's name (pragma.EnRungOf): the header names it when it is not
+	// the rung's own (enMarker).
+	enParts map[string]string
 	// timerReset maps a timer run by TON to the condition of a RES rung on
 	// it: the dialect's TONR Reset pin.
 	timerReset map[string]string
 	// enable maps a rung index to the condition the writer put on an
 	// en_ helper rung ahead of an Add-On Instruction call.
 	enable map[int][]string
+	// enFolded holds the en_ helpers the pre-pass folded into their
+	// call's rung (writersEn), lower-cased: the call's operand for one is
+	// the rung's power. Any other en_ tag is the program's own.
+	enFolded map[string]bool
 	// refs counts operand bases, for the preset fold.
 	refs map[string]int
 	// presetCalc maps a timer/counter instance whose PRE the logic writes
@@ -127,6 +136,10 @@ type routine struct {
 	presetMs map[string]string
 	// enableTerms are the en_ helper rung's conditions behind enable.
 	enableTerms map[int][]l5x.Term
+	// enableEdgeParts are the edge parts (edgeParts) the en_ helper rung's
+	// conditions noted, by the index of the call's rung: its header names
+	// them with the call's own edges.
+	enableEdgeParts map[int]map[string]string
 	// elems and instrIdx: where each element of the rung being lowered
 	// came from, for splitSafe (splitguard.go).
 	elems    map[string]elemSrc
@@ -586,8 +599,10 @@ func (rt *routine) prepass() {
 		}
 		// <cond>OTE(en_x) ahead of a call that takes en_x: the writer's
 		// enable helper for an Add-On Instruction with a rung condition.
+		// Only the writer's (writersEn): any other is a tag of the
+		// program's, its coil rung and the call's operand kept as they are.
 		if n := len(terms); n >= 2 && i+1 < len(rt.rungs) {
-			if ote := instrIs(terms[n-1], "OTE"); ote != nil && len(ote.Args) == 1 && genEn.MatchString(ote.Args[0]) {
+			if ote := instrIs(terms[n-1], "OTE"); ote != nil && len(ote.Args) == 1 && genEn.MatchString(ote.Args[0]) && rt.writersEn(i, ote.Args[0]) {
 				next := rt.rungs[i+1]
 				if len(next.terms) > 0 && next.terms[0].Instr != nil && rt.im.aois[strings.ToLower(next.terms[0].Instr.Mnemonic)] != nil {
 					uses := false
@@ -598,7 +613,18 @@ func (rt *routine) prepass() {
 					}
 					if uses {
 						rt.limits = nil
-						if cond, err := rt.series([][]l5x.Term{terms[:n-1]}, false, true); err == nil {
+						kept := rt.edgeParts
+						rt.edgeParts = map[string]string{}
+						cond, err := rt.series([][]l5x.Term{terms[:n-1]}, false, true)
+						noted := rt.edgeParts
+						rt.edgeParts = kept
+						if err == nil {
+							if len(noted) > 0 {
+								if rt.enableEdgeParts == nil {
+									rt.enableEdgeParts = map[int]map[string]string{}
+								}
+								rt.enableEdgeParts[i+1] = noted
+							}
 							rt.enable[i+1] = cond
 							// a LIMIT in the helper's condition is named on the call's rung
 							if rt.enableLimits == nil {
@@ -610,6 +636,10 @@ func (rt *routine) prepass() {
 							}
 							rt.enableTerms[i+1] = terms[:n-1]
 							rt.edges["st:"+strings.ToLower(ote.Args[0])] = ""
+							if rt.enFolded == nil {
+								rt.enFolded = map[string]bool{}
+							}
+							rt.enFolded[strings.ToLower(ote.Args[0])] = true
 							pr.drop = true
 							rt.p.imported++
 							continue
@@ -645,6 +675,81 @@ func (rt *routine) prepass() {
 		}
 	}
 	rt.passed = len(rt.rungs)
+}
+
+// writersEn says h, the coil of rung i, is the enable helper the Logix
+// writer makes for the call that starts rung i+1, and nothing else names
+// it: its name has the writer's shape for the call's instance as the
+// import names it (pragma.EnRungOf), the export names it nowhere but in
+// the coil and the call's operand, in all of its scope (usesFor: the
+// program's routines of every language, pending test edits, alias
+// targets), and nothing in the routine jumps or turns a zone of rungs off,
+// so the helper is written each scan right before the call reads it. Its
+// tag is declared as the writer declares one (writersDecl) and its rung
+// has no comment, which the writer never writes there: a fold would drop
+// either. When in doubt it is not. A contact on it, even the one the
+// writer continues a call with no BOOL output from, makes it a tag of the
+// program's: the rung then comes back as it is, the contact a contact.
+func (rt *routine) writersEn(i int, h string) bool {
+	next := rt.rungs[i+1]
+	if rt.src == nil || len(next.terms) == 0 || next.terms[0].Instr == nil {
+		return false
+	}
+	call := next.terms[0].Instr
+	if rt.im.aois[strings.ToLower(call.Mnemonic)] == nil || len(call.Args) == 0 {
+		return false
+	}
+	if strings.TrimSpace(rt.rungs[i].rg.Comment) != "" {
+		return false
+	}
+	if hf := rt.sc.lookup(h); hf == nil || hf.tag == nil || !writersDecl(hf.tag, rt.im.aois[strings.ToLower(hf.tag.Scope)] != nil) {
+		return false
+	}
+	// the instance as nautilus will name it, which the writer names the
+	// helper after: a moved or promoted one that changes name keeps the
+	// helper a tag
+	f := rt.sc.lookup(call.Args[0])
+	if f == nil {
+		return false
+	}
+	if _, ok := pragma.EnRungOf(h, rt.im.instanceName(f)); !ok {
+		return false
+	}
+	for _, rg := range rt.src.Rungs {
+		if jumpRe.MatchString(rg.Text) {
+			return false
+		}
+	}
+	// the coil and the call's operand (the caller has seen it there) are
+	// two of them
+	return rt.im.usesFor(rt.src)(h) == 2
+}
+
+// writersDecl says t is declared as the Logix writer declares a tag it
+// makes (genTagMarked, which names the program always): a base BOOL of the
+// program, read and written from outside, or a local of the block
+// (inBlock), hidden from outside; not constant, with no description and no
+// operand comment. A tag declared otherwise says something the project
+// would not carry once its coil rung is folded. Its value is not looked
+// at: an upload has the bit as the plant left it, and the helper is written
+// each scan right before the call reads it.
+func writersDecl(t *l5x.Tag, inBlock bool) bool {
+	if t == nil || t.Scope == "" || t.Constant || t.Description != "" || len(t.Comments) > 0 || t.Dimensions != "" {
+		return false
+	}
+	if !strings.EqualFold(t.DataType, "BOOL") || t.TagType != "" && !strings.EqualFold(t.TagType, "Base") {
+		return false
+	}
+	access := "Read/Write"
+	if inBlock {
+		access = "None"
+	}
+	return t.ExternalAccess == "" || strings.EqualFold(t.ExternalAccess, access)
+}
+
+// enHelperFolded says a is an en_ helper the pre-pass folded (enFolded).
+func (rt *routine) enHelperFolded(a string) bool {
+	return rt.enFolded[strings.ToLower(strings.TrimSpace(a))]
 }
 
 func isPlainRef(s string) bool {
@@ -1133,7 +1238,10 @@ func (rt *routine) lower(i int, pr *parsed) {
 	rt.placed = nil
 	rt.limits = rt.enableLimits[i]
 	rt.oneShots, rt.onsEdges = nil, nil
-	rt.edgeParts = map[string]string{}
+	rt.edgeParts, rt.enParts = maps.Clone(rt.enableEdgeParts[i]), map[string]string{}
+	if rt.edgeParts == nil {
+		rt.edgeParts = map[string]string{}
+	}
 	rt.pulses = map[string]bool{}
 	rt.onRung, rt.allRung = pr.terms, slices.Concat(rt.enableTerms[i], pr.terms)
 	rt.elems, rt.instrIdx = map[string]elemSrc{}, map[*l5x.Instr]int{}
@@ -1259,6 +1367,9 @@ func (rt *routine) lower(i int, pr *parsed) {
 		marks, pulses := rt.markers(body)
 		out.Comment = strings.TrimSpace(out.Comment + " " + marks)
 		if m := rt.edgeMarker(body, out.Name); m != "" {
+			out.Comment = strings.TrimSpace(out.Comment + " " + m)
+		}
+		if m := rt.enMarker(body, out.Name); m != "" {
 			out.Comment = strings.TrimSpace(out.Comment + " " + m)
 		}
 		for _, d := range pulses {
@@ -2246,7 +2357,7 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 			if err != nil {
 				return nil, err
 			}
-			if !eno && !slices.ContainsFunc(in.Args, genEn.MatchString) &&
+			if !eno && !slices.ContainsFunc(in.Args, rt.enHelperFolded) &&
 				(slices.ContainsFunc(prefix, func(p string) bool { return !strings.HasPrefix(p, "{ ") }) || slices.ContainsFunc(termInstrs(terms[:i]), rt.im.stops)) {
 				// Logix skips the call while the condition is false; a BOOL
 				// operand 1 is not the condition, and nautilus would give the
@@ -2266,11 +2377,13 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 				return out, nil
 			}
 			if !last && !rt.im.aoiENO(in.Mnemonic) {
-				// The writer's continuation: XIC(inst.<out>) or XIC(en_x).
+				// The writer's continuation: XIC(inst.<out>). (Its XIC(en_x)
+				// for a call with no BOOL output names the helper, which is
+				// then a tag of the program's, and the contact a contact.)
 				calledBare = true
 				if nx := instrIs(terms[i+1], "XIC"); nx != nil && len(nx.Args) == 1 {
 					a := nx.Args[0]
-					if (powerOut != "" && strings.EqualFold(a, in.Args[0]+"."+powerOut)) || genEn.MatchString(a) {
+					if powerOut != "" && strings.EqualFold(a, in.Args[0]+"."+powerOut) {
 						calledBare = false
 						i++
 					}
@@ -3219,6 +3332,7 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound boo
 		}
 	}
 	var binds []string
+	enPart := ""
 	ops := in.Args[1:]
 	for i := range a.Parameters {
 		p := &a.Parameters[i]
@@ -3253,7 +3367,10 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound boo
 			// The writer's power pin: unbound, the rail drives it.
 			powerBound = true
 			continue
-		case genEn.MatchString(v) && p.Usage == "Input" && strings.EqualFold(p.DataType, "BOOL") && !powerBound:
+		case rt.enHelperFolded(v) && p.Usage == "Input" && strings.EqualFold(p.DataType, "BOOL") && !powerBound:
+			// The writer names the helper after the rung and the
+			// instance as nautilus has it.
+			enPart, _ = pragma.EnRungOf(v, f.name)
 			powerBound = true
 			continue
 		case v == "0" && p.Usage == "Input" && strings.EqualFold(p.DataType, "BOOL"):
@@ -3275,7 +3392,14 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound boo
 			break
 		}
 	}
-	return f.name + ":" + l5x.Ident(a.Name) + "(" + strings.Join(binds, ", ") + ")", powerOut, powerBound, nil
+	text = f.name + ":" + l5x.Ident(a.Name) + "(" + strings.Join(binds, ", ") + ")"
+	if enPart != "" {
+		if rt.enParts == nil {
+			rt.enParts = map[string]string{}
+		}
+		rt.enParts[text] = enPart
+	}
+	return text, powerOut, powerBound, nil
 }
 
 // isPowerEN says p is the EN input a rung's power lands on when the block

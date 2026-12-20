@@ -881,6 +881,23 @@ func (rt *routine) edgeMarker(body []string, rung string) string {
 	return pragma.EdgeRungMarker(part)
 }
 
+// enMarker is the header text naming the rung part of the en_ helpers of
+// the calls in body, when the export's names have one part and it is not
+// the rung's own name: the writer then names them as the export does. A
+// rung has one at most: only its first call folds a helper.
+func (rt *routine) enMarker(body []string, rung string) string {
+	part := ""
+	for call, p := range rt.enParts {
+		if slices.ContainsFunc(body, func(b string) bool { return strings.Contains(b, call) }) {
+			part = p
+		}
+	}
+	if part == "" || strings.EqualFold(pragma.SanitizeIdent(part), pragma.SanitizeIdent(rung)) {
+		return ""
+	}
+	return pragma.EnRungMarker(part)
+}
+
 // dropClashingEdgeRungs takes the edge-rung marker off a rung of the
 // routine (its rungs from first on) whose edge bits, named after the rung
 // the marker names, would be named as another rung's are: the writer would

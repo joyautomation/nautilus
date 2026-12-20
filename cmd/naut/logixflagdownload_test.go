@@ -414,10 +414,14 @@ func TestLogixDownloadNeedsTheProjectsOptIn(t *testing.T) {
 			if c.project != "" {
 				args = append(args, "--project", c.project)
 			}
+			args = append(args, writeTemp(t, "Skid.ACD", "x"))
+			if c.code == 0 {
+				args = withACDPlan(t, args...)
+			}
 			var code int
 			errOut := ""
 			out := captureStdout(t, func() int {
-				errOut, code = captureStderr(t, func() int { return runLogixDownload(append(args, writeTemp(t, "Skid.ACD", "x"))) })
+				errOut, code = captureStderr(t, func() int { return runLogixDownload(args) })
 				return code
 			})
 			if code != c.code || !strings.Contains(errOut, c.want) {
@@ -572,10 +576,14 @@ func TestLogixDownloadBindsToTheProjectsTarget(t *testing.T) {
 			if c.flag != "" {
 				args = append(args, "--agent", pick[c.flag])
 			}
+			args = append(args, writeTemp(t, "Skid.ACD", "x"))
+			if c.code == 0 {
+				args = withACDPlan(t, args...)
+			}
 			var code int
 			errOut := ""
 			out := captureStdout(t, func() int {
-				errOut, code = captureStderr(t, func() int { return runLogixDownload(append(args, writeTemp(t, "Skid.ACD", "x"))) })
+				errOut, code = captureStderr(t, func() int { return runLogixDownload(args) })
 				return code
 			})
 			if code != c.code || !strings.Contains(errOut, c.want) {

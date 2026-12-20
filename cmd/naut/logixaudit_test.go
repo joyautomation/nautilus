@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -89,6 +90,33 @@ func withPlan(t *testing.T, dir string, args ...string) []string {
 		t.Fatalf("the plan: exit %d, no confirming command:\n%s%s", code, out, errOut)
 	}
 	return append(slices.Clone(args), "--plan", m[2])
+}
+
+// withACDPlan is withPlan for naut logix download: args, its file included,
+// with the token of the plan they print without --yes first.
+func withACDPlan(t *testing.T, args ...string) []string {
+	t.Helper()
+	var ask []string
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--yes":
+		case "--confirm":
+			i++
+		default:
+			ask = append(ask, args[i])
+		}
+	}
+	var errOut string
+	var code int
+	out := captureStdout(t, func() int {
+		errOut, code = captureStderr(t, func() int { return runLogixDownload(ask) })
+		return code
+	})
+	m := regexp.MustCompile(`--plan (\S+)`).FindStringSubmatch(errOut)
+	if code != 2 || m == nil {
+		t.Fatalf("the plan: exit %d, no confirming command:\n%s%s", code, out, errOut)
+	}
+	return append([]string{"--plan", m[1]}, args...)
 }
 
 // takesTheDownload makes the fake controller hold what it is sent, so the
@@ -373,11 +401,15 @@ func TestLogixFlagDownloadRefusedWithoutItsJournal(t *testing.T) {
 			writeFiles2(t, dir, map[string]string{
 				"nautilus.yaml": "name: skid\ntarget:\n  logix:\n    controller: Skid\n    comm-path: EmulateEthernet\\10.0.0.9\n    downloads: allowed\n" + c.manifest(dir),
 			})
+			args := []string{"--agent", url, "--project", dir, "--yes", "--confirm", "Skid", writeTemp(t, "Skid.ACD", "x")}
+			if c.asked {
+				args = withACDPlan(t, args...)
+			}
 			var errOut string
 			var code int
 			out := captureStdout(t, func() int {
 				errOut, code = captureStderr(t, func() int {
-					return runLogixDownload([]string{"--agent", url, "--project", dir, "--yes", "--confirm", "Skid", writeTemp(t, "Skid.ACD", "x")})
+					return runLogixDownload(args)
 				})
 				return code
 			})
@@ -427,11 +459,12 @@ func TestLogixDownloadAuditOutcomes(t *testing.T) {
 					atSend = journalOf(t, journal)
 				}
 			}
+			args := withACDPlan(t, "--agent", url, "--token", auditToken, "--project", dir, "--yes", "--confirm", "Skid", writeTemp(t, "Skid.ACD", "x"))
 			var errOut string
 			var code int
 			out := captureStdout(t, func() int {
 				errOut, code = captureStderr(t, func() int {
-					return runLogixDownload([]string{"--agent", url, "--token", auditToken, "--project", dir, "--yes", "--confirm", "Skid", writeTemp(t, "Skid.ACD", "x")})
+					return runLogixDownload(args)
 				})
 				return code
 			})
@@ -447,7 +480,7 @@ func TestLogixDownloadAuditOutcomes(t *testing.T) {
 			}
 			for _, e := range []audit.Entry{intent, resolved} {
 				wantWho(t, e, "naut logix download")
-				if e.Target != "Skid" || e.Detail["file"] != "Skid.ACD" || e.Detail["plan"] != nil {
+				if e.Target != "Skid" || e.Detail["file"] != "Skid.ACD" || e.Detail["plan"] != args[1] || e.Detail["planNow"] != args[1] || e.Detail["before"] == nil {
 					t.Errorf("fields: target %q detail %v", e.Target, e.Detail)
 				}
 			}
@@ -609,6 +642,8 @@ func TestLogixDownloadAuditRefusals(t *testing.T) {
 		{"another comm path", "is not", []string{"--confirm", "Skid", "--comm-path", `EmulateEthernet\10.0.0.8`}, false},
 		{"another logixd", "target.logix.agent is", []string{"--confirm", "Skid", "--agent", "http://127.0.0.1:1"}, true},
 		{"the wrong name", "Skid", []string{"--confirm", "Boiler"}, false},
+		{"no --plan", "plan first", []string{"--confirm", "Skid"}, false},
+		{"another plan", "is not this one", []string{"--confirm", "Skid", "--plan", "0123456789abcdef-t7k2ab"}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, url, stop := newFakeLogixd(t)

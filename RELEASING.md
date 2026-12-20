@@ -454,6 +454,26 @@ logix-ons-storage-name: A Logix import of an export the Logix writer made keeps 
 
 #1998: `naut logix write` writes a BOOL assigned TRUE or FALSE in a ladder rung (a tag, a bit of a word, a structure member, an Add-On Instruction's parameter) as a latch or unlatch (OTL/OTU) that holds the target while the rung is false, where it used to write a MOVE the controller's build refuses for a member; a BOOL assigned from anything else is refused by name. Remove this line after that release.
 
+logix-acd-download-plan: the first release where `naut logix download` of an
+ACD needs its plan. Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries this line, first (before #1986's):**
+  - **BREAKING: `naut logix download --yes --confirm NAME project.ACD` no longer
+    downloads in one command.** Restore and commissioning scripts are affected:
+    they now get the plan and the command that confirms it, nothing sent, exit
+    status 1. It takes two commands:
+    `naut logix download --project DIR project.ACD` prints what the controller
+    would lose and a token, and
+    `naut logix download --yes --program-mode --project DIR --confirm NAME --plan TOKEN project.ACD`
+    sends it, within 15 minutes. It now refuses a safety controller or a safety
+    project outright, and pending online edits unless you pass
+    `--discard-edits`; `--replaces NAME` replaces a project of another name.
+    What was on the controller is kept as an ACD, and the command says where
+    (`--keep DIR` to choose). A download to a controller with no project has
+    not been tried on a real one.
+
+After that release, remove this paragraph.
+
 #1986: the first release where a one-file Logix download confirmed by
 flags needs its plan. Before its tag:
 
@@ -463,9 +483,7 @@ flags needs its plan. Before its tag:
     one command are affected: they now get the plan and the command that
     confirms it, nothing sent, exit status 1. Run `naut logix deploy
     --download` first, read the plan, then run the command it ends with
-    (`--confirm NAME --plan TOKEN`). `naut logix download` of an ACD shows
-    no plan and still goes in one command; `naut logix deploy --download`
-    is the reviewed way. VS Code's Download Project is unchanged.
+    (`--confirm NAME --plan TOKEN`). VS Code's Download Project is unchanged.
 
 After that release, remove this paragraph.
 
@@ -569,6 +587,8 @@ An Add-On Instruction written in structured text goes to the controller as its o
 A rack point a ladder names directly (`Local:1:I.Data.4`) gets an alias tag in the tag file, named `Local_1_I_Data_4`. When the export has a controller tag of that name, `naut logix import` used to fail whole (`tag "Local_1_I_Data_4" generated twice`); a program tag of one routine's program that the routine names left that routine incomplete (`duplicate declaration`); other program tags and a block's locals imported as they do now. The alias now takes the first free name (`Local_1_I_Data_4_2`, `_3` ...) beside a controller tag, a name a program of several routines gives its tags (`<Program>_<Tag>`), or a tag of a one-routine program whose routine names the point; every name is chosen once for the whole export (rack points sorted by operand, a point whose plain name is free keeps it), so it is the same in any order of the rungs and in a one-routine import. One note names the rack point, the tag and the alias; the tag keeps its name. An alias tag of the export for the point named `Local_1_I_Data_4` or `Local_1_I_Data_4_n` (the one `naut logix write` adds) is the alias: its name, no note, no new tag, so the import of what naut wrote names the alias as before. A project imported before with the plain name and the controller gaining that tag later is renamed at the next import the same way. The untouched import reads as it does with no clash: the rung's rack point comes back as the alias tag's name (the diff says CHANGED for the routine and the alias tag, `write --onto` refuses nothing), as for any alias the import makes. Remove this line after that release.
 
 #2028: `naut logix write --onto` of an untouched import is no longer refused for a module only the project holds at the import, such as the Local module the writer gives a project imported from an export with no modules: the import records it, and the write keeps it as the controller has it while neither side changes it. Any other item only the project holds (a type, an Add-On Instruction, a program) is refused, as before. A project imported before needs a fresh import for that. Remove this line after that release.
+
+logix-keep-en-helper-name: A Logix import of an export the Logix writer made keeps the names of the enable helpers of its Add-On Instruction calls (`en_start_g`), as it does an edge's storage bits: the call rung's header names the export's rung part (`@logix en-rung start`), only where the writer would otherwise name the helper after the import's rung. An `en_` tag that anything else in its scope names (structured text, another rung or program, a diagram, an alias), that is declared otherwise than the writer declares it (a description, Read Only, Constant, a controller tag; its value at the upload does not matter) or whose rung has a comment no longer folds into its call: its coil rung stays and the call binds it by name, so the routine comes back as it was in one self-check (it used to come back renamed, or, with two such helpers in a routine, not complete). The self-check's split rule now takes S:V, S:Z, S:N, S:C and S:MINOR for the flags an instruction sets, and no longer S:FS: a split rung that reads the first-scan flag is complete again. A project whose import wrote `@logix edge-rung` or `@logix en-rung` needs this release or newer: an older naut refuses the rung with "is not key: value". Remove this line after that release.
 
 logix-copy-read-same-rung: `naut logix write` refuses a ladder rung the controller would run in another order than nautilus (rule `logix/rung-order`). A call's `Out => t` is copied on a rung after the rung, so an element later on the same rung that names t (a contact or compare, a box, another call's input, a branch or a coil after the call, the rung a TOF or CTU continues on; t by any road: a member, bit or element of it, the structure it sits in, an alias) saw on the controller the value of the scan before, where nautilus sees the call's new one. A preset, a TONR reset or an edge's one-shot the writer sets ahead of the rung read what the rung writes or copies ahead of it before that write. Such a project is refused at its next write, the rung named, until it is rewritten: read the block's own member there (`q.N`, `t.ET`), or move the read, or the write, to a rung of its own. A whole write, `write --onto`, an online edit and a one-routine write refuse it alike. A call's Output and InOut operands count as written, its Input operands as read. `naut logix import` no longer folds such a copy, preset or edge (a preset MOVE whose source the block's rung writes ahead of the block used to fold, and nautilus then read it after that write; so did an edge's one-shot on a tag the rung writes ahead of the edge's contact, which the self-check then kept as Logix text): each stays a rung of its own, a one-shot with both its bits, and the routine stays complete. A TONR reset whose contact the TON's rung writes ahead of the timer stays not complete, as before, now with that reason. Remove this line after the release.
 

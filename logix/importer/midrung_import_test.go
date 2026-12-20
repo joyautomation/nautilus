@@ -222,7 +222,9 @@ func TestMidRungCoilAheadOfAOneShot(t *testing.T) {
 
 // The Logix writer moves the condition ahead of an Add-On Instruction
 // call, a coil with it, to the rung that sets the call's EnableIn, so it
-// does not write a coil ahead of a call: that rung splits as before.
+// does not write a coil ahead of a call. A coil put ahead of the call it
+// made leaves the en_ tag no helper of the writer's (the call no longer
+// heads its rung), and the rung comes back as it is.
 func TestMidRungCoilAheadOfAnAOICall(t *testing.T) {
 	ldLib := "FUNCTION_BLOCK Gate\nVAR_INPUT  Open : BOOL; Level : REAL; END_VAR\nVAR_OUTPUT Pass : BOOL; END_VAR\nLD\n  RUNG p Open GT(Level, 1.0) ( Pass )\nEND_LD\nEND_FUNCTION_BLOCK\n"
 	src := "PROGRAM P\nVAR_EXTERNAL\n  A : BOOL; B : BOOL; L : REAL; Y : BOOL; Z : BOOL;\nEND_VAR\nVAR g : Gate; END_VAR\nLD\n  RUNG r A B g:Gate(Level := L) ( Y )\nEND_LD\nEND_PROGRAM\n"
@@ -234,13 +236,18 @@ func TestMidRungCoilAheadOfAnAOICall(t *testing.T) {
 	if !strings.Contains(string(doc), call) {
 		t.Fatalf("the writer's call rung is not %s:\n%s", call, doc)
 	}
-	p := mustImport(t, []byte(strings.Replace(string(doc), call, "XIC(A)OTE(Z)Gate(g,en_r_g,L)XIC(g.Pass)OTE(Y);", 1)))
+	// With a coil ahead of it the call is no longer at the head of its
+	// rung, so en_r_g is no helper of the writer's: a tag of the program's,
+	// its coil rung kept, the call's operand bound by name, and the coil
+	// stays in place.
+	edited := "XIC(A)OTE(Z)Gate(g,en_r_g,L)XIC(g.Pass)OTE(Y);"
+	p := mustImport(t, []byte(strings.Replace(string(doc), call, edited, 1)))
 	got := string(p.Files["P.ld"])
-	if strings.Contains(got, "not imported") || strings.Contains(got, "( Z ) g:Gate") {
-		t.Errorf("want the coil a rung of its own ahead of the call:\n%s", got)
+	if strings.Contains(got, "not imported") || !strings.Contains(got, "A ( Z ) g:Gate(Open := en_r_g, Level := L)") {
+		t.Errorf("want the coil in place and the call's operand by name:\n%s", got)
 	}
-	if _, diags, err := writer.Write(got, writer.Options{Libs: libsOf(p)}); err != nil || len(diags) > 0 {
-		t.Errorf("write-back: %v %v\n%s", err, diags, got)
+	if back, diags, err := writer.Write(got, writer.Options{Libs: libsOf(p)}); err != nil || len(diags) > 0 || !strings.Contains(string(back), "<![CDATA["+edited+"]]>") {
+		t.Errorf("write-back: %v %v\n%s", err, diags, writtenRungs(string(back)))
 	}
 	// Gate's power leaves on its ENO (Logix's EnableOut): a branch of
 	// coils after the call stays in place, and the Logix writer gives the
@@ -250,8 +257,13 @@ func TestMidRungCoilAheadOfAnAOICall(t *testing.T) {
 	if !strings.Contains(got, "g:Gate(Level := L) [ A ( Y ) | ( Z ) ]") || strings.Contains(got, "split-prefix") {
 		t.Errorf("want the branch after the call kept in place:\n%s", got)
 	}
+	// the helper keeps the export's name, the rung part r of en_r_g on
+	// the import's rung r1 (@logix en-rung r)
+	if !strings.Contains(got, "RUNG r1 (* @logix en-rung r *)") {
+		t.Errorf("want the call's rung to name the helper's rung part:\n%s", got)
+	}
 	back, diags, err := writer.Write(got, writer.Options{Libs: libsOf(p)})
-	if err != nil || len(diags) > 0 || !strings.Contains(string(back), "<![CDATA[Gate(g,en_r1_g,L)[XIC(A) OTE(Y) ,OTE(Z) ];]]>") {
+	if err != nil || len(diags) > 0 || !strings.Contains(string(back), "<![CDATA[Gate(g,en_r_g,L)[XIC(A) OTE(Y) ,OTE(Z) ];]]>") {
 		t.Errorf("write-back: %v %v\n%s", err, diags, back)
 	}
 	// A coil after the call on a tag the condition ahead of the call

@@ -2,9 +2,9 @@
 	// A rectangle of lettering, w x h mm, lying in its own XY plane and
 	// centred on `position`. Redrawn when `items` change (a live value).
 	import { T, useThrelte } from '@threlte/core';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { CanvasTexture, SRGBColorSpace } from 'three';
-	import { drawPrint, type Ink, type Paint, type Plate } from './print';
+	import { drawPrint, printKey, type Ink, type Paint, type Plate } from './print';
 
 	let {
 		w,
@@ -32,8 +32,15 @@
 	const map = new CanvasTexture(canvas);
 	map.colorSpace = SRGBColorSpace;
 	map.anisotropy = 8;
+	// `items` is a new array on every live frame, mostly with the same
+	// lettering in it: redrawing the canvas, sending it to the graphics card
+	// and drawing the scene again for that is the page's whole idle cost. A
+	// string compares by value, so the effect runs only when the print does.
+	// (`paint` is a fixed function.)
+	const print = $derived(printKey(w, h, items, res, plate));
 	$effect(() => {
-		drawPrint(canvas, w, h, items, res, plate, paint);
+		print;
+		untrack(() => drawPrint(canvas, w, h, items, res, plate, paint));
 		map.needsUpdate = true;
 		invalidate();
 	});

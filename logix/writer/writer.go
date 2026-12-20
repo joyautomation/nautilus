@@ -54,6 +54,7 @@ import (
 	"math"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -535,9 +536,9 @@ type lowered struct {
 	// instance whose .PRE it stands for (preof.go).
 	preOf    map[string]preAlias
 	genNames map[string]string
-	// genEdgeRungs maps a generated edge bit to the edge-rung marker of
-	// the rung that took it, for the clash's diagnostic.
-	genEdgeRungs map[string]string
+	// genMarkers maps a generated bit to the header marker (edge-rung,
+	// en-rung) of the rung that took it, for the clash's diagnostic.
+	genMarkers map[string]string
 	// strTypes are the libraries' aliases of STRING, usedStr the ones a
 	// declaration uses (their <DataType>s), strWarned the instructions
 	// that warned logix/string-unmeasured (strings.go).
@@ -1238,38 +1239,42 @@ func (lw *lowered) genTag(name string, line int, rung string) {
 	lw.genTagMarked(name, line, rung, "")
 }
 
-// genTagMarked is genTag for an edge's bit on a rung whose header names
-// edgeRung as the rung its edge bits are named after (pragma.EdgeRung), ""
-// for none: a clash then names the marker, which a copied rung carries.
-func (lw *lowered) genTagMarked(name string, line int, rung, edgeRung string) {
+// genTagMarked is genTag for a bit of a rung whose header names the rung
+// its generated bits are named after, marker that marker's text
+// (pragma.EdgeRungMarker, pragma.EnRungMarker), "" for none: a clash then
+// names the marker, which a copied rung carries.
+func (lw *lowered) genTagMarked(name string, line int, rung, marker string) {
 	key := strings.ToLower(name)
 	if first, ok := lw.genNames[key]; ok {
 		// Two one-shots (or two enable helpers) on one storage bit would
 		// each see the other's edge; the names collide when a rung name
 		// and a reference run together (rung r with a_X, rung r_a with
 		// X) or a reference ends in a counter suffix (X and X_2), or when
-		// an edge-rung marker names a rung with the same edge (a copied
-		// rung keeps its marker).
-		var marks []string
-		if m := lw.genEdgeRungs[key]; m != "" {
-			marks = append(marks, fmt.Sprintf("rung %s's (* %s *)", first, pragma.EdgeRungMarker(m)))
-		}
-		if edgeRung != "" {
-			marks = append(marks, fmt.Sprintf("rung %s's (* %s *)", rung, pragma.EdgeRungMarker(edgeRung)))
+		// a marker names a rung with the same edge or call (a copied rung
+		// keeps its marker).
+		var marks, kinds []string
+		for _, m := range []struct{ rung, text string }{{first, lw.genMarkers[key]}, {rung, marker}} {
+			if m.text == "" {
+				continue
+			}
+			marks = append(marks, fmt.Sprintf("rung %s's (* %s *)", m.rung, m.text))
+			if f := strings.Fields(m.text); len(f) > 1 && !slices.Contains(kinds, f[1]) {
+				kinds = append(kinds, f[1])
+			}
 		}
 		fix := "rename a rung or a reference"
 		if len(marks) > 0 {
-			fix = "rename a rung or a reference, or change or remove the edge-rung marker that names the bit, " + strings.Join(marks, " or ")
+			fix = "rename a rung or a reference, or change or remove the " + strings.Join(kinds, " or ") + " marker that names the bit, " + strings.Join(marks, " or ")
 		}
 		lw.diag(ruleName, line, rung, "generated tag %s is already the storage of another instruction (rung %s): two instructions would share one bit; %s", name, first, fix)
 		return
 	}
 	lw.genNames[key] = rung
-	if edgeRung != "" {
-		if lw.genEdgeRungs == nil {
-			lw.genEdgeRungs = map[string]string{}
+	if marker != "" {
+		if lw.genMarkers == nil {
+			lw.genMarkers = map[string]string{}
 		}
-		lw.genEdgeRungs[key] = edgeRung
+		lw.genMarkers[key] = marker
 	}
 	if len(name) > 40 {
 		lw.diag(ruleName, line, rung, "generated tag %s is %d characters (Logix allows 40); shorten the rung name or the reference", name, len(name))

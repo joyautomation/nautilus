@@ -32,6 +32,17 @@ const MONO = 'ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospa
 /** Anything that is not lettering (a terminal block, a socket), drawn in mm under the text. */
 export type Paint = (ctx: CanvasRenderingContext2D) => void;
 
+/**
+ * What a print looks like, as a string: equal when the lettering is equal,
+ * however many times the items were made again. Print redraws (canvas,
+ * texture upload, a frame of the scene) only when this changes. `paint` is a
+ * fixed function and is not in it: a paint that reads live state needs a key
+ * of its own.
+ */
+export function printKey(w: number, h: number, items: Ink[], res: number, plate?: Plate): string {
+	return JSON.stringify([w, h, items, res, plate]);
+}
+
 /** Draw `items` on `canvas`, sized w x h mm at `res` pixels per mm. */
 export function drawPrint(canvas: HTMLCanvasElement, w: number, h: number, items: Ink[], res: number, plate?: Plate, paint?: Paint): void {
 	const pw = Math.max(2, Math.round(w * res));

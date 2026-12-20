@@ -2,6 +2,8 @@ package diff
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -496,6 +498,39 @@ type rawItems struct {
 	// online-edit marker, or source-protected code. Items are
 	// {kind, name, reason}.
 	refuse []Item
+	// protected are the source-protected ones among them.
+	protected []ProtectedItem
+}
+
+// ProtectedItem is an item of an export that is source-protected
+// (EncodedData). Clear is a hash of what stands in the clear of it: the
+// header (an Add-On Instruction's revision and edit date), a block's
+// parameters, its texts. Another one is another item; the same one does not
+// say the code is the same. The encoded text is left out, since it says
+// nothing: in two projects' exports (v36), 230 of 230 blocks with the same
+// clear part had another one. Whether one project exported twice has the
+// same is not measured.
+type ProtectedItem struct{ Kind, Name, Clear string }
+
+// Protected are an export's source-protected items. A comparison speaks for
+// the upload's side of them only (a project nautilus writes has none).
+func Protected(doc []byte) ([]ProtectedItem, error) {
+	raw, err := rawOf(doc)
+	if err != nil {
+		return nil, err
+	}
+	return raw.protected, nil
+}
+
+// protect refuses n, source-protected code, as the item named.
+func (r *rawItems) protect(kind, name string, n *xnode) {
+	r.refuse = append(r.refuse, Item{Kind: kind, Name: name, Verdict: Refused,
+		Details: []string{"source-protected (EncodedData): its code cannot be read, so nothing is claimed about it"}})
+	open := *n
+	open.text = "" // the encoded text
+	full, _, cos, _ := canon(&open, nil)
+	sum := sha256.Sum256([]byte(full + "\x00" + cos))
+	r.protected = append(r.protected, ProtectedItem{Kind: kind, Name: name, Clear: hex.EncodeToString(sum[:16])})
 }
 
 // only keeps the items one part of a split render speaks for.
@@ -624,8 +659,7 @@ func rawOf(xmlSrc []byte) (*rawItems, error) {
 				}
 			case "EncodedData":
 				handled[rt] = true
-				r.refuse = append(r.refuse, Item{Kind: "routine", Name: name, Verdict: Refused,
-					Details: []string{"source-protected (EncodedData): its code cannot be read, so nothing is claimed about it"}})
+				r.protect("routine", name, rt)
 			}
 		}
 	}
@@ -672,8 +706,7 @@ func rawOf(xmlSrc []byte) (*rawItems, error) {
 				routines(p.attr("Name"), p.child("Routines"))
 			case "EncodedData":
 				handled[p] = true
-				r.refuse = append(r.refuse, Item{Kind: "program", Name: p.attr("Name"), Verdict: Refused,
-					Details: []string{"source-protected (EncodedData): its code cannot be read, so nothing is claimed about it"}})
+				r.protect("program", p.attr("Name"), p)
 			}
 		}
 	}
@@ -688,8 +721,7 @@ func rawOf(xmlSrc []byte) (*rawItems, error) {
 			if kind == "" {
 				kind = "encoded"
 			}
-			r.refuse = append(r.refuse, Item{Kind: kind, Name: n.attr("Name"), Verdict: Refused,
-				Details: []string{"source-protected (EncodedData): its code cannot be read, so nothing is claimed about it"}})
+			r.protect(kind, n.attr("Name"), n)
 		}
 		for _, k := range n.kids {
 			walk(n, k)
