@@ -13,18 +13,27 @@ import (
 // float, so 16777217 (2^24+1) equals 16777216.0 there. The import writes
 // that conversion (DINT_TO_REAL rounds to 32 bits), the program runs the
 // same, and the writer folds the conversion back so the export is unchanged.
+// A CMP of a DINT and a REAL the import's self-check does not take as the
+// compare the writer gives back (mixed types): it is kept as its Logix
+// text, unchanged.
 func TestMixedDintRealCompareIsSinglePrecision(t *testing.T) {
 	tags := []string{"d:DINT", "r:REAL", "lo:DINT", "hi:DINT", "eq:BOOL", "gt:BOOL", "lt:BOOL", "cmp:BOOL"}
 	rungs := []string{
 		"EQU(d,r)OTE(eq);",
 		"GRT(d,r)OTE(gt);",
 		"LES(r,d)OTE(lt);",
-		"CMP(d > r)OTE(cmp);",
+	}
+	kept := mustImport(t, miniL5X(tags, "CMP(d > r)OTE(cmp);"))
+	if src := string(kept.Files["Main.ld"]); !strings.Contains(src, "@logix verbatim text: 'CMP(d > r)OTE(cmp);'") || !strings.Contains(src, "reason: 'self-check: rung 0 comes back as GT(d,r)OTE(cmp)'") {
+		t.Fatalf("want the mixed-type CMP kept as its Logix text by the self-check:\n%s", src)
+	}
+	if got := rungTexts(writeBackL5X(t, kept), "Main", "MainRoutine"); len(got) != 1 || got[0] != "CMP(d > r)OTE(cmp);" {
+		t.Errorf("the kept CMP is written back as %q", got)
 	}
 	p := mustImport(t, miniL5X(tags, rungs...))
 	src := string(p.Files["Main.ld"])
-	if n := strings.Count(src, "DINT_TO_REAL(d)"); n != 4 {
-		t.Fatalf("want the DINT side converted in all 4 compares, got %d:\n%s", n, src)
+	if n := strings.Count(src, "DINT_TO_REAL(d)"); n != 3 {
+		t.Fatalf("want the DINT side converted in the 3 compares, got %d:\n%s", n, src)
 	}
 	fsys := fstest.MapFS{}
 	for name, raw := range p.Files {
@@ -60,7 +69,7 @@ func TestMixedDintRealCompareIsSinglePrecision(t *testing.T) {
 		if e := rt.Stats().LastError; e != "" {
 			t.Fatalf("scan: %s", e)
 		}
-		for name, want := range map[string]bool{"eq": c.eq, "gt": c.gt, "cmp": c.gt} {
+		for name, want := range map[string]bool{"eq": c.eq, "gt": c.gt} {
 			got, _ := rt.Tags().ReadGlobal(name)
 			if got.B != want {
 				t.Errorf("d=%d r=%v: %s = %v, Logix gives %v", c.d, c.r, name, got.B, want)
@@ -76,7 +85,7 @@ func TestMixedDintRealCompareIsSinglePrecision(t *testing.T) {
 	got := rungTexts(writeBackL5X(t, p), "Main", "MainRoutine")
 	// The writer spells every compare as the short mnemonic; what matters
 	// is that no conversion survives into the export.
-	want := []string{"EQ(d,r)OTE(eq);", "GT(d,r)OTE(gt);", "LT(r,d)OTE(lt);", "GT(d,r)OTE(cmp);"}
+	want := []string{"EQ(d,r)OTE(eq);", "GT(d,r)OTE(gt);", "LT(r,d)OTE(lt);"}
 	for i := range want {
 		if strings.ReplaceAll(got[i], " ", "") != strings.ReplaceAll(want[i], " ", "") {
 			t.Errorf("rung %d written back as %s, want %s", i, got[i], want[i])

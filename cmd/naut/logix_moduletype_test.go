@@ -97,9 +97,12 @@ func TestLogixImportRefusesRungsOnAModuleDefinedParameter(t *testing.T) {
 		"// not imported (type: " + why + "; not kept as Logix text: modIn has no nautilus declaration): XIC(modIn.Data[2].2)OTE(stsRun);",
 		"// not imported (type: modIn.Data[0]: type _0001:DeviceX_1234ABCD:I:0 is module-defined",
 		"cmdGo ( stsEcho )",
-		// A TIMER parameter is a block, not a missing type: carried.
-		"cmdGo tmr:TON(",
-		"tmr.Q ( stsDone )",
+		// A TIMER parameter is a block, not a missing type, but the import
+		// declares no tmr for the InOut parameter, and the writer gives the
+		// block back without its TON: the import's self-check leaves the
+		// rung out, and the rung that reads the timer with it.
+		"// not imported (self-check: rung 3 comes back as XIC(cmdGo); not kept as Logix text: tmr is a TIMER instance): XIC(cmdGo)TON(tmr,?,?);",
+		"): XIC(tmr.DN)OTE(stsDone);",
 	} {
 		if !strings.Contains(ld, want) {
 			t.Errorf("lib/DevMap.ld lacks %q:\n%s", want, ld)

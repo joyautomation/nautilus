@@ -51,7 +51,7 @@ func TestRealCompareWrapRules(t *testing.T) {
 		"EQU(d,16777216.0)OTE(b);":  "EQ(DINT_TO_REAL(d), 16777216.0)",
 		"EQU(d,16777217.0)OTE(b);":  "EQ(d, 16777217.0)", // inexact literal: as before
 		"CMP(r >= 16777217)OTE(b);": "GE(r, DINT_TO_REAL(16777217))",
-		"CMP(d = r)OTE(b);":         "EQ(DINT_TO_REAL(d), r)",
+		"CMP(d = r)OTE(b);":         "reason: 'self-check: rung 0 comes back as EQ(d,r)OTE(b)'", // mixed types: kept
 		"LIMIT(lo,r,hi)OTE(b);":     "DINT_TO_REAL(lo)",
 	} {
 		p := mustImport(t, miniL5X(tags, rung))

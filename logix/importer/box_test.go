@@ -92,8 +92,9 @@ func TestDataBoxMarkOnlyWhereTheShapeNamesAnother(t *testing.T) {
 		"NEG(m,n);": "{ n := -m (* @logix NEG *) }", "CPT(n,-m);": "{ n := -m }",
 		"MOD(m,3,n);": "{ n := m MOD 3 (* @logix MOD *) }", "CPT(n,m MOD 3);": "{ n := m MOD 3 }",
 		"CPT(d,r+q+1.0);": "{ d := r + q + 1.0 }", "MUL(r,q,n);": "{ n := REAL_TO_DINT(r * q) }",
-		// Named SQRT and EXPT from Logix Designer v36 on: a CPT, unmarked.
-		"SQR(r,d);": "{ d := SQRT(r) }", "XPY(r,q,d);": "{ d := r ** q }",
+		// The writer gives SQR and XPY back as a CPT (named SQRT and EXPT
+		// from Logix Designer v36 on): the self-check keeps the rung.
+		"SQR(r,d);": "reason: 'self-check: rung 0 comes back as CPT(d,SQR(r))' *)", "XPY(r,q,d);": "reason: 'self-check: rung 0 comes back as CPT(d,r ** q)' *)",
 	} {
 		src := string(mustImport(t, miniL5X(boxTags, rung)).Files["Main.ld"])
 		if !strings.Contains(src, want+"\n") {

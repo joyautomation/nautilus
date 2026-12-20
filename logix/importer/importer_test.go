@@ -636,7 +636,9 @@ func TestRefusalsKeepTheProgramValid(t *testing.T) {
 
 // Logix's 2-D habits — an output leg inside a branch, a timer inside a
 // leg, a one-shot inside a leg, parallel timers — come across as the
-// rungs they are, one per output leg, sharing the condition.
+// rungs they are, one per output leg, sharing the condition. An OSR with
+// an output after it the writer gives back split past the one-shot: the
+// import's self-check keeps that rung as its Logix text.
 func TestBranchOutputsAndHoistedBlocks(t *testing.T) {
 	tags := []string{"a:BOOL", "b:BOOL", "c:BOOL", "x:BOOL", "y:BOOL", "z:BOOL", "s:BOOL", "s2:BOOL", "n:DINT", "m:DINT", "t1:TIMER=1000", "t2:TIMER=2000"}
 	doc := miniL5X(tags,
@@ -653,7 +655,7 @@ func TestBranchOutputsAndHoistedBlocks(t *testing.T) {
 	for _, nt := range p.Notes {
 		// the one-shot inside a leg behind c keeps its Logix text: its
 		// pulse would need a tag the controller does not have
-		if nt.Rung >= 0 && nt.Rung != 3 {
+		if nt.Rung >= 0 && nt.Rung != 3 && (nt.Rung != 4 || nt.Reason != "self-check") {
 			t.Errorf("note: %s", nt)
 		}
 	}
@@ -665,8 +667,7 @@ func TestBranchOutputsAndHoistedBlocks(t *testing.T) {
 		"c t1:TON(PT := T#1S)",
 		"c t2:TON(PT := T#2S)",
 		"RUNG r3 (* @logix verbatim text: 'XIC(c)[XIC(a)ONS(s) ,XIC(b) ]OTE(z);'",
-		"c ( P x ) ( s2 )",
-		"c ( y )",
+		"RUNG r4 (* @logix verbatim text: 'XIC(c)OSR(s2,x)OTE(y);'",
 		"c ( x )",
 		"c [ { n := 1 } | { m := 2 } ]",
 		"[ GT(n, 5) | LT(n, 1) ] [ { n := 3 } | { m := 4 } ]",
@@ -675,14 +676,15 @@ func TestBranchOutputsAndHoistedBlocks(t *testing.T) {
 			t.Errorf("missing %q in\n%s", want, src)
 		}
 	}
-	if strings.Count(src, "RUNG ") != 11 || strings.Contains(src, "os_r3") {
-		t.Errorf("want 11 rungs, no pulse tag:\n%s", src)
+	if strings.Count(src, "RUNG ") != 10 || strings.Contains(src, "os_r3") {
+		t.Errorf("want 10 rungs, no pulse tag:\n%s", src)
 	}
 }
 
 // Data instructions come across as assignments and write back as the
 // same instructions; CPT and CMP expressions survive with their function
-// names translated both ways.
+// names translated both ways. An XPY the writer gives back as a CPT: the
+// import's self-check keeps its rung as its Logix text.
 func TestDataInstructionsImportAndWriteBack(t *testing.T) {
 	tags := []string{"a:BOOL", "b:BOOL", "n:DINT", "m:DINT", "r:REAL", "q:REAL"}
 	doc := miniL5X(tags,
@@ -696,7 +698,7 @@ func TestDataInstructionsImportAndWriteBack(t *testing.T) {
 	)
 	p := mustImport(t, doc)
 	for _, nt := range p.Notes {
-		if nt.Rung >= 0 {
+		if nt.Rung >= 0 && (nt.Reason != "self-check" || nt.Rung != 5) {
 			t.Errorf("note: %s", nt)
 		}
 	}
@@ -707,7 +709,7 @@ func TestDataInstructionsImportAndWriteBack(t *testing.T) {
 		"a { n := (n + 3) * m - 7 } { r := SQRT(q) + ABS(r) ** 2.0 } { n := n MOD 4 } { r := TRUNC(q) }",
 		"GT(n + 1, m) LE(r * 2.0, q) EQ(n MOD 2, 0) ( b )",
 		"a [ { n := 1 } | b { n := 2 } ] ( b )",
-		"a { n := 0 (* @logix CLR *) } { r := 0.0 (* @logix CLR *) } { n := -m (* @logix NEG *) } { q := r ** 2.0 }",
+		"@logix verbatim text: 'XIC(a)CLR(n)CLR(r)NEG(m,n)XPY(r,2.0,q);'",
 		"GE(n, 0) LE(n, 100) ( b )",
 	} {
 		if !strings.Contains(src, want) {
@@ -726,7 +728,7 @@ func TestDataInstructionsImportAndWriteBack(t *testing.T) {
 		"XIC(a)CPT(n,((n + 3) * m) - 7)CPT(r,SQR(q) + (ABS(r) ** 2.0))CPT(n,n MOD 4)CPT(r,TRN(q));",
 		"CMP(n + 1 > m)CMP(r * 2.0 <= q)CMP(n MOD 2 = 0)OTE(b);",
 		"XIC(a)[MOVE(1,n) ,XIC(b) MOVE(2,n) ]OTE(b);",
-		"XIC(a)CLR(n)CLR(r)NEG(m,n)CPT(q,r ** 2.0);",
+		"XIC(a)CLR(n)CLR(r)NEG(m,n)XPY(r,2.0,q);",
 		"LIMIT(0,n,100)OTE(b);",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

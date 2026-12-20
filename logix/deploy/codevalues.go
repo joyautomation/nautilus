@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -208,6 +209,25 @@ type presetJudgement struct {
 	// SettingName: each preset the controller holds at the project's
 	// value, and each kept tune at the base's value.
 	held map[string]string
+	// notes are said once, whatever the judgement: a base that is not
+	// believed (believedBase).
+	notes []string
+}
+
+// believedBase is the base to judge presets by: the base itself, or none
+// with a line that says why, when it was made from another controller than
+// the one just read. A preset record is the controller's own fact ("it still
+// holds what it held"), and another controller's is not believed. A base that
+// names no controller (an older one) is believed as before.
+func believedBase(base *Base, have *l5x.File) (*Base, string) {
+	err := base.CheckController(have)
+	var mm *ControllerMismatch
+	if !errors.As(err, &mm) || len(base.Settings) == 0 {
+		// A record with no entries holds nothing to believe: no line, and the
+		// next verified transfer stamps it.
+		return base, ""
+	}
+	return nil, fmt.Sprintf("%s records presets of controller %q, and this is controller %q: they are not believed, so a preset the project and the controller differ on is refused; a verified download or online edit records them for this one, and if the controller was only renamed, `naut logix base --controller %s --from UPLOAD.L5X` takes this one as the file's own", BaseName, mm.Base, mm.Upload, mm.Upload)
 }
 
 // judgeCodeValues compares the project's code values with the
@@ -215,6 +235,10 @@ type presetJudgement struct {
 // codeValueDiffs does.
 func judgeCodeValues(want []writer.CodeValue, have *l5x.File, base *Base) presetJudgement {
 	j := presetJudgement{held: map[string]string{}}
+	base, note := believedBase(base, have)
+	if note != "" {
+		j.notes = append(j.notes, note)
+	}
 	c := newCodeValueCmp(have)
 	for _, v := range want {
 		d := c.diff(v)
