@@ -6,16 +6,17 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-
-	"github.com/joyautomation/nautilus/logix/diff"
 )
+
+// leftOff is how the diff says that a write would drop a definition.
+const leftOff = "a write of the whole project would leave it off the controller"
 
 // A download of a project that does not carry the controller's unused
 // definitions (an import before definitions.L5X, or one with its sources
 // taken out) replaces the controller's project, and takes them away. The
 // plan names every Add-On Instruction and every data type it drops, a
-// string type and one only another dropped definition uses included, with
-// the words the diff gives each.
+// string type and one only another dropped definition uses included, and the
+// diff names each.
 
 // withDefinitions is the unused-definitions export with only the named
 // unused definitions left in it.
@@ -97,7 +98,7 @@ func TestLogixDownloadPlanNamesTheDefinitionsItDrops(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			proj, up := definitionless(t, withDefinitions(t, c.keep...))
 			plan := downloadPlanText(t, proj, up)
-			want := "  DROPPED from the controller by the download (no program of the project uses them; " + diff.LeftOff + "): " + c.want + "\n"
+			want := "  DROPPED from the controller by the download (the project does not send them): " + c.want + "\n"
 			if c.want == "" {
 				if strings.Contains(plan, "DROPPED") {
 					t.Errorf("the plan drops something:\n%s", plan)
@@ -107,11 +108,11 @@ func TestLogixDownloadPlanNamesTheDefinitionsItDrops(t *testing.T) {
 			}
 			// The diff says the same of each, in the same words.
 			out, _ := diffAll(t, proj, up)
-			if n := strings.Count(out, diff.LeftOff); n != len(c.diff) {
-				t.Errorf("the diff says %q %d times, want %d:\n%s", diff.LeftOff, n, len(c.diff), out)
+			if n := strings.Count(out, leftOff); n != len(c.diff) {
+				t.Errorf("the diff says %q %d times, want %d:\n%s", leftOff, n, len(c.diff), out)
 			}
 			for _, item := range c.diff {
-				if !regexp.MustCompile(`(?m)^(NOT-CARRIED|CHANGED)\s+` + item + `\n(    .*\n)*    ` + regexp.QuoteMeta(diff.LeftOff)).MatchString(out) {
+				if !regexp.MustCompile(`(?m)^(NOT-CARRIED|CHANGED)\s+` + item + `\n(    .*\n)*    ` + regexp.QuoteMeta(leftOff)).MatchString(out) {
 					t.Errorf("the diff does not leave %s off in those words:\n%s", item, out)
 				}
 			}
@@ -134,11 +135,11 @@ func TestLogixDownloadPlanNamesADefinitionLeftOffBySources(t *testing.T) {
 	proj, up := defsProject(t)
 	dropSource(t, proj, "BatchTotal")
 	plan := downloadPlanText(t, proj, up)
-	if want := "): Add-On Instruction BatchTotal\n"; !strings.Contains(plan, "DROPPED from the controller by the download (no program of the project uses them; "+diff.LeftOff+want) {
+	if want := "): Add-On Instruction BatchTotal\n"; !strings.Contains(plan, "DROPPED from the controller by the download (the project does not send them"+want) {
 		t.Errorf("the plan does not drop BatchTotal alone:\n%s", plan)
 	}
 	out, _ := diffAll(t, proj, up)
-	if want := diff.LeftOff + ": target.logix.definitions.sources does not list it"; !strings.Contains(out, want) {
+	if want := leftOff + ": target.logix.definitions.sources does not list it"; !strings.Contains(out, want) {
 		t.Errorf("the diff lacks %q:\n%s", want, out)
 	}
 }

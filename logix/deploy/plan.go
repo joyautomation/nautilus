@@ -233,7 +233,7 @@ func (p *DownloadPlan) Lines() []string {
 		add("  REMOVED by the download (not in the project): %s", strings.Join(p.Removed, "; "))
 	}
 	if len(p.Dropped) > 0 {
-		add("  DROPPED from the controller by the download (no program of the project uses them; %s): %s", diff.LeftOff, strings.Join(p.Dropped, "; "))
+		add("  DROPPED from the controller by the download (the project does not send them): %s", strings.Join(p.Dropped, "; "))
 	}
 	for _, c := range p.Changed {
 		add("  CHANGED by the download, its configuration replaced with the project's (controller → project): %s", c)

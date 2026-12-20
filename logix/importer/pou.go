@@ -809,7 +809,9 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 		if sec == "" {
 			continue
 		}
-		p.declare(decl{Name: l5x.Ident(pr.Name), Type: typ, Section: sec, Init: paramDefault(pr), Comment: firstLine(pr.Description), Pragma: paramPragma(pr, func(s string) { im.proj.note(owner, -1, "radix", s) })})
+		d := decl{Name: l5x.Ident(pr.Name), Type: typ, Section: sec, Init: paramDefault(pr), Pragma: paramPragma(pr, func(s string) { im.proj.note(owner, -1, "radix", s) })}
+		im.describe(owner, &d, pr.Description)
+		p.declare(d)
 	}
 	if eno {
 		// Power leaves the block on ENO, which the body presets to TRUE
