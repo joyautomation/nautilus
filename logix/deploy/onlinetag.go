@@ -243,3 +243,27 @@ func (p *OntoPlan) madeValues(expected, after []byte) (said, bad []string, err e
 	}
 	return said, bad, nil
 }
+
+// madeIn is which tags the plan makes doc holds, noted on the plan: an
+// import refused halfway may have made them, and they stay.
+func (p *OntoPlan) madeIn(doc []byte) []string {
+	spans, err := tagSpans(doc)
+	if err != nil || len(p.Tags) == 0 {
+		return nil
+	}
+	have := map[string]bool{}
+	for _, s := range spans {
+		have[s.key] = true
+	}
+	var out []string
+	for _, it := range p.Tags {
+		if prog, name, _ := strings.Cut(it.Name, "."); have[tagKey(prog, name)] {
+			if p.made == nil {
+				p.made = map[string]bool{}
+			}
+			p.made[strings.ToLower(it.Name)] = true
+			out = append(out, it.Name)
+		}
+	}
+	return out
+}

@@ -46,6 +46,7 @@ type lineController struct {
 	// failImport answers the import with this error, nothing imported.
 	failImport  string
 	applyAnyway bool // and it goes in all the same
+	tagsAnyway  bool // and its new tags are made all the same
 	// uploads counts; failUpload fails the one of that number.
 	uploads, failUpload int
 	// onUpload runs when an upload is asked for, before it is made.
@@ -139,6 +140,9 @@ func (f *lineController) serve(w http.ResponseWriter, r *http.Request) {
 		if f.failImport != "" {
 			if f.applyAnyway {
 				f.take(string(f.files[body["file"].(string)]), body)
+			}
+			if pm := lineProgramRe.FindStringSubmatch(body["xpath"].(string)); f.tagsAnyway && pm != nil {
+				f.makeTags(string(f.files[body["file"].(string)]), pm[1])
 			}
 			_, _ = w.Write([]byte(f.failImport))
 			return
@@ -494,6 +498,53 @@ func TestLogixOnlineProjectMadeTagInDoubt(t *testing.T) {
 	wantAll(t, stderr, "OUTCOME UNKNOWN", "tag Line.Extra, made by this edit, does not hold what was sent, and no routine writes it: 500 → 0")
 	if b := baseOf(t, proj); b.Routines["Line/Calc"].Sent == nil || len(b.SentTags) != 1 {
 		t.Errorf("the base lost the note of what was sent: %+v, %v", b.Routines["Line/Calc"], b.SentTags)
+	}
+}
+
+// An import refused halfway: a tag it made stays noted as sent, so that the
+// next plan takes it in; one it did not make leaves no note, as the routine
+// does not. So does an edit stopped before the import.
+func TestLogixOnlineProjectMadeTagRefused(t *testing.T) {
+	up := splitUpload(t)
+	const refused = `{"ok":false,"error":{"kind":"operation_failed","message":"the import was cancelled due to errors"},"events":[]}`
+	for _, c := range []struct {
+		name      string
+		setup     func(*lineController)
+		sentTags  int
+		says, not string
+	}{
+		{"not made", func(f *lineController) { f.failImport = refused }, 0, "The import did not take", "made tag"},
+		{"made", func(f *lineController) { f.failImport, f.tagsAnyway = refused, true }, 1, "It made tag Line.Extra all the same, which stays on the controller: nothing uses it until the edit goes", ""},
+		{"stopped before", func(f *lineController) {
+			f.onOnline = func(f *lineController) { f.mu.Lock(); f.counter += 2; f.mu.Unlock() }
+		}, 0, "the controller was edited or downloaded to since its upload", "made tag"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			proj := lineProject(t, up)
+			editProject(t, proj, "Line_Calc.st", "END_VAR", "END_VAR\nVAR\n  Extra : DINT := 500;\nEND_VAR")
+			editProject(t, proj, "Line_Calc.st", "1000", "Extra")
+			old := onlineNewTags
+			onlineNewTags = map[string]bool{"DINT/ST": true}
+			t.Cleanup(func() { onlineNewTags = old })
+			f := newLineController(t, up)
+			c.setup(f)
+			was := baseOf(t, proj)
+			out, stderr, code := f.edit(proj)
+			if code != 1 || len(f.imports) != 0 {
+				t.Fatalf("exit %d, %d import(s):\n%s%s", code, len(f.imports), out, stderr)
+			}
+			wantAll(t, stderr, c.says)
+			if c.not != "" && strings.Contains(stderr, c.not) {
+				t.Errorf("says %q:\n%s", c.not, stderr)
+			}
+			if made := strings.Contains(f.running, `<Tag Name="Extra"`); made != (c.sentTags == 1) {
+				t.Errorf("the controller holds Extra: %v", made)
+			}
+			now := baseOf(t, proj)
+			if len(now.SentTags) != c.sentTags || now.Routines["Line/Calc"] != was.Routines["Line/Calc"] {
+				t.Errorf("the base's sent tags %v, Calc %+v (was %+v)", now.SentTags, now.Routines["Line/Calc"], was.Routines["Line/Calc"])
+			}
+		})
 	}
 }
 

@@ -137,6 +137,7 @@ type OntoPlan struct {
 	gone    struct{ routines, tags []string } // of the project's, not on the controller and not sent
 	tags    map[string][]byte                 // tagKey → a new tag's element
 	parked  []string                          // new tags of Only's program, for takeOnline
+	made    map[string]bool                   // folded tags a refused online import made all the same
 	aliases map[string]string                 // a new tag → what it is an alias for, "" for none
 	patches map[string][]byte                 // tagKey → an existing tag's element, its settings changed
 	want    []settingCheck
@@ -1712,8 +1713,21 @@ func (p *OntoPlan) NoteSent(b *Base) (undo func(*Base)) {
 		_, e, ok := b.routine(it.Name)
 		notes = append(notes, entry{it.Name, e, ok, SentRoutine{Controller: p.sums[k], Project: p.ours[k]}})
 	}
+	var tags []string // new to the note
+	for _, it := range p.Tags {
+		if !b.sentTag(it.Name) {
+			tags = append(tags, it.Name)
+		}
+	}
 	p.RecordSent(b)
 	return func(b *Base) {
+		// A tag the controller holds stays noted, so that the next plan
+		// takes it in (TakeLoaded) and a delete of it reads as one.
+		for _, name := range tags {
+			if !p.made[strings.ToLower(name)] {
+				b.SentTags = dropName(b.SentTags, name)
+			}
+		}
 		for _, n := range notes {
 			key, e, ok := b.routine(n.name)
 			switch {

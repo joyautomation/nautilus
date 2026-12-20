@@ -326,11 +326,12 @@ func (pe *preparedEdit) refused(after []byte, cause error) error {
 	if err != nil {
 		return doubtRefused(pe.name, fmt.Errorf("%w. The upload after it does not read: %v", cause, err))
 	}
+	made := pe.plan.madeIn(after)
 	switch now := sums[k].Sum; {
 	case now != "" && now == pe.plan.sums[k]:
 		return nil
 	case now != "" && now == pe.plan.theirs.routines[k].Sum:
-		return &ImportRefusedError{Err: cause, Routine: pe.name}
+		return &ImportRefusedError{Err: cause, Routine: pe.name, Made: made}
 	}
 	return doubtRefused(pe.name, fmt.Errorf("%w. The controller now holds the routine neither as it was nor as it was sent", cause))
 }
@@ -345,11 +346,16 @@ func doubtRefused(name string, err error) error {
 // and the controller, uploaded again, holds the routine it held.
 type ImportRefusedError struct {
 	Err     error
-	Routine string // "Program/Routine"
+	Routine string   // "Program/Routine"
+	Made    []string // the new tags it made all the same
 }
 
 func (e *ImportRefusedError) Error() string {
-	return fmt.Sprintf("%v\nThe import did not take: an upload made after it shows routine %s on the controller as it was before", e.Err, e.Routine)
+	s := fmt.Sprintf("%v\nThe import did not take: an upload made after it shows routine %s on the controller as it was before", e.Err, e.Routine)
+	if len(e.Made) > 0 {
+		s += fmt.Sprintf(". It made tag %s all the same, which stays on the controller: nothing uses it until the edit goes", strings.Join(e.Made, ", "))
+	}
+	return s
 }
 
 func (e *ImportRefusedError) Unwrap() error { return e.Err }
