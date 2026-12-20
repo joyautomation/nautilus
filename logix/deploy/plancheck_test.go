@@ -83,7 +83,9 @@ func (f *fakeAgent) planned(w http.ResponseWriter, r *http.Request, body map[str
 	case r.URL.Path == "/v1/sessions" && r.Method == http.MethodPost:
 		project, _ := body["project"].(string)
 		if f.plan.opening != nil {
+			f.mu.Unlock()
 			f.plan.opening(project)
+			f.mu.Lock()
 		}
 		f.plan.open = append(f.plan.open, openProject{sha: hashOf(f.files[project])})
 	case !strings.HasPrefix(r.URL.Path, "/v1/sessions/") || len(f.plan.open) == 0:
@@ -128,7 +130,9 @@ func (f *fakeAgent) planned(w http.ResponseWriter, r *http.Request, body map[str
 		now.serial, now.product = id.Serial, id.ProductName
 	}
 	if f.plan.is != nil {
+		f.mu.Unlock()
 		f.plan.is(call, &now)
+		f.mu.Lock()
 	}
 	got := &logixd.PlanChecked{}
 	var differs []string
