@@ -126,9 +126,10 @@ func TestLogixServeBlockWithoutItsSealedLocal(t *testing.T) {
 	}
 }
 
-// The import names each such local, and no other that it could not declare. A
-// block whose logic names H is incomplete besides, and refused for that first,
-// as it was.
+// The import names each such local, and each other that it could not declare
+// and left out (a MESSAGE no rung names), the block being without it as well.
+// A block whose logic names H is incomplete besides, and refused for that
+// first, as it was.
 func TestLogixImportNamesTheSealedLocals(t *testing.T) {
 	block := `<AddOnInstructionDefinition Name="Scaler"`
 	tag := func(name, typ, more string) string {
@@ -136,8 +137,8 @@ func TestLogixImportNamesTheSealedLocals(t *testing.T) {
 	}
 	proj, _ := defsVariant(t, block, hiddenAOI+"\n"+block,
 		`<LocalTag Name="Gain"`, tag("H", "HIDDEN1", "")+tag("M", "MESSAGE", "")+tag("K", "Hidden1", ` Dimensions="4"`)+`<LocalTag Name="Gain"`)
-	if src := readText(t, filepath.Join(proj, "lib", "Scaler.ld")); !strings.Contains(src, `, not-carried: "H : HIDDEN1, K : Hidden1[4]", description:`) {
-		t.Errorf("want H and K, not M:\n%s", src)
+	if src := readText(t, filepath.Join(proj, "lib", "Scaler.ld")); !strings.Contains(src, `, not-carried: "H : HIDDEN1, M : MESSAGE, K : Hidden1[4]", description:`) {
+		t.Errorf("want H, M and K:\n%s", src)
 	}
 	for _, f := range []string{"BatchTotal.ld", "LevelWatch.ld"} {
 		if src := readText(t, filepath.Join(proj, "lib", f)); strings.Contains(src, "not-carried") {
@@ -313,5 +314,20 @@ func TestLogixNeverSentWholeIsSaidByTheDiffAlone(t *testing.T) {
 	sort.Strings(at)
 	if want := "cmd/naut/logixdiff.go"; err != nil || strings.Join(at, " ") != want {
 		t.Errorf("%v: said in %v, want %s", err, at, want)
+	}
+}
+
+// A local the import leaves out is named in the block's note also when its
+// nautilus name is another local's (Exit beside Exit_), so the block is not
+// sent short with only a line in the notes.
+func TestLogixImportNamesALocalWhoseNameClashes(t *testing.T) {
+	block := `<AddOnInstructionDefinition Name="Scaler"`
+	tag := func(name string) string {
+		return strings.NewReplacer(`Name="H"`, `Name="`+name+`"`, `DataType="Hidden1"`, `DataType="DINT"`).Replace(sealedLocal)
+	}
+	proj, _ := defsVariant(t, block, block, `<LocalTag Name="Gain"`, tag("Exit")+tag("Exit_")+`<LocalTag Name="Gain"`)
+	src := readText(t, filepath.Join(proj, "lib", "Scaler.ld"))
+	if !strings.Contains(src, `not-carried: "Exit`) {
+		t.Errorf("want the clashing local named:\n%s", src)
 	}
 }

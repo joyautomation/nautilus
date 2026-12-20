@@ -65,3 +65,31 @@ func TestBlockWithoutALocalOfTheControllers(t *testing.T) {
 		}
 	}
 }
+
+// A type that is here without a member of the controller's is refused where
+// the type is only reached through another: as a member of a type a tag has,
+// as the element of a tag array, and as a parameter of a block.
+func TestTypeWithoutAMemberOfTheControllersIsRefusedWhereverItIsReached(t *testing.T) {
+	types := "TYPE\n(* @logix not-carried: \"Hm : Sealed1\" *)\nShort : STRUCT\n    n : DINT;\n  END_STRUCT;\n  Outer : STRUCT\n    s : Short;\n  END_STRUCT;\nEND_TYPE\n"
+	plainTypes := strings.Replace(types, "(* @logix not-carried: \"Hm : Sealed1\" *)\n", "", 1)
+	blk := "FUNCTION_BLOCK Take\nVAR_IN_OUT P : Short; END_VAR\nVAR_OUTPUT Out : DINT; END_VAR\nOut := P.n;\nEND_FUNCTION_BLOCK\n"
+	for name, c := range map[string]struct{ decl, call string }{
+		"direct":    {"VAR x : Short; END_VAR\n", "x.n := 1;\n"},
+		"nested":    {"VAR x : Outer; END_VAR\n", "x.s.n := 1;\n"},
+		"array":     {"VAR x : ARRAY[0..3] OF Short; END_VAR\n", "x[0].n := 1;\n"},
+		"parameter": {"VAR x : Short; b : Take; END_VAR\n", "b(P := x);\n"},
+	} {
+		src := "PROGRAM P\n" + c.decl + c.call + "END_PROGRAM\n"
+		if name == "parameter" {
+			// the tag is plain Short too; the block's parameter is what is under test
+			src = "PROGRAM P\nVAR_EXTERNAL Cnt : DINT; END_VAR\nVAR b : Take; END_VAR\nCnt := b.Out;\nEND_PROGRAM\n"
+		}
+		doc, diags, err := WriteProgram("p.st", src, Options{Controller: "C", Libs: []string{types, blk}})
+		if err != nil || doc != nil || len(diags) != 1 || !strings.Contains(diags[0].Message, "type Short is here without its member(s) Hm : Sealed1") {
+			t.Errorf("%s: %v %v", name, diags, err)
+		}
+		if doc, diags, err := WriteProgram("p.st", src, Options{Controller: "C", Libs: []string{plainTypes, blk}}); err != nil || len(diags) != 0 || doc == nil {
+			t.Errorf("%s, without the pragma: %v %v", name, diags, err)
+		}
+	}
+}
