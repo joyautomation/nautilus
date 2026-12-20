@@ -152,7 +152,10 @@ func TestMidRungCoilContinuationFold(t *testing.T) {
 // A rung with an OSR or OSF lowers as it did before coils passed their
 // power on, the one-shot's output leg a rung of its own: its storage bit
 // is the coil after the edge coil, ( P x ) ( s ), which the header names
-// so the writer gives the pair back as OSR(s,x). Where the rung was kept
+// so the writer gives the pair back as OSR(s,x). The writer gives that
+// back split past the one-shot, which the import's self-check takes from
+// no instruction but those that pass the rung condition on as a coil does
+// (passOn): it keeps the rung as its Logix text. Where the rung was kept
 // as its Logix text, it still is, and goes back as it came.
 func TestMidRungEdgeCoilLowersAsBefore(t *testing.T) {
 	tags := append([]string{"s:BOOL", "s1:BOOL", "s2:BOOL"}, midrungTags...)
@@ -165,10 +168,9 @@ func TestMidRungEdgeCoilLowersAsBefore(t *testing.T) {
 			"RUNG r0 (* @logix verbatim text: 'XIC(a)[OSR(s,x) ,XIC(b) ]OTE(y);'"},
 		{"two one-shots in series", []string{"XIC(a)OSR(s1,x)XIC(b)OSR(s2,x)XIC(q)OTE(y);"},
 			"RUNG r0 (* @logix verbatim text: 'XIC(a)OSR(s1,x)XIC(b)OSR(s2,x)XIC(q)OTE(y);'"},
-		{"one-shot mid-rung", []string{"XIC(a)OSR(s,x)XIC(b)OTE(y);"}, "RUNG r0 (* @logix OSR s *)\n    a ( P x ) ( s )\n\n  RUNG r0b\n    a b ( y )"},
-		{"falling one-shot mid-rung", []string{"XIC(a)OSF(s,x)XIC(b)OTE(y);"}, "RUNG r0 (* @logix OSF s *)\n    a ( N x ) ( s )\n\n  RUNG r0b\n    a b ( y )"},
-		// coils after it split too, not kept in place
-		{"one-shot, then coils", []string{"XIC(a)OSR(s,x)XIC(b)OTE(y)XIC(q)OTE(z);"}, "RUNG r0 (* @logix OSR s *)\n    a ( P x ) ( s )\n\n  RUNG r0b\n    a b ( y )\n\n  RUNG r0c\n    a b q ( z )"},
+		{"one-shot mid-rung", []string{"XIC(a)OSR(s,x)XIC(b)OTE(y);"}, "RUNG r0 (* @logix verbatim text: 'XIC(a)OSR(s,x)XIC(b)OTE(y);', operands: 'a, s, x, b, y', reason: 'self-check: rung 0 comes back as XIC(a)OSR(s,x)' *)"},
+		{"falling one-shot mid-rung", []string{"XIC(a)OSF(s,x)XIC(b)OTE(y);"}, "RUNG r0 (* @logix verbatim text: 'XIC(a)OSF(s,x)XIC(b)OTE(y);', operands: 'a, s, x, b, y', reason: 'self-check: rung 0 comes back as XIC(a)OSF(s,x)' *)"},
+		{"one-shot, then coils", []string{"XIC(a)OSR(s,x)XIC(b)OTE(y)XIC(q)OTE(z);"}, "RUNG r0 (* @logix verbatim text: 'XIC(a)OSR(s,x)XIC(b)OTE(y)XIC(q)OTE(z);', operands: 'a, s, x, b, y, q, z', reason: 'self-check: rung 0 comes back as XIC(a)OSR(s,x)' *)"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := mustImport(t, miniL5X(tags, c.rungs...))
