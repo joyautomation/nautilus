@@ -74,7 +74,11 @@ func dropPresets(dir string) (line, warning string) {
 	if werr := b.Write(dir); werr != nil {
 		return "", fmt.Sprintf("%s still records presets the controller may no longer hold (the transfer is in doubt): %v. Until a verified download or online edit, an online edit may keep one of them as tuned on the controller", deploy.BaseName, werr)
 	}
-	return fmt.Sprintf("cleared the presets in %s: the transfer is in doubt, so an online edit refuses any preset the controller and the project differ on until a verified download or online edit records them again; commit it", filepath.Join(dir, deploy.BaseName)), ""
+	return clearedLine(dir), ""
+}
+
+func clearedLine(dir string) string {
+	return fmt.Sprintf("cleared the presets in %s: the transfer is in doubt, so an online edit refuses any preset the controller and the project differ on until a verified download or online edit records them again; commit it", filepath.Join(dir, deploy.BaseName))
 }
 
 // presetGuard keeps a transfer's crash window shut: the record of the
@@ -140,6 +144,10 @@ func (g *presetGuard) settle(rep *deploy.Report, err error) (line, warning strin
 			}
 		}
 		return "", ""
+	}
+	// Cleared before the send: in doubt, it stays so, and says so.
+	if g.cleared && errors.As(err, new(*deploy.OutcomeUnknownError)) {
+		return clearedLine(g.dir), ""
 	}
 	return holdPresets(g.dir, rep, err)
 }
