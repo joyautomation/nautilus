@@ -71,6 +71,7 @@ func CompareRenders(upload []byte, renders []Piece, o Options) (*Report, error) 
 			}
 		}
 	}
+	o.older = olderBlockTexts(renders)
 	renders = append([]Piece(nil), renders...) // masked below; the caller's stay as they are
 	if o.IgnoreValues {
 		upload = withoutValues(upload)
@@ -234,6 +235,12 @@ type Piece struct {
 	// definition and no controller-tag data (the controller keeps its own),
 	// so a difference only this piece shows is REFUSED, never CHANGED.
 	FBDDecls bool
+	// Older is the same render with every ST Add-On Instruction body as the
+	// tree writes it, which is what a naut wrote before a body went out as
+	// its own text (writer.Options.TreeSTBlocks); nil when no body differs.
+	// An upload that holds that text for a body the project is now sending
+	// as its own reads EQUIVALENT-TEXT, never SAME.
+	Older []byte
 }
 
 const (
@@ -1048,6 +1055,7 @@ func (c *cmp) routine(owner string, u, p *l5x.Routine, a *acc) {
 		c.rungs(u, p, a)
 	case "ST":
 		compareST(u.Text, p.Text, a)
+		c.olderBlockText(owner, u, a)
 	case "FBD":
 		compareFBD(u.Raw, p.Raw, a, !strings.HasPrefix(owner, "AOI:"))
 	default:
@@ -1097,4 +1105,71 @@ func (c *cmp) rungs(u, p *l5x.Routine, a *acc) {
 			a.add(EquivalentText, "%s differs only in spacing", at)
 		}
 	}
+}
+
+// olderBlockTexts is the ST body of each Add-On Instruction routine of the
+// pieces' Older renders, by "AOI:Block/Routine" folded.
+func olderBlockTexts(pieces []Piece) map[string]string {
+	var out map[string]string
+	for _, pc := range pieces {
+		if len(pc.Older) == 0 {
+			continue
+		}
+		f, err := l5x.Parse(pc.Older)
+		if err != nil || f.Controller == nil {
+			continue
+		}
+		for _, a := range f.Controller.AOIs {
+			for _, r := range a.Routines {
+				if r.Type != "ST" {
+					continue
+				}
+				if out == nil {
+					out = map[string]string{}
+				}
+				if k := fold("AOI:" + a.Name + "/" + r.Name); out[k] == "" {
+					out[k] = r.Text
+				}
+			}
+		}
+	}
+	return out
+}
+
+// olderBlockText turns a CHANGED body into EQUIVALENT-TEXT when the upload
+// holds, token for token, the text the tree writes for the project's body:
+// what an older naut sent. Nothing else is read into the upload's text; a
+// body the project has edited since has another tree text and stays CHANGED.
+func (c *cmp) olderBlockText(owner string, u *l5x.Routine, a *acc) {
+	if a.v != Changed || !strings.HasPrefix(owner, "AOI:") {
+		return
+	}
+	old, ok := c.o.older[fold(owner+"/"+u.Name)]
+	if !ok {
+		return
+	}
+	var t acc
+	compareST(u.Text, old, &t)
+	if t.v == Changed {
+		// The upload is nearer the older text when it differs from it in one
+		// token or literal while against the project's own text only the
+		// tokens are counted: say what that token is.
+		if len(a.details) == 1 && len(t.details) == 1 && strings.HasPrefix(a.details[0], "ST has ") &&
+			(strings.HasPrefix(t.details[0], "ST token ") || strings.HasPrefix(t.details[0], "ST number ")) {
+			a.details = []string{t.details[0] + "; against the text an older naut wrote for this body"}
+		}
+		return
+	}
+	// Only a verdict of an earlier detail is kept apart: a routine's own
+	// differences in its description or name case are still said.
+	keep := a.details
+	*a = acc{}
+	a.details = keep[:0:0]
+	for _, d := range keep {
+		if !strings.HasPrefix(d, "ST ") {
+			a.details = append(a.details, d)
+		}
+	}
+	a.v = EquivalentText
+	a.add(EquivalentText, "the controller holds the text an older naut wrote for this body (every operation in parentheses, no comments)")
 }

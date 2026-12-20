@@ -78,6 +78,36 @@ func newSTSource(src string, prog *st.Program) *stSource {
 		return nil
 	}
 	toks := st.Lex(src)
+	nameEnd := -1
+	for i, t := range toks {
+		if t.Type == st.TokenProgram && i+1 < len(toks) {
+			nameEnd = toks[i+1].End
+			break
+		}
+	}
+	return newSTSourceIn(src, prog, toks, nameEnd)
+}
+
+// newFBSource is newSTSource for the body of a library's FUNCTION_BLOCK:
+// its statements, and the byte range the parser gives its body. The spans
+// are the file's.
+func newFBSource(src string, prog *st.Program, fb *st.FunctionBlockDecl) *stSource {
+	if prog == nil || fb == nil {
+		return nil
+	}
+	toks := st.Lex(src)
+	nameEnd := -1
+	for i, t := range toks {
+		if t.Type == st.TokenFunctionBlock && i+1 < len(toks) && strings.EqualFold(toks[i+1].Literal, fb.Name) {
+			nameEnd = toks[i+1].End
+			break
+		}
+	}
+	view := &st.Program{Name: fb.Name, Statements: fb.Statements, Spans: prog.Spans, BodyStart: fb.BodyStart, BodyEnd: fb.BodyEnd}
+	return newSTSourceIn(src, view, toks, nameEnd)
+}
+
+func newSTSourceIn(src string, prog *st.Program, toks []st.Token, nameEnd int) *stSource {
 	s := &stSource{src: src, prog: prog, toks: toks,
 		lead: map[st.Statement][]srcComment{}, trail: map[st.Statement][]srcComment{}, sameLine: map[st.Statement]srcComment{}, gap: map[st.Statement]string{}, repl: map[int]edit{}}
 	if prog.BodyEnd <= 0 || prog.BodyEnd < prog.BodyStart {
@@ -94,13 +124,6 @@ func newSTSource(src string, prog *st.Program) *stSource {
 		}
 	}
 	s.c0 = prog.BodyStart
-	nameEnd := -1
-	for i, t := range toks {
-		if t.Type == st.TokenProgram && i+1 < len(toks) {
-			nameEnd = toks[i+1].End
-			break
-		}
-	}
 	if nameEnd < 0 || nameEnd > first {
 		return nil
 	}
@@ -116,6 +139,36 @@ func newSTSource(src string, prog *st.Program) *stSource {
 	s.coms = scanComments(src, s.c0, s.b1)
 	s.place()
 	return s
+}
+
+// skip leaves out a statement the writer does not send (a block's `ENO :=
+// TRUE;` preset): its text goes, with the white space after it on its line,
+// and its comments go to the statement after it (the importer put the
+// preset ahead of the routine's first line, so a comment on that line
+// stands beside it).
+func (s *stSource) skip(stmt, next st.Statement) {
+	sp, ok := s.prog.Spans[stmt]
+	if !ok {
+		return
+	}
+	end := sp.End
+	for end < len(s.src) && (s.src[end] == ' ' || s.src[end] == '\t') {
+		end++
+	}
+	s.repl[sp.Start] = edit{sp.Start, end, ""}
+	move := append(append([]srcComment(nil), s.lead[stmt]...), s.trail[stmt]...)
+	if c, ok := s.sameLine[stmt]; ok {
+		move = append(move, c)
+		delete(s.sameLine, stmt)
+	}
+	sort.Slice(move, func(i, j int) bool { return move[i].off < move[j].off })
+	delete(s.lead, stmt)
+	delete(s.trail, stmt)
+	if next != nil {
+		s.lead[next] = append(move, s.lead[next]...)
+	} else {
+		s.tail = append(move, s.tail...)
+	}
 }
 
 // scanComments lists the comments of src[from:to], skipping string
@@ -367,6 +420,9 @@ func (s *stSource) rewriteRange(from, to int) string {
 	var b strings.Builder
 	at := from
 	for _, e := range edits {
+		if e.off < at {
+			continue // inside what an earlier edit took out (a comment in a dropped preset)
+		}
 		b.WriteString(s.src[at:e.off])
 		at = e.end
 		if e.text != "" {

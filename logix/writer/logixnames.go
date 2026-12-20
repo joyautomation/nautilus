@@ -157,7 +157,8 @@ func (lw *lowered) namesForLogix() {
 		}
 		rungs(a.Rungs)
 		a.movedPre = moved(a.movedPre)
-		a.Lines = logixLines(a.Lines)
+		a.Lines, a.tree = logixLines(a.Lines), logixLines(a.tree)
+		a.recheckBody()
 	}
 	strs := make(map[string]*strType, len(lw.strTypes))
 	for _, t := range lw.strTypes {

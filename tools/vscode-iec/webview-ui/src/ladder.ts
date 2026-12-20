@@ -21,6 +21,9 @@ export type LdElement = {
 	type?: string;
 	powerIn?: string;
 	powerOut?: string;
+	/** A Logix timer/counter: the rung condition passes through it, whatever
+	 * its .DN does (lang/ld Element.Pass). */
+	pass?: boolean;
 	legs?: LdElement[][];
 	// diff overlay only (never present in models from Go): how this element
 	// relates to the base version, and what it looked like there.
@@ -102,7 +105,40 @@ export type Ann = {
 	out?: boolean; // power leaving to the right
 	val?: boolean; // the element's own state (contact closed, coil energized)
 	legs?: Ann[][];
+	/** A timer's or counter's live accumulated and preset values, raw as
+	 * served; undefined when the controller serves none. */
+	acc?: unknown;
+	pre?: unknown;
 };
+
+/** The members a timer or counter block shows live, by type: the running
+ * value and the preset, in the names a nautilus FB and a Logix instruction
+ * each use. undefined for any other block. `ms`: the values are TIME, in
+ * milliseconds (both nautilus and Logix count TIME in ms). */
+export function liveMembers(
+	type: string | undefined,
+	logix: boolean | undefined
+): { acc: string; pre: string; done: string; ms: boolean } | undefined {
+	const t = (type ?? '').toUpperCase();
+	if (logix) {
+		if (/^(TON|TOF|RTO|TONR|TOFR|RTOR)$/.test(t)) return { acc: 'ACC', pre: 'PRE', done: 'DN', ms: true };
+		if (/^(CTU|CTD|CTUD)$/.test(t)) return { acc: 'ACC', pre: 'PRE', done: 'DN', ms: false };
+		return undefined;
+	}
+	if (/^(TON|TOF|TP)$/.test(t)) return { acc: 'ET', pre: 'PT', done: 'Q', ms: true };
+	if (/^(CTU|CTD)$/.test(t)) return { acc: 'CV', pre: 'PV', done: 'Q', ms: false };
+	if (t === 'CTUD') return { acc: 'CV', pre: 'PV', done: 'QU', ms: false };
+	return undefined;
+}
+
+/** The one line a timer/counter block carries: `1200 / 5000 ms`, `3 / 10`.
+ * Empty when neither value is known. `fmt` renders one value. */
+export function liveLine(a: Ann, fmt: (v: unknown) => string): string {
+	const m = liveMembers(a.el.type, a.el.pass);
+	if (!m || (a.acc === undefined && a.pre === undefined)) return '';
+	const one = (v: unknown) => (v === undefined ? '—' : fmt(v));
+	return `${one(a.acc)} / ${one(a.pre)}${m.ms ? ' ms' : ''}${a.val === true ? ' · ' + m.done : ''}`;
+}
 
 type Resolve = (label: string) => unknown;
 
@@ -319,9 +355,23 @@ export function annotate(elems: LdElement[], inPower: boolean | undefined, resol
 			}
 			case 'fb': {
 				// The instance's boolean output streams — exact truth, no
-				// modeling needed.
-				ann.val = truthy(resolve((el.inst ?? '') + '.' + (el.powerOut ?? 'Q')));
-				ann.out = ann.val;
+				// modeling needed. A Logix timer or counter is the exception:
+				// the controller carries the RUNG CONDITION past it, so .DN
+				// lights the block but is not the power that leaves it (EN
+				// false with DN still set: lit, and no power after).
+				const lm = liveMembers(el.type, el.pass);
+				const inst = el.inst ?? '';
+				if (el.pass) {
+					ann.val = truthy(resolve(inst + '.' + (lm?.done ?? 'DN')));
+					ann.out = power;
+				} else {
+					ann.val = truthy(resolve(inst + '.' + (el.powerOut ?? 'Q')));
+					ann.out = ann.val;
+				}
+				if (lm) {
+					ann.acc = resolve(inst + '.' + lm.acc);
+					ann.pre = resolve(inst + '.' + lm.pre);
+				}
 				break;
 			}
 			case 'branch': {

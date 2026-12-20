@@ -333,6 +333,9 @@ func kwCode(s string) []string {
 			inBlock = !strings.Contains(l, "*)")
 			continue
 		}
+		// A comment is the author's words, kept as written: the names in
+		// it are not the controller's.
+		l = regexp.MustCompile(`\(\*.*?\*\)`).ReplaceAllString(l, "")
 		if i := strings.Index(l, "//"); i >= 0 {
 			l = l[:i]
 		}

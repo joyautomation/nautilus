@@ -169,12 +169,19 @@ func (c *cmp) itemSums(up, pr *rawItems) {
 		return out
 	}
 	ub, pb := bodies(c.uf), bodies(c.pf)
+	var sumWith func(r *rawItems, body map[string]string, key, text string) string
 	sum := func(r *rawItems, body map[string]string, key string) string {
+		return sumWith(r, body, key, body[key])
+	}
+	sumWith = func(r *rawItems, body map[string]string, key, text string) string {
 		form, ok := r.canon[key]
 		for _, it := range r.refuse {
 			ok = ok && it.Kind+" "+fold(it.Name) != key
 		}
 		b, read := body[key]
+		if text != body[key] {
+			b = text
+		}
 		if !ok || !read && strings.HasPrefix(key, "routine ") {
 			return ""
 		}
@@ -193,5 +200,13 @@ func (c *cmp) itemSums(up, pr *rawItems) {
 			continue
 		}
 		c.items[i].UploadSum, c.items[i].ProjectSum = sum(up, ub, key), sum(pr, pb, key)
+		// A body the project now sends as its own text, whose older text (the
+		// tree's) an older naut recorded in the base: the fingerprint of the
+		// project's side as that naut took it.
+		if old, ok := c.o.older[strings.TrimPrefix(key, "routine ")]; ok && strings.HasPrefix(key, "routine aoi:") && c.items[i].ProjectSum != "" {
+			if b, why := routineBody(&l5x.Routine{Type: "ST", Text: old}); why == "" {
+				c.items[i].OlderProjectSum = sumWith(pr, pb, key, b)
+			}
+		}
 	}
 }

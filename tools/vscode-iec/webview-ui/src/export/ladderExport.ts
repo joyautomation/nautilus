@@ -6,8 +6,8 @@
 // and FUNCTION_BLOCK heading is one Block, so pagination breaks between
 // rungs and never through one.
 
-import { annotate, normalizeLd, type Ann, type LdModel, type LdRung } from '../ladder.ts';
-import { assignLineDy, assignLines, fitArgs, L, layoutRung, OPERAND_LABEL_MAX, rungMinWidth, type LNode } from '../ladderLayout.ts';
+import { annotate, liveLine, normalizeLd, type Ann, type LdModel, type LdRung } from '../ladder.ts';
+import { assignLineDy, assignLines, fitArgs, hasLiveLine, L, layoutRung, OPERAND_LABEL_MAX, rungMinWidth, type LNode } from '../ladderLayout.ts';
 import { FAINT, INK, MONO_ADVANCE, MUTED, Pen, POWER, textWidth, trunc, wrapText, type Block, type Diagram } from './draw.ts';
 import type { LiveSnapshot } from './live.ts';
 
@@ -186,7 +186,12 @@ function drawNode(pen: Pen, r: LdRung, n: LNode, live?: LiveSnapshot): void {
 			pen.rect(0, 0, n.w, n.h, { rx: 3, s: { color: ink, width: 1.2 } });
 			pen.text(mid, -4, el.inst ?? '', { size: 10, bold: true, anchor: 'middle', color: ink });
 			pen.text(mid, 15, el.type ?? '', { size: 10, bold: true, anchor: 'middle', color: ink });
-			if (el.args) pen.text(mid, n.h - 5, fitArgs(el.args), { size: 8.5, anchor: 'middle', color: MUTED });
+			const liveRow = hasLiveLine(n.ann);
+			if (el.args) pen.text(mid, n.h - 5 - (liveRow ? L.FB_LIVE_H : 0), fitArgs(el.args), { size: 8.5, anchor: 'middle', color: MUTED });
+			if (liveRow && live) {
+				const t = liveLine(n.ann, (v) => live.format(v, ''));
+				if (t) pen.text(mid, n.h - 5, t, { size: 9, anchor: 'middle', italic: true, color: n.ann.val === true ? POWER : MUTED });
+			}
 			if (el.powerIn) pen.text(3, 9, el.powerIn, { size: 7.5, color: MUTED });
 			if (el.powerOut) pen.text(n.w - 3, 9, el.powerOut, { size: 7.5, anchor: 'end', color: MUTED });
 			break;

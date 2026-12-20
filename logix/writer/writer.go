@@ -74,6 +74,10 @@ type Options struct {
 	// purpose but differently from nautilus, for the CLI to print. Never a
 	// refusal (those are Diags).
 	Warn func(string)
+	// TreeSTBlocks writes every ST Add-On Instruction body as the tree
+	// renders it, not as its own text: the text a naut wrote before bodies
+	// went out as their own, which `naut logix diff` knows an upload by.
+	TreeSTBlocks bool
 	// Quiet is the warning rules the project switches off (nautilus.yaml
 	// check: disable:, lower-case IDs). Warn is not called for them.
 	// Another rule named here (an error) is not switched off.

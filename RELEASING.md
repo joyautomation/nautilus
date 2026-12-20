@@ -560,6 +560,10 @@ After that release, remove this paragraph.
 
 `naut logix write` now refuses by name and source line the 25 words Logix refuses as the name of a tag, type, block, parameter or local (`if_`, `return_`, `and_`, … `mod_`), where it used to send them and let the controller's import fail without a line, and a type or block called like one of Logix's own (`Timer`, `Counter`, `Time`, `Sint`, `Lint`, `Uint`, besides the ones it refused before). A type's member may be any word: a member `Mod_` or `And_` is written as `Mod` and `And`, and a project imported from a controller with such a member now writes back the same (it used to be refused, and the type kept as the controller's). `TRUE` and `FALSE` stay refused for every name. A hand-written project that named a tag, type, block, parameter or local like one of the 25 words is refused until it is renamed. Remove this line after that release.
 
+An Add-On Instruction written in structured text goes to the controller as its own text, as a program's does since #1968: its comments, its layout and the parentheses its author wrote, where `naut logix write` gave it back as the tree's text (every operation in parentheses, no comments). `naut logix diff` of an untouched import now says SAME for the block's routine, where it said CHANGED (`ST has 6 tokens in the upload, 8 in the project`) or EQUIVALENT-TEXT (comments), but only when every statement can go as its own text. A statement the tree writes otherwise (a `NOT` beside an `AND` or `OR`, `MOD`, a unary minus beside an operator, a comparison beside a comparison, a block call the importer respelled) keeps the tree's parentheses, and a body with one still reads CHANGED, as before. The `ENO := TRUE;` an import puts ahead of a block that has an EnableOut is never sent. A controller that holds the text an older naut wrote for a block (parentheses round every operation) reads EQUIVALENT-TEXT for it, and a project imported by that naut is not refused for it: the plans take what it recorded as nobody's change. A block's text that no longer reads as the tree says (a control character in a comment, say) goes out as the tree's, with the `logix/st-source` warning, as a program's does. Remove this line after that release.
+
+`logix-base.json` names the controller it was made from (`controller`, and `processorType` for the message): `naut logix import` and `naut logix base --accept` write them, and a plan (`write --onto`, an online edit, a download) refuses an upload of a controller of another name, saying which two; the processor type is never judged. A renamed controller: `naut logix base --controller CONTROLLER --from UPLOAD.L5X` (without `--accept` it restamps and changes nothing else; with `--accept` it does both). A base without the fields works as before, and takes them at the next `base --accept`, which says so. An older naut that writes the file (a write, a send, a settle, `base --accept`) drops the name without a word, and the base is unchecked from then on. Remove this line after that release.
+
 ## Guard rails
 
 The extension's channel logic lives in two scripts that every workflow
@@ -743,5 +747,15 @@ skipped (task logix-copy-rung-false). Before its tag:
     text with a note.** Before, it came in as code that did not compile. A
     copy rung whose target the call's own rung reads later stays such text
     too, and nautilus does not run it.
+  - **A one-routine project's `logix-base.json` is cleared of its timer and
+    counter presets before a download or online edit sends anything.** It is
+    written again only after the verify. Before, a crash or a kill of naut, or a failed write,
+    between the send and the clear could leave a preset that an online edit
+    then kept as "tuned on the controller" when nobody tuned it. A record that
+    cannot be cleared stops the transfer, nothing sent. It goes back as it was
+    only when the controller is certain to hold what it held (a refusal before a
+    download began, or the editor's session reading the routine back unchanged);
+    any other failed transfer leaves it cleared and says so, so a failed
+    transfer can leave a changed `logix-base.json` to commit.
 
 After that release, remove this paragraph.
