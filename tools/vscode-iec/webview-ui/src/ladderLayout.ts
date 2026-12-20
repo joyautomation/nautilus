@@ -10,7 +10,7 @@
 // Every node carries its model PATH (and coils their index), so gestures
 // address `naut ld edit` ops directly from the geometry.
 
-import type { Ann } from './ladder';
+import { liveMembers, type Ann } from './ladder.ts';
 
 export const L = {
 	RAIL_X: 10, // the vertical power rails
@@ -26,6 +26,7 @@ export const L = {
 	FB_MIN_W: 104,
 	FB_H: 34,
 	FB_ARGS_H: 13,
+	FB_LIVE_H: 13, // a timer/counter's live line, reserved live or not
 	WIRE_GAP: 10,
 	BRANCH_OUTER_GAP: 18, // wider gap flanking a branch's rails
 	BRANCH_GAP: 12,
@@ -215,16 +216,23 @@ export function assignSize(a: Ann): { w: number; h: number } {
 export function fnWidth(a: Ann): number {
 	return Math.max(L.FN_MIN_W, Math.ceil(textW(`${a.el.fn}(${a.el.args ?? ''})`, 10)) + 2 * L.FN_PAD);
 }
+/** A timer or counter block always has a line for its live values, so the
+ * box neither grows nor jumps when values arrive or drop. */
+export function hasLiveLine(a: Ann): boolean {
+	return liveMembers(a.el.type, a.el.pass) !== undefined;
+}
+const LIVE_LINE_WIDEST = '000000 / 000000 ms · DN';
 export function fbWidth(a: Ann): number {
 	return Math.max(
 		L.FB_MIN_W,
 		Math.ceil(textW(a.el.inst ?? '', 11)) + 28,
 		Math.ceil(textW(a.el.type ?? '', 10)) + 28,
-		Math.ceil(textW(fitArgs(a.el.args), 9)) + 20
+		Math.ceil(textW(fitArgs(a.el.args), 9)) + 20,
+		hasLiveLine(a) ? Math.ceil(textW(LIVE_LINE_WIDEST, 9)) + 16 : 0
 	);
 }
 function fbHeight(a: Ann): number {
-	return L.FB_H + (a.el.args ? L.FB_ARGS_H : 0);
+	return L.FB_H + (a.el.args ? L.FB_ARGS_H : 0) + (hasLiveLine(a) ? L.FB_LIVE_H : 0);
 }
 
 const halfC = L.CONTACT_H / 2;

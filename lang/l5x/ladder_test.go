@@ -56,6 +56,25 @@ func TestLadderNestedBranchesAndBlocks(t *testing.T) {
 	if tmr.Kind != "fb" || tmr.Inst != "DwellTmr" || tmr.Type != "TON" || tmr.Args != "?, ?" {
 		t.Errorf("TON = %+v", tmr)
 	}
+	if !tmr.Pass {
+		t.Errorf("a TON hands the rung condition on, not .DN: %+v", tmr)
+	}
+}
+
+// After a timer or counter Logix passes the rung condition on, so the
+// drawn block says so (a live view must not wire .DN as the power after
+// it); a message or PID block is not one.
+func TestLadderPassInstructions(t *testing.T) {
+	for _, m := range []string{"TON", "TOF", "RTO", "TONR", "TOFR", "RTOR", "CTU", "CTD", "CTUD"} {
+		if el := element(&Instr{Mnemonic: m, Args: []string{"X", "?", "?"}}); el.Kind != "fb" || !el.Pass {
+			t.Errorf("%s = %+v, want an fb with Pass", m, el)
+		}
+	}
+	for _, m := range []string{"MSG", "PID"} {
+		if el := element(&Instr{Mnemonic: m, Args: []string{"X"}}); el.Kind != "fb" || el.Pass {
+			t.Errorf("%s = %+v, want an fb without Pass", m, el)
+		}
+	}
 }
 
 // Logix writes parallel outputs as a branch of coils. They are coils, and

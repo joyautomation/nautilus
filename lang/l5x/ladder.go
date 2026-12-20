@@ -48,6 +48,14 @@ var blockInstr = map[string]bool{
 	"MSG": true, "PID": true, "PIDE": true, "SFR": true,
 }
 
+// passInstr are the block instructions after which Logix continues the
+// rung with the RUNG CONDITION, not with the instruction's own .DN: a
+// timer or counter. (A MSG or a PID has no such rule drawn here.)
+var passInstr = map[string]bool{
+	"TON": true, "TOF": true, "RTO": true, "TONR": true, "TOFR": true, "RTOR": true,
+	"CTU": true, "CTD": true, "CTUD": true,
+}
+
 // LadderOptions selects what a Ladder call draws.
 type LadderOptions struct {
 	// Routine selects one routine as "Program/Routine", or just
@@ -339,6 +347,7 @@ func element(in *Instr) ld.Element {
 			Inst: in.Args[0],
 			Type: in.Mnemonic,
 			Args: joinArgs(in.Args[1:]),
+			Pass: passInstr[m],
 		}
 	}
 	return ld.Element{Kind: "fn", Fn: in.Mnemonic, Args: joinArgs(in.Args)}
