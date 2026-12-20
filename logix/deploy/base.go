@@ -385,13 +385,27 @@ func WriteWhole(path string, raw []byte) error {
 	if err == nil {
 		err = tmp.Chmod(mode)
 	}
+	// On disk before the rename, so a crash or a kill of naut finds the old
+	// file or the whole new one; no claim is made about a power cut.
+	if err == nil {
+		err = tmp.Sync()
+	}
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	// The rename too, where the system lets a folder be synced; a folder
+	// that cannot be is not an error.
+	if d, err := os.Open(filepath.Dir(path)); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return nil
 }
 
 func sortedNames[V any](m map[string]V) []string {

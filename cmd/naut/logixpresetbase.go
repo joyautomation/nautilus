@@ -74,12 +74,16 @@ func dropPresets(dir string) (line, warning string) {
 	if werr := b.Write(dir); werr != nil {
 		return "", fmt.Sprintf("%s still records presets the controller may no longer hold (the transfer is in doubt): %v. Until a verified download or online edit, an online edit may keep one of them as tuned on the controller", deploy.BaseName, werr)
 	}
-	return clearedLine(dir), ""
+	return clearedLine(dir, inDoubt), ""
 }
 
-func clearedLine(dir string) string {
-	return fmt.Sprintf("cleared the presets in %s: the transfer is in doubt, so an online edit refuses any preset the controller and the project differ on until a verified download or online edit records them again; commit it", filepath.Join(dir, deploy.BaseName))
+// clearedLine is the one line said when the preset record stays cleared:
+// why, and what the next online edit will do.
+func clearedLine(dir, why string) string {
+	return fmt.Sprintf("the preset record in %s was cleared: %s, so an online edit refuses any preset the controller and the project differ on until a verified download or online edit records them again; commit it", filepath.Join(dir, deploy.BaseName), why)
 }
+
+const inDoubt = "the transfer is in doubt"
 
 // presetGuard keeps a transfer's crash window shut: the record of the
 // presets is cleared on disk right before anything is sent, and written
@@ -127,16 +131,34 @@ func (g *presetGuard) clear() error {
 	was := maps.Clone(b.Settings)
 	b.HoldPresets(map[string]string{})
 	if err := b.Write(g.dir); err != nil {
-		return fmt.Errorf("%s could not be cleared of the presets it records before the transfer (%v)", deploy.BaseName, err)
+		return &deploy.PresetRecordError{Err: fmt.Errorf("%s could not be cleared of the presets it records before the transfer (%v)", deploy.BaseName, err)}
 	}
 	g.cleared, g.was = true, was
 	return nil
 }
 
-// settle is holdPresets for the transfer's end, except that a failure
-// certain to have changed nothing puts the record back as it was.
+// settle is holdPresets for the transfer's end, except for a record the
+// guard cleared. That goes back as it was ONLY when it is certain the
+// controller still holds what it held: the start state refused it, a
+// keyswitch kept it in Run (its message says nothing was downloaded), or
+// the controller was read back unchanged (UnchangedError). Every other
+// ending leaves it cleared and says so in one line.
 func (g *presetGuard) settle(rep *deploy.Report, err error) (line, warning string) {
-	if g.cleared && err != nil && (errors.As(err, new(*deploy.StartStateError)) || errors.As(err, new(*deploy.UnchangedError))) {
+	if !g.cleared {
+		return holdPresets(g.dir, rep, err)
+	}
+	if err == nil {
+		line, warning = holdPresets(g.dir, rep, err)
+		if line == "" && warning == "" && (rep == nil || !rep.Verified || rep.HeldPresets == nil) {
+			return clearedLine(g.dir, "the transfer did not end verified"), ""
+		}
+		return line, warning
+	}
+	// In doubt first: an error that is also certain stays cleared.
+	if errors.As(err, new(*deploy.OutcomeUnknownError)) {
+		return clearedLine(g.dir, inDoubt), ""
+	}
+	if errors.As(err, new(*deploy.StartStateError)) || errors.As(err, new(*deploy.KeyswitchError)) || errors.As(err, new(*deploy.UnchangedError)) {
 		b, rerr := deploy.ReadBase(g.dir)
 		if rerr == nil && b != nil && b.HoldPresets(g.was) {
 			if werr := b.Write(g.dir); werr != nil {
@@ -145,9 +167,5 @@ func (g *presetGuard) settle(rep *deploy.Report, err error) (line, warning strin
 		}
 		return "", ""
 	}
-	// Cleared before the send: in doubt, it stays so, and says so.
-	if g.cleared && errors.As(err, new(*deploy.OutcomeUnknownError)) {
-		return clearedLine(g.dir), ""
-	}
-	return holdPresets(g.dir, rep, err)
+	return clearedLine(g.dir, "the transfer ended in an error that does not say the controller is unchanged"), ""
 }

@@ -279,7 +279,7 @@ func TestLogixDeployOnlineJudgesAPresetByTheBase(t *testing.T) {
 			if err != nil || b == nil || len(b.Settings) != 0 {
 				t.Errorf("the base after it: %+v, %v; want it there, with no preset", b, err)
 			}
-			if !strings.Contains(out, "cleared the presets in "+filepath.Join(dir, deploy.BaseName)+": the transfer is in doubt") {
+			if !strings.Contains(out, "the preset record in "+filepath.Join(dir, deploy.BaseName)+" was cleared: the transfer is in doubt") {
 				t.Errorf("no line says the record was cleared:\n%s", out)
 			}
 			// The controller took it; the source is put back and an

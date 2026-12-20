@@ -2843,11 +2843,15 @@ the online edit, the editor and the download are to use the same plan.
 - **A one-routine project's preset record** (the `settings` of `logix-base.json`:
   the timer and counter presets a verified transfer left on the controller) is
   cleared on disk before any download or online edit sends anything, and written
-  again only after the verify. A transfer that dies in between (a crash, a power
-  cut, a failed write) leaves no record, and with none an online edit refuses
-  any preset the two sides differ on. A failure certain to have changed nothing
-  (the start-state refusal of a download, an import the SDK says did not take)
-  puts the record back. A record restored from git (an older commit's presets)
+  again only after the verify. A transfer that dies in between (a crash or a kill
+  of naut, a failed write) leaves no record, and with none an online edit refuses
+  any preset the two sides differ on; no claim is made about a power cut. The record
+  goes back ONLY when it is certain the controller still holds what it held: the
+  start-state refusal of a download, a keyswitch that kept the controller in Run,
+  or an import the editor's session saw fail and then read the routine back
+  unchanged (the SDK's word that an import did not take is not enough: the
+  controller may hold the routine all the same). Every other ending leaves the
+  record cleared and says so in one line. A record restored from git (an older commit's presets)
   cannot be told from a fresh one: review it as you would any restored base.
 - **The fingerprint** (`diff.Fingerprints`) is taken of the form the diff
   compares: the canonical XML plus the parsed body, so a re-export or another
