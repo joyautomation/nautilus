@@ -40,6 +40,9 @@ type fakeAgent struct {
 	// routine import or a download takes, as a Logix that gives some of the
 	// sent text back differently (an emoji as `&#x01F600;`).
 	readBack func([]byte) []byte
+	// export, when set, is what an export makes of the project: the SDK
+	// encodes source-protected code anew each time.
+	export func([]byte) []byte
 	// ownDefinitions is put back into the controller after a rung import:
 	// such an import brings the routine alone, and the controller keeps the
 	// Add-On Instructions only it has.
@@ -227,6 +230,9 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 				f.files[out] = f.running
 			} else {
 				f.files[out] = f.files[in]
+			}
+			if f.export != nil {
+				f.files[out] = f.export(f.files[out])
 			}
 		}
 		ok(map[string]any{"input": in, "output": out, "bytes": len(f.files[out])})

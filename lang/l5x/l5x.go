@@ -346,9 +346,9 @@ type Program struct {
 }
 
 // EncodedRoutine is a source-protected routine (<EncodedData>). The element
-// is assumed to read <EncodedData EncodedType="Routine" Name="R" Type="RLL"
-// ...> as a protected Add-On Instruction's does; no export of one has been
-// seen yet, so the parser takes any <EncodedData> inside <Routines> for one.
+// reads <EncodedData EncodedType="Routine" Name="R" Type="RLL"
+// EncryptionConfig="9"> in an SDK v38 export; the parser takes any
+// <EncodedData> inside <Routines> for one.
 type EncodedRoutine struct {
 	Name string
 	Type string // the export's Type attribute, "" when it has none

@@ -3008,6 +3008,14 @@ the online edit, the editor and the download are to use the same plan.
   the bytes of every routine that is not sent, and of every part of the controller
   no plan changes, because the diff claims nothing about code it cannot read
   (connectors, a source-protected Add-On Instruction).
+- **The verify compares source-protected code by its clear part.** The SDK encodes
+  it anew at every export (v38, password protection: three uploads of one unchanged
+  controller, 4 of 4 parts with another text of the same length). So two exports'
+  bytes prove nothing, unlike the check above, which compares one upload with the
+  document made from it. A routine's clear part has no edit date: only the change
+  counters show a change to its code, and an online edit beside protected code
+  reads them again after its upload. One edit moves them by one step (ladder, ST
+  and FBD, Echo v38, 2026-12-20).
 
 **An online edit sends one routine of that plan** (`RunProjectEdit`).
 

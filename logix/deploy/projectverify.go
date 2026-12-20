@@ -26,6 +26,18 @@ type verified struct {
 	// unread is what the comparison cannot read and whose bytes could not
 	// be found to compare either.
 	unread []string
+	// protected is the source-protected code both hold with the same clear
+	// part. Whether its code is the same nothing can say: the SDK encodes it
+	// anew at every export.
+	protected []string
+}
+
+// notByCode says of protected code how far it was compared, "" for none.
+func notByCode(protected []string) string {
+	if len(protected) == 0 {
+		return ""
+	}
+	return "source-protected, so compared by name, header and parameters only, not by code: " + strings.Join(protected, ", ")
 }
 
 // unreadOf is what the comparison of doc cannot read and finds no bytes of:
@@ -61,7 +73,8 @@ func differsFrom(expected, after []byte) (*verified, error) {
 		return nil, err
 	}
 	// What the comparison cannot judge (source-protected code, connectors)
-	// it refuses against itself too: its bytes are compared instead.
+	// it refuses against itself too. Of source-protected code the clear part
+	// is compared instead, of the rest its bytes.
 	self, err := diff.CompareXML(expected, expected, opts)
 	if err != nil {
 		return nil, err
@@ -74,7 +87,14 @@ func differsFrom(expected, after []byte) (*verified, error) {
 		}
 	}
 	var want, have map[string][]byte
+	var wantClear, haveClear map[string]string
 	if len(blind) > 0 {
+		if wantClear, err = clearParts(expected); err != nil {
+			return nil, err
+		}
+		if haveClear, err = clearParts(after); err != nil {
+			return nil, err
+		}
 		if want, err = itemBytes(expected); err != nil {
 			return nil, err
 		}
@@ -94,7 +114,12 @@ func differsFrom(expected, after []byte) (*verified, error) {
 			}
 			seen[k] = true
 			w, h := want[k], have[k]
+			wc, hc := wantClear[k], haveClear[k]
 			switch {
+			case wc != "" && wc == hc:
+				v.protected = append(v.protected, line.Name)
+			case wc != "" && hc != "":
+				v.diffs = append(v.diffs, line.Name+": source-protected, and what can be read of it (its header, parameters or texts) is another than before")
 			case w == nil || h == nil:
 				v.unread = append(v.unread, line.Name)
 			case !bytes.Equal(w, h):
@@ -114,6 +139,20 @@ func differsFrom(expected, after []byte) (*verified, error) {
 		}
 	}
 	return v, nil
+}
+
+// clearParts are the hashes of an export's source-protected items' clear
+// parts, by itemKey; a name met twice has both.
+func clearParts(doc []byte) (map[string]string, error) {
+	items, err := diff.Protected(doc)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, p := range items {
+		out[itemKey(p.Kind, p.Name)] += p.Clear
+	}
+	return out, nil
 }
 
 func itemKey(kind, name string) string { return kind + " " + strings.ToLower(name) }

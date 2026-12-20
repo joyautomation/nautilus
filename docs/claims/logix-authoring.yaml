@@ -1678,7 +1678,10 @@ claims:
       took.
       Afterwards the whole controller is compared with the upload plus that
       routine, and only then is the edit recorded in logix-base.json; an
-      earlier one that the upload proves is recorded with it. A routine the import did not carry whole is never sent.
+      earlier one that the upload proves is recorded with it.
+      Source-protected code is compared by name, header, parameters and texts,
+      not by code, and the verified line names it; beside such code, change
+      counters that moved by more than the edit leave the result unknown. A routine the import did not carry whole is never sent.
     source: "#online-edit-of-one-routine"
     tests:
       - go ./cmd/naut TestLogixOnlineProjectSendsOneRoutine
@@ -1703,6 +1706,8 @@ claims:
       - go ./cmd/naut TestLogixOnlineProjectARefusedImportIsLookedUp
       - go ./logix/deploy TestTakeLoadedLeavesANoteTheProjectWentBackOn
       - go ./cmd/naut TestLogixOnlineProjectSeesWhatElseMoved
+      - go ./logix/deploy TestVerifyComparesProtectedCodeByItsClearPart
+      - go ./logix/deploy TestOnlineEditBesideProtectedCode
     partial: true
     note: >-
       In CI against a stand-in for logixd and the controller. Run by hand on

@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -35,8 +36,8 @@ const verifyUp = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 </RSLogix5000Content>
 `
 
-// Code the comparison cannot read is compared as it stands in the export,
-// wherever it stands; an alarm's state is said, its configuration compared.
+// Code the comparison cannot read is compared as it stands in the export; an
+// alarm's state is said, its configuration compared.
 func TestVerifyComparesWhatTheDiffCannotRead(t *testing.T) {
 	for _, bom := range []string{"", "\ufeff"} {
 		up := bom + verifyUp
@@ -45,11 +46,7 @@ func TestVerifyComparesWhatTheDiffCannotRead(t *testing.T) {
 			t.Fatalf("the same export: %+v, %v", v, err)
 		}
 		for _, c := range []struct{ from, to, diff, alarm string }{
-			{">AAAA<", ">AAAB<", "aoi Locked: naut cannot read its code", ""},
-			{">EEEE<", ">EEEF<", "tag Hid: naut cannot read its code", ""},
-			{">BBBB<", ">BBBC<", "routine P/Secret: naut cannot read its code", ""},
 			{`<Routine Name="Seq" Type="SFC"><SFCContent><Step ID="1"/>`, `<Routine Name="Seq" Type="SFC"><SFCContent><Step ID="2"/>`, "routine P/Seq: SFC routine body differs", ""},
-			{">CCCC<", ">CCCD<", "routine AOI:Open/Hidden: naut cannot read its code", ""},
 			{` In="1.0"`, ` In="2.0"`, "", "tag Level: In 1.0 → 2.0"},
 			{`HHOperAck="false"`, `HHOperAck="true"`, "", "tag Level: HHOperAck false → true"},
 			{`HHLimit="90.0"`, `HHLimit="95.0"`, "tag Level", ""},
@@ -76,6 +73,51 @@ func TestVerifyComparesWhatTheDiffCannotRead(t *testing.T) {
 	}
 }
 
+// The SDK encodes source-protected code anew at every export: another encoded
+// text is no difference, and the code is named as compared without it.
+// Anything else of it that differs is one.
+func TestVerifyComparesProtectedCodeByItsClearPart(t *testing.T) {
+	const all = "aoi Locked, routine AOI:Open/Hidden, routine P/Secret, tag Hid"
+	up := strings.Replace(verifyUp, `Name="Locked" Revision="1.0" EncryptionConfig="8">AAAA`,
+		`Name="Locked" Revision="1.0" EditedDate="2026-01-01T00:00:00.000Z" EncryptionConfig="8"><Parameters><Parameter Name="Lvl" DataType="DINT" Usage="Input"/></Parameters>AAAA`, 1)
+	again := strings.NewReplacer("AAAA<", "ZAAA<", "BBBB<", "ZBBB<", "CCCC<", "ZCCC<", "EEEE<", "ZEEE<").Replace(up)
+	for _, c := range []struct{ name, from, to, diff string }{
+		{"encoded anew", "", "", ""},
+		{"a block edited", `EditedDate="2026-01-01T00`, `EditedDate="2026-01-02T00`, "aoi Locked: source-protected, and what can be read of it"},
+		{"another revision", `Name="Locked" Revision="1.0"`, `Name="Locked" Revision="1.1"`, "aoi Locked: source-protected, and what can be read of it"},
+		{"another parameter", `Name="Lvl" DataType="DINT"`, `Name="Lvl" DataType="REAL"`, "aoi Locked: source-protected, and what can be read of it"},
+		{"another kind of routine", `Name="Secret" Type="RLL"`, `Name="Secret" Type="ST"`, "routine P/Secret: source-protected, and what can be read of it"},
+		{"a block's routine", `Name="Hidden" Type="RLL"`, `Name="Hidden" Type="ST"`, "routine AOI:Open/Hidden: source-protected, and what can be read of it"},
+		{"a tag", `Name="Hid" EncryptionConfig="8"`, `Name="Hid" EncryptionConfig="9"`, "tag Hid: source-protected, and what can be read of it"},
+		{"no longer protected", `<EncodedData EncodedType="Routine" Name="Secret" Type="RLL" EncryptionConfig="8">ZBBB</EncodedData>`,
+			`<Routine Name="Secret" Type="RLL"><RLLContent/></Routine>`, "routine P/Secret"},
+		{"no longer protected, nor readable", `<EncodedData EncodedType="Routine" Name="Secret" Type="RLL" EncryptionConfig="8">ZBBB</EncodedData>`,
+			`<Routine Name="Secret" Type="SFC"><SFCContent><Step ID="1"/></SFCContent></Routine>`, "routine P/Secret"},
+		{"one more", `<Routine Name="Seq"`, `<EncodedData EncodedType="Routine" Name="More" Type="RLL" EncryptionConfig="8">DDDD</EncodedData><Routine Name="Seq"`, "routine P/More"},
+	} {
+		after := again
+		if c.from != "" {
+			if after = strings.Replace(again, c.from, c.to, 1); after == again {
+				t.Fatalf("%s: no %q", c.name, c.from)
+			}
+		}
+		v, err := differsFrom([]byte(up), []byte(after))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.diff == "" {
+			slices.Sort(v.protected)
+			if len(v.diffs)+len(v.unread) != 0 || strings.Join(v.protected, ", ") != all {
+				t.Errorf("%s: %+v, want %s compared by their clear part", c.name, v, all)
+			}
+			continue
+		}
+		if len(v.diffs) != 1 || !strings.HasPrefix(v.diffs[0], c.diff) {
+			t.Errorf("%s: differences %q, want %q", c.name, v.diffs, c.diff)
+		}
+	}
+}
+
 // Protected code the controller no longer has is a difference, by name: the
 // comparison has nothing to say of an item only the project side holds when
 // it cannot read it.
@@ -97,12 +139,11 @@ func TestVerifyNamesProtectedCodeThatIsGone(t *testing.T) {
 	}
 }
 
-// What can be neither read nor found to compare is named, and does not put
-// the edit in doubt.
-func TestVerifyNamesWhatItCannotFind(t *testing.T) {
+// Protected code of a kind naut has no name for is compared the same way.
+func TestVerifyNamesProtectedCodeOfAnotherKind(t *testing.T) {
 	up := strings.Replace(verifyUp, "<DataTypes/>", `<DataTypes/><EncodedData EncodedType="Trend" Name="Odd" EncryptionConfig="8">DDDD</EncodedData>`, 1)
 	v, err := differsFrom([]byte(up), []byte(up))
-	if err != nil || len(v.diffs) != 0 || strings.Join(v.unread, ",") != "encoded Odd" {
+	if err != nil || len(v.diffs) != 0 || !slices.Contains(v.protected, "encoded Odd") {
 		t.Errorf("%+v, %v", v, err)
 	}
 }

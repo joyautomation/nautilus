@@ -507,9 +507,9 @@ type rawItems struct {
 // header (an Add-On Instruction's revision and edit date), a block's
 // parameters, its texts. Another one is another item; the same one does not
 // say the code is the same. The encoded text is left out, since it says
-// nothing: in two projects' exports (v36), 230 of 230 blocks with the same
-// clear part had another one. Whether one project exported twice has the
-// same is not measured.
+// nothing: the SDK encodes it anew at every export, so one unchanged
+// controller uploaded twice has another text of the same length (measured,
+// v38, password protection), and a routine's change shows nowhere else.
 type ProtectedItem struct{ Kind, Name, Clear string }
 
 // Protected are an export's source-protected items. A comparison speaks for

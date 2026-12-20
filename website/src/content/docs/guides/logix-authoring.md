@@ -1364,8 +1364,16 @@ the routine in its list:
 The comparison leaves out tag values and the state of alarm instructions (`In`,
 `InFault`, `EnableIn`, `ProgTime`, the alarm count's reset, and the commands that
 acknowledge, reset, shelve, suppress, disable or enable), which move while the
-program runs. Code nautilus cannot read (FBD connectors,
-source-protected code) is compared as raw text.
+program runs. Code nautilus cannot read (FBD connectors) is compared as raw text.
+
+**Source-protected code is not compared.** Nothing but Logix reads it, and Logix
+encodes the same code differently in every upload. What stands in the clear is
+compared: the name, the header (with an Add-On Instruction's revision and edit
+date), the parameters and the texts. The `verified` line names each such part and
+says `not by code`. A changed protected routine looks the same in an upload as an
+unchanged one, so nautilus reads the change counters once more after the edit. If
+something else changed in the same seconds, the result is reported as unknown. If
+they cannot be read then, a warning says `NOT CHECKED`.
 
 Tried on one emulated ControlLogix 5580 (version 38.11) in Run: a ladder, an ST
 and an FBD routine, one after the other, each sent and verified in two to four minutes.
@@ -2228,7 +2236,9 @@ Nothing is sent, and the reason is named, for:
   names a routine changed on both sides, as for an online edit.
 
 Not checked, and the plan says so: whether forces are enabled, the fault log, and
-anything naut cannot read and has no bytes of to compare.
+anything naut cannot read and has no bytes of to compare. Source-protected code
+goes back as the copy that the plan's upload made. Its name, header and parameters
+are compared before and after the download, its code is not.
 
 ### While a deploy runs
 

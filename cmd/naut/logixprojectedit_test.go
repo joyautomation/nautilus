@@ -78,7 +78,7 @@ func newLineController(t *testing.T, upload string) *lineController {
 			if f.reads--; f.reads < 0 {
 				return deploy.Signal{}, f.signalErr
 			}
-			return deploy.Signal{Vendor: 1, Serial: 0x00C0FFEE, Counters: fmt.Sprintf("%04x", f.counter)}, nil
+			return deploy.Signal{Vendor: 1, Serial: 0x00C0FFEE, Counters: fmt.Sprintf("050001000000%02x%02x02000000", byte(f.counter), byte(f.counter>>8))}, nil
 		}
 	}
 	return f
@@ -1180,7 +1180,7 @@ func TestLogixOnlineProjectSeesWhatElseMoved(t *testing.T) {
 		{"an alarm's state", ` In="false"`, ` In="true"`, 0, []string{"alarm state moved during the edit, and is not compared: tag Line.Alm: In false → true"}},
 		{"an alarm's severity", `Severity="500"`, `Severity="900"`, 1, []string{"OUTCOME UNKNOWN", "tag Line.Alm"}},
 		{"another routine's comment", "Lamp on once", "Lamp on twice", 0, []string{"changed on the controller during the edit, not by it, and only in its text: routine Line/Ladder"}},
-		{"nothing", "", "", 0, []string{"with Line/Calc replaced; not compared, because naut cannot read it: encoded Odd"}},
+		{"nothing", "", "", 0, []string{"with Line/Calc replaced; source-protected, so compared by name, header and parameters only, not by code: encoded Odd"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			proj := lineProject(t, up)
