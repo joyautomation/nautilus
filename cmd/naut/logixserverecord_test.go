@@ -513,3 +513,34 @@ func jsonText(m map[string]any) string {
 	b, _ := json.Marshal(m)
 	return string(b)
 }
+
+// The editor's token names the value a new tag is made with: the plan for
+// another initial value has another token, so a plan read at one value never
+// sends another.
+func TestLogixServeRecordedTokenNamesAMadeTagsValue(t *testing.T) {
+	up := splitUpload(t)
+	proj := lineProject(t, up)
+	f := newLineController(t, up)
+	editProject(t, proj, "Line_Ladder.ld", "    T1 : TON;\n", "    T1 : TON;\n    NewD : DINT := 500;\n")
+	editProject(t, proj, "Line_Ladder.ld", "END_LD", "\n  RUNG r2\n    LT(NewD, 1) ( Lamp )\nEND_LD")
+	captureStdout(t, func() int {
+		plan, _ := linePlane(t, f, proj)
+		at := func(want string) string {
+			t.Helper()
+			ep, err := plan("Line/Ladder")
+			if err != nil || ep.Token == "" || ep.Refused != "" || !strings.Contains(strings.Join(ep.Lines, "\n"), want) {
+				t.Fatalf("plan = %+v, %v", ep, err)
+			}
+			return ep.Token
+		}
+		five := at("made by this edit, := 500")
+		if again := at("made by this edit, := 500"); again != five {
+			t.Errorf("the same plan has another token")
+		}
+		editProject(t, proj, "Line_Ladder.ld", "NewD : DINT := 500;", "NewD : DINT := 600;")
+		if six := at("made by this edit, := 600"); six == five {
+			t.Errorf("the plans for 500 and 600 have one token")
+		}
+		return 0
+	})
+}
