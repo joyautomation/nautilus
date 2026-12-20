@@ -88,6 +88,10 @@ type fbdTag struct {
 	set []fbdSetting
 	// own is set for a program tag the project marks (Options.ProgramTags).
 	own *fbdOwn
+	// desc is the description the program's own declaration gives the tag
+	// (its trailing comment, declDescriptions); a marked tag's is the
+	// project's (own).
+	desc string
 	// def is the ladder and ST writer's definition of a program tag with
 	// an array's or a structure's start values (declareOwnedData).
 	def *tagDef
@@ -371,7 +375,7 @@ func (w *fbdWriter) page(net int) *fbdPage {
 // instance's backing tag with its initializer as Data.
 func (w *fbdWriter) declare() {
 	var owneds []*ownTag
-	defer func() { w.ownedDeclared(owneds) }()
+	defer func() { w.ownedDeclared(owneds); w.declDescriptions() }()
 	controller := map[string]bool{}
 	for _, n := range w.opts.ControllerScoped {
 		controller[strings.ToLower(n)] = true
@@ -1798,7 +1802,7 @@ func (w *fbdWriter) emitTags(b *strings.Builder, scope string, online bool) {
 			if scalarTypes[strings.ToUpper(t.dataType)] != "" {
 				radix = fmt.Sprintf(` Radix="%s"`, rdx)
 			}
-			if t.own != nil && t.own.desc != "" {
+			if t.description() != "" {
 				wr(`<Tag Name="%s" TagType="Base" DataType="%s" Dimensions="%d"%s Constant="%t" ExternalAccess="%s">`, attr(t.name), attr(t.dataType), t.dim, radix, cst, ext)
 				ownDesc(wr, t)
 				wr(`</Tag>`)
@@ -1817,7 +1821,7 @@ func (w *fbdWriter) emitTags(b *strings.Builder, scope string, online bool) {
 			continue
 		}
 		if t.data == nil {
-			if t.own != nil && t.own.desc != "" {
+			if t.description() != "" {
 				wr(`<Tag Name="%s" TagType="Base" DataType="%s" Constant="%t" ExternalAccess="%s">`, attr(t.name), attr(t.dataType), cst, ext)
 				ownDesc(wr, t)
 				wr(`</Tag>`)

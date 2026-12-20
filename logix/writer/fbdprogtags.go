@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/joyautomation/nautilus/lang/fbcatalog"
 	"github.com/joyautomation/nautilus/lang/fbd"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/lang/l5x"
@@ -94,12 +95,41 @@ func (w *fbdWriter) ownedDeclared(owneds []*ownTag) {
 
 // ownDesc writes a marked program tag's description, the project's.
 func ownDesc(wr func(string, ...any), t *fbdTag) {
-	if t.own == nil || t.own.desc == "" {
-		return
+	if d := t.description(); d != "" {
+		wr(`<Description>`)
+		wr(`%s`, cdata(d))
+		wr(`</Description>`)
 	}
-	wr(`<Description>`)
-	wr(`%s`, cdata(t.own.desc))
-	wr(`</Description>`)
+}
+
+// description is the tag's Logix description: the project's for a marked
+// program tag, else its declaration's trailing comment.
+func (t *fbdTag) description() string {
+	if t.own != nil && t.own.desc != "" {
+		return t.own.desc
+	}
+	return t.desc
+}
+
+// declDescriptions gives each tag its declaration's trailing comment as its
+// description, as the ladder and ST writers do (declDescription): a VAR's
+// only, less what the import says there by itself, and none when the line
+// declares several.
+func (w *fbdWriter) declDescriptions() {
+	cs := fbcatalog.NewCommentSrc(w.src)
+	for _, v := range w.m.Vars {
+		t := w.tags[strings.ToLower(v.Name)]
+		if t == nil || !strings.EqualFold(v.Section, "VAR") {
+			continue
+		}
+		shared := false
+		for _, o := range w.m.Vars {
+			shared = shared || o.Line == v.Line && !strings.EqualFold(o.Name, v.Name)
+		}
+		if !shared {
+			t.desc = l5x.DescriptionOf(cs.DeclComment(v.Line))
+		}
+	}
 }
 
 // declareOwnedData declares a marked program tag whose start values are a
