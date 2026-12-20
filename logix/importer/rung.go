@@ -669,8 +669,8 @@ func (rt *routine) prepass() {
 
 // writersEn says h, the coil of rung i, is the enable helper the Logix
 // writer makes for the call that starts rung i+1, and nothing else names
-// it: its name has the writer's shape for the call's instance
-// (pragma.EnRungOf), the export names it nowhere
+// it: its name has the writer's shape for the call's instance as the
+// import names it (pragma.EnRungOf), the export names it nowhere
 // but in the coil and the call's operand, in all of its scope (usesFor:
 // the program's routines of every language, pending test edits, alias
 // targets, and for a controller tag every program), and nothing in the
@@ -688,7 +688,14 @@ func (rt *routine) writersEn(i int, h string) bool {
 	if rt.im.aois[strings.ToLower(call.Mnemonic)] == nil || len(call.Args) == 0 {
 		return false
 	}
-	if _, ok := pragma.EnRungOf(h, call.Args[0]); !ok {
+	// the instance as nautilus will name it, which the writer names the
+	// helper after: a moved or promoted one that changes name keeps the
+	// helper a tag
+	f := rt.sc.lookup(call.Args[0])
+	if f == nil {
+		return false
+	}
+	if _, ok := pragma.EnRungOf(h, rt.im.instanceName(f)); !ok {
 		return false
 	}
 	for _, rg := range rt.src.Rungs {
@@ -3261,6 +3268,9 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound boo
 	}
 	text = f.name + ":" + l5x.Ident(a.Name) + "(" + strings.Join(binds, ", ") + ")"
 	if enPart != "" {
+		if rt.enParts == nil {
+			rt.enParts = map[string]string{}
+		}
 		rt.enParts[text] = enPart
 	}
 	return text, powerOut, powerBound, nil

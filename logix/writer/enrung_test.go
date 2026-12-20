@@ -65,6 +65,12 @@ func TestEnRungMarkerClashNamesTheMarker(t *testing.T) {
 		!strings.Contains(got, "rung r1's (* @logix en-rung start *) or rung r3's (* @logix en-rung start *)") {
 		t.Errorf("want the clash naming both markers, got %v %v", diags, err)
 	}
+	// a marker naming a rung that calls the same instance
+	named := "  RUNG start\n    A g:Gate(Level := L) ( Y )\n  RUNG r3 (* @logix en-rung start *)\n    B g:Gate(Level := L) ( Z )\n"
+	_, diags, _ = Write(enProg(named), Options{Controller: "C", Libs: []string{enGateLib}})
+	if got := fmt.Sprint(diags); !strings.Contains(got, "generated tag en_start_g is already the storage") || !strings.Contains(got, "rung r3's (* @logix en-rung start *)") || strings.Contains(got, "rung start's (*") {
+		t.Errorf("want the clash naming r3's marker alone, got %v", diags)
+	}
 	two := "  RUNG r1 (* @logix en-rung start *)\n    A g:Gate(Level := L) ( Y )\n  RUNG r3 (* @logix en-rung start *)\n    B h:Gate(Level := L) ( Z )\n"
 	doc, diags, err := Write(enProg(two), Options{Controller: "C", Libs: []string{enGateLib}})
 	if err != nil || len(diags) > 0 || !strings.Contains(string(doc), "OTE(en_start_g)") || !strings.Contains(string(doc), "OTE(en_start_h)") {
