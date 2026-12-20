@@ -431,6 +431,12 @@ func (rt *routine) prepass() {
 			continue
 		}
 		terms := pr.terms
+		// A MOVE onto a preset folds into a call only without a comment:
+		// the call's rung has no place for it, so a commented one stays a
+		// rung of its own, and the export gives the comment back on it. A
+		// RES cannot stay a rung (a timer or counter instance is not kept
+		// as Logix text): it folds, and resetNote says its comment is lost.
+		commented := strings.TrimSpace(pr.rg.Comment) != ""
 		if len(terms) == 0 {
 			// An empty rung (`;`): an empty RUNG, nautilus's comment rung,
 			// kept where it stood. The Logix writer spells it NOP(), the
@@ -476,7 +482,7 @@ func (rt *routine) prepass() {
 		// any other instance back in the tag's data, not as a MOVE, so that
 		// MOVE stays a rung that sets the instance's preset variable
 		// (scanPresetWrites), which the writer gives back as it was.
-		if len(terms) == 1 {
+		if len(terms) == 1 && !commented {
 			if mv := instrIs(terms[0], "MOVE", "MOV"); mv != nil && len(mv.Args) == 2 && strings.HasSuffix(strings.ToUpper(mv.Args[1]), ".PRE") && numLit.MatchString(mv.Args[0]) {
 				inst := mv.Args[1][:len(mv.Args[1])-4]
 				if blk, j := rt.blockRungAfter(i, inst); blk != "" && rt.reasserted(inst) && rt.presetFoldable(i, j, inst, "") {
@@ -491,20 +497,27 @@ func (rt *routine) prepass() {
 			}
 		}
 		// MOVE(v,inst.PRE) ahead of the block's rung: a variable preset.
-		if len(terms) == 1 {
+		if len(terms) == 1 && !commented {
 			if mv := instrIs(terms[0], "MOVE", "MOV"); mv != nil && len(mv.Args) == 2 && strings.HasSuffix(strings.ToUpper(mv.Args[1]), ".PRE") && isPlainRef(mv.Args[0]) {
 				inst := mv.Args[1][:len(mv.Args[1])-4]
 				if blk, j := rt.blockRungAfter(i, inst); blk != "" && rt.presetFoldable(i, j, inst, mv.Args[0]) {
 					v := rt.sc.lookup(mv.Args[0])
 					f := rt.sc.lookup(baseOf(inst))
-					if v != nil && f != nil && v.tag != nil && v.dims == "" {
+					// The timer's or counter's own PRE in the export has no place once the
+					// call takes PT or PV from a variable (the call's literal is
+					// where the writer reads it): a nonzero one keeps the MOVE
+					// a rung, and the pre-of variable carries the PRE.
+					keepsPRE := f != nil && (strings.EqualFold(f.dtype, "TIMER") || strings.EqualFold(f.dtype, "COUNTER")) && presetOf(f, inst) != 0
+					if v != nil && f != nil && v.tag != nil && v.dims == "" && !keepsPRE {
 						vt := strings.ToUpper(v.dtype)
 						ok := false
 						switch strings.ToUpper(f.dtype) {
 						case "TIMER":
 							// The variable becomes a TIME: only when the
-							// preset is all it feeds.
-							ok = vt == "DINT" && rt.refs[strings.ToLower(mv.Args[0])] == rt.presetMoves(mv.Args[0])
+							// preset is all it feeds, and it is a program's
+							// own tag: a controller tag stays a DINT, and an
+							// Add-On Instruction has no TIME to write.
+							ok = vt == "DINT" && !v.ext && !strings.HasPrefix(rt.sc.owner, "AOI:") && rt.refs[strings.ToLower(mv.Args[0])] == rt.presetMoves(mv.Args[0])
 						case "COUNTER":
 							ok = vt == "DINT" || vt == "INT" || vt == "SINT"
 						}
@@ -561,6 +574,7 @@ func (rt *routine) prepass() {
 						}
 						rt.resetCond[siteKey(j, c)] = cond
 						rt.resetRung[siteKey(j, c)] = i
+						rt.resetNote(pr, res.Args[0])
 						rt.foldInto(j, pr)
 						pr.drop = true
 						rt.p.imported++
@@ -596,6 +610,7 @@ func (rt *routine) prepass() {
 							continue
 						}
 						rt.timerReset[strings.ToLower(res.Args[0])] = cond
+						rt.resetNote(pr, res.Args[0])
 						rt.foldInto(rt.blockRung(res.Args[0]), pr)
 						pr.drop = true
 						rt.p.imported++
@@ -682,6 +697,14 @@ func (rt *routine) prepass() {
 		}
 	}
 	rt.passed = len(rt.rungs)
+}
+
+// resetNote says a RES rung that folds into its call has a comment the
+// call's rung does not carry.
+func (rt *routine) resetNote(pr *parsed, inst string) {
+	if c := strings.TrimSpace(pr.rg.Comment); c != "" {
+		rt.im.proj.note(rt.sc.owner, -1, "reset-comment", fmt.Sprintf("rung %d: the comment of the RES of %s, which folds into its call, is not carried (nautilus has no rung of its own for the reset); it read %q", pr.rg.Number, inst, c))
+	}
 }
 
 // writersEn says h, the coil of rung i, is the enable helper the Logix
@@ -1342,6 +1365,11 @@ func (rt *routine) lower(i int, pr *parsed) {
 					}
 				}
 			}
+		}
+		// A continuation's comment has no place on the head rung: it
+		// stays a rung of its own, with its comment.
+		if strings.TrimSpace(next.rg.Comment) != "" {
+			break
 		}
 		rt.indexInstrs(next.terms)
 		undo := rt.mark()
