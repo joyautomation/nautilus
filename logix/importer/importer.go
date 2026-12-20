@@ -205,7 +205,9 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 }
 
 // lowerExport lowers the export's types, Add-On Instructions and programs.
-// The rungs in refused keep their Logix text, each for its reason.
+// The rungs in refused keep their Logix text, each for its reason. A
+// routine in forced carries the self-check's finding: a note, and unless
+// the finding is quiet, the routine is not complete and its header says so.
 func lowerExport(f *l5x.File, opts Options, refused map[rungAt]*refusal, forced map[*l5x.Routine]*finding) (*importer, error) {
 	c := f.Controller
 	p := &Project{Files: map[string][]byte{}}

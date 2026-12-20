@@ -55,10 +55,6 @@ var (
 	writeBlocks  = writer.BlockRungs
 )
 
-// traceSelfCheck, when set (a test's), is told each routine's first rung
-// that comes back changed: the source rung and the written one, respelled.
-var traceSelfCheck func(routine, src, written string)
-
 // writerPanic is a panic of the writer, recovered at the seam.
 type writerPanic struct{ v any }
 
@@ -278,16 +274,6 @@ func (rt *routine) writtenBack(p *pou, written []writer.WrittenRung) (int, strin
 		break
 	}
 	number := func(i int) int { return p.src.Rungs[i].Number }
-	if traceSelfCheck != nil && (s < len(src) || w < len(out)) {
-		sx, wx := "", ""
-		if s < len(src) {
-			sx = src[s].text
-		}
-		if w < len(out) {
-			wx = out[w].text
-		}
-		traceSelfCheck(p.name, sx, wx)
-	}
 	switch {
 	case s == len(src) && w == len(out):
 		return -1, ""

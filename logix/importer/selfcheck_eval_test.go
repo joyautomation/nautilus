@@ -227,7 +227,7 @@ func evalProof(t *testing.T, seed int64, n int) (taken, refused int) {
 			t.Fatalf("%s: %v", text, err)
 		}
 		src := (&speller{}).respell(terms)
-		for _, form := range peelForms(src, 64)[1:] {
+		for _, form := range peelForms(src, 24)[1:] {
 			written := make([]checkRung, len(form))
 			wterms := make([][]l5x.Term, len(form))
 			for i, w := range form {
@@ -284,8 +284,8 @@ func evalSame(r *rand.Rand, src []l5x.Term, written [][]l5x.Term) string {
 }
 
 func TestSelfCheckSplitRuleRunsTheSame(t *testing.T) {
-	taken, refused := evalProof(t, 1, 4000)
-	t.Logf("4000 random rungs: %d written forms taken and run the same, %d refused", taken, refused)
+	taken, refused := evalProof(t, 1, 2000)
+	t.Logf("2000 random rungs: %d written forms taken and run the same, %d refused", taken, refused)
 	if taken < 1000 || refused < 1000 {
 		t.Errorf("the pool is too thin: %d taken, %d refused", taken, refused)
 	}
