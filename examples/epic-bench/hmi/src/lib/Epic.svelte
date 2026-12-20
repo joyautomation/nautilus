@@ -507,10 +507,12 @@
 			<T.CylinderGeometry args={[8, 8.6, 1.6, 28]} />
 			<T.MeshStandardMaterial color="#c3c7cb" roughness={0.25} metalness={0.9} />
 		</T.Mesh>
-		<!-- the plunger: in while its input is on -->
-		<T.Mesh position={[BAR.x, y, pressed(b) ? 17.2 : 18.4]} rotation={[Math.PI / 2, 0, 0]}>
+		<!-- the plunger: in while its input is on. down is a boolean of its own: the
+		     position is made again only when it changes, not on every live frame -->
+		{@const down = pressed(b)}
+		<T.Mesh position={[BAR.x, y, down ? 17.2 : 18.4]} rotation={[Math.PI / 2, 0, 0]}>
 			<T.CylinderGeometry args={[5, 5, 1.6, 28]} />
-			<T.MeshStandardMaterial color={pressed(b) ? '#7d8287' : '#9ea3a8'} roughness={0.3} metalness={0.9} />
+			<T.MeshStandardMaterial color={down ? '#7d8287' : '#9ea3a8'} roughness={0.3} metalness={0.9} />
 		</T.Mesh>
 		{#if write}
 			<!-- its LED ring, lit by the tag it is wired to (bar.ts) -->
