@@ -23,9 +23,11 @@ import (
 // with the respellings the import itself makes (respell) and the one split
 // the writer is known to make (splitBack). A rung that comes back changed
 // is refused, as a rung that does not compile is (net.go): the export is
-// lowered again with it kept as Logix text or as a comment, and the routine
-// is not complete. The check runs at most selfCheckPasses times; whatever
-// the last check found is refused all the same, and not checked again.
+// lowered again with it kept as Logix text, which the writer sends back
+// unchanged, or, where it cannot be, as a comment, and the routine is not
+// complete. The check runs at most selfCheckPasses times: what the last
+// check found is refused all the same, and its routine is not complete.
+// A routine the writer refuses or fails on is not complete either.
 //
 // ST and FBD routines are not checked.
 
@@ -48,6 +50,10 @@ var (
 	writeRoutine = writer.WrittenRungs
 	writeBlocks  = writer.BlockRungs
 )
+
+// traceSelfCheck, when set (a test's), is told each routine's first rung
+// that comes back changed: the source rung and the written one, respelled.
+var traceSelfCheck func(routine, src, written string)
 
 // writerPanic is a panic of the writer, recovered at the seam.
 type writerPanic struct{ v any }
@@ -161,7 +167,6 @@ func (im *importer) judgeWritten(p *pou, w writer.BlockWrite, bad map[rungAt]*re
 		return
 	}
 	bad[r] = refuse("self-check", "%s", why)
-	found[p.src] = &finding{why: why}
 }
 
 // checkRung is a rung as the self-check compares it: respelled, its terms
@@ -180,7 +185,7 @@ var sourceRungRe = regexp.MustCompile(`^r(\d+)`)
 // Each source rung comes back as one written rung that is the same, or as
 // the writer's split of it (splitBack).
 func (rt *routine) writtenBack(p *pou, written []writer.WrittenRung) (int, string) {
-	timers := ttTimers(p.src, rt.im.tofTimers())
+	sp := rt.newSpeller(p.src)
 	byNumber := map[int]int{}
 	var src []checkRung
 	for i, rg := range p.src.Rungs {
@@ -192,7 +197,7 @@ func (rt *routine) writtenBack(p *pou, written []writer.WrittenRung) (int, strin
 		if err != nil {
 			continue // kept as a comment ("parse")
 		}
-		src = append(src, newCheckRung(i, respell(terms, timers)))
+		src = append(src, newCheckRung(i, sp.respell(terms)))
 	}
 	out := make([]checkRung, len(written))
 	for k, w := range written {
@@ -209,7 +214,7 @@ func (rt *routine) writtenBack(p *pou, written []writer.WrittenRung) (int, strin
 			out[k] = checkRung{at: at, text: w.Text}
 			continue
 		}
-		out[k] = newCheckRung(at, respell(terms, timers))
+		out[k] = newCheckRung(at, sp.respell(terms))
 	}
 	s, w := 0, 0
 	for s < len(src) && w < len(out) {
@@ -224,6 +229,16 @@ func (rt *routine) writtenBack(p *pou, written []writer.WrittenRung) (int, strin
 		break
 	}
 	number := func(i int) int { return p.src.Rungs[i].Number }
+	if traceSelfCheck != nil && (s < len(src) || w < len(out)) {
+		sx, wx := "", ""
+		if s < len(src) {
+			sx = src[s].text
+		}
+		if w < len(out) {
+			wx = out[w].text
+		}
+		traceSelfCheck(p.name, sx, wx)
+	}
 	switch {
 	case s == len(src) && w == len(out):
 		return -1, ""
@@ -282,23 +297,153 @@ func termsText(terms []l5x.Term) string {
 	return b.String()
 }
 
-// legacyName is the instructions the import gives another Logix name to:
-// the writer writes the newer one back.
-var legacyName = map[string]string{"MOV": "MOVE", "EQU": "EQ", "NEQ": "NE", "LES": "LT", "LEQ": "LE", "GRT": "GT", "GEQ": "GE"}
-
-// respell is terms with the import's own respellings, which change no
-// behaviour, made the one way on both sides:
+// speller makes the import's own respellings of a routine's rungs, which
+// change no behaviour, the one way on both sides (respell):
 //   - a legacy mnemonic its newer name (legacyName);
 //   - a timer's or counter's preset and accumulator in its instruction
 //     "?" (the import carries them as the tag's values: TON(t,10000,0) comes
 //     back TON(t,?,?));
 //   - XIC(t.TT) the two contacts XIC(t.EN)XIO(t.DN), and XIO(t.TT) the
-//     branch [XIO(t.EN),XIC(t.DN)], for a timer in timers (TT is EN and not
-//     DN for a TON or an RTO; not for a TOF, whose TT is left as it is);
-//   - a branch at the end of the rung without its empty legs, and with one
-//     leg left, that leg in series: each leg gets the rung's power, and
-//     nothing reads what the branch passes on.
-func respell(terms []l5x.Term, timers map[string]bool) []l5x.Term {
+//     branch [XIO(t.EN),XIC(t.DN)], for a timer in tt: TT is EN and not DN
+//     for a TON or an RTO, not for a TOF, and not for a timer a rung writes
+//     the bits of itself (ttUnsafe);
+//   - CMP of one comparison of two plain operands of one type, or of a tag
+//     and a literal of its kind, the compare instruction: CMP(n >= 10) is
+//     GE(n,10);
+//   - a whole one-dimension array as a COP's or CPS's source or destination
+//     its element 0, where the copy starts;
+//   - a rack point the logic names directly the alias tag the import made
+//     for it, whose target is exactly that rack point;
+//   - at the end of the rung, what only reads (XIC, XIO, a compare of plain
+//     operands, AFI, NOP) with nothing after it, left out; a branch there
+//     without its legs that only read, and with one leg left, that leg in
+//     series: each leg gets the rung's power, and nothing reads what the
+//     branch passes on.
+type speller struct {
+	tt      map[string]bool
+	typeOf  func(operand string) string // nautilus type, "" when not known
+	oneDim  func(tag string) bool
+	ioAlias map[string]string // rack point -> its alias tag
+}
+
+// legacyName is the instructions the import gives another Logix name to:
+// the writer writes the newer one back.
+var legacyName = map[string]string{"MOV": "MOVE", "EQU": "EQ", "NEQ": "NE", "LES": "LT", "LEQ": "LE", "GRT": "GT", "GEQ": "GE"}
+
+var (
+	// cmpRe is a CMP of one comparison: two operands and the operator.
+	cmpRe     = regexp.MustCompile(`^\s*(\S+?)\s*(>=|<=|<>|=|>|<)\s*(\S+?)\s*$`)
+	cmpName   = map[string]string{">=": "GE", "<=": "LE", "<>": "NE", "=": "EQ", ">": "GT", "<": "LT"}
+	plainRe   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\[[0-9]+\])?(\.[A-Za-z_][A-Za-z0-9_]*(\[[0-9]+\])?|\.[0-9]+)*$`)
+	integerRe = regexp.MustCompile(`^[+-]?[0-9]+$`)
+	realRe    = regexp.MustCompile(`^[+-]?[0-9]+\.[0-9]*([eE][+-]?[0-9]+)?$`)
+)
+
+var integerType = map[string]bool{"SINT": true, "INT": true, "DINT": true, "LINT": true, "USINT": true, "UINT": true, "UDINT": true, "ULINT": true}
+
+func isRealType(t string) bool { return t == "REAL" || t == "LREAL" }
+
+// cmp is CMP's expression as the compare instruction the import made of
+// it, nil when it is not one comparison of that kind.
+func (sp *speller) cmp(expr string) *l5x.Instr {
+	e := strings.TrimSpace(expr)
+	for strings.HasPrefix(e, "(") && strings.HasSuffix(e, ")") && balanced(e[1:len(e)-1]) {
+		e = strings.TrimSpace(e[1 : len(e)-1])
+	}
+	m := cmpRe.FindStringSubmatch(e)
+	if m == nil || sp.typeOf == nil || !sp.sameKind(m[1], m[3]) {
+		return nil
+	}
+	return &l5x.Instr{Mnemonic: cmpName[m[2]], Args: []string{m[1], m[3]}}
+}
+
+// balanced reports text whose parentheses all close within it.
+func balanced(s string) bool {
+	depth := 0
+	for _, c := range s {
+		switch c {
+		case '(':
+			depth++
+		case ')':
+			if depth--; depth < 0 {
+				return false
+			}
+		}
+	}
+	return depth == 0
+}
+
+// sameKind: a and b are two plain tags of one integer or REAL type, or a
+// tag and a literal of its kind (an integer with an integer, a REAL with a
+// REAL or an integer).
+func (sp *speller) sameKind(a, b string) bool {
+	lit := func(s string) string {
+		switch {
+		case integerRe.MatchString(s):
+			return "integer"
+		case realRe.MatchString(s):
+			return "real"
+		}
+		return ""
+	}
+	la, lb := lit(a), lit(b)
+	switch {
+	case la == "" && lb == "":
+		if !plainRe.MatchString(a) || !plainRe.MatchString(b) {
+			return false
+		}
+		ta, tb := sp.typeOf(a), sp.typeOf(b)
+		return ta != "" && ta == tb && (integerType[ta] || isRealType(ta))
+	case la != "" && lb != "":
+		return false
+	}
+	tag, l := a, lb
+	if la != "" {
+		tag, l = b, la
+	}
+	if !plainRe.MatchString(tag) {
+		return false
+	}
+	t := sp.typeOf(tag)
+	return integerType[t] && l == "integer" || isRealType(t)
+}
+
+// pureReadElem reports an instruction that only reads, for the end of a
+// rung: XIC, XIO, a compare of plain operands or literals, AFI, NOP.
+func pureReadElem(in *l5x.Instr) bool {
+	switch strings.ToUpper(in.Mnemonic) {
+	case "XIC", "XIO", "AFI", "NOP":
+		return true
+	case "EQ", "NE", "LT", "LE", "GT", "GE", "LIMIT", "LIM":
+		for _, a := range in.Args {
+			a = strings.TrimSpace(a)
+			if !plainRe.MatchString(a) && !integerRe.MatchString(a) && !realRe.MatchString(a) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// readsOnly reports terms that only read (pureReadElem), an empty leg too.
+func readsOnly(terms []l5x.Term) bool {
+	for _, t := range terms {
+		if t.Branch() {
+			for _, leg := range t.Legs {
+				if !readsOnly(leg) {
+					return false
+				}
+			}
+		} else if !pureReadElem(t.Instr) {
+			return false
+		}
+	}
+	return true
+}
+
+// respell is terms with the speller's respellings.
+func (sp *speller) respell(terms []l5x.Term) []l5x.Term {
 	var walk func([]l5x.Term) []l5x.Term
 	walk = func(ts []l5x.Term) []l5x.Term {
 		var out []l5x.Term
@@ -315,15 +460,32 @@ func respell(terms []l5x.Term, timers map[string]bool) []l5x.Term {
 			if n, ok := legacyName[in.Mnemonic]; ok {
 				in.Mnemonic = n
 			}
+			for i, a := range in.Args {
+				if x, ok := sp.ioAlias[strings.TrimSpace(a)]; ok {
+					in.Args[i] = x
+				}
+			}
 			switch in.Mnemonic {
 			case "TON", "TOF", "RTO", "CTU", "CTD":
 				if len(in.Args) == 3 {
 					in.Args[1], in.Args[2] = "?", "?"
 				}
+			case "CMP":
+				if len(in.Args) == 1 {
+					if c := sp.cmp(in.Args[0]); c != nil {
+						in = c
+					}
+				}
+			case "COP", "CPS":
+				for i := 0; i < 2 && i < len(in.Args); i++ {
+					if a := strings.TrimSpace(in.Args[i]); sp.oneDim != nil && sp.oneDim(a) {
+						in.Args[i] = a + "[0]"
+					}
+				}
 			case "XIC", "XIO":
 				if len(in.Args) == 1 {
 					a := strings.TrimSpace(in.Args[0])
-					if base, ok := strings.CutSuffix(strings.ToUpper(a), ".TT"); ok && timers[strings.ToLower(baseOf(base))] {
+					if base, ok := strings.CutSuffix(strings.ToUpper(a), ".TT"); ok && sp.tt[strings.ToLower(baseOf(base))] {
 						t := a[:len(base)]
 						en := l5x.Term{Instr: &l5x.Instr{Mnemonic: "XIC", Args: []string{t + ".EN"}}}
 						dn := l5x.Term{Instr: &l5x.Instr{Mnemonic: "XIO", Args: []string{t + ".DN"}}}
@@ -342,28 +504,55 @@ func respell(terms []l5x.Term, timers map[string]bool) []l5x.Term {
 		return out
 	}
 	out := walk(terms)
-	if n := len(out); n > 0 && out[n-1].Branch() {
+	for n := len(out); n > 0; n = len(out) {
+		last := out[n-1]
+		if !last.Branch() {
+			if !pureReadElem(last.Instr) {
+				break
+			}
+			out = out[:n-1]
+			continue
+		}
 		var legs [][]l5x.Term
-		for _, leg := range out[n-1].Legs {
-			if len(leg) > 0 {
+		for _, leg := range last.Legs {
+			if !readsOnly(leg) {
 				legs = append(legs, leg)
 			}
 		}
-		switch len(legs) {
-		case 0:
-			out = out[:n-1]
-		case 1:
-			out = append(out[:n-1], legs[0]...)
-		default:
+		if len(legs) > 1 {
 			out[n-1] = l5x.Term{Legs: legs}
+			break
+		}
+		out = out[:n-1]
+		if len(legs) == 1 {
+			out = append(out, legs[0]...)
 		}
 	}
 	return out
 }
 
-// ttTimers are the timers the routine runs with a TON or an RTO and that
-// no TOF runs (tof, the export's), lower-cased: their TT is EN and not DN.
-func ttTimers(r *l5x.Routine, tof map[string]bool) map[string]bool {
+// newSpeller is the speller of r, the routine rt lowered.
+func (rt *routine) newSpeller(r *l5x.Routine) *speller {
+	sp := &speller{tt: ttTimers(r, rt.im.ttUnsafe()), ioAlias: map[string]string{}}
+	for name, operand := range rt.im.ioAliases {
+		sp.ioAlias[operand] = name
+	}
+	if rt.sc != nil {
+		sp.typeOf = rt.operandType
+		sp.oneDim = func(tag string) bool {
+			if !plainRe.MatchString(tag) || strings.ContainsAny(tag, ".[") {
+				return false
+			}
+			f := rt.sc.lookup(tag)
+			return f != nil && f.dims != "" && !strings.ContainsAny(f.dims, ", ")
+		}
+	}
+	return sp
+}
+
+// ttTimers are the timers the routine runs with a TON or an RTO that are
+// not in unsafe (ttUnsafe), lower-cased: their TT is EN and not DN.
+func ttTimers(r *l5x.Routine, unsafe map[string]bool) map[string]bool {
 	run := map[string]bool{}
 	for _, rg := range r.Rungs {
 		terms, err := l5x.ParseRung(rg.Text)
@@ -375,7 +564,7 @@ func ttTimers(r *l5x.Routine, tof map[string]bool) map[string]bool {
 				return
 			}
 			base := strings.ToLower(baseOf(strings.TrimSpace(in.Args[0])))
-			if m := strings.ToUpper(in.Mnemonic); (m == "TON" || m == "RTO") && !tof[base] {
+			if m := strings.ToUpper(in.Mnemonic); (m == "TON" || m == "RTO") && !unsafe[base] {
 				run[base] = true
 			}
 		})
@@ -383,13 +572,16 @@ func ttTimers(r *l5x.Routine, tof map[string]bool) map[string]bool {
 	return run
 }
 
-// tofTimers are the timers a TOF runs anywhere in the export, in a
-// program's ladder or an Add-On Instruction's, lower-cased.
-func (im *importer) tofTimers() map[string]bool {
-	if im.tofRun != nil {
-		return im.tofRun
+// ttUnsafe are the timers whose TT the import's lowering (EN and not DN)
+// may not hold for, lower-cased: one a TOF runs anywhere in the export, in
+// a program's ladder or an Add-On Instruction's, and one whose EN, TT or
+// DN, or the whole timer, a rung writes itself (a coil, a box's
+// destination, a one-shot's bit).
+func (im *importer) ttUnsafe() map[string]bool {
+	if im.ttBad != nil {
+		return im.ttBad
 	}
-	im.tofRun = map[string]bool{}
+	im.ttBad = map[string]bool{}
 	visit := func(r *l5x.Routine) {
 		if r.Type != "RLL" {
 			return
@@ -400,8 +592,24 @@ func (im *importer) tofTimers() map[string]bool {
 				continue
 			}
 			walkTerms(terms, func(in *l5x.Instr) {
-				if strings.EqualFold(in.Mnemonic, "TOF") && len(in.Args) > 0 {
-					im.tofRun[strings.ToLower(baseOf(strings.TrimSpace(in.Args[0])))] = true
+				m := strings.ToUpper(in.Mnemonic)
+				var dests []string
+				switch {
+				case m == "TOF" && len(in.Args) > 0:
+					im.ttBad[strings.ToLower(baseOf(strings.TrimSpace(in.Args[0])))] = true
+				case boxDest(in) != "":
+					dests = append(dests, boxDest(in))
+				case (isCoil(in) || m == "ONS") && len(in.Args) == 1:
+					dests = append(dests, in.Args[0])
+				case (m == "OSR" || m == "OSF") && len(in.Args) == 2:
+					dests = append(dests, in.Args...)
+				case m == "FLL" && len(in.Args) > 1:
+					dests = append(dests, in.Args[1])
+				}
+				for _, d := range dests {
+					if t := timerOf(d); t != "" {
+						im.ttBad[t] = true
+					}
 				}
 			})
 		}
@@ -418,7 +626,23 @@ func (im *importer) tofTimers() map[string]bool {
 			}
 		}
 	}
-	return im.tofRun
+	return im.ttBad
+}
+
+// timerOf is the tag a write onto d may be a timer's bits of, lower-cased:
+// t for t, t[i], t.EN, t.TT or t.DN; "" for any other member.
+func timerOf(d string) string {
+	d = strings.TrimSpace(d)
+	base := baseOf(d)
+	rest := strings.ToUpper(d[len(base):])
+	if i := strings.LastIndexByte(rest, ']'); strings.HasPrefix(rest, "[") && i >= 0 {
+		rest = rest[i+1:]
+	}
+	switch rest {
+	case "", ".EN", ".TT", ".DN":
+		return strings.ToLower(base)
+	}
+	return ""
 }
 
 // splitBack is how many of written, from the first, are the writer's split

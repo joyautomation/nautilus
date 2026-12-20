@@ -183,6 +183,13 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 			checks++
 			found, routines := im.selfCheck()
 			maps.Copy(bad, found)
+			if checks == selfCheckPasses { // the last: what it found stays so
+				for r, why := range found {
+					if routines[r.routine] == nil {
+						routines[r.routine] = &finding{why: fmt.Sprintf("still after %d checks: %s", checks, why.text), final: true}
+					}
+				}
+			}
 			for r, why := range routines {
 				if forced[r] == nil {
 					forced[r], marked = why, true
@@ -957,16 +964,16 @@ type importer struct {
 	// export, lower-cased (#793): a write to its ACC or PRE has no
 	// nautilus form.
 	timerRun map[string]bool
-	// tofRun names every timer a TOF runs anywhere in the export, once
-	// the self-check asks (tofTimers).
-	tofRun map[string]bool
-	file   *l5x.File
-	opts   Options
-	proj   *Project
-	aois   map[string]*l5x.AddOnInstruction
-	snaps  map[*l5x.AddOnInstruction]map[string]bool // snapshotOutputs, by AOI
-	ctrl   map[string]*l5x.Tag
-	types  map[string]bool
+	// ttBad names the timers whose TT the self-check does not respell,
+	// once it asks (ttUnsafe).
+	ttBad map[string]bool
+	file  *l5x.File
+	opts  Options
+	proj  *Project
+	aois  map[string]*l5x.AddOnInstruction
+	snaps map[*l5x.AddOnInstruction]map[string]bool // snapshotOutputs, by AOI
+	ctrl  map[string]*l5x.Tag
+	types map[string]bool
 	// written collects controller tags the imported logic drives, for
 	// the tag file's roles.
 	written map[string]bool

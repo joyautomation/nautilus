@@ -111,12 +111,17 @@ func TestSelfCheckSameStaysQuiet(t *testing.T) {
 }
 
 // A rung that comes back changed is kept as Logix text, with the
-// self-check's reason, and the routine is not complete.
+// self-check's reason: the writer sends it back unchanged, so the routine
+// stays complete, as with any rung kept so.
 func TestSelfCheckChangedRungIsKept(t *testing.T) {
 	withSeam(t, func(src, block, program string, own map[string]writer.ProgramTag, libs ...string) ([]writer.WrittenRung, []writer.Diag, error) {
+		kept := map[string]bool{}
+		for _, m := range verbatimRungRe.FindAllStringSubmatch(src, -1) {
+			kept[m[1]] = true
+		}
 		rungs, diags, err := writer.WrittenRungs(src, block, program, own, libs...)
 		for i := range rungs {
-			if rungs[i].Source == "r1" {
+			if rungs[i].Source == "r1" && !kept["r1"] {
 				rungs[i].Text = strings.Replace(rungs[i].Text, "OTE(y)", "OTL(y)", 1)
 			}
 		}
@@ -124,8 +129,8 @@ func TestSelfCheckChangedRungIsKept(t *testing.T) {
 	}, nil)
 	p := importMini(t, selfTags, "XIC(a)OTE(x);", "XIC(b)OTE(y);", "XIC(a)OTE(z);")
 	r := mainResult(t, p)
-	if r.Complete {
-		t.Fatalf("want not complete: %+v", r)
+	if !r.Complete {
+		t.Fatalf("want complete: %+v", r)
 	}
 	src := string(p.Files["Main.ld"])
 	want := `RUNG r1 (* @logix verbatim text: 'XIC(b)OTE(y);', operands: 'b, y', reason: 'self-check: rung 1 comes back as XIC(b)OTL(y)' *)`
@@ -134,6 +139,9 @@ func TestSelfCheckChangedRungIsKept(t *testing.T) {
 	}
 	if !strings.Contains(src, "RUNG r0\n    a ( x )") || !strings.Contains(src, "RUNG r2\n    a ( z )") {
 		t.Errorf("the other rungs are not ladder:\n%s", src)
+	}
+	if writer.IncompleteImport(src) != nil {
+		t.Errorf("a write of the routine is refused:\n%s", src)
 	}
 }
 
@@ -254,7 +262,7 @@ func checkRungOf(t *testing.T, at int, text string) checkRung {
 	if err != nil {
 		t.Fatalf("%s: %v", text, err)
 	}
-	return newCheckRung(at, respell(terms, nil))
+	return newCheckRung(at, (&speller{}).respell(terms))
 }
 
 // The writer's split of a rung whose last element is a branch, C [L1, …]:
