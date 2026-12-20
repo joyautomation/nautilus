@@ -51,7 +51,7 @@ func TestResetRESPragmaChecks(t *testing.T) {
 	if f, diags, warns := resetFile(t, "(* @logix reset: RES *)|k : CTU;", "A k:CTU(PV := 3) ( Y )", "(* @allow logix/reset-unused: kept *)\n"); f == nil || len(warns) > 0 {
 		t.Errorf("want it silenced: %v %v", diags, warns)
 	}
-	if f, diags, _ := resetFile(t, "k : CTU;|(* @logix reset: RES *)|t : TON;", "A t:TON(PT := T#1S) ( Y )"); f != nil || len(diags) != 1 || !strings.Contains(diags[0].Message, "@logix reset does not apply here") {
+	if f, diags, _ := resetFile(t, "k : CTU;|(* @logix reset: RES *)|t : TON;", "A t:TON(PT := T#1S) ( Y )"); f != nil || len(diags) != 1 || !strings.Contains(diags[0].Message, "t: @logix reset: RES is for a CTU") {
 		t.Errorf("want the pragma refused on a TON: %v", diags)
 	}
 }

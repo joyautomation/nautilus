@@ -55,8 +55,7 @@ type scope struct {
 	held map[string]map[string]bool
 	// resetRES are the counters whose RES folds into their R: the pragma
 	// reset: RES keeps that form (localPragma), and a note says so.
-	resetRES  []string
-	resetForm map[string]string // each counter's reset: RES or CLR
+	resetRES []string
 }
 
 // found is one resolved operand base.

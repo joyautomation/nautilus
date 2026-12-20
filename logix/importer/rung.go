@@ -556,15 +556,26 @@ func (rt *routine) prepass() {
 		// to that call (resetsPaired).
 		// The writer's own reset, <cond>CLR(c.ACC)OTU(c.DN), which leaves
 		// CU alone, folds the same; a RES keeps its form by the pragma
-		// reset: RES on the counter.
+		// reset: RES on the counter. Where that pair does not fold, or a
+		// RES of its declaration does (one declaration, one form), it is
+		// the logic it was, never refused.
 		if n := len(terms); n >= 2 {
 			res, nc := resetIn(terms)
+			clr := res != nil && res.Mnemonic == "CLR"
+			if clr && rt.resBase(baseOf(res.Args[0])) {
+				res = nil
+			}
+			refuseRes := func(why string) {
+				if !clr {
+					pr.refused = refuse("RES", "%s", why)
+				}
+			}
 			if res != nil && len(res.Args) == 1 {
 				c := strings.ToLower(res.Args[0])
 				if f := rt.sc.lookup(baseOf(res.Args[0])); f != nil && strings.EqualFold(f.dtype, "COUNTER") && rt.countRungBefore(i, c) {
 					if cond, ok := rt.boolCond(terms[:nc]); ok {
 						if why := rt.resetOnce(res.Args[0]); why != "" && !rt.resetsPaired(res.Args[0]) {
-							pr.refused = refuse("RES", "%s", why)
+							refuseRes(why)
 							continue
 						}
 						j := rt.countRungAt(i, c)
@@ -572,24 +583,16 @@ func (rt *routine) prepass() {
 							continue // its CTU rung keeps its Logix text: so does the RES (lower)
 						}
 						if why := rt.resetAfter(j, i, res.Args[0]); why != "" {
-							pr.refused = refuse("RES", "%s", why)
+							refuseRes(why)
 							continue
 						}
 						if why := rt.resetReadsCount(j, i, res.Args[0], terms[:nc]); why != "" {
-							pr.refused = refuse("RES", "%s", why)
+							refuseRes(why)
 							continue
 						}
-						base := strings.ToLower(baseOf(res.Args[0]))
-						if form, seen := rt.sc.resetForm[base]; seen && form != res.Mnemonic {
-							pr.refused = refuse("RES", "counter %s is reset with RES and with CLR of its count and OTU of its done bit: nautilus writes one of the two for a declaration; give each the same form", baseOf(res.Args[0]))
-							continue
-						} else if !seen && res.Mnemonic == "RES" {
-							rt.sc.resetRES = append(rt.sc.resetRES, baseOf(res.Args[0]))
+						if base := baseOf(res.Args[0]); !clr && !slices.ContainsFunc(rt.sc.resetRES, func(b string) bool { return strings.EqualFold(b, base) }) {
+							rt.sc.resetRES = append(rt.sc.resetRES, base)
 						}
-						if rt.sc.resetForm == nil {
-							rt.sc.resetForm = map[string]string{}
-						}
-						rt.sc.resetForm[base] = res.Mnemonic
 						rt.resetCond[siteKey(j, c)] = cond
 						rt.resetRung[siteKey(j, c)] = i
 						rt.resetNote(pr, res.Args[0])
@@ -898,7 +901,7 @@ func (rt *routine) countInstances() map[string]*instCounts {
 		return n[k]
 	}
 	for _, pr := range rt.rungs {
-		if res, _ := resetIn(pr.terms); res != nil && res.Mnemonic == "CLR" {
+		if res, _ := resetIn(pr.terms); res != nil && res.Mnemonic == "CLR" && !rt.resBase(baseOf(res.Args[0])) {
 			at(res.Args[0]).resets++
 		}
 		walkTerms(pr.terms, func(in *l5x.Instr) {
@@ -1052,6 +1055,17 @@ func (rt *routine) stores(in *l5x.Instr) []string {
 func (rt *routine) resetOf(k int, inst string) bool {
 	res, _ := resetIn(rt.rungs[k].terms)
 	return res != nil && len(res.Args) == 1 && instKey(res.Args[0]) == instKey(inst)
+}
+
+// resBase reports whether a rung of the routine resets base, or an
+// element of it, with RES.
+func (rt *routine) resBase(base string) bool {
+	for _, pr := range rt.rungs {
+		if res, _ := resetIn(pr.terms); res != nil && res.Mnemonic == "RES" && strings.EqualFold(baseOf(res.Args[0]), base) {
+			return true
+		}
+	}
+	return false
 }
 
 // resetIn is the reset rung t ends in, after its condition t[:n]: RES(x),

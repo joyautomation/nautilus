@@ -111,11 +111,15 @@ func (lw *lowered) aoiPragma(src, name string) (pragma.Found, bool) {
 func boolText(b bool) string { return fmt.Sprint(b) }
 
 // takeReset takes a CTU instance's reset: RES (resetRES) off its pragma f
-// and reports whether f states anything else. On another type the key
-// stays, for checkPragmaFor to refuse.
+// and reports whether f states anything else. On another type it is
+// refused.
 func (lw *lowered) takeReset(f *pragma.Found, v ld.VarDecl) bool {
-	if !f.ResetRES || !strings.EqualFold(pragElemType(v.Type), "CTU") {
+	if !f.ResetRES {
 		return true
+	}
+	if !strings.EqualFold(pragElemType(v.Type), "CTU") {
+		lw.diag(rulePragma, f.Line, "", "%s: @logix reset: RES is for a CTU (it keeps an imported counter's RES); remove it", v.Name)
+		return false
 	}
 	if lw.resetRES == nil {
 		lw.resetRES = map[string]int{}

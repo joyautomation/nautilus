@@ -123,12 +123,46 @@ func TestCounterResetBesideAPragma(t *testing.T) {
 	}
 }
 
-// Two counters of one array, one reset with RES and one with the
-// writer's form: the second does not fold, one declaration takes one form.
-func TestCounterResetTwoForms(t *testing.T) {
-	p := mustImport(t, miniL5X(append(append([]string{}, pulseTags...), "ks:COUNTER[2]"), "XIC(a)CTU(ks[0],?,?);", "XIC(b)RES(ks[0]);", "XIC(c)CTU(ks[1],?,?);", "XIC(x)CLR(ks[1].ACC)OTU(ks[1].DN);"))
-	if src := string(p.Files["Main.ld"]); !strings.Contains(src, "counter ks is reset with RES and with CLR") || !strings.Contains(src, "NOT deployable") {
-		t.Errorf("want the second reset refused:\n%s", src)
+// The writer's form that does not fold is the logic it was, never
+// refused: complete and written back the same. So is one beside a RES of
+// its declaration that folds (one declaration, one form: the RES keeps
+// its mark).
+func TestCounterResetPairStaysLogic(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		tags  []string // added to pulseTags; the program only
+		rungs []string
+		fold  string // the RES fold's line, or ""
+	}{
+		{"after a continuation", nil, []string{"XIC(a)CTU(k,?,?);", "XIC(k.DN)OTE(y);", "XIC(b)CLR(k.ACC)OTU(k.DN);"}, ""},
+		{"a second pair", nil, []string{"XIC(a)CTU(k,?,?);", "XIC(b)CLR(k.ACC)OTU(k.DN);", "XIC(c)CLR(k.ACC)OTU(k.DN);"}, ""},
+		{"on its own done bit", nil, []string{"XIC(a)CTU(k,?,?);", "XIC(k.DN)CLR(k.ACC)OTU(k.DN);"}, ""},
+		{"beside a RES of the counter", nil, []string{"XIC(a)CTU(k,?,?);", "XIC(b)RES(k);", "XIC(c)CLR(k.ACC)OTU(k.DN);"}, "a k:CTU(PV := 5, R := b)"},
+		{"beside a RES of the array, after it", []string{"ks:COUNTER[2]"},
+			[]string{"XIC(a)CTU(ks[0],?,?);", "XIC(b)RES(ks[0]);", "XIC(c)CTU(ks[1],?,?);", "XIC(x)CLR(ks[1].ACC)OTU(ks[1].DN);"}, "a ks[0]:CTU(PV := 0, R := b)"},
+		{"beside a RES of the array, ahead of it", []string{"ks:COUNTER[2]"},
+			[]string{"XIC(c)CTU(ks[1],?,?);", "XIC(x)CLR(ks[1].ACC)OTU(ks[1].DN);", "XIC(a)CTU(ks[0],?,?);", "XIC(b)RES(ks[0]);"}, "a ks[0]:CTU(PV := 0, R := b)"},
+	} {
+		for _, pl := range pulsePlaces {
+			if c.tags != nil && pl.name != "program" {
+				continue
+			}
+			t.Run(c.name+"/"+pl.name, func(t *testing.T) {
+				doc := pl.doc(c.rungs...)
+				if c.tags != nil {
+					doc = miniL5X(append(append([]string{}, pulseTags...), c.tags...), c.rungs...)
+				}
+				p := mustImport(t, doc)
+				src := string(p.Files[pl.file])
+				if strings.Contains(src, "NOT deployable") || strings.Contains(src, "R := x") || strings.Contains(src, "R := c") ||
+					c.fold != "" && (!strings.Contains(src, "    "+c.fold+"\n") || strings.Count(src, "reset: RES") != 1) {
+					t.Fatalf("want the pair as logic, complete (and %q):\n%s", c.fold, src)
+				}
+				if _, back, _ := pl.back(t, p); strings.Join(back, "|") != strings.Join(c.rungs, "|") {
+					t.Errorf("written back\n  %s\nwant\n  %s", strings.Join(back, "\n  "), strings.Join(c.rungs, "\n  "))
+				}
+			})
+		}
 	}
 }
 
