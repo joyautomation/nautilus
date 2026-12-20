@@ -83,6 +83,13 @@ func TestRungOrderRefused(t *testing.T) {
 		{"a reset carried into an enable helper", "A " + q + "Pass => B) t3:TONR(PT := T#1s, Reset := B) g:Gate() ( Y )", "the rung XIC(B)RES(t3) runs ahead of this one and reads B, which q copies from its Pass"},
 		{"the block's member read ahead of the write", "k.Q { D := 5 } k:CTU(PV := D) ( Y )", "the rung MOVE(D,k.PRE) runs ahead of this one and reads D, which MOVE(5,D) writes earlier on this rung"},
 		{"a required output written ahead of a preset", "A q:Tally(Req => D, Limit := 2) k:CTU(PV := D) ( Y )", "the rung MOVE(D,k.PRE) runs ahead of this one and reads D, which Tally(q,2,D) writes earlier on this rung"},
+		{"a counter reset by its own done bit", "A k:CTU(PV := 3, R := k.Q)", "k's reset runs on the rung XIC(k.DN)RES(k), after this one, and reads k.DN, which CTU(k,?,?) writes at or after the call: the controller resets on k.DN as that write leaves it, nautilus on k.DN as it was at the call; read it into a BOOL on a rung before this one and bind the reset to that BOOL"},
+		{"a counter reset by its own done bit and another bit", "A k:CTU(PV := 3, R := AND(k.Q, F)) ( Y )", "k's reset runs on the rung XIC(k.DN)XIC(F)RES(k), after this one, and reads k.DN, which CTU(k,?,?) writes at or after the call"},
+		{"a counter reset by a counter called after it", "A k:CTU(PV := 3, R := k2.Q) k2:CTU(PV := 2) ( Y )", "and reads k2.DN, which CTU(k2,?,?) writes at or after the call"},
+		{"a counter reset by a coil behind it", "A k:CTU(PV := 3, R := F) ( F )", "and reads F, which OTE(F) writes at or after the call"},
+		{"a preset read ahead of its block", "GT(k.PV, 2) k:CTU(PV := D) ( Y )", "the rung MOVE(D,k.PRE) runs ahead of this one and writes k.PRE, which GT(k.PRE,2) reads earlier on this rung than k: the controller reads k.PRE as that rung leaves it, nautilus as it was before the call; make that read on a rung before this one, into a tag this rung reads"},
+		{"a resettable timer's done bit read ahead of it", "/t3.Q t3:TONR(PT := T#1s, Reset := B) ( Y )", "the rung XIC(B)RES(t3) runs ahead of this one and writes t3, which XIO(t3.DN) reads earlier on this rung than t3"},
+		{"a resettable timer's time read ahead of it", "GT(t3.ET, T#500ms) t3:TONR(PT := T#1s, Reset := B) ( Y )", "the rung XIC(B)RES(t3) runs ahead of this one and writes t3, which CMP(t3.ACC > 500) reads"},
 	} {
 		got := fmt.Sprint(lateRung(t, c.rung, "", map[string]string{"CA": "C", "SA": "S.a"}))
 		if !strings.Contains(got, c.want) || !strings.Contains(got, "[logix/rung-order]") {
@@ -92,6 +99,10 @@ func TestRungOrderRefused(t *testing.T) {
 	got := fmt.Sprint(lateRung(t, "A "+q+"N => C) GT(C, 1) ( Y )", "", nil))
 	if !strings.Contains(got, "the controller runs it with C as it was before the call, nautilus with the call's new value; read q.N there, or C on a rung after this one") {
 		t.Errorf("want the way out, got %s", got)
+	}
+	got = fmt.Sprint(lateRung(t, "A k:CTU(PV := 3, R := B)", "", map[string]string{"B": "k.DN"}))
+	if !strings.Contains(got, "and reads B (an alias of k.DN), which CTU(k,?,?) writes at or after the call") {
+		t.Errorf("want a reset by an alias of its own done bit refused, got %s", got)
 	}
 	got = fmt.Sprint(lateRung(t, "A "+q+"N => C) { C := 0 }", "", nil))
 	if !strings.Contains(got, "nautilus with the call's new value; write C on a rung after this one") {
@@ -130,6 +141,12 @@ func TestRungOrderPasses(t *testing.T) {
 		{"the reset of a block called after the call", "A " + q + "Pass => B) k:CTU(PV := 3, R := B) ( Y )", ""},
 		{"the resets of blocks called ahead and after", "A k:CTU(PV := 3, R := B) " + q + "Pass => B) k2:CTU(PV := 3, R := B) ( Y )", ""},
 		{"another member of the instance stored into", "A " + q + "N => C) { q.Limit := 0 } ( Y )", ""},
+		{"a counter reset by the done bit of one called ahead", "A k:CTU(PV := 3) k2:CTU(PV := 2, R := k.Q) ( Y )", ""},
+		{"a counter reset by one called ahead that resets too", "A k:CTU(PV := 3, R := F) k2:CTU(PV := 2, R := k.Q) ( Y )", ""},
+		{"a counter reset by the bit it copies its done bit to", "+A k:CTU(R := F, PV := 3, Q => F)", ""},
+		{"a preset read behind its block", "A k:CTU(PV := D) GT(k.PV, 2) ( Y )", ""},
+		{"another member read ahead of a preset", "GT(k.CV, 2) k:CTU(PV := D, R := B) ( Y )", ""},
+		{"the free-running pulse", "A t3:TONR(PT := T#1s, Reset := t3.Q) ( Y )", ""},
 	} {
 		if d := lateRung(t, c.rung, c.next, map[string]string{"CA": "C", "SA": "S.a"}); len(d) > 0 {
 			t.Errorf("%s: %v", c.name, d)
