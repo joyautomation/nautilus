@@ -68,7 +68,7 @@ func TestSelfCheckWriterFailures(t *testing.T) {
 			return nil, nil, errors.New("line 4: unexpected token")
 		}, "self-check: the writer could not write this routine: line 4: unexpected token", ""},
 		{"refusal", func(string, string, string, map[string]writer.ProgramTag, ...string) ([]writer.WrittenRung, []writer.Diag, error) {
-			return nil, []writer.Diag{{Rule: "logix/some-rule", Message: "rung r0: no Logix form"}}, nil
+			return nil, []writer.Diag{{Rule: "logix/some-rule", Rung: "r0", Message: "rung r0: no Logix form"}}, nil
 		}, "self-check: the writer refuses this routine: rung r0: no Logix form [logix/some-rule]", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -239,7 +239,8 @@ func TestSelfCheckBlockPanicMarksItsOwn(t *testing.T) {
 // with the writer's reason. One nothing uses goes back as the controller
 // has it (definitions.L5X): noted, and as complete as it was. A refusal
 // of declarations alone, which every write repeats, is noted, and the
-// rungs the writer made are checked as ever.
+// rungs the writer made are checked as ever; where it made none, the note
+// says they are not checked.
 func TestSelfCheckWriterRefusesABlock(t *testing.T) {
 	src, libs, _ := conformance(t, "aoi")
 	doc, diags, err := writer.Write(src, writer.Options{Controller: "C", Libs: libs})
@@ -297,6 +298,21 @@ func TestSelfCheckWriterRefusesABlock(t *testing.T) {
 		t.Errorf("a refusal of declarations marks: %d of %d complete", p.Complete, p.Routines)
 	}
 	if n := notes(p); !strings.Contains(n["AOI:MotorStarter"], "the writer refuses this routine's declarations at every write: Buf: a string starts empty on this target [logix/init]; its rungs are checked") {
+		t.Errorf("self-check notes: %q", n)
+	}
+	// and where the writer makes no rung of the block until then
+	withSeam(t, nil, func(blocks []string, libs ...string) map[string]writer.BlockWrite {
+		out := map[string]writer.BlockWrite{}
+		for _, b := range blocks {
+			out[b] = writer.BlockWrite{Diags: []writer.Diag{{Rule: "logix/type", Message: "type T member m: LINT is not a Logix UDT member type"}}}
+		}
+		return out
+	})
+	p = mustImport(t, doc)
+	if p.Complete != p.Routines {
+		t.Errorf("a refusal of declarations marks: %d of %d complete", p.Complete, p.Routines)
+	}
+	if n := notes(p); !strings.Contains(n["AOI:MotorStarter"], "it makes no rungs of it until then, so its rungs are not checked") {
 		t.Errorf("self-check notes: %q", n)
 	}
 }

@@ -142,9 +142,9 @@ func (im *importer) ownTags(p *pou) map[string]writer.ProgramTag {
 }
 
 // judgeWritten judges what the writer made of p, w: a failure, or a
-// refusal of a rung or of a block it then makes no rungs of, marks a
-// complete routine not complete; a refusal of declarations alone the
-// writer gives at every write, and its rungs are judged. A rung that comes
+// refusal of a rung, marks a complete routine not complete; a refusal of
+// declarations alone the writer gives at every write: it is noted, and the
+// rungs it made, if any, are judged. A rung that comes
 // back changed is refused: kept as its Logix text, the routine as it was.
 func (im *importer) judgeWritten(p *pou, w writer.BlockWrite, bad map[rungAt]*refusal, found map[*l5x.Routine]*finding) {
 	why, text := "", ""
@@ -170,6 +170,11 @@ func (im *importer) judgeWritten(p *pou, w writer.BlockWrite, bad map[rungAt]*re
 			// a declaration's refusal, the writer's at every write: noted,
 			// and the rungs it made are judged as ever
 			found[p.src] = &finding{why: fmt.Sprintf("the writer refuses this routine's declarations at every write: %s [%s]; its rungs are checked", d.Message, d.Rule), quiet: true}
+		case d.Rung == "":
+			// so, where the writer makes no rung until the declaration is
+			// rewritten: nothing to judge, and the note says so
+			found[p.src] = &finding{why: fmt.Sprintf("the writer refuses this routine's declarations at every write: %s [%s]; it makes no rungs of it until then, so its rungs are not checked", d.Message, d.Rule), final: true, quiet: true}
+			return
 		default:
 			why = fmt.Sprintf("the writer refuses this routine: %s [%s]", d.Message, d.Rule)
 		}
