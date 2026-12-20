@@ -56,3 +56,21 @@ func TestRenameENOIsByToken(t *testing.T) {
 		}
 	}
 }
+
+// A comment inside the importer's `ENO := TRUE;` preset (written by hand: the
+// importer puts none there) goes with the preset, and writing the block does
+// not panic on the two edits that meet.
+func TestCommentInsideTheENOPresetDoesNotBreakTheBody(t *testing.T) {
+	for _, preset := range []string{"ENO := (* c *) TRUE;", "ENO (* c *) := TRUE;", "ENO := TRUE; (* c *)", "(* c *) ENO := TRUE;"} {
+		t.Run(preset, func(t *testing.T) {
+			lib := "FUNCTION_BLOCK Blk\nVAR_INPUT  K : DINT; END_VAR\nVAR_OUTPUT\n  N : DINT;\n  (* @logix enable-out: true *)\n  ENO : BOOL;\nEND_VAR\n" +
+				preset + "\nN := K + 1;\nEND_FUNCTION_BLOCK\n"
+			src := "PROGRAM P\nVAR b : Blk; END_VAR\nVAR_EXTERNAL X : BOOL; END_VAR\nLD\n  RUNG r b:Blk(K := 3) ( X )\nEND_LD\nEND_PROGRAM\n"
+			f := mustWrite(t, src, Options{Libs: []string{lib}})
+			got := f.Controller.AOIs[0].Routines[0].Text
+			if !strings.Contains(got, "N := K + 1;") && !strings.Contains(got, "N := (K + 1);") || strings.Contains(got, "TRUE") || strings.Contains(got, "ENO") {
+				t.Errorf("block body %q: want the count and no preset", got)
+			}
+		})
+	}
+}

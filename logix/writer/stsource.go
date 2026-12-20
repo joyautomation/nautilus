@@ -420,6 +420,9 @@ func (s *stSource) rewriteRange(from, to int) string {
 	var b strings.Builder
 	at := from
 	for _, e := range edits {
+		if e.off < at {
+			continue // inside what an earlier edit took out (a comment in a dropped preset)
+		}
 		b.WriteString(s.src[at:e.off])
 		at = e.end
 		if e.text != "" {
