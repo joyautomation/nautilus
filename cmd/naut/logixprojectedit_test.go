@@ -577,11 +577,56 @@ func TestLogixOnlineProjectMadeTagTakenBack(t *testing.T) {
 	}
 }
 
-// No type goes in the online allowlist without a passed run on a controller,
-// and none has passed yet.
+// No type goes in the online allowlist without a passed run on a controller:
+// these passed on Echo (2026-12-20).
 func TestLogixOnlineNewTagsMeasuredOnly(t *testing.T) {
-	if len(onlineNewTags) != 0 {
+	want := map[string]bool{"DINT/RLL": true, "TIMER/RLL": true, "COUNTER/RLL": true, "FBD_TIMER/FBD": true, "FBD_MATH/FBD": true}
+	if !reflect.DeepEqual(onlineNewTags, want) {
 		t.Errorf("an online edit makes new tags of %v: each needs its Echo row first", onlineNewTags)
+	}
+}
+
+// The types measured on Echo go as they are allowed in naut: a ladder timer
+// and counter, and an FBD block's backing tag, each with its preset in its
+// data alone, and no setting to change besides.
+func TestLogixOnlineProjectMadeTagsMeasured(t *testing.T) {
+	up := splitUpload(t)
+	for _, c := range []struct {
+		name, file, from, to, routine, tag string
+		says                               []string
+	}{
+		{"a ladder timer", "Line_Ladder.ld", "    T1 : TON;\n", "    T1 : TON;\n    NewT : TON;\n", "Ladder", "NewT",
+			[]string{"Line.NewT\n      TIMER\n      made by this edit, := PRE 60000\n", "tag Line.NewT, made by this edit: sent PRE 60000, reads PRE 60000; not compared, routine Line/Ladder writes it"}},
+		{"a ladder counter", "Line_Ladder.ld", "    T1 : TON;\n", "    T1 : TON;\n    NewC : CTU;\n", "Ladder", "NewC",
+			[]string{"Line.NewC\n      COUNTER\n      made by this edit, := PRE 7\n", "not compared, routine Line/Ladder writes it"}},
+		{"an FBD timer", "Line_Logic.fbd", "END_VAR\nFBD", "END_VAR\nVAR\n    NewF : TON := (PT := T#60S);\nEND_VAR\nFBD", "Logic", "NewF",
+			[]string{"Line.NewF\n      FBD_TIMER\n      made by this edit, := ", "PRE 60000", "not compared, routine Line/Logic writes it"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			proj := lineProject(t, up)
+			editProject(t, proj, c.file, c.from, c.to)
+			switch c.tag {
+			case "NewT":
+				editProject(t, proj, c.file, "END_LD", "\n  RUNG r2\n    Run NewT:TON(PT := T#60S)\n\n  RUNG r3\n    NewT.Q ( Lamp )\nEND_LD")
+			case "NewC":
+				editProject(t, proj, c.file, "END_LD", "\n  RUNG r2\n    Run NewC:CTU(PV := 7)\nEND_LD")
+			case "NewF":
+				editProject(t, proj, c.file, "  Flag := Run\n", "  Flag := Run\n  NETWORK\n  NewF(IN := Run)\n")
+			}
+			f := newLineController(t, up)
+			out, stderr, code := f.edit(proj)
+			if code != 0 || len(f.imports) != 1 || strings.Contains(out, "settings to change") {
+				t.Fatalf("exit %d, %d import(s):\n%s%s", code, len(f.imports), out, stderr)
+			}
+			wantAll(t, out, append(c.says, "done and verified")...)
+			el := regexp.MustCompile(`(?s)<Tag Name="` + c.tag + `".*?</Tag>`).FindString(f.running)
+			if !strings.Contains(f.imports[0], el) || !strings.Contains(el, "<Data ") {
+				t.Errorf("the controller's %s is not the import's, data and all:\n%s", c.tag, f.imports[0])
+			}
+			if strings.Contains(f.imports[0], c.tag+",6") || strings.Contains(f.imports[0], c.tag+",7") {
+				t.Errorf("a rung states the preset in its text too:\n%s", f.imports[0])
+			}
+		})
 	}
 }
 

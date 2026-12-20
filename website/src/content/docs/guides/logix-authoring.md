@@ -1339,8 +1339,10 @@ says.
 
 **A new program tag.** The edit makes a new tag of the routine's own program, one
 the routine names, with its initial value, only if Logix's import of that type, in a
-routine of that language, has been measured on a controller. No type is measured
-yet, so today every new tag still needs a download. The plan lists each one it
+routine of that language, has been measured on a controller: so far a DINT, a
+timer (TIMER) and a counter (COUNTER) in a ladder routine, and a timer block
+(FBD_TIMER) and a math block (FBD_MATH) in a function block diagram. Any other new
+tag still needs a download. The plan lists each one it
 makes under *tags to add* (`made by this edit, := 500`), and a new one-shot bit
 with a warning: it starts at 0, so if its condition holds on the first scan, the
 edge fires. Never made online: a controller tag, an array, an alias, a constant, a
@@ -1353,8 +1355,11 @@ tag until now: give the new tag another name, or download.
 
 After the import, the new tag must hold what was sent. If a routine writes it, the
 value read is printed and not compared, except a preset (`PRE`) that no logic
-writes. Any other difference makes the result unknown, naming the tag and both
-values. If Logix refuses the import and the tag was made all the same, it stays
+writes. A preset that logic changes otherwise than by a move or an assignment into
+`.PRE` (an ADD into it, say) reads as not written, so the result is unknown. The
+type must be the one sent in every case: a tag that was there already keeps its
+own type and value without a word from Logix. Any other difference makes the result
+unknown, naming the tag and both values. If Logix refuses the import and the tag was made all the same, it stays
 on the controller, unused until the edit goes, and the edit says so. If you take
 the edit back in Studio, the tag stays: the next plan lists the routine as changed
 on the controller, makes nothing, and from then on counts the tag as the

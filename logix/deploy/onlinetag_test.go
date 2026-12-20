@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -40,6 +41,9 @@ func TestSpliceMade(t *testing.T) {
 	}
 	if _, err := spliceMade([]byte(madePartial), map[string][]byte{"line/other": []byte(madeExtra)}); err == nil || !strings.Contains(err.Error(), "the plan makes tag line.other, and the online edit does not name it") {
 		t.Errorf("a made tag the partial lacks: %v", err)
+	}
+	if _, err := spliceMade([]byte(madePartial), map[string][]byte{"line/extra": []byte(strings.Split(madeExtra, "\n")[0] + "\n</Tag>")}); err == nil || !strings.Contains(err.Error(), "tag line.extra would be made without its data, so at 0: not sent") {
+		t.Errorf("a made tag without data: %v", err)
 	}
 	// An element that carries another tag along is refused by that tag's name.
 	two := madeExtra + "\n" + strings.Replace(madeExtra, `Name="Extra"`, `Name="Old"`, 1)
@@ -82,13 +86,15 @@ func TestMadeValues(t *testing.T) {
 		tag, sent, read, rung, st string
 		said, bad                 string
 	}{
-		"held":                {tag: "P.NewD", sent: dintTag("NewD", "500"), read: dintTag("NewD", "500"), st: "B := NewD;", said: "tag P.NewD, made by this edit, holds 500, as sent"},
-		"moved":               {tag: "P.NewD", sent: dintTag("NewD", "500"), read: dintTag("NewD", "0"), st: "B := NewD;", bad: "tag P.NewD, made by this edit, does not hold what was sent, and no routine writes it: 500 → 0"},
-		"written":             {tag: "P.NewD", sent: dintTag("NewD", "500"), read: dintTag("NewD", "3"), st: "NewD := 3;", said: "tag P.NewD, made by this edit: sent 500, reads 3; not compared, routine P/Main writes it"},
-		"a timer that runs":   {tag: "P.NewT", sent: madeTimer("NewT", "60000", "0"), read: madeTimer("NewT", "60000", "77"), rung: "TON(NewT,?,?);", said: "tag P.NewT, made by this edit: sent PRE 60000, reads ACC 77, PRE 60000; not compared, routine P/Main writes it"},
-		"a preset dropped":    {tag: "P.NewT", sent: madeTimer("NewT", "60000", "0"), read: madeTimer("NewT", "0", "77"), rung: "TON(NewT,?,?);", said: "tag P.NewT, made by this edit: sent PRE 60000, reads ACC 77; not compared, routine P/Main writes it", bad: "tag P.NewT, made by this edit: PRE 60000 → 0 (sent → read), and no logic writes its preset"},
-		"a preset written":    {tag: "P.NewT", sent: madeTimer("NewT", "60000", "0"), read: madeTimer("NewT", "5", "0"), st: "NewT.PRE := 5; TONR(NewT);", said: "tag P.NewT, made by this edit: sent PRE 60000, reads PRE 5; not compared, routine P/Main writes it"},
-		"gone after the edit": {tag: "P.NewD", sent: dintTag("NewD", "500"), read: dintTag("Other", "500"), st: "B := NewD;", bad: "tag P.NewD, made by this edit: naut reads no value of it in what was sent or in what the controller holds"},
+		"held":                  {tag: "P.NewD", sent: dintTag("NewD", "500"), read: dintTag("NewD", "500"), st: "B := NewD;", said: "tag P.NewD, made by this edit, holds 500, as sent"},
+		"moved":                 {tag: "P.NewD", sent: dintTag("NewD", "500"), read: dintTag("NewD", "0"), st: "B := NewD;", bad: "tag P.NewD, made by this edit, does not hold what was sent, and no routine writes it: 500 → 0"},
+		"written":               {tag: "P.NewD", sent: dintTag("NewD", "500"), read: dintTag("NewD", "3"), st: "NewD := 3;", said: "tag P.NewD, made by this edit: sent 500, reads 3; not compared, routine P/Main writes it"},
+		"a timer that runs":     {tag: "P.NewT", sent: madeTimer("NewT", "60000", "0"), read: madeTimer("NewT", "60000", "77"), rung: "TON(NewT,?,?);", said: "tag P.NewT, made by this edit: sent PRE 60000, reads ACC 77, PRE 60000; not compared, routine P/Main writes it"},
+		"a preset dropped":      {tag: "P.NewT", sent: madeTimer("NewT", "60000", "0"), read: madeTimer("NewT", "0", "77"), rung: "TON(NewT,?,?);", said: "tag P.NewT, made by this edit: sent PRE 60000, reads ACC 77; not compared, routine P/Main writes it", bad: "tag P.NewT, made by this edit: PRE 60000 → 0 (sent → read), and no logic writes its preset"},
+		"a preset written":      {tag: "P.NewT", sent: madeTimer("NewT", "60000", "0"), read: madeTimer("NewT", "5", "0"), st: "NewT.PRE := 5; TONR(NewT);", said: "tag P.NewT, made by this edit: sent PRE 60000, reads PRE 5; not compared, routine P/Main writes it"},
+		"another type":          {tag: "P.NewD", sent: dintTag("NewD", "500"), read: strings.Replace(dintTag("NewD", "500"), `"DINT"`, `"REAL"`, 2), st: "B := NewD;", bad: "tag P.NewD, made by this edit, is REAL on the controller and was sent as DINT: it was there already"},
+		"another type, written": {tag: "P.NewD", sent: dintTag("NewD", "500"), read: strings.Replace(dintTag("NewD", "500"), `"DINT"`, `"REAL"`, 2), st: "NewD := 3;", bad: "tag P.NewD, made by this edit, is REAL on the controller and was sent as DINT: it was there already"},
+		"gone after the edit":   {tag: "P.NewD", sent: dintTag("NewD", "500"), read: dintTag("Other", "500"), st: "B := NewD;", bad: "tag P.NewD, made by this edit: naut reads no value of it in what was sent or in what the controller holds"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := &OntoPlan{Tags: []OntoItem{{Name: c.tag}}}
@@ -122,6 +128,23 @@ func TestMadeLine(t *testing.T) {
 	} {
 		if got := strings.Join(madeLine(c.tag, []byte(c.body)), "|"); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// A timer or counter the edit makes goes with one preset: a rung's literal
+// one wins over the data on the controller, so another one sends nothing.
+func TestPresetsAgree(t *testing.T) {
+	for name, c := range map[string]struct{ el, rung, err string }{
+		"from the data":     {madeTimer("NewT", "60000", "0"), "TON(NewT,?,?);", ""},
+		"the same in both":  {madeTimer("NewT", "60000", "0"), "XIC(B)TON(NewT,60000,0);", ""},
+		"another in text":   {madeTimer("NewT", "60000", "0"), "XIC(B)TON(newt, 600000, 0);", "tag P.NewT is made with PRE 60000, and a rung gives it 600000 in its text: not sent"},
+		"a counter":         {strings.ReplaceAll(madeTimer("NewC", "100", "0"), "TIMER", "COUNTER"), "CTU(NewC,5,0);", "tag P.NewC is made with PRE 100, and a rung gives it 5 in its text: not sent"},
+		"a tag there, bare": {`<Tag Name="NewT" TagType="Base" DataType="TIMER" Constant="false" ExternalAccess="Read/Write"/>`, "TON(NewT,600000,0);", ""},
+	} {
+		err := presetsAgree(madeDoc(c.el, c.rung, ""))
+		if got := fmt.Sprint(err); c.err == "" && err != nil || c.err != "" && got != c.err {
+			t.Errorf("%s: %v, want %q", name, err, c.err)
 		}
 	}
 }

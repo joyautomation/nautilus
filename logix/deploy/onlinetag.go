@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"bytes"
 	"fmt"
 	"regexp"
 	"sort"
@@ -136,9 +137,17 @@ func spliceMade(partial []byte, made map[string][]byte) ([]byte, error) {
 	}
 	out, found := cut(partial, spans, func(k string) []byte { return withEnding(made[k], lineEnding(partial)) })
 	for _, k := range sortedNames(made) {
-		if !found[k] {
-			return nil, fmt.Errorf("the plan makes tag %s, and the online edit does not name it: not sent", strings.Replace(strings.TrimPrefix(k, "/"), "/", ".", 1))
+		name := strings.Replace(strings.TrimPrefix(k, "/"), "/", ".", 1)
+		switch {
+		case !found[k]:
+			return nil, fmt.Errorf("the plan makes tag %s, and the online edit does not name it: not sent", name)
+		case !bytes.Contains(made[k], []byte("<Data")):
+			// Logix starts it at 0 (Echo, 2026-12-20).
+			return nil, fmt.Errorf("tag %s would be made without its data, so at 0: not sent", name)
 		}
+	}
+	if err := presetsAgree(out); err != nil {
+		return nil, err
 	}
 	// What is sent, those tags left out, carries no data at all.
 	if spans, err = tagSpans(out); err != nil {
@@ -218,6 +227,12 @@ func (p *OntoPlan) madeValues(expected, after []byte) (said, bad []string, err e
 			bad = append(bad, "tag "+it.Name+", made by this edit: naut reads no value of it in what was sent or in what the controller holds")
 			continue
 		}
+		// A tag there already keeps its type and value, and the import
+		// says nothing (Echo, 2026-12-20).
+		if !strings.EqualFold(shape(want), shape(got)) {
+			bad = append(bad, fmt.Sprintf("tag %s, made by this edit, is %s on the controller and was sent as %s: it was there already", it.Name, shape(got), shape(want)))
+			continue
+		}
 		writer, code := "", map[string]*l5x.RoutineLogic{}
 		for _, r := range pg.Routines {
 			code[r.Name] = &l5x.RoutineLogic{Rungs: r.Rungs, Text: r.Text}
@@ -266,4 +281,30 @@ func (p *OntoPlan) madeIn(doc []byte) []string {
 		}
 	}
 	return out
+}
+
+// presetsAgree refuses a partial whose rung gives a timer or counter it
+// makes another preset in its text than its data: the text's wins (Echo,
+// 2026-12-20). Only a made tag carries data.
+func presetsAgree(partial []byte) error {
+	f, err := l5x.Parse(partial)
+	if err != nil {
+		return err
+	}
+	for _, pg := range f.Controller.Programs {
+		for _, t := range pg.Tags {
+			pre, ok := memberValue(t.Value, "PRE")
+			re := regexp.MustCompile(`(?i)\b(?:TON|TOF|RTO|CTU|CTD)\(\s*` + regexp.QuoteMeta(t.Name) + `\s*,\s*([^,)\s]+)`)
+			for _, r := range pg.Routines {
+				for _, g := range r.Rungs {
+					for _, m := range re.FindAllStringSubmatch(g.Text, -1) {
+						if ok && m[1] != "?" && m[1] != pre {
+							return fmt.Errorf("tag %s.%s is made with PRE %s, and a rung gives it %s in its text: not sent", pg.Name, t.Name, pre, m[1])
+						}
+					}
+				}
+			}
+		}
+	}
+	return nil
 }
