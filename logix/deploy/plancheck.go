@@ -95,7 +95,12 @@ func (p *DownloadPlan) expect(mode string) *logixd.Expect {
 		}
 	}
 	if p.who != nil {
-		e.Serial, e.Vendor, e.Product = &p.who.Serial, &p.who.Vendor, p.who.ProductName
+		e.Serial, e.Vendor = &p.who.Serial, &p.who.Vendor
+		// The agent and JSON read other bytes their own way: left out, it is
+		// named as not checked, where a false difference would refuse.
+		if !strings.ContainsFunc(p.who.ProductName, func(r rune) bool { return r > '~' }) {
+			e.Product = p.who.ProductName
+		}
 	}
 	return e
 }

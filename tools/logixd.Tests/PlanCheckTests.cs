@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using Logixd;
 using Xunit;
 
@@ -117,6 +118,18 @@ public class PlanCheckTests
     [InlineData(0x0000, null)]
     public void TheStatusWordIsReadAsMeasured(int status, string? state) =>
         Assert.Equal(state, (Echo with { Status = (ushort)status }).State);
+
+    // What naut sends, byte for byte: logix/logixd/expect_test.go holds the
+    // same text. A field renamed on one side would silently be "not checked".
+    const string Sent = """{"sha256":"ab12","changes":0,"commPath":"EmulateEthernet\\192.0.2.21\\Backplane\\0","serial":12648430,"vendor":1,"product":"Emulate 5580 Controller","controller":"Line1","state":"run"}""";
+
+    [Fact]
+    public void WhatNautSendsIsRead()
+    {
+        Assert.Equal(Plan, JsonSerializer.Deserialize<Expect>(Sent, JsonSerializerOptions.Web));
+        Assert.Equal("""{"checked":["file"],"notChecked":[{"what":"serial","why":"no answer"}]}""",
+            JsonSerializer.Serialize(new PlanChecked(["file"], [new("serial", "no answer")]), JsonSerializerOptions.Web));
+    }
 
     // ------------------------------------------------------------ the file
 

@@ -1615,6 +1615,14 @@ DOWNLOAD CONFIRMED BY FLAGS of DemoLine at AB_ETH-1\10.0.0.5\Backplane\0 via htt
 and the plan always says which way the setting is. `naut check` refuses
 any other value.
 
+`naut logix download <project.ACD>` reads the same opt-in from
+`--project <dir>`: the manifest must name the controller and its comm
+path and say `downloads: allowed`. Without `--comm-path` it downloads to
+the manifest's path, through the manifest's logixd by default, and, with
+`target.logix.serial` set, it reads the controller's serial first and
+refuses another unit or a serial it cannot read (exit status 1). It takes
+two commands too: see [Restoring a whole project](#restoring-a-whole-project).
+
 #### Checked once more by logixd
 
 Between your confirmation and the download, the file on logixd's machine or
@@ -1647,14 +1655,6 @@ of its own, and the Logix Designer SDK then opens another, so a controller
 swapped in the moment between the two is not noticed. And the same controller
 with other logic looks the same here: the change counters (`target.logix.host`)
 show that.
-
-`naut logix download <project.ACD>` reads the same opt-in from
-`--project <dir>`: the manifest must name the controller and its comm
-path and say `downloads: allowed`. Without `--comm-path` it downloads to
-the manifest's path, through the manifest's logixd by default, and, with
-`target.logix.serial` set, it reads the controller's serial first and
-refuses another unit or a serial it cannot read (exit status 1). It takes
-two commands too: see [Restoring a whole project](#restoring-a-whole-project).
 
 #### Its audit entry
 

@@ -412,7 +412,11 @@ func TestExpectLeavesOutWhatThePlanDoesNotHave(t *testing.T) {
 	if e := p.expect("Run"); e.Controller != "" || e.State != "" || e.Serial != nil || e.Vendor != nil || e.CommPath != "x" {
 		t.Errorf("an empty controller: %+v", e)
 	}
-	p.Empty = false
+	p.who = &logixd.Identity{Serial: 7, Vendor: 1, ProductName: "PLC \xe9"}
+	if e := p.expect("Run"); e.Product != "" || *e.Serial != 7 {
+		t.Errorf("a product name JSON does not carry as it is: %+v", e)
+	}
+	p.who, p.Empty = nil, false
 	if e := p.expect(""); e.State != "" || e.Controller != "C" {
 		t.Errorf("an unread mode: %+v", e)
 	}
