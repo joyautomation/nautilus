@@ -1281,6 +1281,10 @@ func (c *rungCtx) preset(e ld.Element, st, val string) bool {
 			return false
 		}
 	}
+	moved := !isLit || instIdx != "" && (!literalIdx || c.lw.computedIdx[strings.ToLower(instBase)])
+	if !c.onePreset(e, preKey(instBase, literalIdx, idx), val, lit, isLit && !moved) {
+		return false
+	}
 	if tag.Timer != nil && tag.Timer.HasPT && !(isLit && instIdx == "" && lit == tag.Timer.PT) {
 		// The manifest's init: gave this timer a PT, and the rung sets the
 		// preset to something else (or from a variable): two presets for
@@ -1371,6 +1375,42 @@ func (c *rungCtx) otherBoxesAgree(e ld.Element, st, val, instBase, instIdx strin
 		return false
 	}
 	return true
+}
+
+// onePreset refuses a call of a timer or counter (or one element) whose
+// preset is not the one an earlier call gives it. Logix has one PRE: a
+// literal lives in the tag's data and a MOVE ahead of a rung sticks, so every
+// call runs on the last one set, where nautilus gives each call its own.
+// fixed is a literal no MOVE carries; two MOVEs each set their own.
+func (c *rungCtx) onePreset(e ld.Element, key, val string, lit int64, fixed bool) bool {
+	if c.lw.presetCalls == nil {
+		c.lw.presetCalls = map[string]presetCall{}
+	}
+	k := strings.ToLower(key)
+	was, seen := c.lw.presetCalls[k]
+	if !seen {
+		c.lw.presetCalls[k] = presetCall{key, val, lit, fixed, c.r.Name, c.r.Line}
+		return true
+	}
+	if !was.fixed && !fixed || was.fixed && fixed && was.lit == lit {
+		return true
+	}
+	two := ""
+	if was.fixed != fixed {
+		two = " (a literal and a tag count as two presets, even when the tag holds the literal's value)"
+	}
+	c.lw.diag(rulePreset, c.r.Line, c.r.Name, "%s:%s: rung %s (line %d) gives %s preset %s, and this rung gives it preset %s: Logix keeps one preset for both calls, so one of them would run on the other's%s. Give both calls one preset, or use a block for each", e.Inst, e.Type, was.rung, was.line, was.key, was.val, val, two)
+	return false
+}
+
+// presetCall is the first call's preset of a block, for onePreset.
+type presetCall struct {
+	key   string // as the first call spells it
+	val   string
+	lit   int64
+	fixed bool
+	rung  string
+	line  int
 }
 
 // notePreMove records that a MOVE in the logic writes a block's preset:

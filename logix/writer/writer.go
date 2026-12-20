@@ -529,6 +529,7 @@ type lowered struct {
 	// literal-indexed element still carries its preset in the tag's data
 	// too: that is its value from download until its first call.
 	computedIdx map[string]bool
+	presetCalls map[string]presetCall // onePreset: the first call's preset of each block
 	// movedPre names the blocks whose PRE a MOVE in the logic writes (a
 	// preset from a variable, a computed index): never a code value.
 	movedPre map[string]bool
