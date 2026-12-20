@@ -21,18 +21,20 @@ func TestOnePresetPerBlock(t *testing.T) {
 		libSrc = append(libSrc, l.ST)
 	}
 	const both = "Logix keeps one preset for both calls, so one of them would run on the other's. Give both calls one preset, or use a block for each"
+	const two = " (a literal and a tag count as two presets, even when the tag holds the literal's value). Give both"
 	for name, c := range map[string]struct{ a, b, want, more string }{
-		"two literals":           {"Go T:TON(PT := T#60S) ( Y )", "Y T:TON(PT := T#5S) ( Z )", "T:TON: preset T#5S, and rung r0 (line 5) gives T preset T#60S: " + both, ""},
-		"two literals, TOF":      {"Go F:TOF(PT := T#60S)", "Y F:TOF(PT := T#5S)", "F:TOF: preset T#5S, and rung r0 (line 5) gives F preset T#60S", ""},
-		"two literals, TONR":     {"Go R:TONR(PT := T#2S, Reset := Z)", "Y R:TONR(PT := T#3S, Reset := Z)", "R:TONR: preset T#3S, and rung r0 (line 5) gives R preset T#2S", ""},
-		"two literals, CTU":      {"Go K:CTU(PV := 5)", "Y K:CTU(PV := 7)", "K:CTU: preset 7, and rung r0 (line 5) gives K preset 5", ""},
-		"a literal, then a tag":  {"Go T:TON(PT := T#60S) ( Y )", "Y T:TON(PT := Dly) ( Z )", "T:TON: preset Dly, and rung r0 (line 5) gives T preset T#60S", ""},
-		"a tag, then a literal":  {"Go T:TON(PT := Dly) ( Y )", "Y T:TON(PT := T#5S) ( Z )", "T:TON: preset T#5S, and rung r0 (line 5) gives T preset Dly", ""},
-		"one element twice":      {"Go A[1]:TON(PT := T#2S) ( Y )", "Y A[1]:TON(PT := T#3S) ( Z )", "A[1]:TON: preset T#3S, and rung r0 (line 5) gives A[1] preset T#2S", ""},
-		"one preset, two ways":   {"Go T:TON(PT := T#5S) ( Y )", "Y T:TON(PT := T#5000MS) ( Z )", "", ""},
-		"two tags":               {"Go T:TON(PT := Dly) ( Y )", "Y T:TON(PT := Dly2) ( Z )", "", ""},
-		"two elements":           {"Go A[1]:TON(PT := T#2S) ( Y )", "Y A[2]:TON(PT := T#3S) ( Z )", "", ""},
-		"an element and a index": {"Go A[1]:TON(PT := T#2S) ( Y )", "Y A[I]:TON(PT := Dly) ( Z )", "", ""},
+		"two literals":                     {"Go T:TON(PT := T#60S) ( Y )", "Y T:TON(PT := T#5S) ( Z )", "T:TON: rung r0 (line 5) gives T preset T#60S, and this rung gives it preset T#5S: " + both, ""},
+		"two literals, TOF":                {"Go F:TOF(PT := T#60S)", "Y F:TOF(PT := T#5S)", "F:TOF: rung r0 (line 5) gives F preset T#60S, and this rung gives it preset T#5S", ""},
+		"two literals, TONR":               {"Go R:TONR(PT := T#2S, Reset := Z)", "Y R:TONR(PT := T#3S, Reset := Z)", "R:TONR: rung r0 (line 5) gives R preset T#2S, and this rung gives it preset T#3S", ""},
+		"two literals, CTU":                {"Go K:CTU(PV := 5)", "Y K:CTU(PV := 7)", "K:CTU: rung r0 (line 5) gives K preset 5, and this rung gives it preset 7", ""},
+		"a literal, then a tag":            {"Go T:TON(PT := T#60S) ( Y )", "Y T:TON(PT := Dly) ( Z )", "T:TON: rung r0 (line 5) gives T preset T#60S, and this rung gives it preset Dly: Logix keeps one preset for both calls, so one of them would run on the other's" + two, ""},
+		"a tag, then a literal":            {"Go T:TON(PT := Dly) ( Y )", "Y T:TON(PT := T#5S) ( Z )", "T:TON: rung r0 (line 5) gives T preset Dly, and this rung gives it preset T#5S: Logix keeps one preset for both calls, so one of them would run on the other's" + two, ""},
+		"one block, its name in two cases": {"Go T:TON(PT := T#60S) ( Y )", "Y t:TON(PT := T#5S) ( Z )", "t:TON: rung r0 (line 5) gives T preset T#60S, and this rung gives it preset T#5S: " + both, ""},
+		"one element twice":                {"Go A[1]:TON(PT := T#2S) ( Y )", "Y A[1]:TON(PT := T#3S) ( Z )", "A[1]:TON: rung r0 (line 5) gives A[1] preset T#2S, and this rung gives it preset T#3S", ""},
+		"one preset, two ways":             {"Go T:TON(PT := T#5S) ( Y )", "Y T:TON(PT := T#5000MS) ( Z )", "", ""},
+		"two tags":                         {"Go T:TON(PT := Dly) ( Y )", "Y T:TON(PT := Dly2) ( Z )", "", ""},
+		"two elements":                     {"Go A[1]:TON(PT := T#2S) ( Y )", "Y A[2]:TON(PT := T#3S) ( Z )", "", ""},
+		"an element and a index":           {"Go A[1]:TON(PT := T#2S) ( Y )", "Y A[I]:TON(PT := Dly) ( Z )", "", ""},
 		// A[I] makes each literal call of an element re-assert its own
 		// preset with a MOVE ahead of its rung: right as it is.
 		"one element twice, beside an index": {"Go A[1]:TON(PT := T#2S) ( Y )", "Y A[1]:TON(PT := T#3S) ( Z )", "", "\n  RUNG r2\n    Go A[I]:TON(PT := Dly)"},

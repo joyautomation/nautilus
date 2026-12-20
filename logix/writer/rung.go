@@ -1372,18 +1372,23 @@ func (c *rungCtx) onePreset(e ld.Element, key, val string, lit int64, fixed bool
 	k := strings.ToLower(key)
 	was, seen := c.lw.presetCalls[k]
 	if !seen {
-		c.lw.presetCalls[k] = presetCall{val, lit, fixed, c.r.Name, c.r.Line}
+		c.lw.presetCalls[k] = presetCall{key, val, lit, fixed, c.r.Name, c.r.Line}
 		return true
 	}
 	if !was.fixed && !fixed || was.fixed && fixed && was.lit == lit {
 		return true
 	}
-	c.lw.diag(rulePreset, c.r.Line, c.r.Name, "%s:%s: preset %s, and rung %s (line %d) gives %s preset %s: Logix keeps one preset for both calls, so one of them would run on the other's. Give both calls one preset, or use a block for each", e.Inst, e.Type, val, was.rung, was.line, key, was.val)
+	two := ""
+	if was.fixed != fixed {
+		two = " (a literal and a tag count as two presets, even when the tag holds the literal's value)"
+	}
+	c.lw.diag(rulePreset, c.r.Line, c.r.Name, "%s:%s: rung %s (line %d) gives %s preset %s, and this rung gives it preset %s: Logix keeps one preset for both calls, so one of them would run on the other's%s. Give both calls one preset, or use a block for each", e.Inst, e.Type, was.rung, was.line, was.key, was.val, val, two)
 	return false
 }
 
 // presetCall is the first call's preset of a block, for onePreset.
 type presetCall struct {
+	key   string // as the first call spells it
 	val   string
 	lit   int64
 	fixed bool
