@@ -869,3 +869,17 @@ The first release that keeps a structure's values by name where its bits moved
     block that kept its name.
 
 After that release, remove this paragraph.
+
+The first release whose logixd checks a download's plan (task
+logix-acd-download-logixd). Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries this line:**
+  - **Update logixd to have it check a download right before the controller
+    changes.** It compares the project's file and the controller with what the
+    plan was made on, and refuses a difference. Nothing breaks if only one side
+    is updated. This naut with an older logixd downloads as before, and the plan
+    and the output say `NOT CHECKED by this logixd`, "it is older than this
+    check; update it". An older naut with this logixd downloads as before too,
+    unchecked.
+
+After that release, remove this paragraph.

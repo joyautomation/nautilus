@@ -296,8 +296,8 @@ func TestDownloadRefusedAfterTheStop(t *testing.T) {
 						t.Errorf("the refusal does not say %q:\n%v", want, err)
 					}
 				}
-				if fmt.Sprint(f.modeSets) != "[Program]" || f.mode != "Program" || string(f.running) != before || rep.Applied == Download {
-					t.Errorf("modes set %v, mode %s, applied %v", f.modeSets, f.mode, rep.Applied)
+				if fmt.Sprint(f.modeSets) != "[Program]" || f.mode != "Program" || string(f.running) != before || rep.Applied == Download || rep.ModeBefore != "Run" || rep.ModeAfter != "Program" {
+					t.Errorf("modes set %v, mode %s, applied %v, reported %s then %s", f.modeSets, f.mode, rep.Applied, rep.ModeBefore, rep.ModeAfter)
 				}
 			})
 		}

@@ -12,8 +12,9 @@ import (
 
 // logixd refuses a deploy's download after naut has stopped the controller:
 // the refusal prints the command that puts it back in Run, and that command,
-// run as printed, does. The journal says refused, with the controller
-// stopped.
+// run as printed, does. The journal says error, not refused (nothing was
+// changed): somebody who filters on refused must not miss a stopped
+// controller.
 func TestLogixDeployRefusedAfterItsStop(t *testing.T) {
 	f, agent, stop := newFakeLogixd(t)
 	defer stop()
@@ -42,7 +43,10 @@ func TestLogixDeployRefusedAfterItsStop(t *testing.T) {
 	if strings.Contains(errOut, "OUTCOME UNKNOWN") {
 		t.Errorf("a refusal reported as in doubt:\n%s", errOut)
 	}
-	wantIntentAndOutcome(t, journalOf(t, filepath.Join(dir, "journal")), audit.ResultRefused, outcomeRefusedStopped)
+	_, end := wantIntentAndOutcome(t, journalOf(t, filepath.Join(dir, "journal")), audit.ResultError, "not downloaded, the controller is stopped")
+	if reason, _ := end.Detail["reason"].(string); !strings.Contains(reason, "16#0000_0007") || end.Detail["modeBefore"] != "Run" || end.Detail["modeAfter"] != "Program" {
+		t.Errorf("the entry does not say why, and the mode before and after: %v", end.Detail)
+	}
 
 	m := regexp.MustCompile(`(?m)^  naut logix mode (.+)$`).FindStringSubmatch(errOut)
 	if m == nil {

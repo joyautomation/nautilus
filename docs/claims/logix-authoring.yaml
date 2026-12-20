@@ -2284,7 +2284,8 @@ claims:
       does not answer, and an older logixd, refuse nothing and are named as
       not checked. A deploy refused after naut stopped the controller says
       it is stopped with its old program and prints the command that puts
-      it back in Run; naut does not start it.
+      it back in Run; naut does not start it, and its audit entry is an
+      error, not a refusal.
     source: "#checked-once-more-by-logixd"
     tests:
       - go ./logix/deploy TestDownloadSendsWhatItWasPlannedOn

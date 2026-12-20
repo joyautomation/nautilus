@@ -1678,8 +1678,9 @@ checkout, which is thrown away.
   entry (`detail.resolves`) and says how it ended: `verified` (`naut logix
   deploy`), `downloaded, not verified` (`naut logix download`, which does
   not read the controller back), `refused` (the SDK or logixd refused it before it
-  began), `refused, the controller is stopped` (logixd refused it after naut had
-  stopped the controller for it) or `outcome unknown` (it may have changed the controller). An
+  began, and nothing was changed), `not downloaded, the controller is stopped`
+  (logixd refused it after naut had stopped the controller for it: the result is
+  `error`, with the mode before and after) or `outcome unknown` (it may have changed the controller). An
   intent that no entry resolves is a command killed while the download
   ran: its outcome is unknown, and the controller should be checked first.
 - A download a check refuses before anything is sent leaves one

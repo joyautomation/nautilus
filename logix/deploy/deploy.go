@@ -1172,6 +1172,7 @@ func downloadBuilt(ctx context.Context, o Options, rep *Report, rel func(string)
 	if err != nil {
 		// Refused before the download: the controller is as naut left it.
 		if m := mismatch(err, rep.Plan, stopped, o.RunCommand); m != nil {
+			rep.ModeAfter = now
 			return done(m)
 		}
 		err = withEvents("download", err, evs)
