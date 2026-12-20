@@ -558,6 +558,8 @@ and checks the right rail. Before its tag:
 
 After that release, remove this paragraph.
 
+`logix-base.json` names the controller it was made from (`controller`, and `processorType` for the message): `naut logix import` and `naut logix base --accept` write them, and a plan (`write --onto`, an online edit, a download) refuses an upload of a controller of another name, saying which two; the processor type is never judged. A renamed controller: `naut logix base --controller CONTROLLER --from UPLOAD.L5X` (without `--accept` it restamps and changes nothing else; with `--accept` it does both). A base without the fields works as before, and takes them at the next `base --accept`, which says so. An older naut that writes the file (a write, a send, a settle, `base --accept`) drops the name without a word, and the base is unchecked from then on. Remove this line after that release.
+
 ## Guard rails
 
 The extension's channel logic lives in two scripts that every workflow
