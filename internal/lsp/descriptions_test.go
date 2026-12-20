@@ -129,3 +129,27 @@ func TestProjectTagsCacheFollowsTagFiles(t *testing.T) {
 		t.Fatalf("after editing the tag-file: %v — the cache did not follow it", got)
 	}
 }
+
+// A description over several lines keeps its hover, and a line inside a
+// comment is never read as code (END_VAR, or a declaration).
+func TestVarCommentsReadsAWholeBlockComment(t *testing.T) {
+	const src = `PROGRAM P
+VAR
+    A : BOOL; (* first
+        END_VAR
+        X : BOOL; (* y *)
+        last *)
+    B : BOOL; /* c style */
+    C : BOOL := (* mid *) TRUE;
+END_VAR
+END_PROGRAM
+`
+	got := VarComments(src)
+	want := []VarComment{
+		{"A", "first\nEND_VAR\nX : BOOL; (* y *)\nlast", 3},
+		{"B", "c style", 7},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("VarComments\n got  %+v\n want %+v", got, want)
+	}
+}

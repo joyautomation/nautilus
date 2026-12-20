@@ -22,6 +22,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"github.com/joyautomation/nautilus/lang/fbcatalog"
 )
 
 // DescriptionsParams is the nautilus/descriptions request.
@@ -85,18 +87,22 @@ type VarComment struct {
 var (
 	varOpenRe  = regexp.MustCompile(`(?i)^\s*VAR(_[A-Z_]+)?\b`)
 	varCloseRe = regexp.MustCompile(`(?i)^\s*END_VAR\b`)
-	// names : type-and-init ; comment — the comment is (* … *) or // ….
+	// names : type-and-init ; — read on the text with its comments blanked.
 	// `AT %IX0.0` between the names and the colon is allowed.
-	varDeclRe = regexp.MustCompile(`^\s*([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*(?:(?i:AT)\s+%\S+\s*)?:[^;]*;\s*(?:\(\*\s*(.*?)\s*\*\)|//\s*(.*?))\s*$`)
+	varDeclRe = regexp.MustCompile(`^\s*([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*(?:(?i:AT)\s+%\S+\s*)?:[^;]*;\s*$`)
 )
 
 // VarComments returns the trailing comment of every declaration inside a
 // VAR … END_VAR block (any VAR_ section) that has one. A declaration that
-// names several variables gives each the same comment.
+// names several variables gives each the same comment. The comment is read
+// the way the logix writer reads it (fbcatalog.CommentSrc.DeclComment): a
+// block comment may run over several lines, and the lines of a comment are
+// never read as code.
 func VarComments(text string) []VarComment {
 	var out []VarComment
+	cs := fbcatalog.NewCommentSrc(text)
 	in := false
-	for i, line := range strings.Split(text, "\n") {
+	for i, line := range strings.Split(cs.Code(), "\n") {
 		line = strings.TrimRight(line, "\r")
 		switch {
 		case !in && varOpenRe.MatchString(line):
@@ -112,8 +118,8 @@ func VarComments(text string) []VarComment {
 		if m == nil {
 			continue
 		}
-		desc := strings.TrimSpace(m[2] + m[3])
-		if desc == "" || strings.HasPrefix(desc, "@") { // (* @layout … *)-style pragmas are not prose
+		desc := cs.DeclComment(i + 1)
+		if desc == "" {
 			continue
 		}
 		for _, name := range strings.Split(m[1], ",") {

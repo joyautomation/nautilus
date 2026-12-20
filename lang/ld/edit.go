@@ -1285,7 +1285,7 @@ func opDeleteVar(src string, m *Model, op EditOp) ([]TextEdit, error) {
 		return nil, fmt.Errorf("ld edit: can't locate the declaration of %q", v.Name)
 	}
 	if whole {
-		return []TextEdit{{Line: v.Line, Col: 1, EndLine: v.Line + 1, EndCol: 1}}, nil
+		return []TextEdit{{Line: v.Line, Col: 1, EndLine: hdrvars.CommentEndLine(strings.Split(src, "\n"), v.Line) + 1, EndCol: 1}}, nil
 	}
 	return []TextEdit{{Line: v.Line, Col: col, EndLine: v.Line, EndCol: end}}, nil
 }

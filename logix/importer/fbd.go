@@ -1099,7 +1099,7 @@ func (fl *fbdLowering) declareInstance(backing, name, typ, init string) {
 	f := fl.rt.sc.lookup(backing)
 	d := decl{Name: name, Type: typ, Section: "VAR", Init: init}
 	if f != nil && f.tag != nil {
-		d.Comment = firstLine(f.tag.Description)
+		fl.rt.im.describe(fl.rt.sc.owner, &d, f.tag.Description)
 		if f.ext && fl.rt.sc.ctrl != nil && fl.rt.sc.ctrl[strings.ToLower(f.tag.Name)] == f.tag {
 			d.Comment = strings.TrimSpace(movedComment + d.Comment)
 			fl.rt.im.movedInstance(f)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/xml"
 	"fmt"
+	"github.com/joyautomation/nautilus/lang/fbcatalog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -138,7 +139,7 @@ func TestTrailingComment(t *testing.T) {
 		"E : STRING := '(* not a comment *)';\n" +
 		"F : INT; (* @pragma *)\n"
 	for line, want := range map[int]string{1: "one", 2: "", 3: "two", 4: "", 5: "three\nfour", 6: "", 7: "", 8: "", 99: ""} {
-		if got := newCommentSrc(src).trailingComment(line); got != want {
+		if got := fbcatalog.NewCommentSrc(src).TrailingComment(line); got != want {
 			t.Errorf("line %d: %q, want %q", line, got, want)
 		}
 	}
