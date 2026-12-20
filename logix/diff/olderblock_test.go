@@ -1,6 +1,9 @@
 package diff
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func stBlock(name string, lines ...string) string {
 	body := ""
@@ -45,5 +48,22 @@ func TestOlderBlockTextIsEquivalentOnlyToTheSameBlocksTreeText(t *testing.T) {
 	}
 	if it := blockVerdict(t, stBlock("A", "P := (N > L);"), stBlock("A", "P := N > L;"), ""); it.Verdict != Changed {
 		t.Errorf("no older render: %s, want CHANGED", it.Verdict)
+	}
+}
+
+// The older text read EQUIVALENT-TEXT keeps what else the routine says
+// differs (its description), and an upload that is neither text names the
+// token that differs from the older one, not only the count.
+func TestOlderBlockTextKeepsTheRoutinesOtherDetailsAndNamesTheToken(t *testing.T) {
+	own := stBlock("A", "P := N > L; // c", "E := 0;")
+	tree := stBlock("A", "P := (N > L);", "E := 0;")
+	described := strings.Replace(stBlock("A", "P := (N > L);", "E := 0;"), `<Routine Name="Logic" Type="ST">`, `<Routine Name="Logic" Type="ST"><Description><![CDATA[said in Studio]]></Description>`, 1)
+	it := blockVerdict(t, described, own, tree)
+	if it.Verdict != EquivalentText || len(it.Details) < 2 || !strings.Contains(strings.Join(it.Details, "|"), "description") {
+		t.Errorf("%s %v: want EQUIVALENT-TEXT that still names the description", it.Verdict, it.Details)
+	}
+	it = blockVerdict(t, stBlock("A", "P := (N > L);", "E := 1;"), own, tree)
+	if it.Verdict != Changed || len(it.Details) != 1 || !strings.Contains(it.Details[0], `"1" vs "0"`) && !strings.Contains(it.Details[0], `"0"`) {
+		t.Errorf("%s %v: want CHANGED naming the token that differs from the older text", it.Verdict, it.Details)
 	}
 }

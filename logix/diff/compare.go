@@ -1151,8 +1151,25 @@ func (c *cmp) olderBlockText(owner string, u *l5x.Routine, a *acc) {
 	var t acc
 	compareST(u.Text, old, &t)
 	if t.v == Changed {
+		// The upload is nearer the older text when it differs from it in one
+		// token or literal while against the project's own text only the
+		// tokens are counted: say what that token is.
+		if len(a.details) == 1 && len(t.details) == 1 && strings.HasPrefix(a.details[0], "ST has ") &&
+			(strings.HasPrefix(t.details[0], "ST token ") || strings.HasPrefix(t.details[0], "ST number ")) {
+			a.details = []string{t.details[0] + "; against the text an older naut wrote for this body"}
+		}
 		return
 	}
+	// Only a verdict of an earlier detail is kept apart: a routine's own
+	// differences in its description or name case are still said.
+	keep := a.details
 	*a = acc{}
+	a.details = keep[:0:0]
+	for _, d := range keep {
+		if !strings.HasPrefix(d, "ST ") {
+			a.details = append(a.details, d)
+		}
+	}
+	a.v = EquivalentText
 	a.add(EquivalentText, "the controller holds the text an older naut wrote for this body (every operation in parentheses, no comments)")
 }

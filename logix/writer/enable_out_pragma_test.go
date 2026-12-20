@@ -74,3 +74,75 @@ func TestCommentInsideTheENOPresetDoesNotBreakTheBody(t *testing.T) {
 		})
 	}
 }
+
+const blockWarnProg = "PROGRAM P\nVAR b : Blk; END_VAR\nVAR_EXTERNAL X : BOOL; END_VAR\nLD\n  RUNG r b:Blk(K := 3) ( X )\nEND_LD\nEND_PROGRAM\n"
+
+func blockWarnLib(body string) string {
+	return "FUNCTION_BLOCK Blk\nVAR_INPUT  K : DINT; END_VAR\nVAR_OUTPUT\n  N : DINT;\nEND_VAR\n" + body + "\nEND_FUNCTION_BLOCK\n"
+}
+
+// A block's logix/st-source warning is reported as its other warnings are:
+// at no line of the program (Line 0), naming the block and the line of its
+// own source; it reaches the program's writer and its check, and an @allow
+// in the block's file silences it.
+func TestBlockSTSourceWarningIsTheBlocksNotTheProgramsLine(t *testing.T) {
+	loud := "// a\x01b\nN := K + 1;"
+	var warned []string
+	if _, _, err := Write(blockWarnProg, Options{Libs: []string{blockWarnLib(loud)}, Warn: func(m string) { warned = append(warned, m) }}); err != nil {
+		t.Fatal(err)
+	}
+	if len(warned) != 1 || !strings.Contains(warned[0], "block Blk, line ") || !strings.Contains(warned[0], " of its source: routine Blk: line ") {
+		t.Fatalf("Write warned %q, want one warning naming the block and its source line", warned)
+	}
+	_, ws, err := CheckProgramWarnings("p.ld", blockWarnProg, nil, blockWarnLib(loud))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ws) != 1 || ws[0].Rule != STSourceRule || ws[0].Line != 0 || !strings.HasPrefix(ws[0].Message, "block Blk, line ") {
+		t.Errorf("check warned %+v, want one logix/st-source warning at line 0 naming the block", ws)
+	}
+	warned = nil
+	allowed := "(* @allow logix/st-source: meant *)\n" + loud
+	if _, _, err := Write(blockWarnProg, Options{Libs: []string{blockWarnLib(allowed)}, Warn: func(m string) { warned = append(warned, m) }}); err != nil || len(warned) != 0 {
+		t.Errorf("an @allow in the block's file left %q (%v)", warned, err)
+	}
+}
+
+// The body's own text is checked against the tree's again after the renames,
+// and the tree's text goes where they differ.
+func TestBlockBodyRecheckedAfterTheRenamesFallsBackToTheTree(t *testing.T) {
+	var warned []string
+	lw := &lowered{opts: Options{Warn: func(m string) { warned = append(warned, m) }}}
+	c := &lowered{opts: lw.opts, root: lw, inAOI: true}
+	c.opts.Program = "Blk"
+	src := "// c\nN := K + 1;\n"
+	a := &aoiDef{Name: "Blk", ST: true, Lines: []string{"// c", "N := K + 2;"}, tree: []string{"N := (K + 1);"},
+		own: c, ownSrc: src, ownName: "Blk", ownSrcComment: true, ownLine: 1}
+	a.recheckBody()
+	if strings.Join(a.Lines, "\n") != "N := (K + 1);" || len(warned) != 1 {
+		t.Errorf("lines %q, warned %q; want the tree's text and one warning", a.Lines, warned)
+	}
+	a = &aoiDef{Name: "Blk", ST: true, Lines: []string{"// c", "N := K + 1;"}, tree: []string{"N := (K + 1);"}, own: c, ownSrc: src, ownName: "Blk", ownSrcComment: true, ownLine: 1}
+	warned = nil
+	a.recheckBody()
+	if len(a.Lines) != 2 || len(warned) != 0 {
+		t.Errorf("lines %q, warned %q; want the text as written", a.Lines, warned)
+	}
+}
+
+// Two blocks in one file: the second's body is found by its own name, and
+// goes out as it wrote it.
+func TestSecondBlockOfAFileKeepsItsOwnText(t *testing.T) {
+	first := "FUNCTION_BLOCK Other\nVAR_INPUT  K : DINT; END_VAR\nVAR_OUTPUT\n  N : DINT;\nEND_VAR\nN := K * 2; // first\nEND_FUNCTION_BLOCK\n"
+	second := "FUNCTION_BLOCK Blk\nVAR_INPUT  K : DINT; END_VAR\nVAR_OUTPUT\n  N : DINT;\nEND_VAR\n// second's own\nN := K + 1; (* kept *)\nEND_FUNCTION_BLOCK\n"
+	f := mustWrite(t, blockWarnProg, Options{Libs: []string{first + "\n" + second}})
+	var got string
+	for _, a := range f.Controller.AOIs {
+		if a.Name == "Blk" {
+			got = strings.TrimSpace(a.Routines[0].Text)
+		}
+	}
+	if want := "// second's own\nN := K + 1; (* kept *)"; got != want {
+		t.Errorf("block Blk body\n got %q\nwant %q", got, want)
+	}
+}
