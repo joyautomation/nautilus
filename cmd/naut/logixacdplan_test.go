@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joyautomation/nautilus/audit"
 )
@@ -131,6 +132,12 @@ func TestLogixDownloadKeepsTheControllersProjectFirst(t *testing.T) {
 	if code == 0 || sent(f) || !strings.Contains(errOut, "could not be kept") {
 		t.Errorf("nowhere to write it: exit %d, sent %v\n%s", code, sent(f), errOut)
 	}
+	f.emptyACD = true
+	_, errOut, code = runACD(t, args...)
+	if code == 0 || sent(f) || !strings.Contains(errOut, "the agent sent an empty file") {
+		t.Errorf("an empty copy: exit %d, sent %v\n%s", code, sent(f), errOut)
+	}
+	f.emptyACD = false
 	// In doubt, it says where the old project is.
 	f.downloadFails = "the SDK service stopped answering"
 	_, errOut, code = runACD(t, args...)
@@ -195,7 +202,97 @@ func TestLogixDownloadReplacesAnotherProject(t *testing.T) {
 	if m == nil || !strings.Contains(m[1], " --confirm Boiler ") {
 		t.Fatalf("no confirming command:\n%s%s", out, errOut)
 	}
-	if out, errOut, code := runACD(t, shellWords(t, m[1])...); code != 0 || !sent(f) {
-		t.Errorf("as printed (%s): exit %d, sent %v\n%s%s", m[1], code, sent(f), out, errOut)
+	out, errOut, code := runACD(t, shellWords(t, m[1])...)
+	if code != 0 || !sent(f) {
+		t.Fatalf("as printed (%s): exit %d, sent %v\n%s%s", m[1], code, sent(f), out, errOut)
+	}
+	// And back, by the command it ends with: the controller is Skid now, and
+	// the kept file Boiler's.
+	f.projectL5X, f.controllerL5X, f.seen = f.controllerL5X, f.projectL5X, nil
+	back := regexp.MustCompile(`(?m)^    naut logix download (.*)$`).FindStringSubmatch(out)
+	if back == nil || !strings.Contains(back[1], "--replaces Skid ") {
+		t.Fatalf("no way back:\n%s", out)
+	}
+	out, errOut, code = runACD(t, shellWords(t, back[1])...)
+	m = regexp.MustCompile(`(?m)^    naut logix download (.*)$`).FindStringSubmatch(errOut)
+	if code != 2 || m == nil {
+		t.Fatalf("the plan back (%s): exit %d\n%s%s", back[1], code, out, errOut)
+	}
+	if out, errOut, code = runACD(t, shellWords(t, m[1])...); code != 0 || !sent(f) {
+		t.Errorf("back (%s): exit %d, sent %v\n%s%s", m[1], code, sent(f), out, errOut)
+	}
+}
+
+// A controller whose mode is not read is taken to run: the command has
+// --program-mode, as for one in Run.
+func TestLogixDownloadOfAnUnreadMode(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	f, url, stop := newFakeLogixd(t)
+	defer stop()
+	f.controllerL5X, f.projectL5X, f.modeUnread = skidL5X, skidL5X, true
+	out, errOut, code := runACD(t, "--agent", url, "--project", skidProject(t, "allowed"), writeTemp(t, "Skid.ACD", "x"))
+	if code != 2 || !strings.Contains(out, "TAKE IT THAT THE CONTROLLER RUNS") || !strings.Contains(errOut, "--yes --program-mode ") {
+		t.Errorf("exit %d\n%s%s", code, out, errOut)
+	}
+}
+
+// The opt-in covers the controller target.logix names and no other.
+func TestLogixDownloadOptInCoversItsController(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	boiler := strings.Replace(skidL5X, `"Skid"`, `"Boiler"`, 1)
+	for name, c := range map[string]struct {
+		controller string // "" for none
+		flags      []string
+		says       string
+	}{
+		"a controller it does not name": {boiler, nil, "the target.logix.downloads opt-in"},
+		"the same, --replaces":          {boiler, []string{"--replaces", "Boiler"}, "the target.logix.downloads opt-in"},
+		"an empty one":                  {"", nil, "the target.logix.downloads opt-in"},
+		"its own, another file":         {skidL5X, nil, "pass --replaces Skid"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, url, stop := newFakeLogixd(t)
+			defer stop()
+			f.projectL5X, f.controllerL5X, f.noProject = boiler, c.controller, c.controller == ""
+			args := append(c.flags, "--agent", url, "--project", skidProject(t, "allowed"), writeTemp(t, "Boiler.ACD", "x"))
+			_, errOut, code := runACD(t, args...)
+			if code == 0 || sent(f) || !strings.Contains(errOut, c.says) || strings.Contains(errOut, "--plan ") {
+				t.Errorf("exit %d, sent %v\n%s", code, sent(f), errOut)
+			}
+		})
+	}
+}
+
+// The controller's project is under its own name whole or not at all.
+func TestWriteBefore(t *testing.T) {
+	dir := t.TempDir()
+	path, err := writeBefore(dir, "p", "Skid", []byte("ACD"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept, body := keptIn(t, dir); kept != path || body != "ACD" {
+		t.Errorf("kept %s: %q", kept, body)
+	}
+	// One of that name is never written over, and nothing is left beside it.
+	t.Cleanup(func() { beforeClock = time.Now })
+	now := time.Now()
+	beforeClock = func() time.Time { return now }
+	taken := t.TempDir()
+	if _, err := writeBefore(taken, "p", "Skid", []byte("first")); err != nil {
+		t.Fatal(err)
+	}
+	if path, err := writeBefore(taken, "p", "Skid", []byte("second")); err == nil || path != "" {
+		t.Errorf("written over as %q", path)
+	}
+	if _, body := keptIn(t, taken); body != "first" {
+		t.Errorf("the first one holds %q", body)
+	}
+	if path, err := writeBefore(t.TempDir(), "p", "Skid", nil); err == nil || path != "" {
+		t.Errorf("an empty one is kept as %q", path)
+	}
+	for _, d := range []string{dir, taken} {
+		if left, _ := filepath.Glob(filepath.Join(d, "*.part")); len(left) > 0 {
+			t.Errorf("left behind: %v", left)
+		}
 	}
 }

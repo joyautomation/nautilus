@@ -66,7 +66,7 @@ func TestLogixDownloadNameGate(t *testing.T) {
 	}{
 		{"no confirm", skid, skid, "", 2, "refusing without --confirm"},
 		{"wrong name", skid, skid, "skid", 1, `the confirmation "skid" is not the controller's name "Skid"`},
-		{"another project", skid, strings.Replace(skid, `Name="Skid"`, `Name="Boiler"`, 1), "Skid", 4, `Skid.ACD is project "Boiler", and the target.logix.downloads opt-in`},
+		{"another project", skid, strings.Replace(skid, `Name="Skid"`, `Name="Boiler"`, 1), "Skid", 1, `the controller holds project "Skid", and this file is project "Boiler"`},
 		{"another processor", skid, strings.Replace(skid, "5069-L310ER", "5069-L320ER", 1), "Skid", 1, "the controller is a 5069-L310ER, and this project is for a 5069-L320ER"},
 		{"the same controller", skid, skid, "Skid", 0, ""},
 	} {

@@ -43,6 +43,10 @@ type fakeLogixd struct {
 	noProject bool
 	// failACDGet makes a GET of an .ACD fail, as a fetch that breaks.
 	failACDGet bool
+	// modeUnread makes the mode read (not a mode change) fail.
+	modeUnread bool
+	// emptyACD makes it answer with no bytes.
+	emptyACD bool
 	// projectL5X, when set, is the export of a convert whose input is not
 	// an upload (named controller.ACD): a staged project's own.
 	projectL5X string
@@ -119,6 +123,9 @@ func newFakeLogixd(t *testing.T) (*fakeLogixd, string, func()) {
 					_ = json.NewEncoder(w).Encode(map[string]any{"ok": false,
 						"error": map[string]any{"kind": "not_found", "message": name}})
 					return
+				}
+				if f.emptyACD && strings.HasSuffix(name, ".ACD") {
+					body = nil
 				}
 				w.Header().Set("Content-Type", "application/octet-stream")
 				_, _ = w.Write(body)
@@ -220,6 +227,9 @@ func newFakeLogixd(t *testing.T) (*fakeLogixd, string, func()) {
 			ok(map[string]any{"commPath": "fake"})
 		case strings.HasSuffix(r.URL.Path, "/online"), strings.HasSuffix(r.URL.Path, "/offline"):
 			ok(map[string]any{"connected": "Online"})
+		case strings.HasSuffix(r.URL.Path, "/mode") && r.Method == http.MethodGet && f.modeUnread:
+			w.WriteHeader(502)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": map[string]any{"kind": "sdk", "message": "no mode"}})
 		case strings.HasSuffix(r.URL.Path, "/mode"):
 			if f.mode == "" {
 				f.mode = "Run"

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -60,8 +61,9 @@ type ACDPlan struct {
 	// FileEdits the ACD's own.
 	Edits, Forces, FileEdits, FileForces []string
 
-	o   Options
-	rep *Report
+	o       Options
+	rep     *Report
+	product string // the identity's name of the controller, "" when not read
 	// confirmed is when the plan o.Plan names was made, when that plan is
 	// this one; zero when it is not.
 	confirmed time.Time
@@ -113,9 +115,8 @@ func PlanACD(ctx context.Context, o Options, d ACDDownload) (*ACDPlan, error) {
 		in.mode = controllerMode(ctx, c, a.uploaded, t.CommPath)
 	}
 	id, note := readIdentity(ctx, c, t.CommPath)
-	product := ""
 	if in.note = note; id != nil {
-		in.serial, product = formatSerial(id.Serial), id.ProductName
+		in.serial, a.product = formatSerial(id.Serial), id.ProductName
 	}
 	a.rep.bindSignal(id, note)
 	in.checked, in.unchecked = a.rep.signalOK, a.rep.signalNote
@@ -145,7 +146,7 @@ func PlanACD(ctx context.Context, o Options, d ACDDownload) (*ACDPlan, error) {
 	}
 	// Pending edits are in covered: they change their routine's fingerprint.
 	made := func(at time.Time) *DownloadPlan {
-		in.written = strings.Join([]string{a.SHA256, strconv.FormatInt(at.Unix(), 10), product, counters,
+		in.written = strings.Join([]string{a.SHA256, strconv.FormatInt(at.Unix(), 10), a.product, counters,
 			strconv.FormatBool(d.DiscardEdits), d.Replaces,
 			strings.Join(a.Forces, "\x01"), strings.Join(covered, "\x01")}, "\x00")
 		p := makePlan(in)
@@ -182,8 +183,27 @@ func (a *ACDPlan) compare(beforeRaw, genRaw []byte) (covered []string, err error
 	}
 	r.WithoutValues(with)
 	a.ValuesOnly = r.ValuesOnly
+	// The comparison says nothing of the file's source-protected items.
+	onCtl, err := diff.Protected(beforeRaw)
+	if err != nil {
+		return nil, err
+	}
+	file, err := diff.Protected(genRaw)
+	if err != nil {
+		return nil, err
+	}
+	up := protectedSums(onCtl)
+	inFile, seen := protectedSums(file), map[string]bool{}
 	for _, it := range r.Items {
 		name := it.Kind + " " + it.Name
+		key := strings.ToLower(name)
+		seen[key] = true
+		if sum := inFile[key]; sum != "" {
+			if it.InProject = true; sum == up[key] {
+				it.Verdict = diff.Same
+			}
+		}
+		it.UploadSum += up[key]
 		covered = append(covered, name+"\x02"+it.Verdict.String()+"\x02"+it.UploadSum+"\x02"+strings.Join(it.Details, "\x02"))
 		switch {
 		case it.Verdict == diff.Same:
@@ -197,16 +217,46 @@ func (a *ACDPlan) compare(beforeRaw, genRaw []byte) (covered []string, err error
 			a.Differing = append(a.Differing, name+": "+strings.Join(it.Details, "; "))
 		}
 	}
+	for _, p := range file {
+		if name := p.Kind + " " + p.Name; !seen[strings.ToLower(name)] {
+			a.New = append(a.New, name+" (source-protected)")
+		}
+	}
 	return covered, nil
 }
 
+// protectedSums are source-protected items' sums by folded "kind name".
+func protectedSums(items []diff.ProtectedItem) map[string]string {
+	out := map[string]string{}
+	for _, p := range items {
+		out[strings.ToLower(p.Kind+" "+p.Name)] = p.Sum
+	}
+	return out
+}
+
+// catalogRe finds a controller's catalog number at the start of an identity's
+// product name ("1756-L85E/B"; an Echo's is a name, "Emulate 5580
+// Controller"), without the K or XT of a coated or extreme-environment one,
+// and safetyCPURe a safety controller's: 1756-L84ES, 1756-L73S, 5069-L320ERMS2K.
+var (
+	catalogRe   = regexp.MustCompile(`(?i)^(\d{4}-L\d\w*?)(?:K|XT)?(?:[/ ]|$)`)
+	safetyCPURe = regexp.MustCompile(`(?i)^\d{4}-L\d+[A-Z]*S\d?K?(?:[/ ]|$)`)
+)
+
 // refusals are why the download would not go, whoever confirms it.
 func (a *ACDPlan) refusals(d ACDDownload, beforeRaw, genRaw []byte) (why []string) {
-	if safetyRe.Match(beforeRaw) {
+	if safetyRe.Match(beforeRaw) || safetyCPURe.MatchString(a.Processor) || a.Empty && safetyCPURe.MatchString(a.product) {
 		why = append(why, "the controller is a safety controller: what a download does to its safety signature is not known, so naut does not download to one. Use Logix Designer")
 	}
-	if safetyRe.Match(genRaw) {
+	if safetyRe.Match(genRaw) || safetyCPURe.MatchString(a.ProjectProcessor) {
 		why = append(why, a.File+" is a safety controller's project, which naut does not download. Use Logix Designer")
+	}
+	if a.Empty {
+		// No project says what it is: its identity does.
+		is, want := catalogRe.FindStringSubmatch(a.product), catalogRe.FindStringSubmatch(a.ProjectProcessor)
+		if is != nil && want != nil && !strings.EqualFold(is[1], want[1]) {
+			why = append(why, fmt.Sprintf("the controller is a %s, and this project is for a %s", a.product, a.ProjectProcessor))
+		}
 	}
 	if !a.Empty {
 		if a.Processor != "" && a.ProjectProcessor != "" && !strings.EqualFold(a.Processor, a.ProjectProcessor) {
@@ -238,7 +288,11 @@ func (e *ACDPlanAgainError) Error() string { return "download refused, nothing s
 // planAge refuses a plan made too long ago (or, by another machine's clock,
 // too far ahead).
 func planAge(at time.Time) error {
-	if age := downloadClock().Sub(at); age > planMaxAge || age < -planMaxAge {
+	age := downloadClock().Sub(at)
+	if age < -planMaxAge {
+		return &ACDPlanAgainError{Why: "the plan you confirmed was made later than this computer's clock says it is now: read the new one"}
+	}
+	if age > planMaxAge {
 		return &ACDPlanAgainError{Why: fmt.Sprintf("the plan you confirmed was made %s ago, and a plan is good for %s: read the new one", age.Round(time.Second), planMaxAge)}
 	}
 	return nil
@@ -286,14 +340,16 @@ const planListed = 40
 func (a *ACDPlan) Lines() []string {
 	var out []string
 	add := func(format string, v ...any) { out = append(out, fmt.Sprintf(format, v...)) }
+	// cut is for what naut logix diff lists too: edits and forces are all shown.
+	cut := planListed
 	list := func(head string, items []string) {
 		if len(items) == 0 {
 			return
 		}
 		add("  %s: %d", head, len(items))
 		for i, it := range items {
-			if i == planListed {
-				add("    … and %d more (naut logix diff names them all)", len(items)-planListed)
+			if i == cut {
+				add("    … and %d more (naut logix diff names them all)", len(items)-cut)
 				break
 			}
 			add("    %s", it)
@@ -309,6 +365,7 @@ func (a *ACDPlan) Lines() []string {
 	}
 	if a.Empty {
 		add("  controller: holds no project, so nothing on it is lost; serial %s", serial)
+		add("  a download to a controller with no project has not been tried on a real one")
 	} else {
 		add("  controller: %s, %s rev %s, serial %s", a.Controller, a.Processor, a.Revision, serial)
 	}
@@ -319,7 +376,7 @@ func (a *ACDPlan) Lines() []string {
 		add("  mode: %s now; it STAYS in Program mode after the download", a.Mode)
 		add("  THE CONTROLLER STOPS: the logic stops scanning and every output goes to the state its module's configuration gives Program mode")
 	case a.Mode == "":
-		add("  mode: could not be read; a download needs Program mode, and the controller stays in it")
+		add("  mode: NOT READ. TAKE IT THAT THE CONTROLLER RUNS, AND IT STOPS: a download needs Program mode, and the controller stays in it")
 	default:
 		add("  mode: %s (stopped already); it stays in Program mode", a.Mode)
 	}
@@ -336,10 +393,12 @@ func (a *ACDPlan) Lines() []string {
 		if len(a.Lost)+len(a.Differing)+len(a.New)+a.TextOnly == 0 {
 			add("  logic, I/O and tags: the file has what the controller has")
 		}
+		cut = -1 // no more than these lists below
 		list("LOST, online edits pending on the controller", a.Edits)
 		list("forced on the controller", a.Forces)
 		add("  tag values: EVERY tag starts at the file's value. %d differ from the controller's in the value alone now; what the process has moved since the file was saved is lost", a.ValuesOnly)
 	}
+	cut = -1
 	list("online edits pending in the file itself", a.FileEdits)
 	list("forced in the file itself", a.FileForces)
 	if len(a.Forces)+len(a.FileForces) > 0 {

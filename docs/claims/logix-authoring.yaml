@@ -2256,11 +2256,14 @@ claims:
       - go ./logix/deploy TestACDPlanTokenHoldsPendingEdits
       - go ./logix/deploy TestACDPlanRefusals
       - go ./logix/deploy TestACDPlanOfAnEmptyController
+      - go ./logix/deploy TestACDPlanProtectedItems
+      - go ./logix/deploy TestACDPlanEmptyControllersProcessor
       - go ./logix/deploy TestACDPlanRecheck
       - go ./cmd/naut TestLogixDownloadPlansFirst
       - go ./cmd/naut TestLogixDownloadKeepsTheControllersProjectFirst
       - go ./cmd/naut TestLogixDownloadToAnEmptyController
       - go ./cmd/naut TestLogixDownloadReplacesAnotherProject
+      - go ./cmd/naut TestLogixDownloadOptInCoversItsController
       - go ./cmd/naut TestLogixDownloadChecksTheModeBeforeTheSend
     partial: true
     note: >-

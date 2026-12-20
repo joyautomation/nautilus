@@ -13,6 +13,7 @@ package main
 // (a self-hosted CI runner, say) works the same way; the copy is just cheap.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -819,7 +820,10 @@ func runLogixDownload(args []string) (code int) {
 	for _, l := range plan.Lines() {
 		fmt.Println(l)
 	}
-	if !strings.EqualFold(plan.ProjectController, tgt.Controller) {
+	// The opt-in is for the controller target.logix names: the one this file
+	// is of, or the one that is there now, which the plan then refuses to
+	// replace by another project unless --replaces names it.
+	if !strings.EqualFold(plan.ProjectController, tgt.Controller) && (plan.Empty || !strings.EqualFold(plan.Controller, tgt.Controller)) {
 		msg := fmt.Sprintf("refusing a download confirmed by flags: %s is project %q, and the target.logix.downloads opt-in in %s covers controller %q; nothing sent",
 			filepath.Base(fs.Arg(0)), plan.ProjectController, filepath.Join(*projectDir, project.ManifestName), tgt.Controller)
 		rec.Refused(msg)
@@ -862,7 +866,7 @@ func runLogixDownload(args []string) (code int) {
 		fmt.Fprintln(os.Stderr, "naut logix download:", err)
 		if plan.Refused == "" && readPlan {
 			cmd := "naut logix download --yes"
-			if inRunMode(plan.Mode) || *programMode {
+			if inRunMode(plan.Mode) || plan.Mode == "" && !plan.Empty || *programMode {
 				cmd += " --program-mode"
 			}
 			if *discardEdits {
@@ -874,7 +878,7 @@ func runLogixDownload(args []string) (code int) {
 				}
 			}
 			cmd += fmt.Sprintf(" --confirm %s --plan %s", plan.Confirmation(), plan.Token)
-			fmt.Fprint(os.Stderr, confirmLines(cmd, typed))
+			fmt.Fprint(os.Stderr, confirmLines(confirmLead, cmd, typed))
 		}
 		return code
 	}
@@ -934,13 +938,26 @@ func runLogixDownload(args []string) (code int) {
 	// that the download was taken, never that it was verified.
 	rec.Outcome(audit.ResultOK, outcomeNotVerified, map[string]any{"modeAfter": modeAfter})
 	if before != "" {
-		fmt.Printf("what was on the controller before is in %s; naut logix download of that file puts it back\n", before)
+		back := "naut logix download"
+		if !strings.EqualFold(plan.Controller, plan.ProjectController) {
+			back += " --replaces " + plan.ProjectController
+		}
+		for _, f := range [][2]string{{"keep", *keepDir}, {"project", *projectDir}} {
+			if f[1] != "" {
+				back += " --" + f[0] + " " + commandArg(goruntime.GOOS, f[1])
+			}
+		}
+		typed.dir = before
+		fmt.Printf("what was on the controller before is in %s\n%s", before, confirmLines("This plans putting it back:", back, typed))
 	}
 	if _, err := s.GoOffline(context.Background()); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: going offline: %v\n", err)
 	}
 	return 0
 }
+
+// beforeClock is the time in a kept project's name. Tests set it.
+var beforeClock = time.Now
 
 // writeBefore writes the controller's project as it was before a download to
 // a file of its own in dir, and says where. An existing file is never
@@ -960,14 +977,30 @@ func writeBefore(dir, project, controller string, acd []byte) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, controller+"-"+time.Now().Format("20060102-150405.000")+".ACD"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if len(acd) == 0 {
+		return "", errors.New("the agent sent an empty file")
+	}
+	path := filepath.Join(dir, controller+"-"+beforeClock().Format("20060102-150405.000")+".ACD")
+	f, err := os.OpenFile(path+".part", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", err
 	}
+	// Under its own name only once it is whole: nobody takes half a project
+	// for the way back.
+	defer os.Remove(f.Name())
 	if _, err = f.Write(acd); err == nil {
 		err = f.Sync()
 	}
-	return f.Name(), errors.Join(err, f.Close())
+	if err = errors.Join(err, f.Close()); err != nil {
+		return "", err
+	}
+	if back, err := os.ReadFile(f.Name()); err != nil || !bytes.Equal(back, acd) {
+		return "", errors.Join(fmt.Errorf("%s does not read back as written", f.Name()), err)
+	}
+	if _, err := os.Lstat(path); err == nil {
+		return "", fmt.Errorf("%s exists already", path)
+	}
+	return path, os.Rename(f.Name(), path)
 }
 
 // downloadTarget is the target.logix a download confirmed by flags goes

@@ -909,12 +909,14 @@ func confirmingCommand(p *deploy.DownloadPlan, programMode bool, typed typedArgs
 		cmd += " --run-after"
 	}
 	cmd += fmt.Sprintf(" --confirm %s --plan %s", p.Confirmation(), p.Token)
-	return confirmLines(cmd, typed)
+	return confirmLines(confirmLead, cmd, typed)
 }
 
-// confirmLines is the confirming command cmd with the arguments it repeats,
-// its directory or file last, and how to use it.
-func confirmLines(cmd string, typed typedArgs) string {
+const confirmLead = "To download what the plan above says, type the controller's name:"
+
+// confirmLines is the command cmd with the arguments it repeats, its
+// directory or file last, under a line (lead) that says what it is for.
+func confirmLines(lead, cmd string, typed typedArgs) string {
 	note := ""
 	if typed.agent != "" {
 		cmd += " --agent " + commandArg(goruntime.GOOS, agentURL(typed.agent))
@@ -931,7 +933,7 @@ func confirmLines(cmd string, typed typedArgs) string {
 	if typed.dir != "" {
 		cmd += " " + commandArg(goruntime.GOOS, typed.dir)
 	}
-	return "\n  To download what the plan above says, type the controller's name:\n    " + cmd + "\n" + note
+	return "\n  " + lead + "\n    " + cmd + "\n" + note
 }
 
 // commandArg quotes s for a command someone pastes: double quotes on

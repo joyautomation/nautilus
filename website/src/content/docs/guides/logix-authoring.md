@@ -1801,18 +1801,19 @@ naut logix download --yes --program-mode --project line --confirm DemoLine --pla
 The first uploads the controller, prints the plan and sends nothing (exit
 status 2). The plan names the controller (name, processor, serial, mode) and
 the file, and then what the download does: what only the controller has and
-**loses** (programs, routines, tags, types, modules), what the file has
+**loses** (tasks, programs, routines, tags, types, modules), what the file has
 otherwise, the online edits pending on the controller, the tags that are
 forced, and how many tags differ in their value alone. Every tag starts at
 the file's value. An export does not say whether forces are enabled, and the
-plan says so. It ends with the second command.
+plan says so. Source-protected code can't be read: the plan says whether the
+file has the same one, another one, or none. It ends with the second command.
 
 The plan also keeps what is on the controller now, as an ACD with its values,
 and prints where: `$XDG_STATE_HOME/nautilus/<project>/logix-before/`
 (`~/.local/state/...` without that variable), or the directory `--keep` names.
 The second command keeps a fresh one right before it sends, says where it is
-when it ends, and sends nothing when it can't write it. To go back, download
-that file.
+when it ends, and sends nothing when it can't write it. It ends with
+the command that plans putting that file back.
 
 The token (`--plan`) holds for 15 minutes, and only for this file, these
 options and the controller as the plan read it: its logic, modules, tag set,
@@ -1824,15 +1825,22 @@ new plan and its command, sends nothing and exits with status 1.
 The plan is refused, and no token lets it through, when:
 
 - the controller, or the file, is a safety project: use Logix Designer;
-- the file is for another processor, or `target.logix.serial` pins another
+- the file is for another processor (a controller with no project is asked for
+  its own), or `target.logix.serial` pins another
   unit;
 - online edits are pending on the controller, unless you pass
   `--discard-edits`;
 - the controller holds a project of another name than the file's, unless you
-  name it with `--replaces NAME`.
+  name it with `--replaces NAME`. This also lets a file of another name go to
+  the controller your `target.logix.controller` names.
 
 A controller with no project has nothing to lose: the plan says so, and its
-token still covers the file and the unit.
+token still covers the file and the unit. This case has not been tried on a
+real controller, and the plan says that too.
+
+When the controller's mode can't be read, the plan tells you to take it that it
+runs and stops. If it can be read before the send and the controller runs, the
+download is refused and you plan again.
 
 It needs `--project <dir>`: a project whose `target.logix` names the
 controller (`controller:` is the ACD's name, `comm-path:` is where it goes; a

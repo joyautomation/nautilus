@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -186,7 +187,7 @@ func TestACDPlanTokenGoesStale(t *testing.T) {
 		"not allowed":                   {do: func(_ *fakeAgent, o *Options, _ *ACDDownload) { o.ByFlags = ByFlagsRefused }, says: "target.logix.downloads"},
 		"almost too old":                {late: planMaxAge},
 		"too old":                       {late: planMaxAge + time.Second, says: "made 15m1s ago"},
-		"from the future":               {late: -planMaxAge - time.Second, says: "a plan is good for"},
+		"from the future":               {late: -planMaxAge - time.Second, says: "made later than this computer"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			downloadClock = func() time.Time { return start }
@@ -237,6 +238,8 @@ func TestACDPlanRefusals(t *testing.T) {
 		"the same project":                        {},
 		"a safety controller":                     {up: []string{`<Program Name="P"`, safety}, says: []string{"the controller is a safety controller"}},
 		"a safety project":                        {file: []string{`<Program Name="P"`, safety}, says: []string{"backup.ACD is a safety controller's project"}},
+		"a safety processor":                      {up: []string{"1756-L85E", "1756-L84ES"}, says: []string{"the controller is a safety controller"}},
+		"a file for one":                          {file: []string{"1756-L85E", "1756-L84ES"}, says: []string{"backup.ACD is a safety controller's project"}},
 		"another processor":                       {file: []string{"1756-L85E", "1756-L84E"}, says: []string{"the controller is a 1756-L85E, and this project is for a 1756-L84E"}},
 		"pending edits":                           {up: []string{"<STContent>", edit}, says: []string{"online edits are pending on the controller in P/Main", "--discard-edits"}},
 		"pending edits, discarded":                {up: []string{"<STContent>", edit}, d: ACDDownload{DiscardEdits: true}},
@@ -303,6 +306,97 @@ func TestACDPlanOfAnEmptyController(t *testing.T) {
 	}
 }
 
+// A source-protected item the file has too is not lost, one that differs is
+// replaced, one only the file has is new, and another one is another plan.
+func TestACDPlanProtectedItems(t *testing.T) {
+	was := downloadClock
+	t.Cleanup(func() { downloadClock = was })
+	downloadClock = func() time.Time { return time.Unix(1_800_000_000, 0) }
+	block := func(code string) []string {
+		return []string{"</DataTypes>", `</DataTypes><AddOnInstructionDefinitions><EncodedData EncodedType="AddOnInstructionDefinition" Name="Prot" Revision="1.0">` + code + `</EncodedData></AddOnInstructionDefinitions>`}
+	}
+	routine := func(code string) []string {
+		return []string{"</Routines>", `<EncodedData EncodedType="Routine" Name="Sec" Type="RLL">` + code + `</EncodedData></Routines>`}
+	}
+	const same = "the file has what the controller has"
+	for name, c := range map[string]struct {
+		up, file []string
+		want     string
+	}{
+		"block on both":            {block("QUJD"), block("QUJD"), same},
+		"block differs":            {block("QUJD"), block("WFla"), "REPLACED, the file has it otherwise (upload: the controller, project: the file): 1\n    aoi Prot: source-protected"},
+		"block only here":          {block("QUJD"), nil, "LOST, only on the controller: 1\n    aoi Prot\n"},
+		"block only in the file":   {nil, block("QUJD"), "new, only in the file: 1\n    aoi Prot (source-protected)\n"},
+		"routine on both":          {routine("QUJD"), routine("QUJD"), same},
+		"routine differs":          {routine("QUJD"), routine("WFla"), "REPLACED, the file has it otherwise (upload: the controller, project: the file): 1\n    routine P/Sec: source-protected"},
+		"routine only here":        {routine("QUJD"), nil, "LOST, only on the controller: 1\n    routine P/Sec\n"},
+		"routine only in the file": {nil, routine("QUJD"), "new, only in the file: 1\n    routine P/Sec (source-protected)\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, o := acdAgent(t, swapped(t, acdUp, c.up...))
+			d := ACDDownload{File: "backup.ACD", Raw: []byte(swapped(t, acdUp, c.file...))}
+			o, p := acdConfirmed(t, f, o, d)
+			got := strings.Join(p.Lines(), "\n")
+			if !strings.Contains(got, c.want) || c.want != same && strings.Contains(got, same) {
+				t.Errorf("want %q:\n%s", c.want, got)
+			}
+			if c.up == nil {
+				return
+			}
+			f.running = []byte(strings.Replace(string(f.running), "QUJD", "R0hJ", 1))
+			if p, err := PlanACD(context.Background(), o, d); err != nil || p.Confirm() == nil {
+				t.Errorf("the controller's protected code changed: %v, confirmed", err)
+			}
+		})
+	}
+}
+
+// What an empty controller is comes from its identity.
+func TestACDPlanEmptyControllersProcessor(t *testing.T) {
+	for product, c := range map[string]struct{ file, says string }{
+		"1756-L85E":                  {"1756-L85E", ""},
+		"1756-L85E/B":                {"1756-L85E", ""},
+		"1756-L85EK":                 {"1756-L85E", ""},
+		"1769-L33ER/A LOGIX5333ER":   {"1769-L33ER", ""},
+		"Emulate 5580 Controller":    {"1756-L85E", ""},
+		"5069-L310ER":                {"1756-L85E", "the controller is a 5069-L310ER, and this project is for a 1756-L85E"},
+		"1769-L33ERM/A LOGIX5333ERM": {"1769-L33ER", "the controller is a 1769-L33ERM/A"},
+		"1756-L84ES/B":               {"1756-L84ES", "safety"},
+	} {
+		f, o := acdAgent(t, "")
+		f.running, f.identity.ProductName = nil, product
+		p, err := PlanACD(context.Background(), o, ACDDownload{File: "b.ACD", Raw: []byte(swapped(t, acdUp, "1756-L85E", c.file))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.says == "" && p.Refused != "" || !strings.Contains(p.Refused, c.says) {
+			t.Errorf("%s: refused %q, want %q", product, p.Refused, c.says)
+		}
+	}
+	for processor, is := range map[string]bool{"1756-L84ES": true, "1756-L73S": true, "5069-L320ERMS2K": true, "5069-L306ERS2": true, "1756-L85E": false, "1756-L73": false, "5069-L310ER": false, "1769-L33ERM": false} {
+		if safetyCPURe.MatchString(processor) != is {
+			t.Errorf("%s: safety %v", processor, !is)
+		}
+	}
+}
+
+// A long list is cut, with the command that has the rest; the edits and the
+// forces no other command lists are not.
+func TestACDPlanLongLists(t *testing.T) {
+	many := make([]string, planListed+5)
+	for i := range many {
+		many[i] = fmt.Sprintf("item%02d", i)
+	}
+	a := &ACDPlan{DownloadPlan: &DownloadPlan{}, SHA256: strings.Repeat("0", 64), Lost: many}
+	if got := strings.Join(a.Lines(), "\n"); !strings.Contains(got, "… and 5 more") || strings.Contains(got, "item40") {
+		t.Errorf("lost:\n%s", got)
+	}
+	a.Lost, a.Edits, a.Forces, a.FileEdits, a.FileForces = nil, many, many, many, many
+	if got := strings.Join(a.Lines(), "\n"); strings.Contains(got, "more") || strings.Count(got, "item44") != 4 {
+		t.Errorf("edits and forces:\n%s", got)
+	}
+}
+
 // Right before the send: a controller that stopped, or was edited, since the
 // upload its plan rests on.
 func TestACDPlanRecheck(t *testing.T) {
@@ -314,6 +408,17 @@ func TestACDPlanRecheck(t *testing.T) {
 	}
 	if err := p.Recheck(ctx, "Program"); !errors.As(err, new(*ModeChangedError)) {
 		t.Errorf("stopped since: %v", err)
+	}
+	f.modeFails = true
+	_, unread := acdConfirmed(t, f, o, ACDDownload{File: "backup.ACD", Raw: []byte(acdFile(t))})
+	if got := strings.Join(unread.Lines(), "\n"); !strings.Contains(got, "TAKE IT THAT THE CONTROLLER RUNS, AND IT STOPS") {
+		t.Errorf("no mode read:\n%s", got)
+	}
+	if err := unread.Recheck(ctx, "Run"); !errors.As(err, new(*ModeChangedError)) || !strings.Contains(err.Error(), "the plan could not read") {
+		t.Errorf("a controller whose plan never said it stops: %v", err)
+	}
+	if err := unread.Recheck(ctx, "Program"); err != nil {
+		t.Errorf("a stopped one: %v", err)
 	}
 	f.edits += 2
 	if err := p.Recheck(ctx, "Run"); !errors.As(err, new(*ControllerChangedError)) {

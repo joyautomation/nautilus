@@ -469,7 +469,8 @@ ACD needs its plan. Before its tag:
     project outright, and pending online edits unless you pass
     `--discard-edits`; `--replaces NAME` replaces a project of another name.
     What was on the controller is kept as an ACD, and the command says where
-    (`--keep DIR` to choose).
+    (`--keep DIR` to choose). A download to a controller with no project has
+    not been tried on a real one.
 
 After that release, remove this paragraph.
 
