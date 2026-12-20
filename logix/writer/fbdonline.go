@@ -50,7 +50,7 @@ func WriteFBDOnline(src string, opts Options) ([]byte, []CodeValue, []Diag, erro
 			if wired[k+"."+strings.ToLower(s.member)] {
 				continue
 			}
-			vals = append(vals, CodeValue{Scope: t.scope, Tag: l5x.LogixName(t.name), Member: l5x.LogixName(s.member), Value: s.value, Kind: SettingKind, Pin: s.pin, Time: s.time, Call: s.call})
+			vals = append(vals, CodeValue{Scope: t.scope, Tag: l5x.LogixName(t.name), Member: l5x.LogixMemberName(s.member), Value: s.value, Kind: SettingKind, Pin: s.pin, Time: s.time, Call: s.call})
 		}
 	}
 	return w.routine(true), vals, nil, nil

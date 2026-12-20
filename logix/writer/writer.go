@@ -1163,11 +1163,31 @@ func (lw *lowered) checkTagName(name string, external bool, line int) bool {
 // checkNameAs judges name, the one Logix gets, and reports it as shown.
 // prefix is what nautilus's name has ahead of it.
 func (lw *lowered) checkNameAs(shown, name, prefix string, line int, rung string) bool {
-	if word, ok := l5x.OperatorName(name); ok {
+	return lw.checkNameKind(shown, name, prefix, line, rung, false)
+}
+
+// checkMemberName is checkName for a member of a type, which takes every
+// word of the language but TRUE and FALSE.
+func (lw *lowered) checkMemberName(name string, line int) bool {
+	return lw.checkNameKind(name, name, "", line, "", true)
+}
+
+func (lw *lowered) checkNameKind(shown, name, prefix string, line int, rung string, member bool) bool {
+	operator, logixName := l5x.OperatorName, l5x.LogixName
+	if member {
+		operator, logixName = l5x.MemberOperatorName, l5x.LogixMemberName
+	}
+	if word, ok := operator(name); ok {
 		lw.diag(ruleName, line, rung, "%s", operatorWhy(shown, word))
 		return false
 	}
-	name = l5x.LogixName(name)
+	name = logixName(name)
+	// A program's own tag (a prefix) is refused where the text names it
+	// (refuseProgramTagWords).
+	if !member && prefix == "" && l5x.ReservedWord(name) {
+		lw.diag(ruleName, line, rung, "%s", reservedWhy(shown, strings.ToUpper(name)))
+		return false
+	}
 	switch {
 	case !nameRe.MatchString(name):
 		lw.diag(ruleName, line, rung, "%s: a Logix tag name is letters, digits and underscores, starting with a letter or underscore; rename it", shown)

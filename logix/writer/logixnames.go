@@ -2,6 +2,7 @@ package writer
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -19,18 +20,13 @@ import (
 // after it (the document, the code values, the definitions written) the
 // controller's.
 
-// logixTypeWords are the keywords a type or block cannot have for a name
-// because Logix has a type or an instruction of its own there.
+// logixTypeWords are the names a type or block cannot have because Logix
+// has a type or an instruction of its own there (measured on a controller:
+// a type or block called Timer is refused, one called Xic is taken by a type).
 var logixTypeWords = map[string]string{
-	"BOOL": "a type", "INT": "a type", "DINT": "a type", "REAL": "a type", "LREAL": "a type", "STRING": "a type", "FOR": "an instruction",
-}
-
-// logixSTWords are the keywords Logix's structured text has too. A tag may
-// be called one; a statement cannot name it.
-var logixSTWords = map[string]bool{
-	"IF": true, "THEN": true, "ELSIF": true, "ELSE": true, "END_IF": true, "CASE": true, "OF": true, "END_CASE": true,
-	"FOR": true, "TO": true, "BY": true, "DO": true, "END_FOR": true, "WHILE": true, "END_WHILE": true,
-	"REPEAT": true, "UNTIL": true, "END_REPEAT": true, "EXIT": true,
+	"BOOL": "a type", "SINT": "a type", "INT": "a type", "DINT": "a type", "LINT": "a type", "UINT": "a type",
+	"REAL": "a type", "LREAL": "a type", "STRING": "a type", "TIME": "a type", "TIMER": "a type", "COUNTER": "a type",
+	"FOR": "an instruction",
 }
 
 // operatorWhy is why a name made of one of Logix's operators or literals
@@ -39,18 +35,64 @@ func operatorWhy(shown, word string) string {
 	return fmt.Sprintf("%s: on the controller this would be called %s, which Logix reads as its own operator or literal; give it another name", shown, word)
 }
 
-// typeNameWhy is why a type or block of this name is refused, "" when it is
-// not.
+// reservedWhy is why a name that is one of the words Logix refuses for a
+// tag, a type, a block, a parameter or a local (l5x.ReservedWord) is refused.
+func reservedWhy(shown, word string) string {
+	return fmt.Sprintf("%s: on the controller this would be called %s, a word Logix does not take as the name of a tag, type, block, parameter or local; rename it", shown, word)
+}
+
+// typeNameWhy is why a type or block of this name, as a tag's type or a
+// call's, is refused, "" when it is not. A name that is a system type's own
+// (BOOL) is only refused when it was a keyword respelled (Bool_): used as it
+// stands it is the system type.
 func typeNameWhy(name string) string {
 	if word, ok := l5x.OperatorName(name); ok {
 		return operatorWhy(name, word)
 	}
-	if was := l5x.LogixName(name); was != name {
-		if what := logixTypeWords[strings.ToUpper(was)]; what != "" {
-			return fmt.Sprintf("%s: on the controller this would be called %s, which is %s of Logix's own; give it another name", name, strings.ToUpper(was), what)
-		}
+	was := l5x.LogixName(name)
+	if what := logixTypeWords[strings.ToUpper(was)]; what != "" && was != name {
+		return typeWordWhy(name, was, what)
+	}
+	if l5x.ReservedWord(was) {
+		return reservedWhy(name, strings.ToUpper(was))
 	}
 	return ""
+}
+
+// declaredNameWhy is typeNameWhy for a type or block the project declares:
+// there a system type's name (Timer) is refused as it stands too.
+func declaredNameWhy(name string) string {
+	if why := typeNameWhy(name); why != "" {
+		return why
+	}
+	if what := logixTypeWords[strings.ToUpper(name)]; what != "" {
+		return typeWordWhy(name, name, what)
+	}
+	return ""
+}
+
+// standsForSystemType says whether a declared type is the import's stand-in
+// for Logix's own TIMER or COUNTER: the name and every member of the system
+// type's, no other. The project declares it so that a structure can have a
+// member of it; the controller already has the type, and it is not written.
+func standsForSystemType(u *udt) bool {
+	want := map[string][]string{
+		"TIMER":   {"PRE", "ACC", "EN", "TT", "DN"},
+		"COUNTER": {"PRE", "ACC", "CU", "CD", "DN", "OV", "UN"},
+	}[strings.ToUpper(u.Name)]
+	if want == nil || len(u.Members) != len(want) {
+		return false
+	}
+	for _, m := range u.Members {
+		if !slices.ContainsFunc(want, func(w string) bool { return strings.EqualFold(w, m.Name) }) {
+			return false
+		}
+	}
+	return true
+}
+
+func typeWordWhy(name, was, what string) string {
+	return fmt.Sprintf("%s: on the controller this would be called %s, which is %s of Logix's own; give it another name", name, strings.ToUpper(was), what)
 }
 
 // namesForLogix gives everything lowered its name on the controller. It runs
@@ -68,7 +110,7 @@ func (lw *lowered) namesForLogix() {
 		u.Name = l5x.LogixName(u.Name)
 		for i := range u.Members {
 			m := &u.Members[i]
-			m.Name, m.DataType = l5x.LogixName(m.Name), l5x.LogixName(m.DataType)
+			m.Name, m.DataType = l5x.LogixMemberName(m.Name), l5x.LogixName(m.DataType)
 			typ(m.Struct)
 		}
 	}
@@ -154,18 +196,21 @@ func logixLines(lines []string) []string {
 // tags that are one there.
 func (lw *lowered) refuseLogixNames() {
 	for _, t := range sortedStrTypes(lw.usedStr) {
-		if why := typeNameWhy(t.Name); why != "" {
+		if why := declaredNameWhy(t.Name); why != "" {
 			lw.diag(ruleName, t.Line, "", "type %s", why)
 		}
 	}
 	for _, u := range lw.writtenTypes() {
-		if why := typeNameWhy(u.Name); why != "" {
+		if standsForSystemType(u) {
+			continue
+		}
+		if why := declaredNameWhy(u.Name); why != "" {
 			lw.diag(ruleName, u.Line, "", "type %s", why)
 		}
 	}
 	lineOf := func(name string) int { return lw.vars[strings.ToLower(name)].Line }
 	for _, a := range lw.aoiOrder {
-		if why := typeNameWhy(a.Name); why != "" {
+		if why := declaredNameWhy(a.Name); why != "" {
 			lw.diag(ruleName, 0, "", "block %s", why)
 		}
 		lw.refuseSTWords(strings.Join(a.Lines, "\n"), "block "+a.Name, func(string) int { return 0 })
@@ -190,7 +235,7 @@ func (lw *lowered) refuseLogixNames() {
 func (lw *lowered) refuseSTWords(text, where string, lineOf func(string) int) {
 	l5x.EachIdent(text, true, func(name string, member bool) {
 		was := l5x.LogixName(name)
-		if member || was == name || !logixSTWords[strings.ToUpper(was)] {
+		if member || was == name || !l5x.ReservedWord(was) {
 			return
 		}
 		lw.diag(ruleName, lineOf(name), "", "%s", stWordWhy(name, was, where))

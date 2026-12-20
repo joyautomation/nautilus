@@ -304,7 +304,7 @@ message:
 | `logix/array-init` | no array initializers |
 | `logix/init` | an initial value is a literal the tag can carry; an instance's initializer names the block's inputs and outputs, each with a literal of its type |
 | `logix/global-instance` | a global `READ`/`WRITE` instance: a message is a tag of the program that sends it |
-| `logix/name` | at most 40 characters, no consecutive or trailing underscores, judged on the name the controller gets: a program tag `Line_Speed` of program `Line` is `Speed` there, and `Retain_` is `Retain` ([names that are keywords](#names-that-are-iec-keywords)); no name made of a Logix operator or literal (`mod_`, `true_`), no type or block called like one of Logix's own (`Int_`, `For_`), no tag an ST routine names that is a word of Logix's structured text (`if_`), and no two tags that are one on the controller (`retain_` beside `retain`); a generated storage bit (`rt_<rung>_<tag>`) is never shared by two instructions |
+| `logix/name` | at most 40 characters, no consecutive or trailing underscores, judged on the name the controller gets: a program tag `Line_Speed` of program `Line` is `Speed` there, and `Retain_` is `Retain` ([names that are keywords](#names-that-are-iec-keywords)); no name made of a Logix operator or literal (`mod_`, `true_`) but a type's member, none of the 25 words Logix refuses for a tag, type, block, parameter or local (`if_`, `return_`, [names that are keywords](#names-that-are-iec-keywords)), no type or block called like one of Logix's own (`Int_`, `For_`, `Timer`), and no two tags that are one on the controller (`retain_` beside `retain`); a generated storage bit (`rt_<rung>_<tag>`) is never shared by two instructions |
 | `logix/fn` | function contacts are the compares |
 | `logix/operand` | a compare operand is a reference, a literal, or an expression `CMP` can spell |
 | `logix/coil-edge` | an edge coil at the rung's right end may share it with other coils (plain, set, reset, edge) behind a condition, but not with `( RETURN )` and not with a second coil there on its own tag; an edge coil with no condition ahead of it is refused beside other coils |
@@ -659,12 +659,20 @@ its own name. A tag `retain` of program `Line` is `Line_retain_` in the tag
 file. A name you write that way yourself goes to the controller the same
 way.
 
-Seven names stay refused (`logix/name`), because Logix reads them as an
-operator or a literal: `AND`, `OR`, `NOT`, `XOR`, `MOD`, `TRUE` and `FALSE`.
+Logix refuses 25 words as the name of a tag, a data type, an Add-On
+Instruction, one of its parameters or a local tag: `IF`, `THEN`, `ELSIF`, `ELSE`,
+`END_IF`, `FOR`, `TO`, `BY`, `DO`, `END_FOR`, `WHILE`, `END_WHILE`, `REPEAT`,
+`UNTIL`, `END_REPEAT`, `CASE`, `OF`, `END_CASE`, `RETURN`, `EXIT`, `AND`, `OR`,
+`NOT`, `XOR` and `MOD`. A write refuses them (`logix/name`), by name and source
+line, before anything is sent: rename it. A data type or Add-On Instruction
+cannot be called like one of Logix's own types either (`Timer`, `Counter`, `Int`,
+`Real`, `Bool`, `String`, `Dint`, `Lreal`, `Time`, `Sint`, `Lint`, `Uint`).
 
-Which of the other words Logix takes as a name has not been tried on a
-controller one by one. If it refuses one, the project build fails with
-Logix's own message, which names it, before anything is downloaded.
+A data type's member takes every word, these 25 included: a member `Mod_` or
+`And_` in the project is the controller's `Mod` or `And`, and an upload that has
+one imports and writes back as it was. `TRUE` and `FALSE` stay refused as a
+name of any kind, a member's too. Every other word of the language is a name on
+the controller, as it is here.
 
 ### The instruction a box was
 

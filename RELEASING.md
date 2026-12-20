@@ -558,6 +558,8 @@ and checks the right rail. Before its tag:
 
 After that release, remove this paragraph.
 
+`naut logix write` now refuses by name and source line the 25 words Logix refuses as the name of a tag, type, block, parameter or local (`if_`, `return_`, `and_`, … `mod_`), where it used to send them and let the controller's import fail without a line, and a type or block called like one of Logix's own (`Timer`, `Counter`, `Time`, `Sint`, `Lint`, `Uint`, besides the ones it refused before). A type's member may be any word: a member `Mod_` or `And_` is written as `Mod` and `And`, and a project imported from a controller with such a member now writes back the same (it used to be refused, and the type kept as the controller's). `TRUE` and `FALSE` stay refused for every name. A hand-written project that named a tag, type, block, parameter or local like one of the 25 words is refused until it is renamed. Remove this line after that release.
+
 ## Guard rails
 
 The extension's channel logic lives in two scripts that every workflow

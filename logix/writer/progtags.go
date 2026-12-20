@@ -102,7 +102,7 @@ func (lw *lowered) refuseProgramTagWords() {
 	for _, t := range lw.ctrlTags {
 		for _, tags := range []map[string]ProgramTag{lw.opts.ProgramTags, lw.opts.checkTags} {
 			pt, ok := tags[strings.ToLower(t.Name)]
-			if ok && logixSTWords[strings.ToUpper(pt.Name)] && namedIn(lw.stLines, t.Name) {
+			if ok && l5x.ReservedWord(pt.Name) && namedIn(lw.stLines, t.Name) {
 				lw.diag(ruleName, t.Line, "", "%s", stWordWhy(programTagShown(t.Name, pt), pt.Name, "the routine"))
 			}
 		}

@@ -62,3 +62,48 @@ func TestLogixNamesInText(t *testing.T) {
 		}
 	}
 }
+
+// A type's member takes every word but the literals: and_ is its And. Any
+// other name keeps the operators as no name.
+func TestLogixMemberName(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"mod_", "mod"}, {"And_", "And"}, {"not_", "not"}, {"or_", "or"}, {"xor_", "xor"},
+		{"if_", "if"}, {"retain_", "retain"}, {"Speed", "Speed"}, {"Speed_", "Speed_"},
+		{"true_", "true_"}, {"False_", "False_"}, // the literals stay refused
+	} {
+		if got := LogixMemberName(c.in); got != c.want {
+			t.Errorf("LogixMemberName(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	for _, c := range []struct {
+		in string
+		ok bool
+	}{{"mod_", false}, {"and_", false}, {"true_", true}, {"False_", true}, {"retain_", false}} {
+		if _, ok := MemberOperatorName(c.in); ok != c.ok {
+			t.Errorf("MemberOperatorName(%q) = %v, want %v", c.in, ok, c.ok)
+		}
+	}
+	for _, w := range []string{"IF", "end_case", "Return", "xor", "MOD"} {
+		if !ReservedWord(w) {
+			t.Errorf("%s is one of the 25 words", w)
+		}
+	}
+	for _, w := range []string{"retain", "var", "Program", "Continue", "true", "Xic", "timer"} {
+		if ReservedWord(w) {
+			t.Errorf("%s is a name Logix takes", w)
+		}
+	}
+	// In text a member is the member's, whatever else the name is.
+	for _, c := range []struct {
+		st       bool
+		in, want string
+	}{
+		{false, "XIC(t.mod_)GT(t.And_,1)XIC(mod_)", "XIC(t.mod)GT(t.And,1)XIC(mod_)"},
+		{true, "x := t.or_ + t.not_; mod_ := 1;", "x := t.or + t.not; mod_ := 1;"},
+		{false, "XIC(t.true_)", "XIC(t.true_)"},
+	} {
+		if got := LogixNames(c.in, c.st); got != c.want {
+			t.Errorf("LogixNames(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}

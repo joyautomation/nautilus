@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -49,7 +50,7 @@ func spelled(out, fixture string) string {
 }
 
 const kwLib = `TYPE
-«Elsif» : STRING; (* @logix STRING 12 *)
+Short : STRING; (* @logix STRING 12 *)
 «Struct» : STRUCT (* the nested type *)
   «repeat» : REAL := 2.5;
   «while» : BOOL; (* @logix bit: ZZZZZZZZZZHost0.0 *)
@@ -60,20 +61,20 @@ END_STRUCT;
   Sub : «Struct»;
   «case» : ARRAY[0..1] OF «Struct»;
   «program» : ARRAY[0..2] OF INT;
-  «Constant» : «Elsif»;
+  «Constant» : Short;
 END_STRUCT;
 END_TYPE
 `
 
 const kwLadderBlock = `FUNCTION_BLOCK «Retain»
-VAR_INPUT «until» : BOOL; «Var_input» : REAL := 4.5; END_VAR
-VAR_OUTPUT «exit» : BOOL; END_VAR
+VAR_INPUT «array» : BOOL; «Var_input» : REAL := 4.5; END_VAR
+VAR_OUTPUT «bool» : BOOL; END_VAR
 VAR_IN_OUT «type» : «Type»; END_VAR
-VAR «return» : TON; «end_if» : DINT := 3; «Else» : «Struct»; «end_case» : CTU; END_VAR
+VAR «real» : TON; Fi : DINT := 3; Other : «Struct»; «lreal» : CTU; END_VAR
 LD
-  RUNG none «until» «end_case»:CTU(PV := «end_if») ( «exit» )
-  RUNG one «until» «return»:TON(PT := T#3S) ( «exit» )
-  RUNG two «type».Sub.«while» { «end_if» := «type».«function» }
+  RUNG none «array» «lreal»:CTU(PV := Fi) ( «bool» )
+  RUNG one «array» «real»:TON(PT := T#3S) ( «bool» )
+  RUNG two «type».Sub.«while» { Fi := «type».«function» }
 END_LD
 END_FUNCTION_BLOCK
 `
@@ -81,38 +82,38 @@ END_FUNCTION_BLOCK
 const kwSTBlock = `FUNCTION_BLOCK «Continue»
 VAR_INPUT «constant» : REAL; END_VAR
 VAR_OUTPUT «struct» : REAL; END_VAR
-VAR «return» : REAL := 1.25; END_VAR
+VAR «real» : REAL := 1.25; END_VAR
 (* «constant» is the raw value *)
-«struct» := «constant» * «return»; // «return»
+«struct» := «constant» * «real»; // «real»
 END_FUNCTION_BLOCK
 `
 
 const kwLadder = `PROGRAM «Main»
 VAR_EXTERNAL
   «constant» : «Type»; «End_type» : «Type»;
-  «until» : DINT; Line_«else» : REAL; Line_Plain : BOOL; «var» : BOOL; «then» : BOOL; «end_program» : «Elsif»;
+  «array» : DINT; Line_Other : REAL; Line_Plain : BOOL; «var» : BOOL; Thence : BOOL; «end_program» : Short;
 END_VAR
 VAR
-  «return» : TON; «exit» : «Retain»;
-  «while» : BOOL; (* @logix radix: Binary *)
-  «end_for» : BOOL; «END_FUNCTION» : BOOL; «end_case» : BOOL; «end_type» : R_TRIG;
-  «case» : REAL; Cnt : CTU; «function» : READ; «end_while» : DINT; «end_repeat» : ARRAY[0..2] OF TON;
-  «repeat» : «Continue» := («constant» := 9.5);
+  «real» : TON; «bool» : «Retain»;
+  «string» : BOOL; (* @logix radix: Binary *)
+  «dint» : BOOL; «END_FUNCTION» : BOOL; «lreal» : BOOL; «end_type» : R_TRIG;
+  Sel : REAL; Cnt : CTU; «function» : READ; Wend : DINT; Rend : ARRAY[0..2] OF TON;
+  Loopy : «Continue» := («constant» := 9.5);
 END_VAR
 LD
   RUNG «r1» (* «retain» in a comment *)
-    «var» «return»:TON(PT := T#2S) ( «while» )
-  RUNG r2 «constant».Sub.«while» «exit»:«Retain»(«Var_input» := Line_«else», «type» := «constant») ( «then» )
-  RUNG r3 «return».Q +«var» { «until» := «constant».«case»[1].Plain }
-  RUNG r4 «var» «function»:READ(ID := 'line2', VAR_1 := '«retain»', RD_1 := «until») ( Line_Plain )
-  RUNG r5 «var» «end_repeat»[«end_while»]:TON(PT := T#4S) ( «then» )
-  RUNG r5b «var» «end_repeat»[1]:TON(PT := T#5S) ( «then» )
+    «var» «real»:TON(PT := T#2S) ( «string» )
+  RUNG r2 «constant».Sub.«while» «bool»:«Retain»(«Var_input» := Line_Other, «type» := «constant») ( Thence )
+  RUNG r3 «real».Q +«var» { «array» := «constant».«case»[1].Plain }
+  RUNG r4 «var» «function»:READ(ID := 'line2', VAR_1 := '«retain»', RD_1 := «array») ( Line_Plain )
+  RUNG r5 «var» Rend[Wend]:TON(PT := T#4S) ( Thence )
+  RUNG r5b «var» Rend[1]:TON(PT := T#5S) ( Thence )
   RUNG r6 «KEEP»
-  RUNG r7 «repeat»:«Continue»(«constant» := «case»)
-  RUNG r9 (* @logix ONS «var»=«end_for» *) +«var» ( «then» )
-  RUNG r10 (* @logix ONS «end_type»=«END_FUNCTION» *) «var» «then» «end_type»:R_TRIG() { «until» := 4 }
-  RUNG r11 (* @logix OSR «end_case» *) «var» ( P «then» ) ( «end_case» )
-  RUNG r8 { Line_«else» := «repeat».«struct» * «case» }
+  RUNG r7 Loopy:«Continue»(«constant» := Sel)
+  RUNG r9 (* @logix ONS «var»=«dint» *) +«var» ( Thence )
+  RUNG r10 (* @logix ONS «end_type»=«END_FUNCTION» *) «var» Thence «end_type»:R_TRIG() { «array» := 4 }
+  RUNG r11 (* @logix OSR «lreal» *) «var» ( P Thence ) ( «lreal» )
+  RUNG r8 { Line_Other := Loopy.«struct» * Sel }
 END_LD
 END_PROGRAM
 `
@@ -121,14 +122,14 @@ const kwST = `PROGRAM «Main»
 VAR_EXTERNAL
   «constant» : «Type»; «type» : DINT; Line_«struct» : REAL; «var» : BOOL;
 END_VAR
-VAR «return» : TON; «function» : DINT; «end_var» : «Continue» := («constant» := 9.5); END_VAR
+VAR «real» : TON; «function» : DINT; «end_var» : «Continue» := («constant» := 9.5); END_VAR
 (* «constant» stays in a comment,
    over two lines *)
 IF «var» AND «constant».Sub.«while» THEN // «var» too
   «type» := «constant».«case»[«function»].Plain + 1;
   Line_«struct» := «constant».Sub.«repeat»;
 END_IF;
-«return»(IN := «var», PT := T#2S);
+«real»(IN := «var», PT := T#2S);
 «end_var»(«constant» := Line_«struct»);
 Line_«struct» := «end_var».«struct»;
 END_PROGRAM
@@ -136,23 +137,23 @@ END_PROGRAM
 
 const kwFBD = `PROGRAM «Main»
 VAR_EXTERNAL
-  «var» : BOOL; «constant» : «Type»; Line_«else» : REAL; «until» : REAL; «end_struct» : «Continue»;
+  «var» : BOOL; «constant» : «Type»; Line_Other : REAL; «array» : REAL; «end_struct» : «Continue»;
 END_VAR
 VAR
-  «return» : TON := (PT := T#2S); «repeat» : «Continue» := («constant» := 9.5);
-  «while» : BOOL; (* @logix radix: Binary *)
-  «case» : REAL := 1.5; «program» : ARRAY[0..2] OF REAL;
+  «real» : TON := (PT := T#2S); Loopy : «Continue» := («constant» := 9.5);
+  «string» : BOOL; (* @logix radix: Binary *)
+  Sel : REAL := 1.5; «program» : ARRAY[0..2] OF REAL;
 END_VAR
 FBD
   NETWORK
-  «return»(IN := «var»)
-  «while» := «return».Q
+  «real»(IN := «var»)
+  «string» := «real».Q
   NETWORK
-  «repeat»(«constant» := Line_«else»)
-  «until» := «repeat».«struct»
+  Loopy(«constant» := Line_Other)
+  «array» := Loopy.«struct»
   NETWORK
   «end_struct»()
-  «case» := «constant».Sub.«repeat»
+  Sel := «constant».Sub.«repeat»
   NETWORK
   «program»[1] := «end_struct».«struct»
 END_FBD
@@ -168,33 +169,33 @@ type kwRun struct {
 func kwOptions(form func(string) string) Options {
 	one := func(s string) string { return form(s) }
 	tags := map[string]string{}
-	for _, d := range []string{"«constant» «Type»", "«until» DINT", "«type» DINT", "Line_«struct» REAL", "Line_«else» REAL", "Line_Plain BOOL", "«var» BOOL", "«then» BOOL", "«end_program» «Elsif»", "«End_type» «Type»", "«for» DINT", "«end_struct» «Continue»", "«do» REAL", "Line_«do» «Type»", "Other_«end_for» DINT"} {
+	for _, d := range []string{"«constant» «Type»", "«array» DINT", "«type» DINT", "Line_«struct» REAL", "Line_Other REAL", "Line_Plain BOOL", "«var» BOOL", "Thence BOOL", "«end_program» Short", "«End_type» «Type»", "Flagf DINT", "«end_struct» «Continue»", "Flagd REAL", "Line_Flagd «Type»", "Other_«dint» DINT"} {
 		n, typ, _ := strings.Cut(one(d), " ")
 		tags[n] = typ
 	}
 	marked := map[string]ProgramTag{}
 	own := func(name string) string { return l5x.LogixName(one(name)) }
-	marked[strings.ToLower(one("Line_«else»"))] = ProgramTag{"Line", own("«else»")}
+	marked[strings.ToLower(one("Line_Other"))] = ProgramTag{"Line", own("Other")}
 	marked[strings.ToLower(one("Line_«struct»"))] = ProgramTag{"Line", own("«struct»")}
 	marked["line_plain"] = ProgramTag{"Line", "Plain"}
-	marked[strings.ToLower(one("Line_«do»"))] = ProgramTag{"Line", own("«do»")}
-	marked[strings.ToLower(one("Other_«end_for»"))] = ProgramTag{"Other", own("«end_for»")}
+	marked[strings.ToLower(one("Line_Flagd"))] = ProgramTag{"Line", own("Flagd")}
+	marked[strings.ToLower(one("Other_«dint»"))] = ProgramTag{"Other", own("«dint»")}
 	return Options{
 		Controller: "C", Program: "Line", Routine: "R", Tags: tags, ProgramTags: marked, Channels: line2,
 		Libs: []string{one(kwLib), one(kwLadderBlock), one(kwSTBlock)},
 		Inits: map[string]any{
 			one("«constant»"):    map[string]any{one("«function»"): 11, "Sub": map[string]any{one("«repeat»"): 3.5, one("«while»"): true}, one("«program»"): []any{1, 2}, one("«case»"): []any{nil, map[string]any{one("«repeat»"): 8.5}}},
-			one("«until»"):       42,
-			one("Line_«else»"):   6.5,
-			one("Line_«do»"):     map[string]any{one("«function»"): 12},
+			one("«array»"):       42,
+			one("Line_Other"):    6.5,
+			one("Line_Flagd"):    map[string]any{one("«function»"): 12},
 			one("«end_program»"): "text",
 			one("«end_struct»"):  map[string]any{one("«constant»"): 5.5},
-			one("«for»"):         3,
+			one("Flagf"):         3,
 			one("«End_type»"):    nil,
 		},
-		Descs:      map[string]string{one("«until»"): "the count", one("Line_«else»"): "the speed", one("«for»"): "unnamed"},
-		Aliases:    map[string]string{one("«then»"): one("«constant».Sub.«while»")},
-		LogixAttrs: map[string]TagAttrs{one("«until»"): {Radix: "Hex", ExternalAccess: "Read Only", Constant: false}, one("Line_«else»"): {ExternalAccess: "None"}},
+		Descs:      map[string]string{one("«array»"): "the count", one("Line_Other"): "the speed", one("Flagf"): "unnamed"},
+		Aliases:    map[string]string{one("Thence"): one("«constant».Sub.«while»")},
+		LogixAttrs: map[string]TagAttrs{one("«array»"): {Radix: "Hex", ExternalAccess: "Read Only", Constant: false}, one("Line_Other"): {ExternalAccess: "None"}},
 	}
 }
 
@@ -209,7 +210,7 @@ func kwDocument(doc []byte, diags []Diag, err error) (string, error) {
 }
 
 func kwRuns() []kwRun {
-	keep := ld.Verbatim{Text: "AVE(«end_while»,0,«constant».Sub.«repeat»,«case»,3,0);", Operands: []string{"«end_while»", "«constant»", "«case»"}, Reason: "AVE"}
+	keep := ld.Verbatim{Text: "AVE(Wend,0,«constant».Sub.«repeat»,Sel,3,0);", Operands: []string{"Wend", "«constant»", "Sel"}, Reason: "AVE"}
 	ladder := strings.Replace(kwLadder, "«KEEP»", "(* "+keep.Pragma()+" *)", 1)
 	js := func(v any, err error) (string, error) {
 		if err != nil {
@@ -253,7 +254,7 @@ func kwRuns() []kwRun {
 		}},
 		kwRun{"Write under the program's own name", func(f func(string) string, o Options) (string, error) {
 			o.Program, o.Controller, o.ProgramTags = "", "", nil
-			return kwDocument(Write(f(strings.NewReplacer("«Main»", "«Return»", "Line_«else»", "«do»").Replace(ladder)), o))
+			return kwDocument(Write(f(strings.NewReplacer("«Main»", "«Real»", "Line_Other", "Flagd").Replace(ladder)), o))
 		}},
 		kwRun{"WriteRoutine FBD", func(f func(string) string, o Options) (string, error) {
 			return kwDocument(WriteRoutine("p.fbd", f(kwFBD), o))
@@ -273,14 +274,14 @@ func kwRuns() []kwRun {
 		}},
 		kwRun{"FBD against an upload", func(f func(string) string, o Options) (string, error) {
 			name := func(s string) string { return l5x.LogixName(f(s)) }
-			o.Upload = &UploadTags{controller: map[string]string{}, programs: map[string]map[string]string{"line": {strings.ToLower(name("«else»")): name("«else»")}}}
+			o.Upload = &UploadTags{controller: map[string]string{}, programs: map[string]map[string]string{"line": {strings.ToLower(name("Other")): name("Other")}}}
 			return kwDocument(WriteRoutine("p.fbd", f(kwFBD), o))
 		}},
 	)
 }
 
 func TestKeywordNamesAreWrittenAsTheControllerHasThem(t *testing.T) {
-	fixture := kwLib + kwLadderBlock + kwSTBlock + kwLadder + kwST + kwFBD + "«for» «do» «end_for» «Return» «end_struct»"
+	fixture := kwLib + kwLadderBlock + kwSTBlock + kwLadder + kwST + kwFBD + "Flagf Flagd «dint» «Real» «end_struct»"
 	for _, r := range kwRuns() {
 		t.Run(r.name, func(t *testing.T) {
 			want, err := r.out(ordinaryForm, kwOptions(ordinaryForm))
@@ -367,7 +368,7 @@ func TestNamesLogixDoesNotTake(t *testing.T) {
 		{"an operator, ladder", "p.ld", ladder("Mod_ : BOOL;", "( Mod_ )"), "", "Mod_: on the controller this would be called MOD" + operator},
 		{"an operator, ST", "p.st", text("true_ : BOOL;", "true_ := a;"), "", "true_: on the controller this would be called TRUE" + operator},
 		{"an operator, FBD", "p.fbd", chart("and_ : BOOL;", "and_ := a"), "", "and_: on the controller this would be called AND" + operator},
-		{"a member", "p.ld", ladder("t : T;", "( t.not_ )"), "TYPE T : STRUCT\n not_ : BOOL;\nEND_STRUCT;\nEND_TYPE\n", "not_: on the controller this would be called NOT" + operator},
+		{"a member that is a literal", "p.ld", ladder("t : T;", "( t.true_ )"), "TYPE T : STRUCT\n true_ : BOOL;\nEND_STRUCT;\nEND_TYPE\n", "true_: on the controller this would be called TRUE" + operator},
 		{"a type", "p.ld", ladder("t : Dint_;", "( t.x )"), "TYPE Dint_ : STRUCT\n x : BOOL;\nEND_STRUCT;\nEND_TYPE\n", "type Dint_: on the controller this would be called DINT, which is a type of Logix's own"},
 		{"a type, FBD", "p.fbd", chart("t : Real_;", "t.x := a"), "TYPE Real_ : STRUCT\n x : BOOL;\nEND_STRUCT;\nEND_TYPE\n", "t: type Real_: on the controller this would be called REAL, which is a type of Logix's own"},
 		{"an array's type, FBD", "p.fbd", chart("t : ARRAY[0..3] OF Real_;", "t[1].x := a"), "TYPE Real_ : STRUCT\n x : BOOL;\nEND_STRUCT;\nEND_TYPE\n", "t: type Real_: on the controller this would be called REAL, which is a type of Logix's own"},
@@ -375,7 +376,7 @@ func TestNamesLogixDoesNotTake(t *testing.T) {
 		{"a block", "p.ld", ladder("b : For_;", "b:For_()"), block("For_"), "block For_: on the controller this would be called FOR, which is an instruction of Logix's own"},
 		{"a word of ST", "p.st", text("If_ : BOOL;", "If_ := a;\nIf_ := If_;"), "", "If_: on the controller this would be called If, which Logix's structured text reads as a word of its own, and the routine names it in structured text"},
 		{"a word of ST, a program's own tag", "p.st", "PROGRAM P\nVAR_EXTERNAL\n  a : BOOL; Line_by_ : DINT;\nEND_VAR\nIF a THEN Line_by_ := Line_by_ + 1; END_IF;\nEND_PROGRAM\n", "", "Line_by_ (program Line's tag By): on the controller this would be called By, which Logix's structured text reads as a word of its own, and the routine names it in structured text"},
-		{"a word of ST in a block", "p.ld", ladder("b : B;", "b:B()"), strings.ReplaceAll(block("B"), "x", "to_"), "to_: on the controller this would be called to, which Logix's structured text reads as a word of its own, and block B names it in structured text"},
+		{"a word of ST in a block", "p.ld", ladder("b : B;", "b:B()"), strings.ReplaceAll(block("B"), "x", "to_"), "to_: on the controller this would be called TO, a word Logix does not take as the name of a tag, type, block, parameter or local; rename it"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var libs []string
@@ -412,10 +413,21 @@ func TestNamesLogixDoesNotTake(t *testing.T) {
 	if _, diags, err := WriteRoutine("p.st", src, Options{Controller: "C", Program: "Line", ProgramTags: tags}); err != nil || len(diags) > 0 {
 		t.Errorf("a program's tag the text does not name: %v\n%s", err, joinDiags(diags))
 	}
-	// On a rung, and as a member in ST, such a word is a name like any other.
-	for path, src := range map[string]string{"p.ld": ladder("if_ : BOOL;", "( if_ )"), "p.st": text("t : T;", "t.to_ := a;")} {
-		if _, diags, err := WriteRoutine(path, src, Options{Controller: "C", Libs: []string{"TYPE T : STRUCT\n to_ : BOOL;\nEND_STRUCT;\nEND_TYPE\n"}}); err != nil || len(diags) > 0 {
+	// As a member, such a word is a name like any other, in ST and on a rung,
+	// the operators included.
+	for path, src := range map[string]string{
+		"p.st": text("t : T;", "t.to_ := a;\nt.mod_ := a;"),
+		"p.ld": ladder("t : T;", "( t.and_ )"),
+	} {
+		lib := "TYPE T : STRUCT\n to_ : BOOL; mod_ : BOOL; and_ : BOOL;\nEND_STRUCT;\nEND_TYPE\n"
+		doc, diags, err := WriteRoutine(path, src, Options{Controller: "C", Libs: []string{lib}})
+		if err != nil || len(diags) > 0 {
 			t.Errorf("%s: %v\n%s", path, err, joinDiags(diags))
+		}
+		for _, bad := range []string{"to_", "mod_", "and_", "And_"} {
+			if strings.Contains(string(doc), bad) {
+				t.Errorf("%s: %s is left in what is written", path, bad)
+			}
 		}
 	}
 }
@@ -468,8 +480,8 @@ func TestProgramTagHidesAControllerTagOfItsName(t *testing.T) {
 // The round-trip comparator reads the controller's names, and still sees a
 // tag left under the project's.
 func TestRoundTripOfKeywordNames(t *testing.T) {
-	src := "PROGRAM P\nVAR_EXTERNAL\n  type_ : BOOL; Out : BOOL;\nEND_VAR\nVAR\n  retain_ : TON; var_ : DINT; struct_ : TONR; by_ : CTU;\nEND_VAR\nLD\n" +
-		"  RUNG a type_ retain_:TON(PT := T#2S) ( Out )\n  RUNG b retain_.Q GT(var_, 3) ( S Out )\n  RUNG c type_ struct_:TONR(PT := T#3S, RESET := Out) ( Out )\n  RUNG d type_ by_:CTU(PV := var_, R := type_) ( Out )\nEND_LD\nEND_PROGRAM\n"
+	src := "PROGRAM P\nVAR_EXTERNAL\n  type_ : BOOL; Out : BOOL;\nEND_VAR\nVAR\n  retain_ : TON; var_ : DINT; struct_ : TONR; program_ : CTU;\nEND_VAR\nLD\n" +
+		"  RUNG a type_ retain_:TON(PT := T#2S) ( Out )\n  RUNG b retain_.Q GT(var_, 3) ( S Out )\n  RUNG c type_ struct_:TONR(PT := T#3S, RESET := Out) ( Out )\n  RUNG d type_ program_:CTU(PV := var_, R := type_) ( Out )\nEND_LD\nEND_PROGRAM\n"
 	doc, probs, err := RoundTrip(src, Options{})
 	if err != nil || len(probs) > 0 {
 		t.Fatalf("%v\n%s\n%s", err, strings.Join(probs, "\n"), doc)
@@ -481,6 +493,117 @@ func TestRoundTripOfKeywordNames(t *testing.T) {
 		}
 		if _, probs, err := roundTripAgainst(src, Options{}, []byte(bad)); err != nil || len(probs) == 0 {
 			t.Errorf("%s passes as %s (%v)", r[1], r[0], err)
+		}
+	}
+}
+
+// Which names Logix takes, by kind of name, as measured on a controller (v38):
+// 25 words are refused for a tag, a type, a block, a parameter and a local,
+// a type's member takes every word, every other word of the language is free
+// everywhere, and a type or block cannot have a system type's name. A
+// refusal names the word and what to do; nothing is refused that Logix takes.
+func TestWhichNamesLogixTakesByKind(t *testing.T) {
+	spell := func(w string) string {
+		if st.IsKeyword(w) {
+			return w + "_"
+		}
+		return w
+	}
+	// kinds: the source that declares and uses a name n, and the library it needs.
+	kinds := []struct {
+		name, path string
+		lib, src   func(n string) string
+	}{
+		{"member", "p.ld", func(n string) string { return "TYPE T : STRUCT\n " + n + " : BOOL;\nEND_STRUCT;\nEND_TYPE\n" }, func(n string) string {
+			return "PROGRAM P\nVAR t : T; END_VAR\nLD\n  RUNG r t." + n + " ( t." + n + " )\nEND_LD\nEND_PROGRAM\n"
+		}},
+		{"controller tag", "p.ld", nil, func(n string) string {
+			return "PROGRAM P\nVAR_EXTERNAL " + n + " : BOOL; END_VAR\nLD\n  RUNG r " + n + " ( " + n + " )\nEND_LD\nEND_PROGRAM\n"
+		}},
+		{"program tag", "p.ld", nil, func(n string) string {
+			return "PROGRAM P\nVAR " + n + " : BOOL; END_VAR\nLD\n  RUNG r " + n + " ( " + n + " )\nEND_LD\nEND_PROGRAM\n"
+		}},
+		{"type", "p.ld", func(n string) string { return "TYPE " + n + " : STRUCT\n x : BOOL;\nEND_STRUCT;\nEND_TYPE\n" }, func(n string) string {
+			return "PROGRAM P\nVAR t : " + n + "; END_VAR\nLD\n  RUNG r t.x ( t.x )\nEND_LD\nEND_PROGRAM\n"
+		}},
+		{"block", "p.ld", func(n string) string {
+			return "FUNCTION_BLOCK " + n + "\nVAR_INPUT x : BOOL; END_VAR\nVAR_OUTPUT y : BOOL; END_VAR\ny := x;\nEND_FUNCTION_BLOCK\n"
+		}, func(n string) string {
+			return "PROGRAM P\nVAR b : " + n + "; a : BOOL; END_VAR\nLD\n  RUNG r a b:" + n + "() ( a )\nEND_LD\nEND_PROGRAM\n"
+		}},
+		{"parameter", "p.ld", func(n string) string {
+			return "FUNCTION_BLOCK B\nVAR_INPUT " + n + " : BOOL; END_VAR\nVAR_OUTPUT y : BOOL; END_VAR\ny := " + n + ";\nEND_FUNCTION_BLOCK\n"
+		}, func(string) string {
+			return "PROGRAM P\nVAR b : B; a : BOOL; END_VAR\nLD\n  RUNG r a b:B() ( a )\nEND_LD\nEND_PROGRAM\n"
+		}},
+		{"local", "p.ld", func(n string) string {
+			return "FUNCTION_BLOCK B\nVAR_INPUT x : BOOL; END_VAR\nVAR_OUTPUT y : BOOL; END_VAR\nVAR " + n + " : BOOL; END_VAR\n" + n + " := x;\ny := " + n + ";\nEND_FUNCTION_BLOCK\n"
+		}, func(string) string {
+			return "PROGRAM P\nVAR b : B; a : BOOL; END_VAR\nLD\n  RUNG r a b:B() ( a )\nEND_LD\nEND_PROGRAM\n"
+		}},
+	}
+	// refused reports whether the writer refuses name n of the kind, by the
+	// rule for names.
+	refused := func(k int, n string) (bool, string) {
+		c := kinds[k]
+		var libs []string
+		if c.lib != nil {
+			libs = []string{c.lib(n)}
+		}
+		src := c.src(n)
+		_, diags, err := WriteRoutine(c.path, src, Options{Controller: "C", Program: "Line", Libs: libs})
+		if err != nil {
+			t.Fatalf("%s %s: %v", c.name, n, err)
+		}
+		for _, d := range diags {
+			if d.Rule == ruleName {
+				return true, d.Message
+			}
+		}
+		return false, ""
+	}
+	words := strings.Fields("IF THEN ELSIF ELSE END_IF FOR TO BY DO END_FOR WHILE END_WHILE REPEAT UNTIL END_REPEAT CASE OF END_CASE RETURN EXIT AND OR NOT XOR MOD")
+	if len(words) != 25 {
+		t.Fatalf("the list has %d words", len(words))
+	}
+	free := strings.Fields("PROGRAM END_PROGRAM FUNCTION END_FUNCTION FUNCTION_BLOCK END_FUNCTION_BLOCK VAR VAR_INPUT VAR_OUTPUT VAR_IN_OUT VAR_TEMP VAR_GLOBAL VAR_EXTERNAL END_VAR CONTINUE TYPE END_TYPE STRUCT END_STRUCT ARRAY RETAIN CONSTANT")
+	for _, w := range words {
+		for k, c := range kinds {
+			n := spell(strings.ToUpper(w[:1]) + strings.ToLower(w[1:]))
+			got, msg := refused(k, n)
+			if member := c.name == "member"; got == member {
+				t.Errorf("%s %s: refused %v; Logix refuses it for every kind but a member", c.name, n, got)
+			}
+			if got && !strings.Contains(msg, "rename it") && !strings.Contains(msg, "give it another name") {
+				t.Errorf("%s %s: the refusal does not say what to do: %s", c.name, n, msg)
+			}
+		}
+	}
+	for _, w := range free {
+		for k, c := range kinds {
+			n := spell(strings.ToUpper(w[:1]) + strings.ToLower(w[1:]))
+			if got, msg := refused(k, n); got {
+				t.Errorf("%s %s is taken by Logix: %s", c.name, n, msg)
+			}
+		}
+	}
+	// A type or block cannot have a system type's name, whatever else may.
+	for _, w := range []string{"Timer", "Counter", "Time", "Sint", "Lint", "Uint", "Int", "Real", "Bool", "String", "Dint", "Lreal"} {
+		for k, c := range kinds {
+			n := spell(w)
+			got, msg := refused(k, n)
+			if c.name == "type" && slices.Contains([]string{"Time", "Sint", "Lint", "Uint"}, w) {
+				continue // nautilus reads the name as the builtin: no type is declared
+			}
+			if want := c.name == "type" || c.name == "block"; got != want {
+				t.Errorf("%s %s: refused %v, want %v (%s)", c.name, n, got, want, msg)
+			}
+		}
+	}
+	// A type may be called like an instruction.
+	for _, n := range []string{"Xic", "Ons"} {
+		if got, msg := refused(3, n); got {
+			t.Errorf("type %s is taken by Logix: %s", n, msg)
 		}
 	}
 }
