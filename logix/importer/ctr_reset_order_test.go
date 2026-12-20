@@ -16,13 +16,19 @@ import (
 // rungs written back.
 func orderTrip(t *testing.T, rungs ...string) (program string, back []string) {
 	t.Helper()
+	return orderTripPRE(t, "3", rungs...)
+}
+
+// orderTripPRE is orderTrip with the PRE counter K's data holds.
+func orderTripPRE(t *testing.T, kpre string, rungs ...string) (program string, back []string) {
+	t.Helper()
 	var b strings.Builder
 	for i, r := range rungs {
 		b.WriteString(fmt.Sprintf(`<Rung Number="%d" Type="N"><Text><![CDATA[%s]]></Text></Rung>`, i, r))
 	}
 	doc := strings.Replace(enoDoc, "@LOGIC@", enoRLL, 1)
 	doc = strings.Replace(doc, "@MAIN@", `<Routine Name="Main" Type="RLL"><RLLContent>`+b.String()+`</RLLContent></Routine>`, 1)
-	doc = strings.Replace(doc, `<Tag Name="Inst" `, `<Tag Name="K" TagType="Base" DataType="COUNTER" Constant="false" ExternalAccess="Read/Write"><Data Format="Decorated"><Structure DataType="COUNTER"><DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="3"/></Structure></Data></Tag>
+	doc = strings.Replace(doc, `<Tag Name="Inst" `, `<Tag Name="K" TagType="Base" DataType="COUNTER" Constant="false" ExternalAccess="Read/Write"><Data Format="Decorated"><Structure DataType="COUNTER"><DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="`+kpre+`"/></Structure></Data></Tag>
 <Tag Name="T1" TagType="Base" DataType="TIMER" Constant="false" ExternalAccess="Read/Write"><Data Format="Decorated"><Structure DataType="TIMER"><DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="1000"/></Structure></Data></Tag>
 <Tag Name="i" TagType="Base" DataType="DINT" Constant="false" ExternalAccess="Read/Write"/>
 <Tag Name="B" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read/Write"/>
@@ -72,7 +78,8 @@ func TestResetOrderNotFolded(t *testing.T) {
 		{"a counter reset by another bit", []string{"XIC(A)CTU(K,?,?);", "XIC(B)RES(K);"}, []string{"A K:CTU(PV := 3, R := B)\n"}, true, false},
 		{"a counter reset by a bit its rung writes ahead of it", []string{"XIC(A)OTE(B)CTU(K,?,?);", "XIC(B)RES(K);"}, []string{"K:CTU(PV := 3, R := B)"}, false, true},
 		{"a resettable timer read behind its TON", []string{"XIC(X)RES(T1);", "XIC(A)TON(T1,?,?)XIC(T1.DN)OTE(Y);"}, []string{"A T1:TONR(PT := T#1S, Reset := X) ( Y )"}, true, false},
-		{"a preset read behind its block", []string{"MOVE(i,K.PRE);", "XIC(A)CTU(K,?,?);", "XIC(K.DN)GT(K.PRE,2)OTE(Y);"}, []string{"A K:CTU(PV := i) GT(K.PV, 2) ( Y )"}, true, false},
+		// K's own PRE is 3: the MOVE stays a rung that writes the preset variable (movepre-leftovers)
+		{"a preset read behind its block, K with a PRE of 3", []string{"MOVE(i,K.PRE);", "XIC(A)CTU(K,?,?);", "XIC(K.DN)GT(K.PRE,2)OTE(Y);"}, []string{"{ K_PRE := i }", "A K:CTU(PV := K_PRE) GT(K_PRE, 2) ( Y )"}, true, false},
 	} {
 		program, back := orderTrip(t, c.rungs...)
 		for _, w := range c.want {
@@ -86,5 +93,41 @@ func TestResetOrderNotFolded(t *testing.T) {
 		if notDeployable := strings.Contains(program, "NOT deployable"); notDeployable == (c.back || c.split) {
 			t.Errorf("%s: NOT deployable is %v, want %v", c.name, notDeployable, !notDeployable)
 		}
+	}
+}
+
+// With K's own PRE at 0 a MOVE onto it still folds into the call when the
+// rung reads the preset only behind the block.
+func TestResetOrderPresetFoldsAtPREZero(t *testing.T) {
+	rungs := []string{"MOVE(i,K.PRE);", "XIC(A)CTU(K,?,?);", "XIC(K.DN)GT(K.PRE,2)OTE(Y);"}
+	program, back := orderTripPRE(t, "0", rungs...)
+	if !strings.Contains(program, "A K:CTU(PV := i) GT(K.PV, 2) ( Y )") || strings.Contains(program, "NOT deployable") {
+		t.Errorf("want the MOVE folded\n%s", program)
+	}
+	if !slices.Equal(back, rungs) {
+		t.Errorf("written back as %v, want %v", back, rungs)
+	}
+}
+
+// A counter's RES on its own done bit is said, not folded, in an Add-On
+// Instruction's ladder (this rule's reason) and for a counter array element
+// (the older "away from its counter's rung" reason): the lost reset is named,
+// the routine is not complete, and the write-back is refused.
+func TestResetOrderNotFoldedArrayAndAOI(t *testing.T) {
+	why := "the reset of counter %s reads %s after CTU(%s,?,?) writes it"
+	rungs := []string{"XIC(a)CTU(ks[1],?,?);", "XIC(ks[1].DN)RES(ks[1]);"}
+	p := mustImport(t, miniL5X([]string{"a:BOOL", "ks:COUNTER[4]"}, rungs...))
+	src := string(p.Files["Main.ld"])
+	// an array element is not found as the block of its rung, so the older reason says it
+	if !strings.Contains(src, "not imported (RES: ") || !strings.Contains(src, "XIC(ks[1].DN)RES(ks[1]);") || !strings.Contains(src, "NOT deployable") {
+		t.Errorf("array element: the lost reset is not said\n%s", src)
+	}
+	if _, diags, err := writer.Write(src, writer.Options{Controller: "Mini", Libs: libsOf(p)}); err == nil && len(diags) == 0 {
+		t.Errorf("array element: write-back is not refused\n%s", src)
+	}
+	aoi := mustImport(t, pulseAOI("XIC(a)CTU(k,?,?);", "XIC(k.DN)RES(k);"))
+	src = string(aoi.Files["lib/Pulser.ld"])
+	if !strings.Contains(src, "not imported (RES: "+fmt.Sprintf(why, "k", "k.DN", "k")) || !strings.Contains(src, "NOT deployable") {
+		t.Errorf("Add-On Instruction: the lost reset is not said\n%s", src)
 	}
 }
