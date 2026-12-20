@@ -51,8 +51,9 @@ func TestLogixDownloadSendsTheAuditEntryToLogixd(t *testing.T) {
 	f.controllerL5X, f.projectL5X = skid, skid
 	dir := skidProject(t, "allowed")
 	got := map[string]stamp{}
+	args := withACDPlan(t, "--agent", url, "--project", dir, "--yes", "--confirm", "Skid", writeTemp(t, "Skid.ACD", "x"))
 	stampsOf(f, got, nil)
-	if code := runLogixDownload([]string{"--agent", url, "--project", dir, "--yes", "--confirm", "Skid", writeTemp(t, "Skid.ACD", "x")}); code != 0 {
+	if code := runLogixDownload(args); code != 0 {
 		t.Fatalf("exit %d", code)
 	}
 	es := journalOf(t, filepath.Join(dir, "journal"))

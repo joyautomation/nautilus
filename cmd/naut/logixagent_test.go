@@ -39,6 +39,8 @@ type fakeLogixd struct {
 	// controllerL5X, when set, is the export a convert produces: what the
 	// controller "holds" for drift.
 	controllerL5X string
+	// noProject makes an upload answer that the controller holds none.
+	noProject bool
 	// failACDGet makes a GET of an .ACD fail, as a fetch that breaks.
 	failACDGet bool
 	// projectL5X, when set, is the export of a convert whose input is not
@@ -83,6 +85,7 @@ type fakeLogixd struct {
 }
 
 func newFakeLogixd(t *testing.T) (*fakeLogixd, string, func()) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir()) // naut logix download keeps the controller's ACD there
 	f := &fakeLogixd{t: t, files: map[string][]byte{}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.seen = append(f.seen, r.Method+" "+r.URL.Path)
@@ -135,6 +138,9 @@ func newFakeLogixd(t *testing.T) (*fakeLogixd, string, func()) {
 				return
 			}
 			ok(map[string]any{"address": body.Address, "answered": false, "why": "no answer within 2 s"})
+		case r.URL.Path == "/v1/upload-to-new" && f.noProject:
+			w.WriteHeader(409)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": map[string]any{"kind": "operation_failed", "message": "RxE_NOT_FOUND"}})
 		case r.URL.Path == "/v1/upload-to-new":
 			if f.uploadEntered != nil {
 				f.uploadEntered <- struct{}{}

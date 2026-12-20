@@ -41,6 +41,7 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 - The help text in `nautilus.yaml` on downloads confirmed by flags shows the plan token
   they now need: `naut logix deploy --download --yes --confirm NAME --plan TOKEN`.
+  `naut logix download` of an ACD needs one too.
   Download Project to Logix Controller in the editor is unchanged.
 
 ### Fixed
