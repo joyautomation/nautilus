@@ -9,6 +9,7 @@ import (
 
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/lang/lint"
+	"github.com/joyautomation/nautilus/lang/st"
 	"github.com/joyautomation/nautilus/logix/pragma"
 )
 
@@ -973,21 +974,9 @@ func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 			renames[name] = f.name
 		}
 	}
-	text := rewritten
-	if len(renames) > 0 {
-		// A promoted program tag or an escaped keyword: the text follows
-		// the declaration, identifier by identifier.
-		text = identRe.ReplaceAllStringFunc(text, func(tok string) string {
-			i := strings.IndexFunc(tok, func(r rune) bool { return r == '_' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' })
-			if i < 0 {
-				return tok
-			}
-			if to, ok := renames[tok[i:]]; ok {
-				return tok[:i] + to
-			}
-			return tok
-		})
-	}
+	// A promoted program tag, an escaped keyword, a member: the text
+	// follows the declaration, identifier by identifier.
+	text := respellST(rewritten, renames)
 	back := map[string]string{}
 	for from, to := range renames {
 		back[strings.ToLower(to)] = from
@@ -1504,4 +1493,72 @@ func (im *importer) sealedLocals(a *l5x.AddOnInstruction) string {
 		}
 	}
 	return strings.Join(out, ", ")
+}
+
+// respellST follows the declarations in an ST routine's code, identifier by
+// identifier: a tag named in renames (a promoted program tag, an escaped
+// keyword) as its declaration is, and a member after a dot as the member's
+// declaration is (Constant.To is Constant_.To_). Comments and string
+// literals stay byte for byte.
+func respellST(text string, renames map[string]string) string {
+	var b strings.Builder
+	afterDot := false
+	for i := 0; i < len(text); {
+		c := text[i]
+		switch {
+		case c == '/' && i+1 < len(text) && text[i+1] == '/':
+			j := strings.IndexByte(text[i:], '\n')
+			if j < 0 {
+				j = len(text) - i
+			}
+			b.WriteString(text[i : i+j])
+			i += j
+		case st.BlockCommentOpens(text, i):
+			end, _ := st.BlockCommentEnd(text, i)
+			b.WriteString(text[i:end])
+			i = end
+		case c == '\'':
+			j := i + 1
+			for j < len(text) && text[j] != '\'' && text[j] != '\n' {
+				if text[j] == '$' {
+					j++
+				}
+				j++
+			}
+			j = min(j+1, len(text))
+			b.WriteString(text[i:j])
+			i, afterDot = j, false
+		case c >= '0' && c <= '9':
+			j := i
+			for j < len(text) && (text[j] >= '0' && text[j] <= '9' || text[j] >= 'A' && text[j] <= 'Z' || text[j] >= 'a' && text[j] <= 'z' || text[j] == '_' || text[j] == '#') {
+				j++
+			}
+			b.WriteString(text[i:j])
+			i, afterDot = j, false
+		case c == '_' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z':
+			j := i
+			for j < len(text) && (text[j] == '_' || text[j] >= '0' && text[j] <= '9' || text[j] >= 'A' && text[j] <= 'Z' || text[j] >= 'a' && text[j] <= 'z') {
+				j++
+			}
+			word := text[i:j]
+			if afterDot {
+				word = l5x.Ident(word)
+			} else if to, ok := renames[word]; ok {
+				word = to
+			}
+			b.WriteString(word)
+			i, afterDot = j, false
+		case c == '.' && !(i+1 < len(text) && text[i+1] == '.'):
+			b.WriteByte(c)
+			i++
+			afterDot = true
+		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
+			b.WriteByte(c)
+			i++
+		default:
+			b.WriteByte(c)
+			i, afterDot = i+1, false
+		}
+	}
+	return b.String()
 }

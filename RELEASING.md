@@ -465,6 +465,8 @@ After that release, remove this paragraph.
 
 #1999: `naut logix write` gives a tag to every name in a ladder or diagram program's variable list (`VAR A, B : BOOL; END_VAR`, also over several lines, in a program, a block's parameters and locals); it used to write only the last one's tag and say nothing. Deleting one name of such a list in the editor removes only that name and keeps the declaration's type and initial value. Remove this line after that release.
 
+An imported structured-text routine now spells a member named like an IEC keyword as its declaration is (`Constant.To` is `Constant_.To_`), where it used to leave it, so `naut check` failed; a word inside a comment or a string literal is no longer respelled, and `naut logix write` gives back the controller's text. Re-import to get it. Remove this line after that release.
+
 #1894: the first release where a tag-value write to a running Logix
 controller needs `target.logix.writes`. Before its tag:
 
