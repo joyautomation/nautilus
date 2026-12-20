@@ -781,6 +781,9 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 			im.proj.note(owner, -1, "aoi-date", fmt.Sprintf("%s %q is in no shape the Logix writer reads (2026-01-01T00:00:00.000Z): not carried, and the write-back has none", d.what, d.v))
 		}
 	}
+	if _, ok := pragma.LogixSoftwareRevision(a.SoftwareRevision); !ok {
+		im.proj.note(owner, -1, "aoi-software-revision", fmt.Sprintf("SoftwareRevision %q is in no shape the Logix writer reads (v38.01): not carried, and the write-back has none", a.SoftwareRevision))
+	}
 	if p.gap != "" {
 		im.proj.note(owner, -1, "aoi-scan", p.gap)
 	}
@@ -1551,7 +1554,7 @@ func aoiPragmaText(a *l5x.AddOnInstruction, notCarried string) string {
 	at.CreatedBy, at.EditedBy = a.CreatedBy, a.EditedBy
 	at.CreatedDate, _ = pragma.LogixDate(a.CreatedDate)
 	at.EditedDate, _ = pragma.LogixDate(a.EditedDate)
-	at.SoftwareRev = a.SoftwareRevision
+	at.SoftwareRev, _ = pragma.LogixSoftwareRevision(a.SoftwareRevision)
 	at.Description, at.DescriptionSet, at.HeaderSet = a.Description, true, true
 	return at.Text()
 }
