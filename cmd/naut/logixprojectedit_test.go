@@ -116,6 +116,8 @@ func (f *lineController) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch {
+	case r.URL.Path == "/v1/health":
+		ok(map[string]any{"service": "logixd", "checksPlan": true})
 	case r.URL.Path == "/v1/upload-to-new":
 		if f.uploads++; f.uploads == f.failUpload {
 			_, _ = w.Write([]byte(`{"ok":false,"error":{"kind":"operation_failed","message":"no route to the controller"},"events":[]}`))

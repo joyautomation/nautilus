@@ -106,12 +106,14 @@ func (e Event) String() string {
 
 // Error is a failure reported by the agent or the SDK beneath it.
 type Error struct {
-	Kind    string  `json:"kind"`
-	Message string  `json:"message"`
-	Type    string  `json:"type"`
-	Fatal   bool    `json:"fatal"`
-	Status  int     `json:"-"`
-	Events  []Event `json:"-"`
+	Kind    string `json:"kind"`
+	Message string `json:"message"`
+	Type    string `json:"type"`
+	Fatal   bool   `json:"fatal"`
+	// Differs names the facts a plan_mismatch is about (expect.go).
+	Differs []string `json:"differs"`
+	Status  int      `json:"-"`
+	Events  []Event  `json:"-"`
 }
 
 func (e *Error) Error() string {
@@ -281,6 +283,9 @@ type Health struct {
 	// back as a new process since it started: each time, the sessions open
 	// then lost their projects.
 	SDKServiceRestarts int `json:"sdkServiceRestarts"`
+	// ChecksPlan says a download and a mode change compare the Expect they
+	// carry (expect.go). False from an older logixd, which reads past it.
+	ChecksPlan bool `json:"checksPlan"`
 }
 
 func (c *Client) Health(ctx context.Context) (Health, error) {
@@ -332,6 +337,12 @@ type Session struct {
 	Project  string    `json:"project"`
 	OpenedAt time.Time `json:"openedAt"`
 	LastUsed time.Time `json:"lastUsed"`
+	// SHA256 is the hash of the file the SDK opened, taken while it copied
+	// it; "" from a logixd older than v0.24.
+	SHA256 string `json:"sha256"`
+	// Saved is the hash of the file the last Save wrote, "" before one, or
+	// when the agent does not say.
+	Saved string `json:"-"`
 
 	c *Client
 }
@@ -377,6 +388,9 @@ type ConvertResult struct {
 	Output      string `json:"output"`
 	Bytes       int64  `json:"bytes"`
 	DetailedL5X bool   `json:"detailedL5x"`
+	// SHA256 is the hash of the file written, "" when the agent does not
+	// say.
+	SHA256 string `json:"sha256"`
 }
 
 // Convert turns one project file into another by extension: ACD, L5K or
@@ -404,11 +418,19 @@ func (c *Client) CreateProject(ctx context.Context, path string, majorRev uint32
 }
 
 // Save writes the open project back. An empty path saves in place;
-// otherwise it saves as the format the extension names.
+// otherwise it saves as the format the extension names. Saved is then the
+// hash of the file written.
 func (s *Session) Save(ctx context.Context, path string, detailedL5X bool) ([]Event, error) {
-	return s.c.do(ctx, http.MethodPost, s.path("/save"), map[string]any{
+	var r struct {
+		SHA256 string `json:"sha256"`
+	}
+	evs, err := s.c.do(ctx, http.MethodPost, s.path("/save"), map[string]any{
 		"path": path, "force": true, "detailedL5x": detailedL5X,
-	}, nil)
+	}, &r)
+	if err == nil {
+		s.Saved = r.SHA256
+	}
+	return evs, err
 }
 
 // BuildTarget selects what BuildAsync compiles for. It must match the
@@ -586,11 +608,24 @@ func (s *Session) Mode(ctx context.Context) (ControllerMode, error) {
 
 // SetMode changes the controller's mode.
 func (s *Session) SetMode(ctx context.Context, m RequestedMode) (ControllerMode, error) {
+	mode, _, err := s.SetModeExpecting(ctx, m, nil)
+	return mode, err
+}
+
+// SetModeExpecting is SetMode on the controller e describes: another one is
+// refused before it changes (IsPlanMismatch). It answers what the agent
+// compared, as Download does.
+func (s *Session) SetModeExpecting(ctx context.Context, m RequestedMode, e *Expect) (ControllerMode, *PlanChecked, error) {
 	var r struct {
-		Mode string `json:"mode"`
+		Mode  string       `json:"mode"`
+		Check *PlanChecked `json:"check"`
 	}
-	_, err := s.c.doWith(ctx, AuditHeaders(ctx), http.MethodPost, s.path("/mode"), map[string]any{"mode": string(m)}, &r)
-	return ControllerMode(r.Mode), err
+	body := map[string]any{"mode": string(m)}
+	if e != nil {
+		body["expect"] = e
+	}
+	_, err := s.c.doWith(ctx, AuditHeaders(ctx), http.MethodPost, s.path("/mode"), body, &r)
+	return ControllerMode(r.Mode), r.Check, err
 }
 
 // Download sends the whole project to the controller.
@@ -599,9 +634,20 @@ func (s *Session) SetMode(ctx context.Context, m RequestedMode) (ControllerMode,
 // the Logix Designer GUI, the SDK neither changes the mode for you nor
 // checks that it is right, so ensureProgramMode is explicit and off by
 // default: nobody should stop a line by omission.
-func (s *Session) Download(ctx context.Context, ensureProgramMode bool) ([]Event, error) {
-	return s.c.doWith(ctx, AuditHeaders(ctx), http.MethodPost, s.path("/download"),
-		map[string]any{"ensureProgramMode": ensureProgramMode}, nil)
+//
+// The agent compares e with the open project and the controller first, and
+// refuses a difference with nothing changed (IsPlanMismatch). It answers what
+// it compared: nil from a logixd that does not check, or without e.
+func (s *Session) Download(ctx context.Context, ensureProgramMode bool, e *Expect) (*PlanChecked, []Event, error) {
+	body := map[string]any{"ensureProgramMode": ensureProgramMode}
+	if e != nil {
+		body["expect"] = e
+	}
+	var r struct {
+		Check *PlanChecked `json:"check"`
+	}
+	evs, err := s.c.doWith(ctx, AuditHeaders(ctx), http.MethodPost, s.path("/download"), body, &r)
+	return r.Check, evs, err
 }
 
 // UploadToNew uploads what is actually in a controller into a new project

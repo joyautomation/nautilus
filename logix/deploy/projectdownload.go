@@ -273,7 +273,7 @@ func RunProjectDownload(ctx context.Context, o Options, e ProjectDownload) (*Rep
 		}
 	}
 	t0 := time.Now()
-	s, err := c.Open(ctx, acdRel)
+	s, err := openWritten(ctx, c, acdRel, hashOf(acd))
 	if err != nil {
 		return done(err)
 	}
@@ -295,6 +295,7 @@ func RunProjectDownload(ctx context.Context, o Options, e ProjectDownload) (*Rep
 		_ = s.Close(context.Background())
 		return done(err)
 	}
+	rep.sends = s.Saved
 	res, evs, err := s.Build(ctx, logixd.BuildDefault)
 	_ = s.Close(context.Background())
 	if err != nil {

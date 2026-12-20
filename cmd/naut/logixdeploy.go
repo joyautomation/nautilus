@@ -538,6 +538,8 @@ func runLogixDeploy(args []string) (code int) {
 	opts := deploy.Options{
 		Client: logixd.New(*agent, *token), Target: p.target, Mode: mode, ProgramMode: *programMode, ResetValues: *resetValues,
 		Confirm: *confirm, Plan: *planToken, RemoveModules: *removeModules, ChangeModules: *changeModules, RunAfter: *runAfter,
+		RunCommand:   modeCommand(p.dir, typed, true),
+		ModeCommand:  modeCommand(p.dir, typed, false),
 		ByFlags:      flagDownloads(*download, p.downloads),
 		Writes:       writesOf(p.writes),
 		Log:          func(format string, a ...any) { fmt.Printf(format+"\n", a...) },
@@ -910,6 +912,28 @@ func confirmingCommand(p *deploy.DownloadPlan, programMode bool, typed typedArgs
 	}
 	cmd += fmt.Sprintf(" --confirm %s --plan %s", p.Confirmation(), p.Token)
 	return confirmLines(confirmLead, cmd, typed)
+}
+
+// modeCommand puts the project's controller back in Run, or reads its mode:
+// what a download refused after naut had stopped the controller prints.
+func modeCommand(dir string, typed typedArgs, run bool) string {
+	cmd, note := "naut logix mode", ""
+	if run {
+		cmd += " --yes"
+	}
+	if typed.agent != "" {
+		cmd += " --agent " + commandArg(goruntime.GOOS, agentURL(typed.agent))
+	}
+	if typed.tokenFile != "" {
+		cmd += " --token-file " + commandArg(goruntime.GOOS, typed.tokenFile)
+	}
+	if typed.token {
+		note = "\n  Add logixd's token (--token-file <file>, or NAUTILUS_LOGIXD_TOKEN): it is not printed."
+	}
+	if run {
+		cmd += " run"
+	}
+	return cmd + " " + commandArg(goruntime.GOOS, dir) + note
 }
 
 const confirmLead = "To download what the plan above says, type the controller's name:"

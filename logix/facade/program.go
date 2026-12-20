@@ -480,14 +480,16 @@ func deployError(err error) (int, string) {
 		return http.StatusInternalServerError, err.Error()
 	case errors.As(err, &se):
 		return http.StatusConflict, se.Error()
-	case errors.As(err, new(*deploy.KeyswitchError)), errors.As(err, new(*deploy.PlanChangedError)),
+	case errors.As(err, new(*deploy.KeyswitchError)), errors.As(err, new(*deploy.PlanMismatchError)), errors.As(err, new(*deploy.PlanChangedError)),
 		errors.As(err, new(*deploy.ConfirmError)), errors.As(err, new(*deploy.MismatchError)),
 		errors.As(err, new(*deploy.ModulesRemovedError)), errors.As(err, new(*deploy.EmbeddedModuleResetError)),
 		errors.As(err, new(*deploy.RunAfterError)),
 		errors.As(err, new(*deploy.ControllerChangedError)), errors.As(err, new(*deploy.ReadBackError)),
 		errors.As(err, new(*deploy.FlagDownloadsRefusedError)), errors.As(err, new(*deploy.WritesRefusedError)):
 		// Refused before anything was sent (a keyswitch: before the
-		// download, the controller still running; target.logix.downloads
+		// download, the controller still running; a plan mismatch: before
+		// it too, and the message says when naut had stopped the
+		// controller for it; target.logix.downloads
 		// not allowed, #1795; target.logix.writes not allowed, an online
 		// edit).
 		return http.StatusConflict, err.Error()

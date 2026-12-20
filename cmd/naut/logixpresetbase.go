@@ -168,7 +168,7 @@ func (g *presetGuard) settle(rep *deploy.Report, err error) (line, warning strin
 	if errors.As(err, new(*deploy.OutcomeUnknownError)) {
 		return clearedLine(g.dir, inDoubt), ""
 	}
-	if errors.As(err, new(*deploy.StartStateError)) || errors.As(err, new(*deploy.KeyswitchError)) || errors.As(err, new(*deploy.UnchangedError)) {
+	if errors.As(err, new(*deploy.StartStateError)) || errors.As(err, new(*deploy.KeyswitchError)) || errors.As(err, new(*deploy.PlanMismatchError)) || errors.As(err, new(*deploy.UnchangedError)) {
 		b, rerr := deploy.ReadBase(g.dir)
 		if rerr == nil && b != nil && b.HoldPresets(g.was) {
 			if werr := b.Write(g.dir); werr != nil {

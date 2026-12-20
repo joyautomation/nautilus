@@ -1045,7 +1045,7 @@ func runFBDDownload(ctx context.Context, src string, o Options, wopts writer.Opt
 		return done(err)
 	}
 	t0 := time.Now()
-	s, err := c.Open(ctx, acdRel)
+	s, err := openWritten(ctx, c, acdRel, hashOf(acd))
 	if err != nil {
 		return done(err)
 	}
@@ -1063,6 +1063,7 @@ func runFBDDownload(ctx context.Context, src string, o Options, wopts writer.Opt
 		_ = s.Close(context.Background())
 		return done(err)
 	}
+	rep.sends = s.Saved
 	res, evs, err := s.Build(ctx, logixd.BuildDefault)
 	_ = s.Close(context.Background())
 	if err != nil {

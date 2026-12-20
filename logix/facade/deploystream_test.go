@@ -633,6 +633,7 @@ func TestDeployErrorFBDDownloadRefusals(t *testing.T) {
 		{&deploy.ControllerChangedError{Before: deploy.Signal{Counters: "a"}, Now: deploy.Signal{Counters: "b"}}, 409},
 		{&deploy.ControllerChangedError{Unchecked: "the change counters could not be read (timeout)"}, 409},
 		{&deploy.ReadBackError{Diffs: []string{"tag X: gone"}}, 409},
+		{&deploy.PlanMismatchError{Why: "another controller", Stopped: true}, 409},
 		// A project without the controller's embedded Discrete_IO: refused
 		// before anything was sent, like a module removed.
 		{&deploy.EmbeddedModuleResetError{Modules: []string{"Discrete_IO (Embedded, slot 1)"}}, 409},
