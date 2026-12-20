@@ -107,6 +107,10 @@ type DownloadPlan struct {
 	// one side, saying why: nothing says the download leaves it as it is,
 	// so it is refused, --change-modules or not (fail closed).
 	Unread []string `json:"modulesUnread,omitempty"`
+	// Dropped are the data types and Add-On Instructions the controller has
+	// that the project does not send, which the download takes away with
+	// the project it replaces: "Add-On Instruction A, B", "data type C".
+	Dropped []string `json:"definitionsDropped,omitempty"`
 	// Diffs are the logic differences, controller first; nil when they
 	// were not worked out (they come after the build).
 	Diffs []string `json:"diffs"`
@@ -227,6 +231,9 @@ func (p *DownloadPlan) Lines() []string {
 	}
 	if len(p.Removed) > 0 {
 		add("  REMOVED by the download (not in the project): %s", strings.Join(p.Removed, "; "))
+	}
+	if len(p.Dropped) > 0 {
+		add("  DROPPED from the controller by the download (no program of the project uses them; %s): %s", diff.LeftOff, strings.Join(p.Dropped, "; "))
 	}
 	for _, c := range p.Changed {
 		add("  CHANGED by the download, its configuration replaced with the project's (controller → project): %s", c)
@@ -699,6 +706,12 @@ func makePlan(in planInput) *DownloadPlan {
 		p.Controller, p.Processor = c.Name, c.ProcessorType
 		p.Revision = strings.Trim(c.MajorRev+"."+c.MinorRev, ".")
 	}
+	// An FBD or a recorded project's download is built on the controller's
+	// own project and sends no whole document (genRaw is nil): it keeps
+	// every definition it does not send.
+	if !in.empty && in.genRaw != nil {
+		p.Dropped = droppedDefinitions(in.before, in.gen)
+	}
 	have, want := ioModules(in.before), ioModules(in.gen)
 	var keys, same []string
 	for k := range have {
@@ -1069,4 +1082,36 @@ func firstHop(parts []string) string {
 		return parts[1]
 	}
 	return "a bridge"
+}
+
+// droppedDefinitions are the user-defined types and Add-On Instructions the
+// controller has (before) that the project's download sends none of (gen), by
+// kind, in the controller's order: a type only another dropped definition
+// uses is dropped too, and so is a string type.
+func droppedDefinitions(before, gen *l5x.File) []string {
+	if before == nil || before.Controller == nil || gen == nil || gen.Controller == nil {
+		return nil
+	}
+	sent := map[string]bool{}
+	for _, d := range writer.DefinitionsOf(gen.Controller) {
+		sent[strings.ToLower(d.Name)] = true
+	}
+	var aois, types []string
+	for _, d := range writer.DefinitionsOf(before.Controller) {
+		switch {
+		case sent[strings.ToLower(d.Name)]:
+		case d.AOI:
+			aois = append(aois, d.Name)
+		default:
+			types = append(types, d.Name)
+		}
+	}
+	var out []string
+	if len(aois) > 0 {
+		out = append(out, "Add-On Instruction "+strings.Join(aois, ", "))
+	}
+	if len(types) > 0 {
+		out = append(out, "data type "+strings.Join(types, ", "))
+	}
+	return out
 }

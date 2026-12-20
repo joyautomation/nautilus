@@ -356,3 +356,9 @@ func sortItems(items []Item) {
 		return items[i].Name < items[j].Name
 	})
 }
+
+// LeftOff is how the diff and a download's plan say that a definition (a data
+// type or an Add-On Instruction) no program of the project uses stays off
+// the controller: a write or download of the whole project replaces the
+// controller's project, so what the project does not send is gone.
+const LeftOff = "a write of the whole project would leave it off the controller"

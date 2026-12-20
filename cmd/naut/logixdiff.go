@@ -101,9 +101,9 @@ func logixDiffReport(dir string, upRaw []byte, ignoreValues bool) (*diff.Report,
 	if merr != nil {
 		return rep, cause, err
 	}
-	how := "a write of the whole project would leave it off the controller; naut logix import of a fresh upload keeps it as it is (definitions.L5X)"
+	how := diff.LeftOff + "; naut logix import of a fresh upload keeps it as it is (definitions.L5X)"
 	if m.Target != nil && m.Target.Logix != nil && m.Target.Logix.Definitions != nil {
-		how = "a write of the whole project would leave it off the controller: target.logix.definitions.sources does not list it"
+		how = diff.LeftOff + ": target.logix.definitions.sources does not list it"
 	}
 	uf, perr := l5x.Parse(upRaw)
 	if perr != nil || uf.Controller == nil {
