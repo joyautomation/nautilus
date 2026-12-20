@@ -55,6 +55,15 @@ type aoiDef struct {
 	Rungs    []rungOut // ladder body
 	Lines    []string  // ST body
 	ST       bool
+	// tree is the body as the tree writes it, and own the lowering that
+	// wrote it (with the block's source text and name): the body's own text
+	// is checked against the tree again once both are renamed (recheckBody).
+	tree          []string
+	own           *lowered
+	ownSrc        string
+	ownName       string
+	ownSrcComment bool
+	ownLine       int
 	// enableOut: power leaves a call on the definition's EnableOut, so the
 	// call is bare in the rung (finishEnableOut).
 	enableOut bool
@@ -591,17 +600,34 @@ func (lw *lowered) aoiFromST(name, src string, line int) (*aoiDef, bool) {
 	c.blockAllows(name, src)
 	c.cs = &constScope{file: prog, blocks: blocks, libs: libs}
 	params, ok := c.aoiParams(name, vars, line)
+	// The body goes out as its own text where that says what the tree says,
+	// as a program's does (stsource.go).
 	w := &stWriter{lw: c}
+	if !lw.opts.TreeSTBlocks {
+		w.src = newFBSource(src, prog, decl)
+	}
 	stmts := decl.Statements
 	if hasEnableOut(params) && len(stmts) > 0 && isENOPresetST(stmts[0]) {
+		if w.src != nil {
+			var next st.Statement
+			if len(stmts) > 1 {
+				next = stmts[1]
+			}
+			w.src.skip(stmts[0], next)
+		}
 		stmts = stmts[1:] // the importer's `ENO := TRUE;`
 	}
 	w.block(stmts, 0)
+	lines := w.finishSource(name, src)
 	lw.takeBlocksOf(c)
 	if !ok || len(c.diags) > 0 {
 		return nil, false
 	}
-	a := &aoiDef{Name: name, Params: params, Locals: append(c.ctrlTags, c.progTags...), Lines: w.lines, ST: true}
+	a := &aoiDef{Name: name, Params: params, Locals: append(c.ctrlTags, c.progTags...), Lines: lines, ST: true}
+	if w.src != nil {
+		a.tree, a.own, a.ownSrc, a.ownName, a.ownSrcComment = w.tree, c, src, name, len(w.src.coms) > 0
+		a.ownLine = 1 + strings.Count(src[:w.src.b0], "\n")
+	}
 	a.finishEnableOut()
 	_, a.powerOut = powerPins(a.Params)
 	return a, true
@@ -659,9 +685,32 @@ func (a *aoiDef) finishEnableOut() {
 	for i := range a.Rungs {
 		a.Rungs[i].Text = sub(a.Rungs[i].Text)
 	}
-	for i := range a.Lines {
-		a.Lines[i] = sub(a.Lines[i])
+	rename := func(l []string) []string {
+		if len(l) == 0 {
+			return l
+		}
+		return strings.Split(renameENO(strings.Join(l, "\n")), "\n")
 	}
+	a.Lines, a.tree = rename(a.Lines), rename(a.tree)
+}
+
+// renameENO spells every name ENO in ST text EnableOut, as a token: a
+// comment or a string that says ENO is left alone, and so is a member of
+// that name (`x.ENO`).
+func renameENO(text string) string {
+	var b strings.Builder
+	at := 0
+	toks := st.Lex(text)
+	for i, t := range toks {
+		if t.Type != st.TokenIdent || !strings.EqualFold(t.Literal, "ENO") || i > 0 && toks[i-1].Type == st.TokenDot {
+			continue
+		}
+		b.WriteString(text[at:t.Off])
+		b.WriteString("EnableOut")
+		at = t.End
+	}
+	b.WriteString(text[at:])
+	return b.String()
 }
 
 // powerPins picks the pins a ladder rung's power enters and leaves on,
@@ -906,4 +955,15 @@ func (c *rungCtx) calledAgain(e ld.Element) bool {
 func (lw *lowered) blockSourceMissing(name string) bool {
 	src, _ := lw.blockSource(name)
 	return src == ""
+}
+
+// recheckBody checks the block's finished text against the tree's once both
+// are renamed (EnableOut, the controller's names), as a program's is
+// (recheckST), and falls back to the tree's where they differ.
+func (a *aoiDef) recheckBody() {
+	if a.own == nil || stCheckSame(a.Lines, a.tree) {
+		return
+	}
+	a.Lines = a.tree
+	a.own.warnSTSource(a.ownName, a.ownLine, a.ownSrcComment, a.ownSrc)
 }

@@ -1,7 +1,8 @@
 /// <reference types="node" />
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { operandRefs, operandValues, argIdents, annotate, useTypes, offerType, type LdRung } from './ladder.ts';
+import { operandRefs, operandValues, argIdents, annotate, liveLine, liveMembers, useTypes, offerType, type LdRung, type LdElement } from './ladder.ts';
+import { resolveScoped } from './liveResolve.ts';
 
 test('argIdents: the right side of := and =>, never the pin names', () => {
 	assert.deepEqual(argIdents('Reset := ResetFaults, Run => MotorRun, Fault => P101_Fault'), ['ResetFaults', 'MotorRun', 'P101_Fault']);
@@ -135,4 +136,59 @@ test('operandRefs: a method call is no operand; a string keeps its $\' escape; T
 	assert.deepEqual(operandRefs('a.b(x)'), ['x']);
 	assert.deepEqual(operandRefs("'it$'s Fault', Gain"), ['Gain']);
 	assert.deepEqual(operandRefs('T#5S+Gain, T#-5S - Lag'), ['Gain', 'Lag']);
+});
+
+// ── timer / counter blocks, live ────────────────────────────────────────────
+const logixLive = (values: Record<string, unknown>, scope = 'Program:Main') => (label: string) => resolveScoped(values, scope, label);
+const ton: LdElement = { kind: 'fb', inst: 'DwellTmr', type: 'TON', args: '?, ?', pass: true };
+const fmt = (v: unknown) => String(v);
+
+test('Logix TON: DN lights the block, the rung condition (not DN) leaves it', () => {
+	const r = annotate([ton], true, logixLive({ main_dwelltmr: { ACC: 1200, PRE: 5000, DN: false, EN: true, TT: true } }))[0];
+	assert.equal(r.val, false);
+	assert.equal(r.out, true, 'power passes a running timer, though .DN is false');
+	assert.equal(liveLine(r, fmt), '1200 / 5000 ms');
+	const d = annotate([ton], true, logixLive({ main_dwelltmr: { ACC: 5000, PRE: 5000, DN: true } }))[0];
+	assert.equal(d.val, true);
+	assert.equal(liveLine(d, fmt), '5000 / 5000 ms · DN');
+});
+
+test('Logix RTO/CTU with EN false and DN still set: DN lit, no power after the block', () => {
+	for (const type of ['RTO', 'CTU']) {
+		const a = annotate([{ ...ton, type }], false, logixLive({ main_dwelltmr: { ACC: 10, PRE: 10, DN: true } }))[0];
+		assert.equal(a.val, true, type + ' DN lit');
+		assert.equal(a.out, false, type + ' no power after');
+	}
+});
+
+test('Logix counter: no unit; array element, member timer and a controller tag resolve', () => {
+	const ctu: LdElement = { kind: 'fb', inst: 'Parts', type: 'CTU', pass: true };
+	assert.equal(liveLine(annotate([ctu], true, logixLive({ parts: { ACC: 3, PRE: 10, DN: false } }))[0], fmt), '3 / 10');
+	const el: LdElement = { kind: 'fb', inst: 'T[2]', type: 'TON', pass: true };
+	assert.equal(liveLine(annotate([el], true, logixLive({ t: [{}, {}, { ACC: 7, PRE: 9, DN: false }] }))[0], fmt), '7 / 9 ms');
+	const mem: LdElement = { kind: 'fb', inst: 'Pump.T1', type: 'TON', pass: true };
+	assert.equal(liveLine(annotate([mem], true, logixLive({ pump: { T1: { ACC: 1, PRE: 2, DN: false } } }))[0], fmt), '1 / 2 ms');
+});
+
+test('a timer the server does not serve: no values, no power guess, no "undefined"', () => {
+	const a = annotate([ton], true, logixLive({}))[0];
+	assert.equal(a.val, undefined);
+	assert.equal(a.out, true, 'the rung condition still passes');
+	assert.equal(liveLine(a, fmt), '');
+	const half = annotate([ton], true, logixLive({ main_dwelltmr: { ACC: 4 } }))[0];
+	assert.equal(liveLine(half, fmt), '4 / — ms');
+	assert.equal(annotate([ton], undefined, logixLive({}))[0].out, undefined, 'off-line: neutral');
+});
+
+test('a nautilus TON/CTU shows ET/PT, CV/PV the same way and keeps .Q as its output', () => {
+	const t: LdElement = { kind: 'fb', inst: 't1', type: 'TON', args: 'IN := a, PT := T#5S' };
+	const a = annotate([t], true, (l) => ({ 't1.q': false, 't1.et': 250, 't1.pt': 5000 } as Record<string, unknown>)[l.toLowerCase()])[0];
+	assert.equal(a.out, false);
+	assert.equal(liveLine(a, fmt), '250 / 5000 ms');
+	const c: LdElement = { kind: 'fb', inst: 'c1', type: 'CTU' };
+	const b = annotate([c], true, (l) => ({ 'c1.q': true, 'c1.cv': 10, 'c1.pv': 10 } as Record<string, unknown>)[l.toLowerCase()])[0];
+	assert.equal(b.out, true);
+	assert.equal(liveLine(b, fmt), '10 / 10 · Q');
+	assert.equal(liveMembers('MSG', true), undefined);
+	assert.equal(liveMembers('PID', false), undefined);
 });

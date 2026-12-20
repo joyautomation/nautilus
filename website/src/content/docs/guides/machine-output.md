@@ -332,7 +332,7 @@ Within one `schema`, changes are additive; ignore fields you do not know.
 | `comments[]` | Free comments: `line`, `endLine`, `text`. |
 | `line`, `endLine`, `col`, `endCol`, `text` | 1-based positions in the source. Positions are for showing, not for matching. |
 | `rungs[]` | Ladder rungs, in order: `name`, `key`, `comment`, `line`, `endLine`, `pou`, `inline`, `scope`, `noAccess` (a Logix rung's operands at External Access None), `verbatim`, `elements`, `coils`. |
-| `elements[]`, `coils[]`, `legs[]` | Ladder elements: `kind`, `ref`, `neg`, `mode`, `fn`, `args`, `inst`, `type`, `text`, `trig`, `powerIn`, `powerOut`, `legs` (the parallel branches), `inner`. |
+| `elements[]`, `coils[]`, `legs[]` | Ladder elements: `kind`, `ref`, `neg`, `mode`, `fn`, `args`, `inst`, `type`, `text`, `trig`, `powerIn`, `powerOut`, `pass` (a Logix timer or counter block: the rung condition leaves it unchanged, not its `.DN`), `legs` (the parallel branches), `inner`. |
 | `blocks[]` | The `FUNCTION_BLOCK`s of a ladder file: `name`, `line`, `endLine`, `pins`. |
 | `fbTypes[]`, `funcs[]` | Block types the ladder uses: `name`, `detail`, `args`, `prefix`, `user`, `result`, `powerIn`, `powerOut`, `pins` (`name`, `type`, `dir`). |
 | `nodes[]` | FBD nodes: `id`, `kind`, `label`, `type`, `inputs`, `outputs`, `wire`, `layer`, `net`, `exec`, `line`, `src`, `ghost`, `x`, `y`, `init`, `body`. |

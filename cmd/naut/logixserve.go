@@ -346,8 +346,8 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 	dopts, signalAt := sessionOptions(client, p, logf), signalHost(p)
 	dopts.PresetBase = presetBaseOf(dir)
 	// hold records what a verified transfer left on the controller.
-	hold := func(rep *deploy.Report, err error) {
-		line, warning := holdPresets(dir, rep, err)
+	hold := func(g *presetGuard, rep *deploy.Report, err error) {
+		line, warning := g.settle(rep, err)
 		if warning != "" {
 			logf("warning: %s", warning)
 		}
@@ -442,6 +442,7 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			if err != nil {
 				return &deploy.Report{}, err
 			}
+			guard := &presetGuard{dir: dir}
 			rep, err := func() (*deploy.Report, error) {
 				if followManifest(&dopts, &signalAt, fresh) && sess != nil {
 					logf("nautilus.yaml changed: opening the online session again with it")
@@ -458,10 +459,10 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 					}
 					sess = s
 				}
-				return sess.EditBefore(ctx, src, editHook(rec))
+				return sess.EditBefore(ctx, src, guard.before(editHook(rec)))
 			}()
 			rec.editOutcome(rep, err)
-			hold(rep, err)
+			hold(guard, rep, err)
 			return rep, err
 		},
 		Download: func(ctx context.Context, src string, do facade.DownloadOptions, progress func(string)) (*deploy.Report, error) {
@@ -518,9 +519,11 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 					return rec.Intent()
 				}
 			}
+			guard := &presetGuard{dir: dir}
+			o.BeforeDownload = guard.before(o.BeforeDownload)
 			rep, err := deploy.Run(rec.withRef(ctx), src, o)
 			rec.deployOutcome(rep, err)
-			hold(rep, err)
+			hold(guard, rep, err)
 			code = exitOf(err)
 			if err != nil {
 				return rep, err

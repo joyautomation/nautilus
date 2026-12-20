@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/joyautomation/nautilus/logix/logixd"
@@ -95,11 +96,19 @@ func importOnline(ctx context.Context, o Options, rep *Report, im routineImport,
 		}
 		// The SDK's word that the import did not take (a rung that does not
 		// verify, say): nothing changed, unless the controller says else.
+		// With no read of the controller here (refused unset) the SDK's
+		// word is not certain, so the error is not an UnchangedError: a
+		// caller that kept a record aside leaves it cleared.
 		if im.refused == nil {
 			return err
 		}
 		if err := im.refused(wctx, err); err != nil {
-			return err
+			// A refused() that looked and found the routine unchanged is
+			// certain; one that is itself in doubt is not.
+			if ou := (*OutcomeUnknownError)(nil); errors.As(err, &ou) {
+				return err
+			}
+			return &UnchangedError{err}
 		}
 		rep.Applied, rep.Replaced = Online, replaced
 		if im.rungs {

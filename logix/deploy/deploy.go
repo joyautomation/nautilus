@@ -298,7 +298,7 @@ func beforeEdit(hook func(*Report) (string, error), rep *Report, logf func(strin
 	}
 	note, err := hook(rep)
 	if err != nil {
-		return &RecordError{Err: err}
+		return hookRefused(err)
 	}
 	if note = strings.TrimPrefix(note, "; "); note != "" {
 		logf("%s", note)
@@ -315,6 +315,24 @@ func (e *RecordError) Error() string {
 }
 
 func (e *RecordError) Unwrap() error { return e.Err }
+
+// PresetRecordError is a hook's refusal because the project's preset record
+// (logix-base.json) could not be cleared before the transfer: nothing was
+// sent. It is not an audit entry's failure, and is not worded as one.
+type PresetRecordError struct{ Err error }
+
+func (e *PresetRecordError) Error() string { return e.Err.Error() + ": nothing sent" }
+func (e *PresetRecordError) Unwrap() error { return e.Err }
+
+// hookRefused is the error of a BeforeDownload or BeforeEdit hook that
+// refused: the preset guard's own, else an audit entry that was not written.
+func hookRefused(err error) error {
+	var pe *PresetRecordError
+	if errors.As(err, &pe) {
+		return err
+	}
+	return &RecordError{Err: err}
+}
 
 // Signal is one read of Options.ChangeSignal: the vendor and serial of
 // the controller that answered (a serial is unique within one vendor
@@ -1099,7 +1117,7 @@ func downloadBuilt(ctx context.Context, o Options, rep *Report, rel func(string)
 	if o.BeforeDownload != nil {
 		n, err := o.BeforeDownload(rep)
 		if err != nil {
-			return done(&RecordError{Err: err})
+			return done(hookRefused(err))
 		}
 		note = n
 	}

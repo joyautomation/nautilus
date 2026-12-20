@@ -79,6 +79,10 @@ type Item struct {
 	// both sides hold that is no program routine (Fingerprints has those).
 	// "" when nothing can be claimed about a side.
 	UploadSum, ProjectSum string
+	// OlderProjectSum is ProjectSum of an ST Add-On Instruction body as an
+	// older naut wrote it (Piece.Older): what such a naut recorded in a base.
+	// "" when the project's body went out the same then.
+	OlderProjectSum string
 }
 
 // Report is every item compared, in a stable order.
@@ -165,6 +169,9 @@ type Options struct {
 	Extra []Item
 
 	disagree map[string]bool // "kind name" (folded): pieces that carry it differently
+	// older is each ST Add-On Instruction routine's text as the tree writes
+	// it (Piece.Older), by "AOI:Block/Routine" folded.
+	older map[string]string
 	// stubs are the controller tags a PartProgram piece names only as
 	// context (folded): one no piece declares reads REFUSED with
 	// UnrenderedTypes, the piece's cause, never CHANGED.

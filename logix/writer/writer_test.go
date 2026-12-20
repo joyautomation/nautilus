@@ -997,7 +997,7 @@ func TestAddOnInstructionPowerAndST(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(f2.Controller.AOIs) != 1 || f2.Controller.AOIs[0].Routines[0].Type != "ST" || !strings.Contains(f2.Controller.AOIs[0].Routines[0].Text, "Out := (Raw * Gain);") {
+	if len(f2.Controller.AOIs) != 1 || f2.Controller.AOIs[0].Routines[0].Type != "ST" || !strings.Contains(f2.Controller.AOIs[0].Routines[0].Text, "Out := Raw * Gain;") {
 		t.Errorf("ST AOI = %+v", f2.Controller.AOIs)
 	}
 	text := f2.Controller.Programs[0].Routines[0].Text

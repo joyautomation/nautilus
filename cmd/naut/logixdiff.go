@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"flag"
 	"fmt"
 	"os"
@@ -392,7 +393,37 @@ func logixRender(p *logixProject, program, routine string, up *l5x.File, opts *d
 		}
 		return raw, ""
 	}
-	switch t.Language {
+	pieces, why := logixRenderPieces(p, t.Language, wopts, one)
+	// An ST block the project sends as its own text reads EQUIVALENT-TEXT
+	// where the controller holds what an older naut wrote of it: its tree
+	// render, which is a second render only a project with such a block makes.
+	if why == "" && hasSTBlock(pieces) {
+		tree := wopts
+		tree.TreeSTBlocks, tree.Warn = true, nil
+		if older, owhy := logixRenderPieces(p, t.Language, tree, one); owhy == "" && len(older) == len(pieces) {
+			for i := range pieces {
+				if hasSTBlock(pieces[i:i+1]) && !bytes.Equal(older[i].XML, pieces[i].XML) {
+					pieces[i].Older = older[i].XML
+				}
+			}
+		}
+	}
+	return pieces, why
+}
+
+// hasSTBlock says whether a piece holds an Add-On Instruction written in ST.
+func hasSTBlock(pieces []diff.Piece) bool {
+	for _, pc := range pieces {
+		if bytes.Contains(pc.XML, []byte("<AddOnInstructionDefinition ")) && bytes.Contains(pc.XML, []byte(`Type="ST"`)) {
+			return true
+		}
+	}
+	return false
+}
+
+// logixRenderPieces writes the project's pieces with wopts.
+func logixRenderPieces(p *logixProject, language string, wopts writer.Options, one func([]byte, []writer.Diag, error) ([]byte, string)) ([]diff.Piece, string) {
+	switch language {
 	case "st":
 		raw, why := one(writer.WriteST(p.source, wopts))
 		return []diff.Piece{{XML: raw}}, why
