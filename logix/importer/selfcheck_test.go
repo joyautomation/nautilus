@@ -2,7 +2,9 @@ package importer
 
 import (
 	"errors"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -233,26 +235,69 @@ func TestSelfCheckBlockPanicMarksItsOwn(t *testing.T) {
 	}
 }
 
-// The writer refuses an Add-On Instruction whose header has a date not in
-// Logix's shape (a real export's): the block was complete and is not, with
-// the writer's reason.
+// The writer refuses a block. One a program uses was complete and is not,
+// with the writer's reason. One nothing uses goes back as the controller
+// has it (definitions.L5X): noted, and as complete as it was. A refusal
+// of declarations alone, which every write repeats, is noted, and the
+// rungs the writer made are checked as ever.
 func TestSelfCheckWriterRefusesABlock(t *testing.T) {
 	src, libs, _ := conformance(t, "aoi")
 	doc, diags, err := writer.Write(src, writer.Options{Controller: "C", Libs: libs})
 	if err != nil || len(diags) > 0 {
 		t.Fatalf("writer: %v %v", err, diags)
 	}
-	changed := regexp.MustCompile(`CreatedDate="[^"]*"`).ReplaceAllString(string(doc), `CreatedDate="Sat Aug 22 00:00:00 2026"`)
-	p := mustImport(t, []byte(changed))
-	var marked []string
-	for _, n := range p.Notes {
-		if n.Reason == "self-check" {
-			marked = append(marked, n.Owner+": "+n.Why)
+	// a copy of the block that nothing uses
+	def := regexp.MustCompile(`(?s)<AddOnInstructionDefinition Name="MotorStarter".*?</AddOnInstructionDefinition>`).FindString(string(doc))
+	if def == "" {
+		t.Fatal("fixture changed: no MotorStarter definition")
+	}
+	doc = []byte(strings.Replace(string(doc), def, def+"\n"+strings.Replace(def, `Name="MotorStarter"`, `Name="Spare"`, 1), 1))
+	base := mustImport(t, doc)
+	if base.Complete != base.Routines || base.Files["lib/Spare.ld"] == nil {
+		t.Fatalf("fixture changed: %d of %d complete, files %v", base.Complete, base.Routines, slices.Collect(maps.Keys(base.Files)))
+	}
+	refusing := func(d writer.Diag) func([]string, ...string) map[string]writer.BlockWrite {
+		return func(blocks []string, libs ...string) map[string]writer.BlockWrite {
+			out := writer.BlockRungs(blocks, libs...)
+			for b, w := range out {
+				if d.Rung != "" {
+					w.Rungs = nil
+				}
+				w.Diags = append(w.Diags, d)
+				out[b] = w
+			}
+			return out
 		}
 	}
-	want := `the writer refuses this routine: @logix: created-date "Sat Aug 22 00:00:00 2026": use the shape Logix writes`
-	if !strings.Contains(strings.Join(marked, "\n"), want) {
-		t.Errorf("want a self-check note %q, got %q", want, marked)
+	notes := func(p *Project) map[string]string {
+		out := map[string]string{}
+		for _, n := range p.Notes {
+			if n.Reason == "self-check" {
+				out[n.Owner] = n.Why
+			}
+		}
+		return out
+	}
+	withSeam(t, nil, refusing(writer.Diag{Rule: "logix/some-rule", Rung: "r1", Message: "rung r1: no Logix form"}))
+	p := mustImport(t, doc)
+	if lib := string(p.Files["lib/MotorStarter.ld"]); writer.IncompleteImport(lib) == nil {
+		t.Errorf("the block a program uses is not marked:\n%s", lib)
+	}
+	if lib := string(p.Files["lib/Spare.ld"]); writer.IncompleteImport(lib) != nil {
+		t.Errorf("the block nothing uses is marked:\n%s", lib)
+	}
+	n := notes(p)
+	if !strings.Contains(n["AOI:MotorStarter"], "the writer refuses this routine: rung r1: no Logix form [logix/some-rule]") ||
+		!strings.Contains(n["AOI:Spare"], "nothing uses the block, so a write sends it as the controller has it, and its rungs are not checked") {
+		t.Errorf("self-check notes: %q", n)
+	}
+	withSeam(t, nil, refusing(writer.Diag{Rule: "logix/init", Message: "Buf: a string starts empty on this target"}))
+	p = mustImport(t, doc)
+	if p.Complete != p.Routines {
+		t.Errorf("a refusal of declarations marks: %d of %d complete", p.Complete, p.Routines)
+	}
+	if n := notes(p); !strings.Contains(n["AOI:MotorStarter"], "the writer refuses this routine's declarations at every write: Buf: a string starts empty on this target [logix/init]; its rungs are checked") {
+		t.Errorf("self-check notes: %q", n)
 	}
 }
 

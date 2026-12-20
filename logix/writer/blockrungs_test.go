@@ -39,3 +39,25 @@ func checkBlockRungs(t *testing.T, order, libs []string) {
 		t.Errorf("MotorStarter2 not refused for its date: %+v", got["MotorStarter2"])
 	}
 }
+
+// A refusal of declarations alone (Diag.Rung "") comes with the rungs the
+// writer made, so the importer's self-check still compares them: here a
+// library block's string value, refused, and the program's rungs beside
+// it. A block the writer cannot lower gives no rungs, alone or in one pass.
+func TestWrittenRungsBesideADeclarationRefusal(t *testing.T) {
+	block := "FUNCTION_BLOCK Rep\nVAR_INPUT a : BOOL; END_VAR\nVAR_OUTPUT y : BOOL; END_VAR\nVAR Buf : STRING := 'ab'; END_VAR\ny := a;\nEND_FUNCTION_BLOCK\n"
+	prog := "PROGRAM P\nVAR_EXTERNAL\n  a : BOOL; y : BOOL;\nEND_VAR\nVAR\n  r : Rep;\nEND_VAR\nLD\n  RUNG r0 a ( y )\n  RUNG r1 r:Rep(a := a)\nEND_LD\nEND_PROGRAM\n"
+	rungs, diags, err := WrittenRungs(prog, "", "", nil, block)
+	if err != nil || len(diags) != 1 || diags[0].Rule != ruleInit || diags[0].Rung != "" {
+		t.Fatalf("want the string's value refused: %v %v", err, diags)
+	}
+	if len(rungs) == 0 || rungs[0] != (WrittenRung{Text: "XIC(a)OTE(y)", Source: "r0"}) {
+		t.Errorf("rungs %v, want XIC(a)OTE(y) first", rungs)
+	}
+	lad := "FUNCTION_BLOCK Rep\nVAR_INPUT a : BOOL; END_VAR\nVAR_OUTPUT y : BOOL; END_VAR\nVAR Buf : STRING := 'ab'; END_VAR\nLD\n  RUNG r0 a ( y )\nEND_LD\nEND_FUNCTION_BLOCK\n"
+	alone, diags, _ := WrittenRungs("", "Rep", "", nil, lad)
+	one := BlockRungs([]string{"Rep"}, lad)["Rep"]
+	if len(diags) == 0 || len(one.Diags) == 0 || alone != nil || one.Rungs != nil {
+		t.Errorf("a block refused: alone %v %v, one pass %+v", alone, diags, one)
+	}
+}
