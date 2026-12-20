@@ -65,6 +65,9 @@ func TestSpliceMade(t *testing.T) {
 // of ladder).
 func madeDoc(el, rung, st string) []byte {
 	routine := `<Routine Name="Main" Type="ST">` + "\n<STContent>\n<Line Number=\"0\">\n<![CDATA[" + st + "]]>\n</Line>\n</STContent>\n</Routine>"
+	if strings.HasPrefix(st, "<Sheet") {
+		routine = `<Routine Name="Main" Type="FBD">` + "\n<FBDContent SheetSize=\"Letter - 8.5 x 11 in\" SheetOrientation=\"Landscape\">\n" + st + "\n</FBDContent>\n</Routine>"
+	}
 	if rung != "" {
 		routine = `<Routine Name="Main" Type="RLL">` + "\n<RLLContent>\n<Rung Number=\"0\" Type=\"N\">\n<Text>\n<![CDATA[" + rung + "]]>\n</Text>\n</Rung>\n</RLLContent>\n</Routine>"
 	}
@@ -85,6 +88,26 @@ func madeTimer(name, pre, acc string) string {
 		`<DataValueMember Name="DN" DataType="BOOL" Value="0"/>` + "\n</Structure>\n</Data>\n</Tag>"
 }
 
+// madeBlock is an FBD block's backing tag with the members given, and
+// blockSheet a sheet that draws it, each pin named wired from an IRef.
+func madeBlock(name, typ string, members ...string) string {
+	out := `<Tag Name="` + name + `" TagType="Base" DataType="` + typ + `" Constant="false" ExternalAccess="Read/Write">` + "\n" +
+		`<Data Format="Decorated">` + "\n" + `<Structure DataType="` + typ + `">` + "\n"
+	for i := 0; i < len(members); i += 3 {
+		out += `<DataValueMember Name="` + members[i] + `" DataType="` + members[i+1] + `" Value="` + members[i+2] + `"/>` + "\n"
+	}
+	return out + "</Structure>\n</Data>\n</Tag>"
+}
+
+func blockSheet(block, operand string, wired ...string) string {
+	out := `<Sheet Number="1">` + "\n" + `<Block Type="` + block + `" ID="0" X="200" Y="100" Operand="` + operand + `" HideDesc="false"/>` + "\n"
+	for i, pin := range wired {
+		id := fmt.Sprint(i + 1)
+		out += `<IRef ID="` + id + `" X="100" Y="100" Operand="B" HideDesc="false"/>` + "\n" + `<Wire FromID="` + id + `" ToID="0" ToParam="` + pin + `"/>` + "\n"
+	}
+	return out + "</Sheet>"
+}
+
 // What the controller reads of a tag the edit made, after it: one no logic
 // writes holds what was sent, or the edit is in doubt; one a routine writes
 // is said and not compared, but for a preset no logic writes.
@@ -101,6 +124,16 @@ func TestMadeValues(t *testing.T) {
 		"a preset written":      {tag: "P.NewT", sent: madeTimer("NewT", "60000", "0"), read: madeTimer("NewT", "5", "0"), st: "NewT.PRE := 5; TONR(NewT);", said: "tag P.NewT, made by this edit: sent PRE 60000, reads PRE 5; not compared, routine P/Main writes it"},
 		"another type":          {tag: "P.NewD", sent: dintTag("NewD", "500"), read: strings.Replace(dintTag("NewD", "500"), `"DINT"`, `"REAL"`, 2), st: "B := NewD;", bad: "tag P.NewD, made by this edit, is REAL on the controller and was sent as DINT: it was there already"},
 		"another type, written": {tag: "P.NewD", sent: dintTag("NewD", "500"), read: strings.Replace(dintTag("NewD", "500"), `"DINT"`, `"REAL"`, 2), st: "NewD := 3;", bad: "tag P.NewD, made by this edit, is REAL on the controller and was sent as DINT: it was there already"},
+		"a block's setting held": {tag: "P.NewM", sent: madeBlock("NewM", "FBD_MATH", "SourceA", "REAL", "0.0", "SourceB", "REAL", "5.0"), read: madeBlock("NewM", "FBD_MATH", "SourceA", "REAL", "7.0", "SourceB", "REAL", "5.0"), st: blockSheet("ADD", "NewM", "SourceA"),
+			said: "tag P.NewM, made by this edit: sent SourceB 5, reads SourceA 7, SourceB 5; not compared, routine P/Main writes it|tag P.NewM, made by this edit: SourceA not compared, a wire drives it"},
+		"a block's setting dropped": {tag: "P.NewM", sent: madeBlock("NewM", "FBD_MATH", "SourceA", "REAL", "0.0", "SourceB", "REAL", "5.0"), read: madeBlock("NewM", "FBD_MATH", "SourceA", "REAL", "0.0", "SourceB", "REAL", "0.0"), st: blockSheet("ADD", "NewM", "SourceA"),
+			said: "tag P.NewM, made by this edit: sent SourceB 5, reads every member 0; not compared, routine P/Main writes it|tag P.NewM, made by this edit: SourceA not compared, a wire drives it", bad: "tag P.NewM, made by this edit: SourceB 5 → 0 (sent → read), and no wire drives it"},
+		"a block's setting wired": {tag: "P.NewM", sent: madeBlock("NewM", "FBD_MATH", "SourceA", "REAL", "0.0", "SourceB", "REAL", "5.0"), read: madeBlock("NewM", "FBD_MATH", "SourceA", "REAL", "0.0", "SourceB", "REAL", "0.0"), st: blockSheet("ADD", "NewM", "SourceA", "SourceB"),
+			said: "tag P.NewM, made by this edit: sent SourceB 5, reads every member 0; not compared, routine P/Main writes it|tag P.NewM, made by this edit: SourceA not compared, a wire drives it|tag P.NewM, made by this edit: SourceB not compared, a wire drives it"},
+		"a block's preset dropped": {tag: "P.NewT", sent: madeBlock("NewT", "FBD_TIMER", "TimerEnable", "BOOL", "0", "PRE", "DINT", "60000"), read: madeBlock("NewT", "FBD_TIMER", "TimerEnable", "BOOL", "0", "PRE", "DINT", "0"), st: blockSheet("TONR", "NewT", "TimerEnable"),
+			said: "tag P.NewT, made by this edit: sent PRE 60000, reads every member 0; not compared, routine P/Main writes it|tag P.NewT, made by this edit: TimerEnable not compared, a wire drives it", bad: "tag P.NewT, made by this edit: PRE 60000 → 0 (sent → read), and no wire drives it"},
+		"a block's preset wired": {tag: "P.NewT", sent: madeBlock("NewT", "FBD_TIMER", "TimerEnable", "BOOL", "0", "PRE", "DINT", "60000"), read: madeBlock("NewT", "FBD_TIMER", "TimerEnable", "BOOL", "0", "PRE", "DINT", "0"), st: blockSheet("TONR", "NewT", "TimerEnable", "PRE"),
+			said: "tag P.NewT, made by this edit: sent PRE 60000, reads every member 0; not compared, routine P/Main writes it|tag P.NewT, made by this edit: PRE not compared, a wire drives it|tag P.NewT, made by this edit: TimerEnable not compared, a wire drives it"},
 		"gone after the edit":   {tag: "P.NewD", sent: dintTag("NewD", "500"), read: dintTag("Other", "500"), st: "B := NewD;", bad: "tag P.NewD, made by this edit: naut reads no value of it in what was sent or in what the controller holds"},
 	} {
 		t.Run(name, func(t *testing.T) {

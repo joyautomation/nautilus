@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/logix/fbdmap"
 )
 
 // A new program tag an online edit of a recorded project makes: one of the
@@ -237,14 +238,59 @@ func (p *OntoPlan) madeValues(expected, after []byte) (said, bad []string, err e
 			continue
 		}
 		said = append(said, fmt.Sprintf("tag %s, made by this edit: sent %s, reads %s; not compared, routine %s writes it", it.Name, valueText(want.Value), valueText(got.Value), writer))
+		// A setting is still compared: a preset no logic writes, and a
+		// block's input no wire drives.
 		w, _ := want.Value.(map[string]any)
-		for k, pre := range w {
-			if strings.EqualFold(k, "PRE") && !preWrites(code)[strings.ToLower(name)] && !valueCovers(map[string]any{k: pre}, got.Value, want.DataType, types) {
-				bad = append(bad, fmt.Sprintf("tag %s, made by this edit: %s (sent → read), and no logic writes its preset", it.Name, coverDiff(map[string]any{k: pre}, got.Value, want.DataType, types)))
+		pins, wired := blockPins(pg, name)
+		for _, k := range sortedKeys(w, nil) {
+			m, pre := map[string]any{k: w[k]}, strings.EqualFold(k, "PRE")
+			why := "no wire drives it"
+			switch {
+			case wired[strings.ToLower(k)]:
+				said = append(said, fmt.Sprintf("tag %s, made by this edit: %s not compared, a wire drives it", it.Name, k))
+				continue
+			case pre && preWrites(code)[strings.ToLower(name)]:
+				continue
+			case pre && !pins[strings.ToLower(k)]:
+				why = "no logic writes its preset"
+			case !pins[strings.ToLower(k)]:
+				continue
+			}
+			if !valueCovers(m, got.Value, want.DataType, types) {
+				bad = append(bad, fmt.Sprintf("tag %s, made by this edit: %s (sent → read), and %s", it.Name, coverDiff(m, got.Value, want.DataType, types), why))
 			}
 		}
 	}
 	return said, bad, nil
+}
+
+// blockPins are the input pins of the FBD blocks tag name backs in pg, and
+// those a wire drives, folded.
+func blockPins(pg *l5x.Program, name string) (pins, wired map[string]bool) {
+	pins, wired = map[string]bool{}, map[string]bool{}
+	for _, r := range pg.Routines {
+		body, err := l5x.ParseFBD(r)
+		if err != nil {
+			continue
+		}
+		for _, sh := range body.Sheets {
+			ids := map[string]bool{}
+			for _, el := range sh.Elements {
+				if el.Kind == "Block" && strings.EqualFold(el.Operand, name) {
+					ids[el.ID] = true
+					for _, in := range fbdmap.Instrs[strings.ToUpper(el.Type)].Ins {
+						pins[strings.ToLower(in)] = true
+					}
+				}
+			}
+			for _, w := range sh.Wires {
+				if ids[w.ToID] {
+					wired[strings.ToLower(w.ToParam)] = true
+				}
+			}
+		}
+	}
+	return pins, wired
 }
 
 // madeIn is which tags the plan makes doc holds, noted on the plan: an
