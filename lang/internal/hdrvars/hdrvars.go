@@ -60,10 +60,11 @@ func Scan(header string) []Decl {
 		return l
 	}
 	// flush reads the declarations of the section so far. A fragment after
-	// the last `;` is not a declaration and goes.
-	flush := func() {
+	// the last `;` is a declaration only when END_VAR closed the section
+	// (closed), as lang/st reads a last declaration without its `;`.
+	flush := func(closed bool) {
 		text := acc.String()
-		for _, d := range splitDecls(text) {
+		for _, d := range splitSection(text, closed) {
 			for _, p := range parseDecls(d.text) {
 				dec := p.Decl
 				dec.Section = section
@@ -98,7 +99,7 @@ func Scan(header string) []Decl {
 			// Declarations up to END_VAR (if it closes on this line).
 			body := rest
 			closed := false
-			if loc := endVarRe.FindStringIndex(rest); loc != nil {
+			if loc := endVarIndex(rest); loc != nil {
 				body = rest[:loc[0]]
 				rest = rest[loc[1]:]
 				closed = true
@@ -107,12 +108,12 @@ func Scan(header string) []Decl {
 			if !closed {
 				break
 			}
-			flush()
+			flush(true)
 			section = ""
 		}
 	}
 	if section != "" {
-		flush()
+		flush(false)
 	}
 	return out
 }
@@ -124,6 +125,108 @@ func oneLine(s string) string {
 		return s
 	}
 	return strings.Join(strings.Fields(s), " ")
+}
+
+// endVarIndex is endVarRe's first match in s outside a string literal
+// ('x END_VAR' is text, not the end of the section), or nil.
+func endVarIndex(s string) []int {
+	for _, loc := range endVarRe.FindAllStringIndex(s, -1) {
+		if !inString(s, loc[0]) {
+			return loc
+		}
+	}
+	return nil
+}
+
+// inString reports whether offset off of s lies inside a string literal.
+func inString(s string, off int) bool {
+	q := byte(0)
+	for i := 0; i < off && i < len(s); i++ {
+		switch {
+		case q != 0:
+			if s[i] == '$' {
+				i++
+			} else if s[i] == q {
+				q = 0
+			}
+		case s[i] == '\'' || s[i] == '"':
+			q = s[i]
+		}
+	}
+	return q != 0
+}
+
+// nextDeclRe is the start of a declaration on a line: a name followed by a
+// comma or by a `:` that is not `:=`.
+var nextDeclRe = regexp.MustCompile(`^[ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*(?:,|:[^=]|:$)`)
+
+// splitSection splits the text of a section into declarations. Besides the
+// `;` it ends a declaration, as lang/st does, where one has no `;`: at a
+// line that starts the next declaration (`name :` or `name,`) once the one
+// before it has its type, and, when closed (END_VAR followed), at the end.
+func splitSection(text string, closed bool) []declText {
+	out := splitDecls(text)
+	start := 0
+	if n := len(out); n > 0 {
+		start = out[n-1].end
+	}
+	var res []declText
+	// Split each `;`-ended declaration at an unterminated one run into it.
+	for _, d := range out {
+		res = append(res, splitMissing(text, d.start, d.end-1, d.end)...)
+	}
+	// (A literal left open swallows the rest: that is no declaration.)
+	if closed && strings.TrimSpace(text[start:]) != "" && !inString(text, len(text)) {
+		res = append(res, splitMissing(text, start, len(text), len(text))...)
+	}
+	return res
+}
+
+// splitMissing cuts text[from:to] where a declaration ends without its `;`:
+// at a newline, outside a string and any brackets, when what came so far
+// holds a type after its colon and the next line starts a declaration. The
+// last piece ends at end (past the `;`, when there is one).
+func splitMissing(text string, from, to, end int) []declText {
+	var out []declText
+	start := from
+	q := byte(0)
+	depth := 0
+	for i := from; i < to; i++ {
+		c := text[i]
+		switch {
+		case q != 0:
+			if c == '$' {
+				i++
+			} else if c == q {
+				q = 0
+			}
+		case c == '\'' || c == '"':
+			q = c
+		case c == '(' || c == '[':
+			depth++
+		case c == ')' || c == ']':
+			depth--
+		case c == '\n' && depth <= 0:
+			if hasTypeAfterColon(text[start:i]) && nextDeclRe.MatchString(text[i+1:to]) {
+				out = append(out, declText{text: text[start:i], start: start, end: i})
+				start = i + 1
+			}
+		}
+	}
+	return append(out, declText{text: text[start:to], start: start, end: end})
+}
+
+// hasTypeAfterColon: s holds a `:` (not `:=`) with something after it.
+func hasTypeAfterColon(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] == ':' && (i+1 >= len(s) || s[i+1] != '=') {
+			return strings.TrimSpace(s[i+1:]) != ""
+		}
+		if s[i] == ':' {
+			i++
+		}
+	}
+	return false
 }
 
 type declText struct {
@@ -218,7 +321,7 @@ func DeleteSpan(line, name string) (col, endCol int, whole, ok bool) {
 	if m := sectionRe.FindStringIndex(scan); m != nil {
 		scan = strings.Repeat(" ", m[1]) + scan[m[1]:]
 	}
-	if loc := endVarRe.FindStringIndex(scan); loc != nil {
+	if loc := endVarIndex(scan); loc != nil {
 		scan = scan[:loc[0]] + strings.Repeat(" ", len(scan)-loc[0])
 	}
 	for _, d := range splitDecls(scan) {
@@ -260,7 +363,7 @@ func DeleteSpanIn(lines []string, line int, name string) (col, endCol int, whole
 	if m := sectionRe.FindStringIndex(scan); m != nil {
 		scan = strings.Repeat(" ", m[1]) + scan[m[1]:]
 	}
-	if loc := endVarRe.FindStringIndex(scan); loc != nil {
+	if loc := endVarIndex(scan); loc != nil {
 		scan = scan[:loc[0]] + strings.Repeat(" ", len(scan)-loc[0])
 	}
 	cont := false

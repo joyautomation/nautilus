@@ -39,7 +39,16 @@ func TestScanCompactForms(t *testing.T) {
 		{"VAR\n  A\n  , B : DINT;\nEND_VAR", "VAR:A:DINT,VAR:B:DINT"},
 		{"VAR\n  A,\n  B\n  : ARRAY[0..1]\n    OF INT := [1,\n 2];\n  C : INT;\nEND_VAR", "VAR:A:ARRAY[0..1] OF INT,VAR:B:ARRAY[0..1] OF INT,VAR:C:INT"},
 		{"VAR A :\n DINT; B : INT; END_VAR", "VAR:A:DINT,VAR:B:INT"},
-		{"VAR\n  A : DINT\n", ""}, // no `;`: no declaration
+		{"VAR\n  A : DINT\n", ""}, // no `;` and no END_VAR: no declaration
+		// A section with no END_VAR (a header being typed) still gives what it has.
+		{"VAR\n  A : INT;\n", "VAR:A:INT"},
+		// A missing `;`, as lang/st reads it: the next declaration, or END_VAR, ends one.
+		{"VAR\nA : INT\nB : INT;\nEND_VAR", "VAR:A:INT,VAR:B:INT"},
+		{"VAR\nA : INT;\nB : INT\nEND_VAR", "VAR:A:INT,VAR:B:INT"},
+		{"VAR\nA : INT := 1\nB, C : REAL\nD : ARRAY[0..1]\n OF INT\nEND_VAR", "VAR:A:INT,VAR:B:REAL,VAR:C:REAL,VAR:D:ARRAY[0..1] OF INT"},
+		// END_VAR in a string is text.
+		{"VAR\nA : STRING := 'x END_VAR';\nB : INT;\nEND_VAR", "VAR:A:STRING,VAR:B:INT"},
+		{"VAR\nA : STRING := 'it$'s; END_VAR';\nB : INT;\nEND_VAR", "VAR:A:STRING,VAR:B:INT"},
 	}
 	for _, c := range cases {
 		if got := names(Scan(c.src)); got != c.want {
