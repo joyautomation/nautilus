@@ -93,7 +93,7 @@ func TestMidRungCoilSplitsWhereItMust(t *testing.T) {
 		{"coil then edge", []string{"XIC(a)OTE(x)OSR(s,y);"}, "RUNG r0\n    a ( x )\n\n  RUNG r0b (* @logix OSR s *)\n    a ( P y ) ( s )"},
 		// an edge contact on the coil's tag: the writer's one-shot helper
 		// rung would read x ahead of the coil
-		{"edge contact on its tag", []string{"XIC(x)OSR(rt_r1_x,rt_r1_x_Q);", "XIC(a)OTE(x)XIC(rt_r1_x_Q)OTE(y);"}, "RUNG r1\n    a ( x )\n\n  RUNG r1b\n    a +x ( y )"},
+		{"edge contact on its tag", []string{"XIC(x)OSR(rt_r1_x,rt_r1_x_Q);", "XIC(a)OTE(x)XIC(rt_r1_x_Q)OTE(y);"}, "RUNG r1\n    a ( x )\n\n  RUNG r1b (* @logix edge-rung r1 *)\n    a +x ( y )"},
 		// so on a branch of output legs that ends the rung
 		{"edge contact, then legs on its tag", []string{"XIC(x)OSR(rt_r1_x,rt_r1_x_Q);", "XIC(a)XIC(rt_r1_x_Q)[XIC(b) OTE(x) ,XIC(f) OTE(y) ];"}, "RUNG r1\n    a +x b ( x )\n\n  RUNG r1b\n    a +x f ( y )"},
 		// a condition after the last coil drives nothing (Logix will not
@@ -299,7 +299,7 @@ func TestEdgeCoilBesideCoilsImportsAsOneRung(t *testing.T) {
 	}{
 		{"a person's storage bit", []string{"XIC(a)[OSR(s,x) ,OTE(y) ];"}, "RUNG r0 (* @logix OSR s *)\n    a ( P x ) ( s )\n\n  RUNG r0b\n    a ( y )"},
 		{"the output bit written again", []string{"XIC(a)[OSR(rt_r0_x,x) ,OTE(x) ];"}, "RUNG r0\n    a ( P x )\n\n  RUNG r0b\n    a ( x )"},
-		{"the output bit written ahead of it", []string{"XIC(a)[OTE(x) ,OSR(rt_r0_x,x) ];"}, "RUNG r0\n    a ( x )\n\n  RUNG r0b\n    a ( P x )"},
+		{"the output bit written ahead of it", []string{"XIC(a)[OTE(x) ,OSR(rt_r0_x,x) ];"}, "RUNG r0\n    a ( x )\n\n  RUNG r0b (* @logix edge-rung r0 *)\n    a ( P x )"},
 		{"the output bit written again in another case", []string{"XIC(a)[OSR(rt_r0_x,x) ,OTE(X) ];"}, "RUNG r0\n    a ( P x )\n\n  RUNG r0b\n    a ( x )"},
 		{"an element under a variable index beside its array", []string{"XIC(a)[OSR(rt_r0_words_i,words[i]) ,OTE(words[1]) ];"}, "RUNG r0\n    a ( P words[i] )\n\n  RUNG r0b\n    a ( words[1] )"},
 		{"nothing ahead of the branch", []string{"[OSR(rt_r0_x,x) ,OTE(y) ];"}, "RUNG r0 (* @logix verbatim text: '[OSR(rt_r0_x,x) ,OTE(y) ];'"},
@@ -333,7 +333,7 @@ func TestEdgeCoilBesideCoilsAfterAnAOICall(t *testing.T) {
 		t.Errorf("want one rung ending in the edge coil and Z:\n%s", got)
 	}
 	back, diags, err := writer.Write(got, writer.Options{Libs: libsOf(p)})
-	if err != nil || len(diags) > 0 || !strings.Contains(string(back), "[OSR(rt_r1_X,X) ,OTE(Z) ]") {
+	if err != nil || len(diags) > 0 || !strings.Contains(string(back), "[OSR(rt_r_X,X) ,OTE(Z) ]") {
 		t.Errorf("write-back: %v %v\n%s", err, diags, back)
 	}
 }

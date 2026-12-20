@@ -365,3 +365,12 @@ func TestEditDeleteBatchRideAlong(t *testing.T) {
 		t.Error("a lone input chip delete must still be refused")
 	}
 }
+
+// A multi-line description goes with its declaration, whole.
+func TestEditDeleteVarTakesAMultiLineDescription(t *testing.T) {
+	src := "PROGRAM P\nVAR\n  A : BOOL; (* the A\n    two lines *)\n  B : BOOL;\nEND_VAR\nFBD\n  B := AND(A, TRUE);\nEND_FBD\nEND_PROGRAM\n"
+	out := apply(t, src, mustOp(t, src, EditOp{Type: "deleteVar", NewName: "A"}))
+	if strings.Contains(out, "two lines") || !strings.Contains(out, "VAR\n  B : BOOL;\nEND_VAR") {
+		t.Fatalf("delete:\n%s", out)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"github.com/joyautomation/nautilus/lang/fbcatalog"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/lang/ld"
 	"github.com/joyautomation/nautilus/lang/st"
 )
 
@@ -75,14 +76,14 @@ func (lw *lowered) loadTypes() {
 	lw.types = map[string]*udt{}
 	lw.strTypes, lw.usedStr = map[string]*strType{}, map[string]*strType{}
 	lw.rawTypes = map[string]*st.TypeDecl{}
-	lw.typeSrc = map[string]*commentSrc{}
+	lw.typeSrc = map[string]*fbcatalog.CommentSrc{}
 	lw.allDecls = nil
 	for _, lib := range lw.opts.Libs {
 		prog, err := st.Parse(lib)
 		if err != nil {
 			continue // the compiler reports a broken library; not ours
 		}
-		var cs *commentSrc
+		var cs *fbcatalog.CommentSrc
 		for i := range prog.TypeDecls {
 			td := &prog.TypeDecls[i]
 			lw.allDecls = append(lw.allDecls, *td)
@@ -90,7 +91,7 @@ func (lw *lowered) loadTypes() {
 			if _, ok := td.Type.(*st.StructType); ok {
 				lw.rawTypes[strings.ToLower(td.Name)] = td
 				if cs == nil {
-					cs = newCommentSrc(lib)
+					cs = fbcatalog.NewCommentSrc(lib)
 				}
 				lw.typeSrc[strings.ToLower(td.Name)] = cs
 			}
@@ -114,8 +115,8 @@ func (lw *lowered) resolveType(name string, line int, use string) (*udt, bool) {
 	}
 	lw.types[key] = nil // guards recursion
 	src := lw.typeSrc[key]
-	u := &udt{Name: td.Name, Line: td.Pos.Line, Desc: src.trailingComment(td.Pos.Line)}
-	if pf, has := lw.pragmaAt(src.src, td.Pos.Line); has && pf.Kind == "type" {
+	u := &udt{Name: td.Name, Line: td.Pos.Line, Desc: src.TrailingComment(td.Pos.Line)}
+	if pf, has := lw.pragmaAt(src.Src(), td.Pos.Line); has && pf.Kind == "type" {
 		u.NotCarried = pf.NotCarried
 	}
 	// STRUCT EXTENDS is flattened: a Logix UDT has no inheritance, so it
@@ -154,9 +155,9 @@ func (lw *lowered) resolveType(name string, line int, use string) (*udt, bool) {
 			good = false
 			continue
 		}
-		m.Desc = src.trailingComment(f.Pos.Line)
+		m.Desc = src.TrailingComment(f.Pos.Line)
 		if src != nil {
-			if pf, has := lw.pragmaAt(src.src, f.Pos.Line); has {
+			if pf, has := lw.pragmaAt(src.Src(), f.Pos.Line); has {
 				if !lw.checkPragmaFor(pf, m.DataType, "type "+td.Name+" member "+f.Name, m.Struct != nil || m.Str, true, "external-access", "radix", "hidden", "bit") {
 					good = false
 					continue
@@ -621,84 +622,19 @@ func isComposite(v any) bool {
 	return false
 }
 
-// commentSrc is a library source prepared for trailingComment: its text,
-// the same text with every comment blanked (fbcatalog.StripComments), and
-// the offset each line starts at — computed once per library, not per
-// declaration.
-type commentSrc struct {
-	src, code string
-	starts    []int
-}
-
-func newCommentSrc(src string) *commentSrc {
-	c := &commentSrc{src: src, code: fbcatalog.StripComments(src), starts: []int{0}}
-	for i := 0; i < len(src); i++ {
-		if src[i] == '\n' {
-			c.starts = append(c.starts, i+1)
+// declDescription is the description a program variable's declaration gives
+// its tag: its trailing comment, the same rule as a UDT member's, less what
+// `naut logix import` says there by itself (l5x.DescriptionOf). A comment
+// counts only after the declaration's `;`; a VAR_EXTERNAL one is none. A line
+// that declares several variables has one comment for none of them.
+func (lw *lowered) declDescription(cs *fbcatalog.CommentSrc, vars []ld.VarDecl, v ld.VarDecl) string {
+	if strings.EqualFold(v.Section, "VAR_EXTERNAL") {
+		return "" // the controller tag's description is the tag file's
+	}
+	for _, o := range vars {
+		if o.POU == "" && o.Line == v.Line && !strings.EqualFold(o.Name, v.Name) {
+			return ""
 		}
 	}
-	return c
-}
-
-// trailingComment is the comment that follows code on a source line (1-based)
-// — `Mode : DINT; (* the skid's mode *)` — or "" when the line has none.
-// A (* … *) comment may run onto the lines after it (a multi-line
-// description); each of its lines is trimmed, and the lines are joined
-// with "\n". A (* @… *) pragma is not prose and gives "". A comment on a
-// line of its own documents nothing here: it is not trailing.
-func (c *commentSrc) trailingComment(line int) string {
-	if c == nil || line < 1 || line > len(c.starts) {
-		return ""
-	}
-	src, code := c.src, c.code
-	start, end := c.starts[line-1], len(src)
-	if line < len(c.starts) {
-		end = c.starts[line] - 1
-	}
-	open := -1
-	for i := start; i < end; i++ {
-		if src[i] != code[i] {
-			open = i
-			break
-		}
-	}
-	if open < 0 || strings.TrimSpace(code[start:open]) == "" {
-		return ""
-	}
-	var text string
-	if strings.HasPrefix(src[open:], "//") {
-		text = src[open+2 : end]
-	} else {
-		text = closeBlock(src[open:])
-	}
-	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
-	lines := strings.Split(text, "\n")
-	for i := range lines {
-		lines[i] = strings.TrimSpace(lines[i])
-	}
-	text = strings.Join(lines, "\n")
-	if strings.HasPrefix(text, "@") {
-		return ""
-	}
-	return text
-}
-
-// closeBlock is the text inside the (* … *) comment s starts with, nested
-// comments included; an unclosed comment runs to the end of s.
-func closeBlock(s string) string {
-	depth := 0
-	for i := 0; i+1 < len(s); i++ {
-		switch {
-		case s[i] == '(' && s[i+1] == '*':
-			depth++
-			i++
-		case s[i] == '*' && s[i+1] == ')':
-			depth--
-			i++
-			if depth == 0 {
-				return s[2 : i-1]
-			}
-		}
-	}
-	return s[2:]
+	return l5x.DescriptionOf(cs.DeclComment(v.Line))
 }

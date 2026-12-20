@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/joyautomation/nautilus/lang/fbcatalog"
 	"github.com/joyautomation/nautilus/lang/fbd"
@@ -773,6 +774,13 @@ func (rt *routine) carryONS(ons *l5x.Instr, kind, edge string, names ...string) 
 			break
 		}
 	}
+	if !carried {
+		elem := kind + edge
+		if kind == "P" {
+			elem = "( P " + edge + " )"
+		}
+		rt.noteEdgePart(elem, "ONS", ons.Args[0], append([]string{edge}, names...)...)
+	}
 	for _, e := range rt.onsEdges {
 		if strings.EqualFold(e.edge, edge) && e.kind != kind && (carried || e.carried) {
 			return refuse("ONS", "%s", onsKinds)
@@ -810,4 +818,184 @@ const onsKinds = "one-shots of two kinds on one tag (XIC and XIO, or an edge and
 func onsIn(body []string, edge string) bool {
 	re := regexp.MustCompile(`(?:^|[\s\[|])(?:[+-]` + regexp.QuoteMeta(edge) + `|\( P ` + regexp.QuoteMeta(edge) + ` \)|` + regexp.QuoteMeta(edge) + `:R_TRIG\(\))(?:$|[\s\]|])`)
 	return slices.ContainsFunc(body, re.MatchString)
+}
+
+// edgePart is the rung part of st, a storage bit the writer names for an
+// edge on x (pragma.EdgeRungOf). The writer names it from the nautilus
+// spelling of x, so that one is tried first: a promoted tag (Main_y) holds
+// the export's spelling (y) at its end.
+func (rt *routine) edgePart(instr, st, x string) (string, bool) {
+	if n, err := rt.ref(x, ""); err == nil {
+		if part, ok := pragma.EdgeRungOf(instr, st, n); ok {
+			return part, true
+		}
+	}
+	return pragma.EdgeRungOf(instr, st, x)
+}
+
+// noteEdgePart records the rung part of the storage bit st of the edge
+// elem, the writer's for an edge on one of refs.
+func (rt *routine) noteEdgePart(elem, instr, st string, refs ...string) {
+	for _, x := range refs {
+		if part, ok := rt.edgePart(instr, st, x); ok {
+			if rt.edgeParts == nil {
+				rt.edgeParts = map[string]string{}
+			}
+			rt.edgeParts[elem] = part
+			return
+		}
+	}
+}
+
+// noteHelperPart records part as the rung part of the edge elem, a
+// writer's edge helper the pre-pass folded.
+func (rt *routine) noteHelperPart(elem, part string) {
+	if rt.edgeParts == nil {
+		rt.edgeParts = map[string]string{}
+	}
+	rt.edgeParts[elem] = part
+}
+
+// edgeMarker is the header text naming the rung part of the storage bits
+// of the edges in body, when the export's names have one part and it is
+// not the rung's own name: the writer then names them as the export does.
+// Two parts on one rung have no marker, and their names change.
+func (rt *routine) edgeMarker(body []string, rung string) string {
+	part := ""
+	for elem, p := range rt.edgeParts {
+		re := regexp.MustCompile(`(?:^|[\s\[|])` + regexp.QuoteMeta(elem) + `(?:$|[\s\]|])`)
+		if !slices.ContainsFunc(body, re.MatchString) {
+			continue
+		}
+		if part != "" && !strings.EqualFold(part, p) {
+			return ""
+		}
+		part = p
+		// one Logix edge lowered into two split rungs: the first takes
+		// its name, the second is named after itself, as before
+		delete(rt.edgeParts, elem)
+	}
+	if part == "" || strings.EqualFold(pragma.SanitizeIdent(part), pragma.SanitizeIdent(rung)) {
+		return ""
+	}
+	return pragma.EdgeRungMarker(part)
+}
+
+// dropClashingEdgeRungs takes the edge-rung marker off a rung of the
+// routine (its rungs from first on) whose edge bits, named after the rung
+// the marker names, would be named as another rung's are: the writer would
+// refuse the routine. An export can name two edges that way (rt_r3_x_2 on
+// rung 3, the one edge there, and rt_r3_x on rung 6), and the writer names
+// a rung's lone edge on x rt_<rung>_x. Without its marker the rung's bits
+// are named after the rung itself, and so change name, as before markers.
+func (rt *routine) dropClashingEdgeRungs(first int) {
+	for again := true; again; {
+		again = false
+		owner := map[string]int{}
+	rungs:
+		for k := first; k < len(rt.p.rungs); k++ {
+			o := rt.p.rungs[k]
+			if o.Skipped != "" {
+				continue
+			}
+			part := pragma.EdgeRung(o.Comment)
+			if part == "" {
+				part = o.Name
+			}
+			for _, b := range edgeBits(o.Body, part, o.Comment) {
+				j, ok := owner[b]
+				if !ok {
+					owner[b] = k
+					continue
+				}
+				if j == k {
+					continue
+				}
+				// the later rung gives its marker up first: the earlier
+				// keeps the export's names
+				for _, m := range []int{k, j} {
+					if c := rt.p.rungs[m].Comment; pragma.EdgeRung(c) != "" {
+						rt.p.rungs[m].Comment = stripEdgeRung(c)
+						again = true
+						break rungs
+					}
+				}
+			}
+		}
+	}
+}
+
+// stripEdgeRung is a header comment without its edge-rung marker.
+func stripEdgeRung(comment string) string {
+	m := pragma.EdgeRungMarker(pragma.EdgeRung(comment))
+	i := strings.Index(comment, m)
+	if i < 0 {
+		return comment
+	}
+	return strings.TrimSpace(strings.TrimSpace(comment[:i]) + " " + strings.TrimSpace(comment[i+len(m):]))
+}
+
+// edgeBits is the storage bits, and the output bits, the Logix writer may
+// generate for the edges of a rung body (+x, -x, ( P x ), ( N x )) named
+// after the rung part, lower case: rt_<part>_x, a repeat on one rung with
+// _2, _3, and each one's _Q. An edge whose storage the header comment
+// carries is left out: one per @logix ONS x=st (the writer takes each once,
+// and refuses one left over), and an edge coil ( P q ) ( st ) whose st an
+// @logix OSR (OSF for ( N q )) names. It may list more than the writer
+// makes (a head ONS's _Q), never fewer.
+func edgeBits(body, part, comment string) []string {
+	ons := map[string]int{}
+	pairs := map[string]bool{}
+	for _, sh := range pragma.OneShots(comment) {
+		if sh.Instr == "ONS" {
+			ons[strings.ToLower(sh.Edge)]++
+		} else {
+			pairs[sh.Instr+" "+strings.ToLower(sh.Storage)] = true
+		}
+	}
+	carried := func(ref string) bool {
+		if k := strings.ToLower(ref); ons[k] > 0 {
+			ons[k]--
+			return true
+		}
+		return false
+	}
+	f := strings.Fields(body)
+	seen := map[string]int{}
+	var out []string
+	add := func(kind, ref string) {
+		base := strings.ToLower(kind + "_" + pragma.SanitizeIdent(part) + "_" + pragma.SanitizeIdent(ref))
+		st := base
+		if n := seen[base]; n > 0 {
+			st = fmt.Sprintf("%s_%d", base, n+1)
+		}
+		seen[base]++
+		out = append(out, st, st+"_q")
+	}
+	for i, tok := range f {
+		switch {
+		case len(tok) > 1 && (tok[0] == '+' || tok[0] == '-') && (tok[1] == '_' || unicode.IsLetter(rune(tok[1]))):
+			if carried(tok[1:]) {
+				continue
+			}
+			kind := "rt"
+			if tok[0] == '-' {
+				kind = "ft"
+			}
+			add(kind, tok[1:])
+		case tok == "(" && i+3 < len(f) && (f[i+1] == "P" || f[i+1] == "N") && f[i+3] == ")":
+			instr, kind := "OSR", "rt"
+			if f[i+1] == "N" {
+				instr, kind = "OSF", "ft"
+			}
+			if i+6 < len(f) && f[i+4] == "(" && f[i+6] == ")" && pairs[instr+" "+strings.ToLower(f[i+5])] {
+				continue
+			}
+			if f[i+1] == "P" && carried(f[i+2]) {
+				continue
+			}
+			add(kind, f[i+2])
+		}
+	}
+	return out
 }

@@ -123,7 +123,7 @@ below). SFC is not in the subset yet.
 |---|---|
 | contacts `X` `/X`, branches `[ a \| b ]` | `XIC` `XIO`, `[ , ]`, nesting kept |
 | coils `( X )` `( S X )` `( R X )`, at the right end, mid-rung or in a branch leg | `OTE` `OTL` `OTU`, where the coil sits |
-| edges `+X` `-X`, edge coils `( P X )` `( N X )` | `ONS` `OSF` with generated storage bits; an edge coil mid-rung or in a leg is `OSR` `OSF`, which pass the power on as the coil does |
+| edges `+X` `-X`, edge coils `( P X )` `( N X )` | `ONS` `OSF` with generated storage bits, `rt_<rung>_X` and `ft_<rung>_X`, named after the rung, or after the rung a header's `(* @logix edge-rung <rung> *)` names (an import writes it so the bits keep the export's names); an edge coil mid-rung or in a leg is `OSR` `OSF`, which pass the power on as the coil does |
 | `a b inst:R_TRIG() …` with `(* @logix ONS inst=st *)` on the rung's header | `XIC(a)XIC(b)ONS(st)…`: a one-shot of the rung's whole condition, on the storage bit the header names. `inst` is nautilus's alone and has no tag on the controller |
 | compares `GT GE LT LE EQ NE` | the compare instructions; an expression operand becomes `CMP` |
 | `{ y := expr }` | `MOVE`, `ADD`, `SUB`, `MUL` or `DIV` for one operation on plain operands, `ABS` for `ABS(x)`, and `CPT` for anything else: `MOD`, unary `-`, `SQRT` (as `SQR`), `**` or `EXPT`, and nested expressions. An imported box that was another instruction [says so](#the-instruction-a-box-was) |

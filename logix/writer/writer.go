@@ -58,6 +58,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/joyautomation/nautilus/lang/fbcatalog"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/lang/ld"
@@ -530,6 +531,9 @@ type lowered struct {
 	// instance whose .PRE it stands for (preof.go).
 	preOf    map[string]preAlias
 	genNames map[string]string
+	// genEdgeRungs maps a generated edge bit to the edge-rung marker of
+	// the rung that took it, for the clash's diagnostic.
+	genEdgeRungs map[string]string
 	// strTypes are the libraries' aliases of STRING, usedStr the ones a
 	// declaration uses (their <DataType>s), strWarned the instructions
 	// that warned logix/string-unmeasured (strings.go).
@@ -559,7 +563,10 @@ type lowered struct {
 	allDecls []st.TypeDecl
 	// typeSrc is the library source each raw type is declared in, for
 	// its descriptions (types.go).
-	typeSrc map[string]*commentSrc
+	typeSrc map[string]*fbcatalog.CommentSrc
+	// declName and declDesc are the declaration being lowered and the
+	// description its trailing comment gives (declDescription).
+	declName, declDesc string
 	// enums are the enumerations the libraries declare, by ir.NameKey
 	// (enum.go): DINT tags, their members integers.
 	enums map[string]*ir.EnumDef
@@ -693,11 +700,14 @@ func lowerSrc(m *ld.Model, src string, opts Options) *lowered {
 			lw.scanPresets(r.Elements)
 		}
 	}
+	cs := fbcatalog.NewCommentSrc(src)
 	for _, v := range m.Vars {
 		if v.POU == "" {
+			lw.declName, lw.declDesc = strings.ToLower(v.Name), lw.declDescription(cs, m.Vars, v)
 			lw.declare(v)
 		}
 	}
+	lw.declName, lw.declDesc = "", ""
 	for _, v := range implicit {
 		lw.declare(v)
 	}
@@ -1107,6 +1117,9 @@ func (lw *lowered) addTag(t tagDef) {
 	if t.Desc == "" {
 		t.Desc, _, _ = ir.Lookup(lw.opts.Descs, t.Name)
 	}
+	if t.Desc == "" && lw.declName != "" && strings.ToLower(t.Name) == lw.declName {
+		t.Desc = lw.declDesc
+	}
 	if lw.declAttrs != nil {
 		t.ext, t.radixOv = lw.declAttrs.ExternalAccess, lw.declAttrs.Radix
 		if t.Constant = lw.declAttrs.Constant != nil && *lw.declAttrs.Constant; t.Constant {
@@ -1193,15 +1206,42 @@ func enumMembers(e *ir.EnumDef) string {
 // name is a pure function of the rung and reference, so a regeneration of
 // unchanged source yields the same tags and the project does not drift.
 func (lw *lowered) genTag(name string, line int, rung string) {
-	if first, ok := lw.genNames[strings.ToLower(name)]; ok {
+	lw.genTagMarked(name, line, rung, "")
+}
+
+// genTagMarked is genTag for an edge's bit on a rung whose header names
+// edgeRung as the rung its edge bits are named after (pragma.EdgeRung), ""
+// for none: a clash then names the marker, which a copied rung carries.
+func (lw *lowered) genTagMarked(name string, line int, rung, edgeRung string) {
+	key := strings.ToLower(name)
+	if first, ok := lw.genNames[key]; ok {
 		// Two one-shots (or two enable helpers) on one storage bit would
 		// each see the other's edge; the names collide when a rung name
 		// and a reference run together (rung r with a_X, rung r_a with
-		// X) or a reference ends in a counter suffix (X and X_2).
-		lw.diag(ruleName, line, rung, "generated tag %s is already the storage of another instruction (rung %s): two instructions would share one bit; rename a rung or a reference", name, first)
+		// X) or a reference ends in a counter suffix (X and X_2), or when
+		// an edge-rung marker names a rung with the same edge (a copied
+		// rung keeps its marker).
+		var marks []string
+		if m := lw.genEdgeRungs[key]; m != "" {
+			marks = append(marks, fmt.Sprintf("rung %s's (* %s *)", first, pragma.EdgeRungMarker(m)))
+		}
+		if edgeRung != "" {
+			marks = append(marks, fmt.Sprintf("rung %s's (* %s *)", rung, pragma.EdgeRungMarker(edgeRung)))
+		}
+		fix := "rename a rung or a reference"
+		if len(marks) > 0 {
+			fix = "rename a rung or a reference, or change or remove the edge-rung marker that names the bit, " + strings.Join(marks, " or ")
+		}
+		lw.diag(ruleName, line, rung, "generated tag %s is already the storage of another instruction (rung %s): two instructions would share one bit; %s", name, first, fix)
 		return
 	}
-	lw.genNames[strings.ToLower(name)] = rung
+	lw.genNames[key] = rung
+	if edgeRung != "" {
+		if lw.genEdgeRungs == nil {
+			lw.genEdgeRungs = map[string]string{}
+		}
+		lw.genEdgeRungs[key] = edgeRung
+	}
 	if len(name) > 40 {
 		lw.diag(ruleName, line, rung, "generated tag %s is %d characters (Logix allows 40); shorten the rung name or the reference", name, len(name))
 		return

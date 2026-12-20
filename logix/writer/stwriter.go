@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/joyautomation/nautilus/lang/fbcatalog"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/lang/ld"
 	"github.com/joyautomation/nautilus/lang/st"
@@ -173,9 +175,15 @@ func lowerST(src string, opts Options) (*lowered, error) {
 	for _, fn := range prog.FuncDecls {
 		lw.diag(ruleFunctionBlock, fn.Pos.Line, "", "FUNCTION %s: user functions are not in the Logix v1 subset; inline it", fn.Name)
 	}
+	cs := fbcatalog.NewCommentSrc(src)
 	for _, v := range append(m.Vars, implicit...) {
+		lw.declName, lw.declDesc = "", ""
+		if v.Line > 0 && v.Line <= cs.Lines() && !slices.Contains(implicit, v) {
+			lw.declName, lw.declDesc = strings.ToLower(v.Name), lw.declDescription(cs, m.Vars, v)
+		}
 		lw.declare(v)
 	}
+	lw.declName, lw.declDesc = "", ""
 	lw.declareUnnamed()
 	lw.declareCarriedMessages()
 	lw.checkControllerScoped()

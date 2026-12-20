@@ -96,6 +96,13 @@ type routine struct {
 	// at is the index of the source rung being lowered: the key, with the
 	// instance, of the preset a MOVE ahead of it folded into its call.
 	at int
+	// edgeParts maps an edge of the rung being lowered (+x, ( P y )),
+	// whose storage bit the export names as the writer does, to the rung
+	// part of that name; helperParts maps the output bit of a writer's edge
+	// helper the pre-pass folded to its storage's rung part. The rung's
+	// header names the part when it is not the rung's own (edgeMarker).
+	edgeParts   map[string]string
+	helperParts map[string]string
 	// timerReset maps a timer run by TON to the condition of a RES rung on
 	// it: the dialect's TONR Reset pin.
 	timerReset map[string]string
@@ -185,6 +192,7 @@ func (im *importer) lowerRoutine(sc *scope, r *l5x.Routine, p *pou) {
 	for _, j := range slices.Sorted(maps.Keys(rt.folded)) {
 		rt.giveBack(j, "the block rung it was folded into, rung "+fmt.Sprint(rt.rungs[j].rg.Number)+", is not carried")
 	}
+	rt.dropClashingEdgeRungs(first)
 	rt.keptNames(first)
 	p.complete = p.imported == p.total
 	if !p.complete {
@@ -421,6 +429,12 @@ func (rt *routine) prepass() {
 					}
 					rt.edges[strings.ToLower(os.Args[1])] = sign + x.Args[0]
 					rt.edges["st:"+strings.ToLower(os.Args[0])] = ""
+					if part, ok := rt.edgePart(os.Mnemonic, os.Args[0], x.Args[0]); ok {
+						if rt.helperParts == nil {
+							rt.helperParts = map[string]string{}
+						}
+						rt.helperParts[strings.ToLower(os.Args[1])] = part
+					}
 					pr.drop = true
 					rt.p.imported++
 					continue
@@ -1036,6 +1050,7 @@ func (rt *routine) lower(i int, pr *parsed) {
 	rt.placed = nil
 	rt.limits = rt.enableLimits[i]
 	rt.oneShots, rt.onsEdges = nil, nil
+	rt.edgeParts = map[string]string{}
 	rt.pulses = map[string]bool{}
 	rt.onRung, rt.allRung = pr.terms, slices.Concat(rt.enableTerms[i], pr.terms)
 	rt.elems, rt.instrIdx = map[string]elemSrc{}, map[*l5x.Instr]int{}
@@ -1158,6 +1173,9 @@ func (rt *routine) lower(i int, pr *parsed) {
 		}
 		marks, pulses := rt.markers(body)
 		out.Comment = strings.TrimSpace(out.Comment + " " + marks)
+		if m := rt.edgeMarker(body, out.Name); m != "" {
+			out.Comment = strings.TrimSpace(out.Comment + " " + m)
+		}
 		for _, d := range pulses {
 			rt.p.declare(d)
 			if rt.sc.routine != nil {
@@ -1234,7 +1252,7 @@ func (rt *routine) markers(body []string) (marks string, pulses []decl) {
 		if sh.Instr == "ONS" && onsIn(body, sh.Edge) || sh.Instr != "ONS" && slices.Contains(body, "( "+sh.Storage+" )") {
 			shots = append(shots, sh)
 			if rt.pulses[sh.Edge] {
-				pulses = append(pulses, decl{Name: sh.Edge, Type: pulseType, Section: "VAR", Comment: "the Logix one-shot on " + sh.Storage + ": nautilus keeps its edge here, and the controller has no tag for it"})
+				pulses = append(pulses, decl{Name: sh.Edge, Type: pulseType, Section: "VAR", Comment: l5x.NoteOneShot + sh.Storage + ": nautilus keeps its edge here, and the controller has no tag for it"})
 			}
 		}
 	}
@@ -1487,6 +1505,7 @@ func (rt *routine) edgeOutputLegs(legs [][]l5x.Term, ahead bool) (coils []string
 			if m == "OSF" {
 				mode = "N"
 			}
+			rt.noteEdgePart("( "+mode+" "+q+" )", in.Mnemonic, in.Args[0], in.Args[1])
 			coils = append(coils, "( "+mode+" "+q+" )")
 			continue
 		}
@@ -1972,6 +1991,11 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 			var coils []string
 			if rt.writerEdge(in) {
 				rt.edges["st:"+strings.ToLower(in.Args[0])] = ""
+				mode := "P"
+				if m == "OSF" {
+					mode = "N"
+				}
+				rt.noteEdgePart("( "+mode+" "+q+" )", in.Mnemonic, in.Args[0], in.Args[1])
 			} else {
 				if why := rt.storageShared(in); why != "" {
 					return nil, refuse(m, "%s", why)
@@ -2549,6 +2573,9 @@ func (rt *routine) contact(in *l5x.Instr) ([]string, *refusal) {
 		if err != nil {
 			return nil, err
 		}
+		if part, ok := rt.helperParts[strings.ToLower(a)]; ok {
+			rt.noteHelperPart(e[:1]+ref, part)
+		}
 		return []string{e[:1] + ref}, nil
 	}
 	if strings.HasSuffix(strings.ToUpper(a), ".TT") {
@@ -2884,7 +2911,7 @@ func (rt *routine) block(in *l5x.Instr) (string, *refusal) {
 			binds = append(binds, "PT := TO_TIME("+v.name+")")
 		} else if hasVar {
 			v := rt.sc.lookup(pv)
-			rt.p.declare(decl{Name: v.name, Type: "TIME", Section: rt.sectionOf(v), Comment: "DINT milliseconds in the export; feeds a timer preset"})
+			rt.p.declare(decl{Name: v.name, Type: "TIME", Section: rt.sectionOf(v), Comment: l5x.NotePresetTime})
 			binds = append(binds, "PT := "+v.name)
 		} else if lit, ok := rt.presetLit[site]; ok {
 			binds = append(binds, "PT := "+timeLit(lit))
@@ -3043,7 +3070,8 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound boo
 	if own {
 		f.name = l5x.Ident(f.tag.Name) // the file's own instance, as declareFound has it
 	}
-	d := decl{Name: f.name, Type: l5x.Ident(a.Name), Section: "VAR", Comment: firstLine(descOf(f))}
+	d := decl{Name: f.name, Type: l5x.Ident(a.Name), Section: "VAR"}
+	rt.im.describe(rt.sc.owner, &d, descOf(f))
 	if f.ext && f.tag != nil && !own {
 		rt.im.aoiDeclared[strings.ToLower(f.tag.Name)] = true
 	}
@@ -3422,7 +3450,7 @@ func (rt *routine) clockInstance() string {
 	for n := 2; rt.sc.lookup(name) != nil; n++ {
 		name = fmt.Sprintf("wallClock%d", n)
 	}
-	rt.p.declare(decl{Name: name, Type: "LOCAL_TIME", Section: "VAR", Comment: "the controller's calendar (Logix GSV WallClockTime LocalDateTime)"})
+	rt.p.declare(decl{Name: name, Type: "LOCAL_TIME", Section: "VAR", Comment: l5x.NoteWallClock})
 	return name
 }
 

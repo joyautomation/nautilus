@@ -496,3 +496,38 @@ func StripComments(src string) string {
 	}
 	return string(out)
 }
+
+// CommentEndLine is the last line (1-based) of the block comment that
+// opens on line after its declaration (a multi-line description:
+// `Tm : TON; (* one` / `two *)`), or line when there is none or code
+// follows the comment's end. Deleting a declaration that stands alone
+// removes the lines up to it, so the comment's tail is not left behind.
+func CommentEndLine(lines []string, line int) int {
+	if line < 1 || line > len(lines) {
+		return line
+	}
+	text := strings.Join(lines[line-1:], "\n")
+	stripped := StripComments(text)
+	first := strings.IndexByte(text, '\n')
+	if first < 0 {
+		first = len(text)
+	}
+	for i := 0; i < first; i++ {
+		if text[i] == stripped[i] || text[i] == ' ' || text[i] == '\t' {
+			continue
+		}
+		if !st.BlockCommentOpens(text, i) {
+			return line
+		}
+		end, _ := st.BlockCommentEnd(text, i)
+		last := strings.IndexByte(text[end:], '\n')
+		if last < 0 {
+			last = len(text) - end
+		}
+		if strings.TrimSpace(stripped[end:end+last]) != "" {
+			return line
+		}
+		return line + strings.Count(text[i:end], "\n")
+	}
+	return line
+}

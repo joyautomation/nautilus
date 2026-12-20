@@ -416,7 +416,7 @@ func (c *rungCtx) midCoil(e ld.Element) (string, bool) {
 			kind, instr = "ft", "OSF"
 		}
 		st := c.edgeName(kind, e.Ref)
-		c.lw.genTag(st, c.r.Line, c.r.Name)
+		c.genEdgeTag(st)
 		return instr + "(" + st + "," + ref + ")", true
 	}
 	return "OTE(" + ref + ")", true
@@ -535,7 +535,7 @@ func (c *rungCtx) coils(coils []ld.Element) string {
 				kind = "ft"
 			}
 			st := c.edgeName(kind, e.Ref)
-			c.lw.genTag(st, c.r.Line, c.r.Name)
+			c.genEdgeTag(st)
 			if len(coils) != 1 {
 				// A leg of the output branch: OSR/OSF pass the rung condition
 				// on and clear their bit when it is false, as the edge coil
@@ -902,8 +902,9 @@ func splitArgs(args string) []string {
 
 // edgeName is lang/ld's implicit-instance name for an edge: kind, rung,
 // reference, with a counter for repeats of the same triple in one rung.
+// The rung is the one the header names for its edges, if any (edgeRung).
 func (c *rungCtx) edgeName(kind, ref string) string {
-	base := kind + "_" + sanitizeIdent(c.r.Name) + "_" + sanitizeIdent(ref)
+	base := kind + "_" + sanitizeIdent(edgeRung(c.r)) + "_" + sanitizeIdent(ref)
 	key := strings.ToLower(base)
 	n := c.seen[key]
 	c.seen[key] = n + 1
@@ -914,6 +915,21 @@ func (c *rungCtx) edgeName(kind, ref string) string {
 }
 
 func sanitizeIdent(s string) string { return pragma.SanitizeIdent(s) }
+
+// genEdgeTag declares the storage (or output) bit of one of the rung's
+// edges, named after the rung its header's edge-rung marker names, if any.
+func (c *rungCtx) genEdgeTag(name string) {
+	c.lw.genTagMarked(name, c.r.Line, c.r.Name, pragma.EdgeRung(c.r.Comment))
+}
+
+// edgeRung is the rung name the storage bits of r's edges take: the one its
+// header names (an import's, pragma.EdgeRung), else its own.
+func edgeRung(r ld.Rung) string {
+	if n := pragma.EdgeRung(r.Comment); n != "" {
+		return n
+	}
+	return r.Name
+}
 
 // edge lowers +Name / -Name. At the head of the rung a rising edge is the
 // Logix idiom XIC(Name)ONS(storage): ONS acts on the rung-in condition,
@@ -952,7 +968,7 @@ func (c *rungCtx) edge(e ld.Element, head, top bool) string {
 	}
 	if e.Mode == "P" && head {
 		st := c.edgeName("rt", e.Ref)
-		c.lw.genTag(st, c.r.Line, c.r.Name)
+		c.genEdgeTag(st)
 		return "XIC(" + ref + ")ONS(" + st + ")"
 	}
 	kind, instr := "rt", "OSR"
@@ -961,8 +977,8 @@ func (c *rungCtx) edge(e ld.Element, head, top bool) string {
 	}
 	st := c.edgeName(kind, e.Ref)
 	out := st + "_Q"
-	c.lw.genTag(st, c.r.Line, c.r.Name)
-	c.lw.genTag(out, c.r.Line, c.r.Name)
+	c.genEdgeTag(st)
+	c.genEdgeTag(out)
 	c.pre = append(c.pre, rungOut{Text: "XIC(" + ref + ")" + instr + "(" + st + "," + out + ")", Source: c.r.Name, Line: c.r.Line})
 	return "XIC(" + out + ")"
 }
