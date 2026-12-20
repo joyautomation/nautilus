@@ -25,11 +25,25 @@ func TestScanCompactForms(t *testing.T) {
 		{"(* VAR X : BOOL; END_VAR *)\nVAR\nY : BOOL;\nEND_VAR", "VAR:Y:BOOL"},
 		{"/* VAR X : BOOL; END_VAR */\nVAR\n  /* A : BOOL; */ Y : BOOL;\nEND_VAR", "VAR:Y:BOOL"},
 		{"VAR\n  Arr : ARRAY[1..3] OF INT := [1,2,3];\nEND_VAR", "VAR:Arr:ARRAY[1..3] OF INT"},
+		// One declaration naming several variables: one each, same type.
+		{"VAR A, B : BOOL; C : INT; END_VAR", "VAR:A:BOOL,VAR:B:BOOL,VAR:C:INT"},
+		{"VAR_INPUT\n  X ,Y,Z : ARRAY[0..1] OF INT := [1,2];\nEND_VAR", "VAR_INPUT:X:ARRAY[0..1] OF INT,VAR_INPUT:Y:ARRAY[0..1] OF INT,VAR_INPUT:Z:ARRAY[0..1] OF INT"},
+		{"VAR A, 1B : BOOL; C : INT; END_VAR", "VAR:C:INT"},
+		// ... or over several lines, with comments and blank lines between.
+		{"VAR\n  A,\n  B,\n  C : DINT;\nEND_VAR", "VAR:A:DINT,VAR:B:DINT,VAR:C:DINT"},
+		{"VAR\n  A, (* a *)\n  // b\n\n  B, C : DINT := 2; D : INT;\nEND_VAR", "VAR:A:DINT,VAR:B:DINT,VAR:C:DINT,VAR:D:INT"},
+		{"VAR\n  A,\nEND_VAR\nVAR\n  B : INT;\nEND_VAR", "VAR:B:INT"},
 	}
 	for _, c := range cases {
 		if got := names(Scan(c.src)); got != c.want {
 			t.Errorf("Scan(%q) = %s, want %s", c.src, got, c.want)
 		}
+	}
+	if l := Scan("VAR\n  P, Q : INT := 4;\nEND_VAR"); len(l) != 2 || l[0].Init != "4" || l[1].Init != "4" || l[1].Line != 2 {
+		t.Errorf("P, Q = %+v", l)
+	}
+	if l := Scan("VAR\n  P,\n  Q,\n  R : INT;\nEND_VAR"); len(l) != 3 || l[0].Line != 2 || l[1].Line != 3 || l[2].Line != 4 {
+		t.Errorf("P, Q, R = %+v", l)
 	}
 	ds := Scan("PROGRAM P\nVAR A : BOOL; B : INT := 2; END_VAR\n")
 	if ds[1].Line != 2 || ds[1].Init != "2" {

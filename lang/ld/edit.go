@@ -1277,8 +1277,11 @@ func opDeleteVar(src string, m *Model, op EditOp) ([]TextEdit, error) {
 	}
 	// The whole line when the declaration stands alone on it, else just
 	// its `name : TYPE;` — a compact header keeps its neighbours.
-	col, end, whole, ok := hdrvars.DeleteSpan(strings.Split(src, "\n")[v.Line-1], v.Name)
+	col, end, whole, ok, why := hdrvars.DeleteSpanIn(strings.Split(src, "\n"), v.Line, v.Name)
 	if !ok {
+		if why != "" {
+			return nil, fmt.Errorf("ld edit: %s", why)
+		}
 		return nil, fmt.Errorf("ld edit: can't locate the declaration of %q", v.Name)
 	}
 	if whole {
