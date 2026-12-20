@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/l5x"
@@ -22,6 +23,12 @@ func (im *importer) promotedStructs(prog *l5x.Program) map[string]bool {
 	var out map[string]bool
 	for _, t := range prog.Tags {
 		if t.AliasFor != "" || !im.types[l5x.Ident(t.DataType)] || isZero(t.Value) {
+			continue
+		}
+		if c := im.ctrl[strings.ToLower(l5x.Ident(prog.Name)+"_"+l5x.Ident(t.Name))]; c != nil {
+			// <Program>_<Tag> is a controller tag's name: the tag stays the
+			// program's VAR, as it was, with its rungs.
+			im.proj.note(prog.Name, -1, "init", fmt.Sprintf("%s (%s): the export's start values are not carried, because %s_%s is a controller tag's name (%s); rename one of them in Logix and export again", t.Name, logixTypeOf(t), l5x.Ident(prog.Name), l5x.Ident(t.Name), c.Name))
 			continue
 		}
 		if out == nil {

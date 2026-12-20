@@ -200,16 +200,68 @@ func TestLogixProgramScopeStructureAtZeroStaysTheProgramsVar(t *testing.T) {
 	}
 }
 
-// A program tag named like the controller tag it would become is not
-// carried, by name, and the program that names it is refused as it is for a
-// program of several routines.
+// A program tag named like the controller tag it would become stays the
+// program's VAR, with its rungs, and the import says its values are not
+// carried and why.
 func TestLogixProgramScopeStructureNamedLikeAControllerTag(t *testing.T) {
 	src := strings.Replace(progScopeStructL5X(t), "<Tags>\n<Tag Name=\"Flags\"", `<Tags>
 <Tag Name="Main_H" TagType="Base" DataType="DINT" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"><Data Format="Decorated"><DataValue DataType="DINT" Radix="Decimal" Value="0"/></Data></Tag>
 <Tag Name="Flags"`, 1)
-	_, _, said := progScopeImport(t, src)
-	if !strings.Contains(said, "program tag H would be Main_H, which the export already has as a controller tag (Main_H), so it is not carried") {
+	proj, _, said := progScopeImport(t, src)
+	if !strings.Contains(said, "H (Hist): the export's start values are not carried, because Main_H is a controller tag's name (Main_H)") {
 		t.Errorf("the clash is not named:\n%s", said)
+	}
+	prog := readText(t, filepath.Join(proj, "Main.ld"))
+	if !strings.Contains(prog, "\n    H ") || !strings.Contains(prog, "{ HV := H.Vals[0] }") {
+		t.Errorf("the program does not carry H and its rungs:\n%s", prog)
+	}
+	// The controller's own Main_H stays what it is; HA, which does not clash,
+	// is still the program's.
+	tags := readText(t, filepath.Join(proj, "tags", "logix.yaml"))
+	if !strings.Contains(tags, "- { name: Main_H, role: input, type: DINT, init: 0 }") || !strings.Contains(tags, `name: Main_HA, role: input, type: "ARRAY [0..1] OF Hist", init: [{ Lvls: [], Vals: [4] }], logix: { program: "Main" }`) {
+		t.Errorf("the tags:\n%s", tags)
+	}
+}
+
+// An ST routine that spells the tag in another case: Logix names ignore case,
+// so the rename follows, the comment stays as written, and the write gives
+// the tag back under its own name.
+func TestLogixProgramScopeStructureInAnSTRoutine(t *testing.T) {
+	src := progScopeStructL5X(t)
+	i := strings.Index(src, `<Routine Name="MainRoutine" Type="RLL">`)
+	j := strings.Index(src, "</Routine>") + len("</Routine>")
+	src = src[:i] + `<Routine Name="MainRoutine" Type="ST">
+<STContent>
+<Line Number="0"><![CDATA[// H holds the history, as 'H.Vals'.]]></Line>
+<Line Number="1"><![CDATA[HV := H.Vals[0]; h.Lvls[1] := 3.0;]]></Line>
+</STContent>
+</Routine>` + src[j:]
+	proj, _, _ := progScopeImport(t, src)
+	text := readText(t, filepath.Join(proj, "Main.st"))
+	for _, want := range []string{"// H holds the history, as 'H.Vals'.", "HV := Main_H.Vals[0]; Main_H.Lvls[1] := 3.0;"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the ST lacks %q:\n%s", want, text)
+		}
+	}
+	if out, code := capture(t, func() int { return runCheck([]string{"--target", "logix", proj}) }); code != 0 {
+		t.Errorf("naut check: exit %d\n%s", code, out)
+	}
+	out := filepath.Join(t.TempDir(), "back.L5X")
+	if said, code := capture(t, func() int { return runLogix([]string{"write", "-o", out, filepath.Join(proj, "Main.st")}) }); code != 0 {
+		t.Fatalf("write: exit %d\n%s", code, said)
+	}
+	doc := readText(t, out)
+	for _, want := range []string{"// H holds the history, as 'H.Vals'.", "HV := H.Vals[0]; H.Lvls[1] := 3.0;"} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("the write lacks %q:\n%s", want, doc)
+		}
+	}
+	f, err := l5x.ParseFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := programTagValue(f, "H"); !ok || !reflect.DeepEqual(v, map[string]any{"Lvls": []any{0.0, 2.5}, "Vals": []any{int64(11), int64(0), int64(0)}}) {
+		t.Errorf("program tag H = %#v", v)
 	}
 }
 

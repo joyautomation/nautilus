@@ -324,7 +324,10 @@ func (im *importer) finish() (*Project, error) {
 				return nil, err
 			}
 			for _, pt := range prog.Tags {
-				byIdent[l5x.Ident(prog.Name)+"_"+l5x.Ident(pt.Name)] = pt
+				// Not a controller tag's own name: that tag keeps its type.
+				if n := l5x.Ident(prog.Name) + "_" + l5x.Ident(pt.Name); im.ctrl[strings.ToLower(n)] == nil {
+					byIdent[n] = pt
+				}
 			}
 			for _, t := range ptags {
 				own, _ := strings.CutPrefix(t.Name, l5x.Ident(prog.Name)+"_")
