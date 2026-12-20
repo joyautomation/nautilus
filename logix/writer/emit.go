@@ -609,12 +609,12 @@ func emitRungs(lw *lowered, o Options) []byte {
 }
 
 // onlineTags is a tag list as an online edit's partial carries it: every
-// tag without its data. Each tag it names is on the controller already,
-// and the value there is the plant's: Studio ignores a context tag's data
-// on an online import (measured on Echo, 2026-12-02), and logix/deploy
-// refuses an online partial that carries any. The one exception is a new
-// program tag a recorded project's plan makes, whose element logix/deploy
-// puts in whole (onlinetag.go).
+// tag without its data. An online edit refuses any tag change but the new
+// program tags logix/deploy puts in whole, so each tag here is there, and
+// the value there is the plant's. Studio ignores a context tag's data on
+// an online import (measured on Echo, 2026-12-02), and logix/deploy
+// refuses an online partial that carries any: an online edit never
+// writes a value.
 func onlineTags(tags []tagDef) []tagDef {
 	out := make([]tagDef, len(tags))
 	for i, t := range tags {

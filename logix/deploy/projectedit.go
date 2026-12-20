@@ -380,11 +380,11 @@ func (pe *preparedEdit) verify(ctx context.Context, e ProjectEdit, rep *Report, 
 		return doubt(&VerifyError{Diffs: v.diffs})
 	}
 	made, bad, err := p.madeValues(pe.expected, after)
+	if err == nil && len(bad) > 0 {
+		err = &VerifyError{Diffs: bad}
+	}
 	if err != nil {
 		return doubt(err)
-	}
-	if len(bad) > 0 {
-		return doubt(&VerifyError{Diffs: bad})
 	}
 	rep.Verified = true
 	but := ""

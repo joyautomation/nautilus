@@ -229,7 +229,7 @@ func PlanOnto(in OntoInput) (*OntoPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &OntoPlan{in: in, mine: pr, bodies: map[string][]byte{}, sums: map[string]string{}, ours: map[string]string{}, tags: map[string][]byte{}, aliases: map[string]string{}, patches: map[string][]byte{}}
+	p := &OntoPlan{in: in, mine: pr, bodies: map[string][]byte{}, sums: map[string]string{}, ours: map[string]string{}, tags: map[string][]byte{}, aliases: map[string]string{}, patches: map[string][]byte{}, made: map[string]bool{}}
 	p.uf = uf
 	p.theirs.routines, p.theirs.tags, p.theirs.settings = up, map[string]bool{}, map[string]string{}
 	for _, t := range scopedTags(uf) {

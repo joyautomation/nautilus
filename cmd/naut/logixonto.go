@@ -71,11 +71,9 @@ func readBase(who, dir string, strict bool) (*deploy.Base, error) {
 // baseWayOut is what a base of another controller can be put right with.
 const baseWayOut = "if the controller was renamed, `naut logix base --controller CONTROLLER --from UPLOAD.L5X` takes this one as the base's own, only if it is the same controller under a new name: everything else in the file is still believed; if it is another controller, `naut logix import` again from its export, which writes the project's source files again"
 
-// onlineNewTags are the types, by "TYPE/LANGUAGE" of the routine, that an
-// online edit makes a new program tag of. One goes in only with a passed run
-// on a controller: what the import makes of the tag's data, before the new
-// code runs on it, is not known otherwise. Echo, 2026-12-20: each of these
-// had its value on the first scan of the new code.
+// onlineNewTags are the types, by "TYPE/LANGUAGE" of the routine, an online
+// edit makes a new program tag of: each had its value on the first scan of
+// the new code on Echo (2026-12-20). No other goes in without such a run.
 var onlineNewTags = map[string]bool{"DINT/RLL": true, "TIMER/RLL": true, "COUNTER/RLL": true, "FBD_TIMER/FBD": true, "FBD_MATH/FBD": true}
 
 // planLogixOnto compares a recorded project with an upload of its

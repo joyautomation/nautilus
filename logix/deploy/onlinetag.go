@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -10,16 +11,11 @@ import (
 	"github.com/joyautomation/nautilus/lang/l5x"
 )
 
-// A new program tag made by an online edit of a recorded project.
-//
-// The routine an online edit sends may name a tag of its own program that
-// the controller does not have. The import makes it, with the data the
-// partial gives it, before the new code runs; so its type and the language
-// of the routine must be measured on a controller first (OntoInput.
-// OnlineNew), and what it reads afterwards is compared with what was sent.
-// Anything else new (a controller tag, an array, an alias, a constant, a tag
-// of another routine) stays NOT sent, and the online edit then refuses it
-// for a download.
+// A new program tag an online edit of a recorded project makes: one of the
+// sent routine's program that it names. The import makes it from the
+// partial's data before the new code runs, so its type and the routine's
+// language must be measured first (OntoInput.OnlineNew), and verify reads
+// it back. Any other new tag stays NOT sent, for a download.
 
 // newOnline parks a new program tag of the sent routine's program, to be
 // decided once the routine is taken (takeOnline). False is a tag the edit
@@ -51,9 +47,9 @@ func (p *OntoPlan) takeOnline() {
 		_, tag, _ := strings.Cut(name, ".")
 		if sent && used[strings.ToLower(tag)] {
 			p.Tags = append(p.Tags, OntoItem{Name: name})
-			continue
+		} else {
+			p.NotSent = append(p.NotSent, OntoItem{"tag " + name, []string{"not on the controller"}})
 		}
-		p.NotSent = append(p.NotSent, OntoItem{"tag " + name, []string{"not on the controller"}})
 	}
 }
 
@@ -93,10 +89,10 @@ func madeLine(t *l5x.Tag, body []byte) []string {
 // that are not 0.
 func valueText(v any) string {
 	m, ok := v.(map[string]any)
-	if !ok {
-		if v == nil {
-			return "its type's default"
-		}
+	switch {
+	case v == nil:
+		return "its type's default"
+	case !ok:
 		return scalarText(v)
 	}
 	var parts []string
@@ -112,9 +108,8 @@ func valueText(v any) string {
 	return strings.Join(parts, ", ")
 }
 
-// spliceMade puts each tag the plan makes, its element whole, data and all,
-// in place of the data-less one the writer gave a partial. Every one of them
-// must stand in it, and no other tag may carry data.
+// spliceMade puts each tag the plan makes, data and all, in place of the
+// writer's data-less one; no other tag may carry data.
 func spliceMade(partial []byte, made map[string][]byte) ([]byte, error) {
 	if len(made) == 0 {
 		return partial, nil
@@ -141,8 +136,7 @@ func spliceMade(partial []byte, made map[string][]byte) ([]byte, error) {
 		switch {
 		case !found[k]:
 			return nil, fmt.Errorf("the plan makes tag %s, and the online edit does not name it: not sent", name)
-		case !bytes.Contains(made[k], []byte("<Data")):
-			// Logix starts it at 0 (Echo, 2026-12-20).
+		case !bytes.Contains(made[k], []byte("<Data")): // Echo, 2026-12-20
 			return nil, fmt.Errorf("tag %s would be made without its data, so at 0: not sent", name)
 		}
 	}
@@ -160,10 +154,8 @@ func spliceMade(partial []byte, made map[string][]byte) ([]byte, error) {
 	return out, nil
 }
 
-// hidingOnline is what checkHiding cannot see of program prog and says no
-// to, for an online edit that makes tag (folded) there: what naut cannot
-// read and a MESSAGE tag's configuration that names it. That the routine
-// sent read the controller's tag before refuses the plan by itself.
+// hidingOnline is what of program prog may mean controller tag tag (folded)
+// and checkHiding cannot read; and it refuses the sent routine having read it.
 func (p *OntoPlan) hidingOnline(uf *l5x.File, l *layout, made, prog, tag, ctl string) []string {
 	var who []string
 	for _, pg := range uf.Controller.Programs {
@@ -192,20 +184,16 @@ func (p *OntoPlan) hidingOnline(uf *l5x.File, l *layout, made, prog, tag, ctl st
 	return who
 }
 
-// madeValues reads each tag the plan made in the controller's upload after
-// the edit. One no routine of its program writes must hold what was sent,
-// else bad says what moved; one a routine writes is printed and not
-// compared, but for a preset no logic writes. said is what verify prints.
+// madeValues reads each tag the plan made after the edit: its type as sent,
+// and its value unless a routine writes it, but for a preset no logic writes.
+// said is what verify prints, bad what puts the edit in doubt.
 func (p *OntoPlan) madeValues(expected, after []byte) (said, bad []string, err error) {
 	if len(p.Tags) == 0 {
 		return nil, nil, nil
 	}
-	ef, err := l5x.Parse(expected)
-	if err != nil {
-		return nil, nil, err
-	}
-	af, err := l5x.Parse(after)
-	if err != nil {
+	ef, err1 := l5x.Parse(expected)
+	af, err2 := l5x.Parse(after)
+	if err := errors.Join(err1, err2); err != nil {
 		return nil, nil, err
 	}
 	types := newTypeRes(ef, af)
@@ -273,9 +261,6 @@ func (p *OntoPlan) madeIn(doc []byte) []string {
 	var out []string
 	for _, it := range p.Tags {
 		if prog, name, _ := strings.Cut(it.Name, "."); have[tagKey(prog, name)] {
-			if p.made == nil {
-				p.made = map[string]bool{}
-			}
 			p.made[strings.ToLower(it.Name)] = true
 			out = append(out, it.Name)
 		}
@@ -283,9 +268,8 @@ func (p *OntoPlan) madeIn(doc []byte) []string {
 	return out
 }
 
-// presetsAgree refuses a partial whose rung gives a timer or counter it
-// makes another preset in its text than its data: the text's wins (Echo,
-// 2026-12-20). Only a made tag carries data.
+// presetsAgree refuses a rung that gives a made timer or counter (the only
+// tags with data) another preset than its data: the text's wins on Echo.
 func presetsAgree(partial []byte) error {
 	f, err := l5x.Parse(partial)
 	if err != nil {
