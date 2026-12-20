@@ -446,6 +446,8 @@ After that release, remove this paragraph.
 
 logix-two-res-lost: A Logix import no longer carries a RES or a MOVE onto a preset that would come back with a rung lost, merged, doubled or moved: two RES on one counter or timer, one RES on two block rungs, a timer's RES after its TON (that routine is now not complete, with the reason), and two MOVEs onto one preset (now each a rung that sets the preset variable, written back as it was); a MOVE onto the preset of a plain timer or counter now also goes back as a MOVE. Remove this line after that release.
 
+logix-indexed-ton-preset: A Logix import no longer carries a TON, TOF or CTU on an element of an array the routine runs at a computed index (`ts[i]`, or `ts[2]` beside a `ts[i]`) with no MOVE onto its `.PRE` right ahead of it, whose preset the write would have overwritten with a MOVE of its own: the rung is not imported, its reason naming the rung and that MOVE, and `naut logix write` no longer crashes on an Add-On Instruction that runs a block at a computed index. Remove this line after that release.
+
 #1997: A Logix import counts a MOVE that a block rung took as its preset once, as carried: with two timers on one preset, the second kept as Logix text, it is no longer also listed as not imported and the count no longer reads one too low. Remove this line after that release.
 
 #1998: `naut logix write` writes a BOOL assigned TRUE or FALSE in a ladder rung (a tag, a bit of a word, a structure member, an Add-On Instruction's parameter) as a latch or unlatch (OTL/OTU) that holds the target while the rung is false, where it used to write a MOVE the controller's build refuses for a member; a BOOL assigned from anything else is refused by name. Remove this line after that release.

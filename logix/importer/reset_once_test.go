@@ -320,10 +320,12 @@ func TestPresetOfAComputedElementFoldsIntoTheCallAfterIt(t *testing.T) {
 		t.Errorf("written back %v", back)
 	}
 	// Its continuation stays a rung of its own: the MOVE folded into it
-	// from ahead of the counter is refused, in a second lowering.
+	// from ahead of the counter is refused, in a second lowering, and so is
+	// the call, which no MOVE then sets.
 	p = mustImport(t, miniL5X(append(tags, "x:BOOL", "y:BOOL"), "MOVE(500,ts[i].PRE);", "XIC(a)OTE(x)CTU(k,?,?);", "XIC(k.DN)TON(ts[i],?,?)OTE(y);"))
 	src = string(p.Files["Main.ld"])
-	if p.Imported != 2 || !strings.Contains(src, "// not imported (preset-move: its block rung, rung 2, continues rung 1 but stays a rung of its own") {
+	if p.Imported != 1 || !strings.Contains(src, "// not imported (preset-move: its block rung, rung 2, continues rung 1 but stays a rung of its own") ||
+		!strings.Contains(src, "// not imported (preset: TON(ts[i]) on rung 2 runs on the preset its element holds") {
 		t.Errorf("%d carried\n%s", p.Imported, src)
 	}
 
@@ -347,7 +349,8 @@ func TestPresetOfAComputedElementFoldsIntoTheCallAfterIt(t *testing.T) {
 	// writer would put it ahead of the counter's rung.
 	p = mustImport(t, miniL5X(tags, "XIC(a)CTU(k,?,?);", "MOVE(500,ts[i].PRE);", "XIC(k.DN)TON(ts[i],?,?);"))
 	src = string(p.Files["Main.ld"])
-	if p.Imported != 2 || !strings.Contains(src, "// not imported (preset: the logic writes the preset of ts[i]") {
+	if p.Imported != 1 || !strings.Contains(src, "// not imported (preset: the logic writes the preset of ts[i]") ||
+		!strings.Contains(src, "// not imported (preset: TON(ts[i]) on rung 2 runs on the preset its element holds") {
 		t.Errorf("%d carried\n%s", p.Imported, src)
 	}
 }

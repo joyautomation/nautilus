@@ -2885,6 +2885,8 @@ func (rt *routine) block(in *l5x.Instr) (string, *refusal) {
 			binds = append(binds, "PT := "+v.name)
 		} else if lit, ok := rt.presetLit[site]; ok {
 			binds = append(binds, "PT := "+timeLit(lit))
+		} else if why := rt.unsetPreset(strings.ToUpper(in.Mnemonic), inst, presetOf(f, inst)); why != nil {
+			return "", why
 		} else {
 			binds = append(binds, "PT := "+timeLit(presetOf(f, inst)))
 		}
@@ -2902,6 +2904,8 @@ func (rt *routine) block(in *l5x.Instr) (string, *refusal) {
 			binds = append(binds, "PV := "+v.name)
 		} else if lit, ok := rt.presetLit[site]; ok {
 			binds = append(binds, fmt.Sprintf("PV := %d", lit))
+		} else if why := rt.unsetPreset(strings.ToUpper(in.Mnemonic), inst, presetOf(f, inst)); why != nil {
+			return "", why
 		} else {
 			binds = append(binds, fmt.Sprintf("PV := %d", presetOf(f, inst)))
 		}
@@ -2913,6 +2917,20 @@ func (rt *routine) block(in *l5x.Instr) (string, *refusal) {
 		binds = append(binds, resetBind)
 	}
 	return name + ":" + m + "(" + strings.Join(binds, ", ") + ")", nil
+}
+
+// unsetPreset refuses a call on an element of an array the routine runs at
+// a computed index (Ts[i], or Ts[3] beside a Ts[i]) that no MOVE right
+// ahead of it gives a preset. In Logix such a block runs on whatever the
+// element's .PRE holds, which other calls on the array may have set; a
+// nautilus call binds its preset, and the writer sets it with a MOVE onto
+// .PRE right ahead of the call, which would overwrite that preset.
+func (rt *routine) unsetPreset(m, inst string, pre int64) *refusal {
+	if !rt.reasserted(inst) {
+		return nil
+	}
+	n := rt.rungs[rt.at].rg.Number
+	return refuse("preset", "%s(%s) on rung %d runs on the preset its element holds, with no MOVE onto %s.PRE right ahead of it; nautilus binds a preset at each call, so the write would add MOVE(%d,%s.PRE) ahead of it, overwriting the preset the logic left there", m, inst, n, inst, pre, inst)
 }
 
 func (rt *routine) sectionOf(f *found) string {

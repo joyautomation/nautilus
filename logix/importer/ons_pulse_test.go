@@ -13,7 +13,7 @@ import (
 	"github.com/joyautomation/nautilus/runtime"
 )
 
-var pulseTags = []string{"a:BOOL", "b:BOOL", "c:BOOL", "x:BOOL", "y:BOOL", "z:BOOL", "st:BOOL", "s2:BOOL", "n:DINT", "m:DINT", "flags:DINT", "arr:DINT[4]", "r:REAL", "t:TIMER=1000", "t2:TIMER=500", "k:COUNTER=5", "retain:BOOL", "constant:DINT"}
+var pulseTags = []string{"a:BOOL", "b:BOOL", "c:BOOL", "x:BOOL", "y:BOOL", "z:BOOL", "st:BOOL", "s2:BOOL", "n:DINT", "m:DINT", "flags:DINT", "arr:DINT[4]", "r:REAL", "t:TIMER=1000", "t2:TIMER=500", "k:COUNTER=5", "retain:BOOL", "constant:DINT", "i:DINT", "ts:TIMER[4]"}
 
 // pulseAOI is an Add-On Instruction whose parameters and locals have
 // pulseTags' names, so a rung reads the same in it as in a program.

@@ -963,7 +963,10 @@ Any other MOVE onto the preset of a plain timer or counter, or of an
 element at a literal index of an array no call runs at a computed index,
 is a rung that sets the instance's preset variable; one onto an element
 at a computed index or a member, or onto an element of an array a call
-runs at a computed index, stays a comment with its reason. People's
+runs at a computed index, stays a comment with its reason. A block call
+on an element of such an array that no MOVE right ahead of it folds into
+stays a comment too: it runs on whatever preset the element holds, and
+the writer would set that preset with a MOVE ahead of the call. People's
 idioms the writer never emits map too: a
 one-shot at the head of a leg of the rung's first branch is `+x` (and
 the writer now inlines ONS there as well); a one-shot of the whole
