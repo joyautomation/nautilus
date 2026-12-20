@@ -2066,8 +2066,9 @@ The rule:
   local by local, so a local whose type was renamed and repacked at once is
   seen too. A source-protected block does not show whether it stores a type
   it uses, so an instance of one that uses such a type goes the same way: its
-  parameters by name, when the export shows every one and no other (the block
-  may be another revision there), and no locals. Not
+  parameters by name, when the export shows every one, of the same type, and
+  no other (the block may be another revision there; `EnableIn` and
+  `EnableOut` say nothing of that), and no locals. Not
   measured: that Logix then starts those at the definition. The plan also
   names each type the download writes over with another layout ("data type
   Panel: packed otherwise than on the controller"), since the count of logic

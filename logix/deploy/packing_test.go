@@ -87,6 +87,7 @@ const (
 func TestKeepValuesOfATypePackedOtherwise(t *testing.T) {
 	const local = `<LocalTag Name="G" DataType="Panel"/>`
 	const inout = `<Parameter Name="Io" TagType="Base" DataType="Panel" Usage="InOut"/>`
+	pkLint := strings.Replace(pkProtected, `"DINT"`, `"LINT"`, 1)
 	lvl := pkStruct("Blk", `<DataValueMember Name="Lvl" DataType="DINT" Value="50"/>`)
 	p1 := func(more string) string { return pkStruct("Panel", pkLate+more) }
 	str := func(text string) string {
@@ -199,7 +200,13 @@ func TestKeepValuesOfATypePackedOtherwise(t *testing.T) {
 		{name: "a protected block whose data has another parameter", have: pkPanel(3), want: pkPanel(4), haveAOI: pkProtected, wantAOI: pkProtected, typ: "Blk", packed: "[1,5,0,[7,8]]",
 			named: pkStruct("Blk", `<DataValueMember Name="Lvl" DataType="DINT" Value="50"/><DataValueMember Name="Out" DataType="DINT" Value="3"/>`),
 			reset: "t1: in what the protected block Blk uses, " + moved + ", and the controller's export has Out in it, which is no parameter of the project's block, so its running value is lost"},
-		{name: "a protected block with a date out of range", have: pkPanel(3), want: pkPanel(4), haveAOI: pkProtected, wantAOI: pkProtected, typ: "Blk", packed: "[1,5,[7,8]]",
+		{name: "a protected block that does not state EnableIn and EnableOut", have: pkPanel(3), want: pkPanel(4), haveAOI: pkProtected, wantAOI: pkProtected, typ: "Blk", packed: "[3,5,[7,8]]",
+			named: pkStruct("Blk", `<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/><DataValueMember Name="EnableOut" DataType="BOOL" Value="1"/><DataValueMember Name="Lvl" DataType="DINT" Value="50"/>`),
+			fresh: "t1: parameters kept, locals not sent, so they should start at the definition, which is not measured for a protected block (in what the protected block Blk uses, " + moved + ")"},
+		{name: "a protected block whose parameter has another type", have: pkPanel(3), want: pkPanel(4), haveAOI: pkProtected, wantAOI: pkProtected, typ: "Blk", packed: "[1,5.0,[7,8]]",
+			named: pkStruct("Blk", `<DataValueMember Name="Lvl" DataType="REAL" Value="5.0"/>`),
+			reset: "t1: in what the protected block Blk uses, " + moved + ", and the controller's export has Lvl in it as REAL, which is DINT in the project's block, so its running value is lost"},
+		{name: "a protected block with a date out of range", have: pkPanel(3), want: pkPanel(4), haveAOI: pkLint, wantAOI: pkLint, typ: "Blk", packed: "[1,5,[7,8]]",
 			named: pkStruct("Blk", strings.Replace(date("&lt;Date/Time value is out of range>"), `"At"`, `"Lvl"`, 1)),
 			reset: "t1: in what the protected block Blk uses, " + moved + ", and it holds a date out of range, which the controller's export does not spell, so its running value is lost"},
 		{name: "a protected block that states no parameter", have: pkPanel(3), want: pkPanel(4), haveAOI: pkNoParams, wantAOI: pkNoParams, typ: "Blk", packed: "[1,5,[7,8]]", named: lvl,

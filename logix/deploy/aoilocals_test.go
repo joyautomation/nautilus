@@ -220,6 +220,9 @@ func TestLocalPresetChangesOfNestedBlocks(t *testing.T) {
 		"one block where two stood": {
 			file(block("Top", in("i", "B"), in("j", "A")), block("A", tmr(5000)), block("B", tmr(2000))),
 			file(block("Top", in("i", "B"), in("j", "B")), block("B", tmr(2000))), "B's local t1.PRE 5000 → 2000"},
+		"one changed block where two stood": {
+			file(block("Top", in("i", "B"), in("j", "A")), block("A", tmr(5000)), block("B", tmr(5000))),
+			file(block("Top", in("i", "B"), in("j", "B")), block("B", tmr(2000))), "B's local t1.PRE 5000 → 2000"},
 		"in a circle": {
 			file(block("Top", in("i", "A")), block("A", in("k", "Top"), tmr(5000))),
 			file(block("Top", in("i", "A")), block("A", in("k", "Top"), tmr(2000))), "A's local t1.PRE 5000 → 2000"},

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -459,7 +460,11 @@ func localPresetChanges(have, project *l5x.File, typ string) []string {
 	var out []string
 	storedPairs(have, project, typ, func(ht, pt string) {
 		if ha, pa := aoiOf(have, ht), aoiOf(project, pt); ha != nil && pa != nil {
-			out = append(out, ownPresetChanges(ha, pa)...)
+			for _, c := range ownPresetChanges(ha, pa) {
+				if !slices.Contains(out, c) { // one block in the place of two
+					out = append(out, c)
+				}
+			}
 		}
 	})
 	return out
@@ -518,12 +523,12 @@ func paramsOnly(data []dataElem, locals []*l5x.Tag) ([]byte, bool) {
 		if d.format != "Decorated" {
 			continue
 		}
-		names, err := topMembers(d.raw)
+		members, err := topMembers(d.raw)
 		if err != nil {
 			return nil, false
 		}
-		for _, n := range names {
-			if local[strings.ToLower(n)] {
+		for _, m := range members {
+			if local[strings.ToLower(m.name)] {
 				return nil, false
 			}
 		}
@@ -535,16 +540,18 @@ func paramsOnly(data []dataElem, locals []*l5x.Tag) ([]byte, bool) {
 	return joinData(out), true
 }
 
-// topMembers is the names of the members directly inside a Decorated
-// <Data> element's <Structure>.
-func topMembers(raw []byte) ([]string, error) {
+// topMember is a member directly inside a Decorated <Data> element's
+// <Structure>.
+type topMember struct{ name, typ string }
+
+func topMembers(raw []byte) ([]topMember, error) {
 	dec := xml.NewDecoder(bytes.NewReader(raw))
-	var names []string
+	var out []topMember
 	depth := 0
 	for {
 		tok, err := dec.Token()
 		if err == io.EOF {
-			return names, nil
+			return out, nil
 		}
 		if err != nil {
 			return nil, err
@@ -554,7 +561,7 @@ func topMembers(raw []byte) ([]string, error) {
 			depth++
 			// <Data> is 1, its <Structure> 2, the members 3.
 			if depth == 3 {
-				names = append(names, attrOf(se, "Name"))
+				out = append(out, topMember{attrOf(se, "Name"), attrOf(se, "DataType")})
 			}
 		case xml.EndElement:
 			depth--

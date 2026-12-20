@@ -787,7 +787,8 @@ The first release that keeps a structure's values by name where its bits moved
     - A block with such a type in a local keeps its parameters, and its locals
       start at the definition. The same goes for a source-protected block that
       uses such a type anywhere, since nautilus cannot see whether it stores
-      one, where the export shows each of its parameters and no other;
+      one, where the export shows each of its parameters, of the same type, and
+      no other;
       otherwise the instance starts at the project's value. It sends no locals
       then; that Logix starts those at the definition is not measured for a
       protected block.

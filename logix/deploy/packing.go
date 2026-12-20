@@ -142,12 +142,14 @@ func encodedOf(f *l5x.File, name string) *l5x.EncodedAOI {
 // protectedParams is an instance of a source-protected block by name: its
 // parameters, which its definition states in the clear, without the packed
 // form that holds its locals. lost is why it cannot go that way: the
-// definition states none, or the data names others than it states. The block
-// may be another revision on the controller, which nothing else shows, and
-// Studio takes no data by name that does not match the type member for member.
+// definition states none, or the data has others than it states, or one of
+// another type. The block may be another revision on the controller, which
+// nothing else shows, and Studio takes no data by name that does not match the
+// type member for member. EnableIn and EnableOut, which every block has, say
+// nothing of its revision, stated or not.
 func protectedParams(e *l5x.EncodedAOI, data []dataElem) (out []byte, lost string) {
 	const short = "the controller's export does not show every parameter of it"
-	var want []string
+	var want []topMember
 	dec := xml.NewDecoder(strings.NewReader(e.XML))
 	for {
 		tok, err := dec.Token()
@@ -158,7 +160,7 @@ func protectedParams(e *l5x.EncodedAOI, data []dataElem) (out []byte, lost strin
 			return nil, short
 		}
 		if se, isStart := tok.(xml.StartElement); isStart && se.Name.Local == "Parameter" && !strings.EqualFold(attrOf(se, "Usage"), "InOut") {
-			want = append(want, strings.ToLower(attrOf(se, "Name")))
+			want = append(want, topMember{attrOf(se, "Name"), attrOf(se, "DataType")})
 		}
 	}
 	if len(want) == 0 {
@@ -173,14 +175,20 @@ func protectedParams(e *l5x.EncodedAOI, data []dataElem) (out []byte, lost strin
 		if err != nil {
 			return nil, short
 		}
+		in := func(l []topMember, name string) int {
+			return slices.IndexFunc(l, func(m topMember) bool { return strings.EqualFold(m.name, name) })
+		}
 		for _, n := range want {
-			if !slices.ContainsFunc(has, func(h string) bool { return strings.EqualFold(h, n) }) {
+			switch i := in(has, n.name); {
+			case i < 0:
 				return nil, short
+			case n.typ != "" && has[i].typ != "" && !strings.EqualFold(n.typ, has[i].typ):
+				return nil, fmt.Sprintf("the controller's export has %s in it as %s, which is %s in the project's block", has[i].name, has[i].typ, n.typ)
 			}
 		}
 		for _, h := range has {
-			if !slices.Contains(want, strings.ToLower(h)) {
-				return nil, "the controller's export has " + h + " in it, which is no parameter of the project's block"
+			if !strings.EqualFold(h.name, "EnableIn") && !strings.EqualFold(h.name, "EnableOut") && in(want, h.name) < 0 {
+				return nil, "the controller's export has " + h.name + " in it, which is no parameter of the project's block"
 			}
 		}
 		named = append(named, d)
