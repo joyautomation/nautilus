@@ -59,7 +59,6 @@ type scope struct {
 	// resetAfter are the timers whose RES after their TON folds into their
 	// Reset (selfReset): the pragma reset: after keeps that place.
 	resetAfter []string
-	resetForm  map[string]string // each counter's reset: RES or CLR
 }
 
 // found is one resolved operand base.

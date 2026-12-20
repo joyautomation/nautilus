@@ -485,7 +485,7 @@ END_TYPE
 | `bit` | UDT member (a `BOOL`) | a host and a bit, like `ZZZZZZZZZZPanel1.0` | none | the bit it is of a SINT that Studio adds to the type and hides. The import writes it for every BOOL of a type, and the writer puts the same hosts back. Once an edit has made another shape (a BOOL added without one, a bit used twice), they are all written as plain BOOLs, and Studio packs them itself |
 | `constant` | program tag (a program's `VAR`) | `true`, `false` | `false` | a Logix Constant tag: logic may not write it |
 | `pre-of` | block local, program tag (a `DINT`) | a timer or counter instance, `t` or `Ts[2]` | none | the variable stands for that block's `.PRE`: no tag is written, every use is spelled `t.PRE`, and its value is the PRE in the tag's data. The import writes it for a box that writes `t.PRE` |
-| `reset` | block local, program tag (a `CTU`, or an array of them) | `RES` | none | the counter's `R :=` is written as `RES(c)`, as the controller's export had it, and not as the writer's own `CLR(c.ACC)OTU(c.DN)`. RES clears the count-up bit too, so on the controller an input still on at the reset counts once more, where nautilus does not count it. The import writes it for a counter it found reset with RES. On a counter no rung resets it warns (`logix/reset-unused`); on any other type it is refused |
+| `reset` | block local, program tag (a `CTU`, or an array of them) | `RES` | none | the counter's `R :=` is written as `RES(c)`, as the controller's export had it, and not as the writer's own `CLR(c.ACC)OTU(c.DN)`. RES clears the count-up bit too, so on the controller an input still on at the reset counts once more, where nautilus does not count it. The import writes it for a counter it found reset with RES. It acts on a ladder's counters only: in an ST body a counter is written as `CTUD` with `.Reset`, mark or not. On a counter no rung resets it warns (`logix/reset-unused`); on any other type it is refused |
 | `revision` | `FUNCTION_BLOCK` | `major.minor`, like `2.1` | `1.0` | the Add-On Instruction's revision |
 | `vendor` | `FUNCTION_BLOCK` | text, `""` for an empty one | none: no Vendor attribute is written | its vendor |
 | `class` | `FUNCTION_BLOCK` | `Standard`, `Safety`, `none` | `Standard` | its class; `none` is an export that states no Class attribute |
@@ -1368,8 +1368,18 @@ the routine in its list:
 The comparison leaves out tag values and the state of alarm instructions (`In`,
 `InFault`, `EnableIn`, `ProgTime`, the alarm count's reset, and the commands that
 acknowledge, reset, shelve, suppress, disable or enable), which move while the
-program runs. Code nautilus cannot read (FBD connectors,
-source-protected code) is compared as raw text.
+program runs. Code nautilus cannot read (FBD connectors) is compared as raw text.
+
+**Source-protected code is not compared.** Nothing but Logix reads it, and Logix
+encodes the same code differently in every upload. What stands in the clear is
+compared: the name, the header (with an Add-On Instruction's revision and edit
+date), the parameters and the texts. The `verified` line names each such part and
+says `not by code`. A changed protected routine looks the same in an upload as an
+unchanged one, so nautilus reads the change counters once more after the edit. If
+they moved by more than one edit does, the result is reported as unknown. If they
+did not move, nautilus takes it that nothing else changed. If they cannot be read then, a warning says
+`NOT CHECKED`. Encoded text that is missing on one side makes the result unknown
+too, and text of another length is a warning, because the code may have changed.
 
 Tried on one emulated ControlLogix 5580 (version 38.11) in Run: a ladder, an ST
 and an FBD routine, one after the other, each sent and verified in two to four minutes.
@@ -2232,7 +2242,9 @@ Nothing is sent, and the reason is named, for:
   names a routine changed on both sides, as for an online edit.
 
 Not checked, and the plan says so: whether forces are enabled, the fault log, and
-anything naut cannot read and has no bytes of to compare.
+anything naut cannot read and has no bytes of to compare. Source-protected code
+goes back as the copy that the plan's upload made. Its name, header and parameters
+are compared before and after the download, its code is not.
 
 ### While a deploy runs
 

@@ -92,9 +92,10 @@ func (lw *lowered) rung(r ld.Rung, notes string) {
 
 	comment := rungComment(notes, r.Comment)
 	// A ( RETURN ) is a TND, which ends the routine: the helpers that run
-	// after the call (a counter's reset) go ahead of the segment that holds
+	// after the call (the output copies) go ahead of the segment that holds
 	// it, or the controller would return before them. A counter splits its
-	// rung, so its call is never in that last segment.
+	// rung, so its call, and the reset after it, is never in that last
+	// segment.
 	last := -1
 	if len(c.post) > 0 && c.returns() {
 		last = len(c.segments) - 1

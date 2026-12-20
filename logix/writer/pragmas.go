@@ -110,18 +110,21 @@ func (lw *lowered) aoiPragma(src, name string) (pragma.Found, bool) {
 
 func boolText(b bool) string { return fmt.Sprint(b) }
 
-// takeReset takes a CTU instance's reset: RES (resetRES) off its pragma f
-// and reports whether f states anything else. On another type the key
-// stays, for checkPragmaFor to refuse.
+// takeReset takes a CTU instance's reset: RES (resetRES), or a timer's
+// reset: after (resetAfter), off its pragma f and reports whether f states
+// anything else. On another type it is refused.
 func (lw *lowered) takeReset(f *pragma.Found, v ld.VarDecl) bool {
 	if !f.ResetRES && !f.ResetAfter {
 		return true
 	}
 	typ := strings.ToUpper(pragElemType(v.Type))
-	if f.ResetRES != (typ == "CTU") || f.ResetAfter != (typ == "TON" || typ == "TONR") {
-		lw.diag(rulePragma, f.Line, "", "%s: @logix reset does not apply here: RES is for a CTU and after for a TON, not a %s (line %d of the file that declares it)", v.Name, typ, f.Line)
-		f.Keys = slices.DeleteFunc(f.Keys, func(k string) bool { return k == "reset" })
-		return len(f.Keys) > 0
+	switch {
+	case f.ResetRES && typ != "CTU":
+		lw.diag(rulePragma, f.Line, "", "%s: @logix reset: RES is for a CTU (it keeps an imported counter's RES); remove it", v.Name)
+		return false
+	case f.ResetAfter && typ != "TON" && typ != "TONR":
+		lw.diag(rulePragma, f.Line, "", "%s: @logix reset: after is for a TON (it keeps an imported timer's RES right after it); remove it", v.Name)
+		return false
 	}
 	if lw.resetRES == nil {
 		lw.resetRES, lw.resetAfter = map[string]int{}, map[string]bool{}

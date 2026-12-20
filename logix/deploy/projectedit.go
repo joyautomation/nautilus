@@ -290,7 +290,7 @@ func (up *PreparedEdit) send(ctx context.Context, o Options, e ProjectEdit, rep 
 		return nil
 	}
 	err := importOnline(ctx, o, rep, r.im, logf, func(wctx context.Context) error {
-		return pe.verify(wctx, e, rep, upload, commPath, logf)
+		return pe.verify(wctx, o, e, rep, upload, commPath, logf)
 	})
 	if ne := (*NoteError)(nil); errors.As(err, &ne) {
 		return ne
@@ -356,7 +356,7 @@ func (e *ImportRefusedError) Unwrap() error { return e.Err }
 
 // verify uploads the controller after the import, compares it with what it
 // should hold and, when it does, settles the routine in the base.
-func (pe *preparedEdit) verify(ctx context.Context, e ProjectEdit, rep *Report, upload func(context.Context, string) (*l5x.File, []byte, error), commPath string, logf func(string, ...any)) error {
+func (pe *preparedEdit) verify(ctx context.Context, o Options, e ProjectEdit, rep *Report, upload func(context.Context, string) (*l5x.File, []byte, error), commPath string, logf func(string, ...any)) error {
 	p, name := pe.plan, pe.name
 	doubt := func(err error) error { return &OutcomeUnknownError{Step: "verify", Err: err} }
 	_, after, err := upload(ctx, "after")
@@ -367,13 +367,26 @@ func (pe *preparedEdit) verify(ctx context.Context, e ProjectEdit, rep *Report, 
 	if err != nil {
 		return doubt(err)
 	}
+	if len(v.protected) > 0 && rep.signalOK && o.ChangeSignal != nil {
+		// Only the counters show a change to source-protected code.
+		switch now, err := o.ChangeSignal(ctx); {
+		case err != nil:
+			rep.Warnings = append(rep.Warnings, "NOT CHECKED: whether something else changed on the controller in the same seconds, source-protected code too: its change counters could not be read after the edit: "+err.Error())
+		case now != rep.signal && !oneOnlineEdit(rep.signal, now): // unmoved: nothing changed at all
+			v.diffs = append(v.diffs, "something else may have changed on the controller in the same seconds (its change counters moved by more than one edit does), and source-protected code can't be compared")
+		}
+	}
 	if len(v.diffs) > 0 {
 		return doubt(&VerifyError{Diffs: v.diffs})
 	}
 	rep.Verified = true
+	rep.Warnings = append(rep.Warnings, v.otherLength()...)
 	but := ""
 	if len(v.unread) > 0 {
 		but = "; not compared, because naut cannot read it: " + strings.Join(v.unread, ", ")
+	}
+	if s := notByCode(v.protected); s != "" {
+		but += "; " + s
 	}
 	logf("verified: the controller at %s holds what it held before, with %s replaced%s", commPath, name, but)
 	for _, it := range v.alarms {

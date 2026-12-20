@@ -38,8 +38,8 @@ func TestResetAfterWritesTheResetRightAfterTheTON(t *testing.T) {
 		{"a reader after the TON's rung", prog(after, call+"  RUNG r1\n    t.Q ( w )\n"), nil, "r1 reads it outside the TON's own rung"},
 		{"a reader ahead of the TON", prog(after, "  RUNG r1\n    t.Q ( w )\n"+call), nil, "r1 reads it outside the TON's own rung"},
 		{"a reader ahead of it on its rung", prog(after, "  RUNG r0\n    /t.Q a t:TONR(PT := T#1S, Reset := t.Q) ( y )\n"), nil, "r0 reads it outside the TON's own rung"},
-		{"RES on a timer", strings.Replace(prog("", call), "t : TONR;", "t : TONR; (* @logix reset: RES *)", 1), nil, "RES is for a CTU and after for a TON"},
-		{"on a counter", strings.Replace(prog("", call), "u : CTU;", "u : CTU; "+after, 1), nil, "RES is for a CTU and after for a TON"},
+		{"RES on a timer", strings.Replace(prog("", call), "t : TONR;", "t : TONR; (* @logix reset: RES *)", 1), nil, "@logix reset: RES is for a CTU"},
+		{"on a counter", strings.Replace(prog("", call), "u : CTU;", "u : CTU; "+after, 1), nil, "@logix reset: after is for a TON"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			doc, diags, err := Write(c.src, Options{Controller: "T", ExportDate: "(pinned)", Libs: ls})

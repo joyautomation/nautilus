@@ -40,6 +40,9 @@ type fakeAgent struct {
 	// routine import or a download takes, as a Logix that gives some of the
 	// sent text back differently (an emoji as `&#x01F600;`).
 	readBack func([]byte) []byte
+	// export, when set, is what an export makes of the project: the SDK
+	// encodes source-protected code anew each time.
+	export func([]byte) []byte
 	// ownDefinitions is put back into the controller after a rung import:
 	// such an import brings the routine alone, and the controller keeps the
 	// Add-On Instructions only it has.
@@ -73,6 +76,12 @@ type fakeAgent struct {
 	// hook, when set, sees each request before it is answered (#1404:
 	// a caller that goes away mid-call).
 	hook func(r *http.Request)
+	// mu makes the agent answer one request at a time, as the real one's
+	// session does: a call its caller abandoned is still being answered
+	// while the deploy makes the next, and both reach files, running, mode
+	// and plan. Taken after hook (which may block), and let go around
+	// plan.opening and plan.is (which the tests write, and may call back).
+	mu sync.Mutex
 	// callsMu guards calls: a call its caller abandoned is still being
 	// answered while the deploy makes the next one.
 	callsMu sync.Mutex
@@ -162,6 +171,8 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 	if f.hook != nil {
 		f.hook(r)
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	if r.Method != http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v1/sessions/") {
 		f.callsMu.Lock()
@@ -227,6 +238,9 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 				f.files[out] = f.running
 			} else {
 				f.files[out] = f.files[in]
+			}
+			if f.export != nil {
+				f.files[out] = f.export(f.files[out])
 			}
 		}
 		ok(map[string]any{"input": in, "output": out, "bytes": len(f.files[out])})

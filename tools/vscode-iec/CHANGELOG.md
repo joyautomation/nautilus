@@ -7,6 +7,9 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **`check.disable` offers `logix/reset-unused`.** It is the warning for a counter's
+  `(* @logix reset: RES *)` mark when no rung binds the counter's `R`, so the mark has
+  nothing to write.
 - **A timer or counter block in a ladder shows its live values.** TON, TOF, RTO, CTU,
   CTD and the rest draw a line of their own under the arguments: `1200 / 5000 ms` for a
   timer, `3 / 10` for a counter, with `· DN` once it is done. On a Logix controller it
