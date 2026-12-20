@@ -37,18 +37,52 @@ var identRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Scan returns every declaration in header, in source order. Comments are
 // blanked first (positions preserved), so a commented-out declaration or
-// section keyword is never read as real.
+// section keyword is never read as real. A declaration is read whole, up
+// to its `;`, as lang/st does: its names, its `:` and its type may each
+// stand on another line. Line is the line of the declared name.
 func Scan(header string) []Decl {
 	var out []Decl
 	section := ""
 	constant := false
-	// pend are the names of a list that goes on the next line
-	// (`A,` newline `B,` newline `C : DINT;`), each with its own line.
-	type pending struct {
-		name string
-		line int
+	// acc is the text of the open section since its keyword, the lines
+	// joined by "\n"; marks maps an offset in acc to the line it came from.
+	var acc strings.Builder
+	type mark struct{ off, line int }
+	var marks []mark
+	lineOf := func(off int) int {
+		l := 0
+		for _, m := range marks {
+			if m.off > off {
+				break
+			}
+			l = m.line
+		}
+		return l
 	}
-	var pend []pending
+	// flush reads the declarations of the section so far. A fragment after
+	// the last `;` is not a declaration and goes.
+	flush := func() {
+		text := acc.String()
+		for _, d := range splitDecls(text) {
+			for _, p := range parseDecls(d.text) {
+				dec := p.Decl
+				dec.Section = section
+				dec.Constant = constant
+				dec.Line = lineOf(d.start + p.at)
+				dec.Type, dec.Init = oneLine(dec.Type), oneLine(dec.Init)
+				out = append(out, dec)
+			}
+		}
+		acc.Reset()
+		marks = nil
+	}
+	add := func(s string, line int) {
+		if acc.Len() > 0 {
+			acc.WriteByte('\n')
+		}
+		marks = append(marks, mark{acc.Len(), line})
+		acc.WriteString(s)
+	}
 	for i, line := range strings.Split(StripComments(header), "\n") {
 		rest := line
 		for {
@@ -69,67 +103,27 @@ func Scan(header string) []Decl {
 				rest = rest[loc[1]:]
 				closed = true
 			}
-			decls := splitDecls(body)
-			for k, d := range decls {
-				text, lines := d.text, []int(nil)
-				if k == 0 && len(pend) > 0 {
-					// the names before it on earlier lines belong to it
-					var names []string
-					for _, p := range pend {
-						names = append(names, p.name)
-						lines = append(lines, p.line)
-					}
-					text = strings.Join(names, ",") + "," + text
-				}
-				for j, dec := range parseDecls(text) {
-					dec.Section = section
-					dec.Constant = constant
-					dec.Line = i + 1
-					if j < len(lines) {
-						dec.Line = lines[j]
-					}
-					out = append(out, dec)
-				}
-				if k == 0 {
-					pend = nil
-				}
-			}
-			// A fragment after the last `;` that is names and commas goes on.
-			tail := body
-			if n := len(decls); n > 0 {
-				tail = body[decls[n-1].end:]
-			}
-			if names, ok := nameList(tail); ok && len(names) > 0 && strings.HasSuffix(strings.TrimSpace(tail), ",") {
-				for _, nm := range names {
-					pend = append(pend, pending{nm, i + 1})
-				}
-			} else if strings.TrimSpace(tail) != "" {
-				pend = nil
-			}
+			add(body, i+1)
 			if !closed {
 				break
 			}
+			flush()
 			section = ""
-			pend = nil
 		}
+	}
+	if section != "" {
+		flush()
 	}
 	return out
 }
 
-// nameList reads `A, B,` as names; ok is false when it is anything else.
-func nameList(s string) (names []string, ok bool) {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return nil, true
+// oneLine joins the lines of a type or an initializer that runs over
+// several: one space where a line ended. One on a single line is as written.
+func oneLine(s string) string {
+	if !strings.Contains(s, "\n") {
+		return s
 	}
-	for _, part := range strings.Split(strings.TrimSuffix(s, ","), ",") {
-		part = strings.TrimSpace(part)
-		if !identRe.MatchString(part) {
-			return nil, false
-		}
-		names = append(names, part)
-	}
-	return names, true
+	return strings.Join(strings.Fields(s), " ")
 }
 
 type declText struct {
@@ -162,24 +156,32 @@ func splitDecls(text string) []declText {
 	return out
 }
 
+// located is a declaration and the offset of its name in the text read.
+type located struct {
+	Decl
+	at int
+}
+
 // parseDecls reads `A, B : TYPE [:= init]` as one declaration per name, each
 // with the type and the initial value the list gives (IEC 61131-3's variable
 // list). A single name is the one declaration parseDecl reads.
-func parseDecls(s string) []Decl {
+func parseDecls(s string) []located {
 	colon := strings.Index(s, ":")
 	if colon < 0 || strings.HasPrefix(s[colon:], ":=") || !strings.Contains(s[:colon], ",") {
 		if d, ok := parseDecl(s); ok {
-			return []Decl{d}
+			return []located{{d, strings.Index(s, d.Name)}}
 		}
 		return nil
 	}
-	var out []Decl
+	var out []located
+	pos := 0
 	for _, name := range strings.Split(s[:colon], ",") {
 		d, ok := parseDecl(name + s[colon:])
 		if !ok {
 			return nil // a name that is no identifier: not a declaration
 		}
-		out = append(out, d)
+		out = append(out, located{d, pos + strings.Index(name, d.Name)})
+		pos += len(name) + 1
 	}
 	return out
 }
@@ -347,7 +349,10 @@ func DeleteSpanIn(lines []string, line int, name string) (col, endCol int, whole
 		return a + 1, b + 1, false, true, ""
 	}
 	col, endCol, whole, ok = DeleteSpan(raw, name)
-	return col, endCol, whole, ok, ""
+	if !ok {
+		why = "the declaration of " + name + " runs over more than one line, and a panel cuts only one that stands on one: delete it in the text"
+	}
+	return col, endCol, whole, ok, why
 }
 
 // StripComments blanks every comment body to spaces — nested `(* … *)`
