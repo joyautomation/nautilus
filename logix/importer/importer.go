@@ -168,6 +168,11 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 			return nil, err
 		}
 		bad, broken := im.notCompiling()
+		for r, why := range im.misplaced {
+			if refused[r] == nil && bad[r] == nil {
+				bad[r] = why
+			}
+		}
 		if len(bad) == 0 {
 			im.noteBroken(broken)
 			return im.finish()
@@ -888,7 +893,12 @@ type importer struct {
 	// refused are the rungs an earlier lowering carried as ladder that does
 	// not compile; ladders the ladder files written, for that check (net.go).
 	refused map[rungAt]*refusal
-	ladders []ladderFile
+	// misplaced are helper rungs this lowering folded into a call that
+	// came out where the writer would not give them back in their place
+	// (a continuation that stays a rung of its own): the next lowering
+	// refuses them from the start (lower).
+	misplaced map[rungAt]*refusal
+	ladders   []ladderFile
 	// selected are the programs asked for, lower-cased, none for all; tasks
 	// the program files a task runs.
 	selected map[string]bool

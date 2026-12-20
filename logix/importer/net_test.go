@@ -209,3 +209,18 @@ func TestImportLeavesTheExportAsItWas(t *testing.T) {
 		}
 	}
 }
+
+// In an Add-On Instruction the compiler names the block, then a line of a
+// source the check made up: the reason keeps the block and drops the line.
+func TestCompileReasonInABlockHasNoMadeUpLine(t *testing.T) {
+	p := mustImport(t, pulseAOI("XIC(a)MOVE(c,n);"))
+	src := string(p.Files["lib/Pulser.ld"])
+	if !strings.Contains(src, "reason: 'compile: nautilus does not run the rung as ladder yet (FUNCTION_BLOCK Pulser: SEL inputs must share a type)'") {
+		t.Errorf("want the reason without a line number:\n%s", src)
+	}
+	for _, n := range p.Notes {
+		if strings.Contains(n.Why, "line ") {
+			t.Errorf("note: %s", n)
+		}
+	}
+}

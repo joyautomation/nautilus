@@ -97,7 +97,9 @@ func (im *importer) judge(s *librarySet, p *pou, made lowered, bad map[rungAt]*r
 
 // compilerSays is the compiler's message without its place in a source the
 // check made up.
-func compilerSays(err error) string { return srcPosRe.ReplaceAllString(err.Error(), "") }
+func compilerSays(err error) string {
+	return pouPosRe.ReplaceAllString(srcPosRe.ReplaceAllString(err.Error(), ""), "$1: ")
+}
 
 // noteBroken reports the files that do not compile though each rung does:
 // their routines are not called carried.

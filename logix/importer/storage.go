@@ -535,7 +535,7 @@ func (rt *routine) pulseBack(bodies [][]string, want string) *refusal {
 	}
 	err = set.compiles(string(one.source("")), libs)
 	if one.rungs = nil; err != nil && set.compiles(string(one.source("")), libs) == nil { // the rung's own, no library's
-		return refuse("ONS", "a one-shot mid-rung on a rung nautilus does not run as ladder yet (%s)", srcPosRe.ReplaceAllString(err.Error(), ""))
+		return refuse("ONS", "a one-shot mid-rung on a rung nautilus does not run as ladder yet (%s)", compilerSays(err))
 	}
 	return nil
 }
@@ -557,8 +557,13 @@ func (rt *routine) programTags(text string) map[string]writer.ProgramTag {
 	return own
 }
 
-// srcPosRe is an error's place in the source compiles made up.
-var srcPosRe = regexp.MustCompile(`^(?:[a-z]+: )?line \d+(?: col \d+)?: `)
+// srcPosRe and pouPosRe are an error's place in the source compiles made
+// up: at its head, or after the name of the block it is in
+// (FUNCTION_BLOCK Pulser: line 9: …).
+var (
+	srcPosRe = regexp.MustCompile(`^(?:[a-z]+: )?line \d+(?: col \d+)?: `)
+	pouPosRe = regexp.MustCompile(`(\S): line \d+(?: col \d+)?: `)
+)
 
 // compiles is why nautilus would not run the ladder source src beside the
 // library files it needs, nil when it would. naut check passes the rung

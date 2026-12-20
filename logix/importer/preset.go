@@ -31,9 +31,27 @@ import (
 // (t) or an element at a literal index (Ts[3], the timer files of a
 // converted SLC or PLC-5 program), which gets Ts_3_PRE. A preset written on
 // an element at a computed index or on a member, or one a MOVE ahead of the
-// block also sets (the writer's own preset fold), has no such form: the
-// writing rung is refused by name rather than imported with the preset
-// ignored.
+// block also sets (the writer's own preset fold, which the pre-pass takes
+// for an element of an array run at a computed index), or any write that
+// stays a rung on an element of such an array (the writer sets the preset
+// of each call on it), has no such form: the writing rung is refused by
+// name rather than imported with the preset ignored.
+
+// presetFolded reports whether the pre-pass folded a MOVE onto the preset
+// of inst into a call.
+func (rt *routine) presetFolded(inst string) bool {
+	suffix := ":" + instKey(inst)
+	return anyKeyEnds(rt.presetLit, suffix) || anyKeyEnds(rt.presetVar, suffix) || anyKeyEnds(rt.presetMs, suffix)
+}
+
+func anyKeyEnds[V any](m map[string]V, suffix string) bool {
+	for k := range m {
+		if strings.HasSuffix(k, suffix) {
+			return true
+		}
+	}
+	return false
+}
 
 // presetDest is the destination operand of a data instruction with an
 // assignment form, or "".
@@ -98,7 +116,7 @@ func (rt *routine) scanPresetWrites() {
 			if up != "TIMER" && up != "COUNTER" {
 				return
 			}
-			key, raw := presetKey(f, inst), strings.ToLower(inst)
+			key := presetKey(f, inst)
 			if _, done := rt.presetCalc[key]; done {
 				return
 			}
@@ -111,14 +129,13 @@ func (rt *routine) scanPresetWrites() {
 				}
 				rt.presetBad[key] = why
 			}
-			_, lit := rt.presetLit[raw]
-			_, v := rt.presetVar[raw]
-			_, ms := rt.presetMs[raw]
 			switch {
 			case !presetInst(inst, f):
 				bad("the logic writes the preset of " + inst + ", an element at a computed index or a member; a computed preset is carried only for a plain " + strings.ToLower(up) + " or an array element at a literal index")
-			case lit || v || ms:
+			case rt.presetFolded(inst):
 				bad("the logic writes the preset of " + inst + ", which a MOVE ahead of its block also sets")
+			case rt.reasserted(inst):
+				bad("the logic writes the preset of " + inst + ", an element of an array the routine also runs at a computed index, whose calls set the preset of the element they land on")
 			case rt.runsBlock(inst):
 				name, of := f.name, f.name
 				if m := literalIndex.FindStringSubmatch(inst[len(baseOf(inst)):]); m != nil {

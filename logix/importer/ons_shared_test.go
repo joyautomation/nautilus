@@ -346,11 +346,19 @@ func TestONSSharedStorageAndMessages(t *testing.T) {
 }
 
 // Whatever the reason a block rung is not carried, the MOVE of its preset
-// is given back as its own rung, not lost.
+// is given back as its own rung, not lost: on a plain timer it was never
+// folded, and is the rung that sets t1_PRE; on an element at a computed
+// index, folded into the call, it comes back as a comment ahead of it.
 func TestPresetMoveAheadOfASkippedBlockRung(t *testing.T) {
 	doc := string(miniL5X([]string{"a:BOOL", "y:BOOL", "t1:TIMER"}, "MOVE(500,t1.PRE);", "XIC(a)TON(t1,?,?)FOO(y);"))
 	src := importAll(t, doc)
-	if !strings.Contains(src, "MOVE(500,t1.PRE);") || !strings.Contains(src, "0 of 2 rungs carried") {
+	if !strings.Contains(src, "    { t1_PRE := 500 }") || !strings.Contains(src, "1 of 2 rungs carried") {
 		t.Errorf("the MOVE rung is lost or the count is off:\n%s", src)
+	}
+	doc = string(miniL5X([]string{"a:BOOL", "y:BOOL", "i:DINT", "ts:TIMER[4]"}, "MOVE(500,ts[i].PRE);", "XIC(a)TON(ts[i],?,?)FOO(y);"))
+	src = importAll(t, doc)
+	move, call := strings.Index(src, "// not imported (preset-move: the block rung it was folded into, rung 1, is kept as Logix text or skipped"), strings.Index(src, "// not imported (FOO:")
+	if move < 0 || call < move || !strings.Contains(src, "0 of 2 rungs carried") {
+		t.Errorf("the MOVE rung is lost, out of place, or the count is off:\n%s", src)
 	}
 }

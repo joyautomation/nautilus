@@ -5,10 +5,13 @@ import (
 	"testing"
 )
 
-// A MOVE that sets a preset is folded into the block rung that takes it.
-// When a second rung on the same instance is kept as Logix text, the MOVE
-// is not given back as well: each source rung is counted once, carried or
-// not. A MOVE whose block rung was refused is still given back.
+// A MOVE that sets a preset is folded into the block rung that takes it
+// only where it is the one write of the preset and that the one block rung
+// on the instance: the controller keeps a preset from one call to the next,
+// and the writer gives a folded preset back once. Otherwise each MOVE stays
+// a rung that sets the instance's preset variable, and every call runs on
+// it, so nothing is counted twice, carried and not, or lost. A MOVE whose
+// one block rung was refused is still given back.
 func TestPresetMoveIsGivenBackOnlyWhenNoBlockRungTookIt(t *testing.T) {
 	tags := []string{"a:BOOL", "y:BOOL", "z:BOOL", "st:BOOL", "st2:BOOL", "t1:TIMER", "c1:COUNTER"}
 	for _, tc := range []struct {
@@ -21,19 +24,22 @@ func TestPresetMoveIsGivenBackOnlyWhenNoBlockRungTookIt(t *testing.T) {
 	}{
 		{"two TONs, the second refused",
 			[]string{"MOVE(500,t1.PRE);", "XIC(a)TON(t1,?,?);", "XIC(a)ONS(st)TON(t1,?,?);", "XIC(st)OTE(y);"},
-			3, 4, []string{"a t1:TON(PT := T#500MS)", "// not imported (ONS:"}, []string{"MOVE(500,t1.PRE)"}, 0},
+			3, 4, []string{"{ t1_PRE := 500 }", "a t1:TON(PT := TO_TIME(t1_PRE))", "// not imported (ONS:"}, []string{"MOVE(500,t1.PRE)"}, 0},
 		{"two CTUs, the second refused",
 			[]string{"MOVE(5,c1.PRE);", "XIC(a)CTU(c1,?,?);", "XIC(a)ONS(st)CTU(c1,?,?);", "XIC(st)OTE(y);"},
-			3, 4, []string{"a c1:CTU(PV := 5)", "// not imported (ONS:"}, []string{"MOVE(5,c1.PRE)"}, 0},
+			3, 4, []string{"{ c1_PRE := 5 }", "a c1:CTU(PV := c1_PRE)", "// not imported (ONS:"}, []string{"MOVE(5,c1.PRE)"}, 0},
+		{"two TONs, the first refused",
+			[]string{"MOVE(500,t1.PRE);", "XIC(a)ONS(st)TON(t1,?,?);", "XIC(z)TON(t1,?,?);", "XIC(st)OTE(y);"},
+			3, 4, []string{"{ t1_PRE := 500 }", "z t1:TON(PT := TO_TIME(t1_PRE))", "// not imported (ONS:"}, []string{"MOVE(500,t1.PRE)", "T#500MS"}, 0},
 		{"two TONs, both fine",
 			[]string{"MOVE(500,t1.PRE);", "XIC(a)TON(t1,?,?);", "XIC(z)TON(t1,?,?);", "XIC(st)OTE(y);"},
-			4, 4, []string{"a t1:TON(PT := T#500MS)", "z t1:TON(PT := T#500MS)"}, []string{"not imported"}, 0},
+			4, 4, []string{"{ t1_PRE := 500 }", "a t1:TON(PT := TO_TIME(t1_PRE))", "z t1:TON(PT := TO_TIME(t1_PRE))"}, []string{"not imported"}, 0},
 		{"one TON, refused: the MOVE is given back",
 			[]string{"MOVE(500,t1.PRE);", "XIC(a)ONS(st)TON(t1,?,?);", "XIC(st)OTE(y);"},
 			2, 3, []string{"{ t1_PRE := 500 }", "// not imported (ONS:"}, nil, 0},
 		{"two MOVEs to one preset",
 			[]string{"MOVE(500,t1.PRE);", "MOVE(700,t1.PRE);", "XIC(a)TON(t1,?,?);", "XIC(st)OTE(y);"},
-			4, 4, []string{"a t1:TON(PT := T#700MS)"}, []string{"not imported"}, 0},
+			4, 4, []string{"{ t1_PRE := 500 }", "{ t1_PRE := 700 }", "a t1:TON(PT := TO_TIME(t1_PRE))"}, []string{"not imported", "T#700MS"}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := mustImport(t, miniL5X(tags, tc.rungs...))
