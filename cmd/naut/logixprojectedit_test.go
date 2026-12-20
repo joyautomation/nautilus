@@ -489,6 +489,43 @@ func TestLogixOnlineProjectTable(t *testing.T) {
 	}
 }
 
+// A made FBD block's input no wire drives is compared after the import, as the
+// writer sends it (a math block's literal SourceB); one a wire drives is not.
+func TestLogixOnlineProjectMadeBlockSettings(t *testing.T) {
+	up := splitUpload(t)
+	for _, c := range []struct {
+		name, network string
+		zero          bool // the import keeps SourceB at 0
+		code          int
+		says          string
+	}{
+		{"a literal input, dropped", "Count := REAL_TO_DINT(ADD(DINT_TO_REAL(Line_Shared), 5.0))", true, 1, "tag Line.ADD_01, made by this edit: SourceB 5 → 0 (sent → read), and no wire drives it"},
+		{"a literal input, held", "Count := REAL_TO_DINT(ADD(DINT_TO_REAL(Line_Shared), 5.0))", false, 0, "tag Line.ADD_01, made by this edit: SourceA not compared, a wire drives it"},
+		{"a wired preset", "NewF(IN := Run, PT := Line_Shared)", false, 0, "tag Line.NewF, made by this edit: PRE not compared, a wire drives it"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			proj := lineProject(t, up)
+			decl := "    Run  : BOOL;\n    Line_Shared : DINT;\n    Count : DINT;\n"
+			if strings.HasPrefix(c.network, "NewF") {
+				decl += "END_VAR\nVAR\n    NewF : TON;\n"
+			}
+			editProject(t, proj, "Line_Logic.fbd", "    Run  : BOOL;\n", decl)
+			editProject(t, proj, "Line_Logic.fbd", "  Flag := Run\n", "  Flag := Run\n  NETWORK\n  "+c.network+"\n")
+			f := newLineController(t, up)
+			if c.zero {
+				f.onImport = func(s string) string {
+					return regexp.MustCompile(`(?s)(<Tag Name="ADD_01".*?Name="SourceB" DataType="REAL" Value=")5.0"`).ReplaceAllString(s, `${1}0.0"`)
+				}
+			}
+			out, stderr, code := f.edit(proj)
+			if code != c.code || len(f.imports) != 1 {
+				t.Fatalf("exit %d, %d import(s):\n%s%s", code, len(f.imports), out, stderr)
+			}
+			wantAll(t, out+stderr, c.says)
+		})
+	}
+}
+
 // A tag the edit made that does not hold what was sent, and that no routine
 // writes, puts the edit in doubt: the base keeps the note of what was sent.
 func TestLogixOnlineProjectMadeTagInDoubt(t *testing.T) {
