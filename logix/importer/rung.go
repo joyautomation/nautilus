@@ -4167,8 +4167,13 @@ func (rt *routine) messageNaming(list []*l5x.Tag, names tagNames) string {
 			continue
 		}
 		for _, a := range tg.Message {
-			if a.Name.Local == "LocalElement" && names.in(a.Value) {
-				return tg.Name
+			// a CIP Generic message has no LocalElement: it reads its
+			// SourceTag and writes its reply to its DestinationTag
+			switch a.Name.Local {
+			case "LocalElement", "DestinationTag", "SourceTag":
+				if names.in(a.Value) {
+					return tg.Name
+				}
 			}
 		}
 	}

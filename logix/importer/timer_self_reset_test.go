@@ -184,6 +184,8 @@ func TestSelfResetStopsAtAMessageNamingTheTimer(t *testing.T) {
 	for _, c := range []struct{ name, msg string }{
 		{"a write", "msg1|CIP Data Table Write|rem|t|1, 0|"},
 		{"a read", "msg1|CIP Data Table Read|rem|t|1, 0|"},
+		{"a generic reply", "msg1|CIP Generic|rem||1, 0| DestinationTag=\"t.ACC\""},
+		{"a generic request", "msg1|CIP Generic|rem||1, 0| SourceTag=\"t.PRE\""},
 		{"a member", "msg1|CIP Data Table Read|rem|t.PRE|1, 0|"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
