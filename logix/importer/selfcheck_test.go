@@ -265,9 +265,8 @@ func checkRungOf(t *testing.T, at int, text string) checkRung {
 	return newCheckRung(at, (&speller{}).respell(terms))
 }
 
-// The writer's split of a rung whose last element is a branch, C [L1, …]:
-// rungs C L1, C L2, … in order. Logix read C once; the rungs read it again
-// each, so no rung before the last may write what C reads.
+// The writer's split of a rung: runs of instructions that pass the
+// condition on taken out ahead of it one by one (peelBack), both ways.
 func TestSelfCheckSplitRule(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -280,8 +279,18 @@ func TestSelfCheckSplitRule(t *testing.T) {
 			[]string{"XIO(ack)XIO(yl)XIC(t.DN)OTE(ya)", "XIO(ack)XIO(yl)TON(t,?,?)"}, 2},
 		{"a leg in an empty leg's branch", "XIC(r)LE(f,l)[TON(t,?,?),MUL(t.ACC,0.001,m)]",
 			[]string{"XIC(r)LE(f,l)TON(t,?,?)", "XIC(r)LE(f,l)[ ,MUL(t.ACC,0.001,m)]"}, 2},
-		{"legs taken together", "XIC(a)[OTE(x),OTE(y),TON(t,?,?)]",
-			[]string{"XIC(a)[OTE(x),OTE(y)]", "XIC(a)TON(t,?,?)"}, 2},
+		{"a series split at a coil and a block", "XIC(a)OTE(x)TON(t,?,?)MOVE(1,m)",
+			[]string{"XIC(a)OTE(x)", "XIC(a)TON(t,?,?)", "XIC(a)MOVE(1,m)"}, 3},
+		{"coils in series written as a branch", "XIC(a)OTE(y)OTL(b)TON(t,?,?)",
+			[]string{"XIC(a)[OTE(y),OTL(b)]", "XIC(a)TON(t,?,?)"}, 2},
+		{"a block hoisted out of a condition branch", "XIC(a)[XIC(b)TON(t,?,?),XIC(Run)]OTE(x)",
+			[]string{"XIC(a)XIC(b)TON(t,?,?)", "XIC(a)[XIC(b),XIC(Run)]OTE(x)"}, 2},
+		{"a block leg's other leg", "XIC(r)[TON(t,?,?),XIC(b)]OTE(y)",
+			[]string{"XIC(r)TON(t,?,?)", "XIC(r)[ ,XIC(b)]OTE(y)"}, 2},
+		{"a seal-in in series", "[XIC(Start),XIC(Run)]XIO(Stop)OTE(Run)CTU(c,?,?)",
+			[]string{"[XIC(Start),XIC(Run)]XIO(Stop)OTE(Run)", "[XIC(Start),XIC(Run)]XIO(Stop)CTU(c,?,?)"}, 2},
+		{"the legs in another order: they touch nothing of each other's", "XIC(a)[OTE(x),OTE(y)]",
+			[]string{"XIC(a)OTE(y)", "XIC(a)OTE(x)"}, 2},
 		{"a coil the condition reads, in the last rung", "XIC(a)[OTE(x),OTE(a)]",
 			[]string{"XIC(a)OTE(x)", "XIC(a)OTE(a)"}, 2},
 		{"a seal-in", "[XIC(Start),XIC(Run)]XIO(Stop)[OTE(Run),TON(t,?,?)]",
@@ -301,8 +310,20 @@ func TestSelfCheckSplitRule(t *testing.T) {
 			[]string{"GT(n,5)MOVE(0,n)", "GT(n,5)OTE(y)"}, 0},
 		{"a JSR", "XIC(a)[JSR(Sub,0),OTE(y)]",
 			[]string{"XIC(a)JSR(Sub,0)", "XIC(a)OTE(y)"}, 0},
-		{"the legs in another order", "XIC(a)[OTE(x),OTE(y)]",
-			[]string{"XIC(a)OTE(y)", "XIC(a)OTE(x)"}, 0},
+		{"a leg taken ahead of one that writes what it reads", "XIC(a)[MOVE(5,n),XIC(b)ADD(n,1,m)]",
+			[]string{"XIC(a)XIC(b)ADD(n,1,m)", "XIC(a)MOVE(5,n)"}, 0},
+		{"a leg taken ahead of one that reads what it writes", "XIC(a)[XIC(m)OTE(y),ADD(n,1,m)]",
+			[]string{"XIC(a)ADD(n,1,m)", "XIC(a)XIC(m)OTE(y)"}, 0},
+		{"legs taken together", "XIC(a)[OTE(x),OTE(y),TON(t,?,?)]",
+			[]string{"XIC(a)[OTE(x),OTE(y)]", "XIC(a)TON(t,?,?)"}, 0},
+		{"past a one-shot", "XIC(a)OSR(s,x)OTE(y)",
+			[]string{"XIC(a)OSR(s,x)", "XIC(a)OTE(y)"}, 0},
+		{"past an Add-On Instruction's call", "XIC(a)Motor(m,go)OTE(y)",
+			[]string{"XIC(a)Motor(m,go)", "XIC(a)OTE(y)"}, 0},
+		{"past a compare", "XIC(a)OTE(x)GT(n,5)OTE(y)",
+			[]string{"XIC(a)OTE(x)", "XIC(a)GT(n,5)OTE(y)"}, 2},
+		{"a compare taken out", "XIC(a)GT(n,5)OTE(y)",
+			[]string{"XIC(a)OTE(y)", "XIC(a)GT(n,5)"}, 0},
 		{"another condition", "XIC(a)[OTE(x),OTE(y)]",
 			[]string{"XIC(a)OTE(x)", "XIC(b)OTE(y)"}, 0},
 		{"a leg left out", "XIC(a)[OTE(x),OTE(y),OTE(z)]",
@@ -314,14 +335,14 @@ func TestSelfCheckSplitRule(t *testing.T) {
 				written = append(written, checkRungOf(t, 4, w))
 			}
 			rt := &routine{}
-			if got := rt.splitBack(checkRungOf(t, 4, c.src), written); got != c.want {
-				t.Errorf("splitBack = %d, want %d", got, c.want)
+			if got := rt.peelBack(checkRungOf(t, 4, c.src).terms, written); got != c.want {
+				t.Errorf("peelBack = %d, want %d", got, c.want)
 			}
 		})
 	}
 	// Rungs written for two source rungs are no split of one.
 	rt := &routine{}
-	if got := rt.splitBack(checkRungOf(t, 4, "XIC(a)[OTE(x),OTE(y)]"), []checkRung{checkRungOf(t, 4, "XIC(a)OTE(x)"), checkRungOf(t, 5, "XIC(a)OTE(y)")}); got != 0 {
+	if got := rt.peelBack(checkRungOf(t, 4, "XIC(a)[OTE(x),OTE(y)]").terms, []checkRung{checkRungOf(t, 4, "XIC(a)OTE(x)"), checkRungOf(t, 5, "XIC(a)OTE(y)")}); got != 0 {
 		t.Errorf("rungs of two source rungs taken as a split: %d", got)
 	}
 }

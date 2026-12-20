@@ -148,6 +148,9 @@ func (im *importer) judgeWritten(p *pou, w writer.BlockWrite, bad map[rungAt]*re
 		}
 	case len(w.Diags) > 0:
 		d := w.Diags[0]
+		if blockOwn(d, p.name) {
+			return // the block's own trouble, as with a library that does not parse (net.go)
+		}
 		why = fmt.Sprintf("the writer refuses this routine: %s [%s]", d.Message, d.Rule)
 	}
 	if why != "" {
@@ -167,6 +170,20 @@ func (im *importer) judgeWritten(p *pou, w writer.BlockWrite, bad map[rungAt]*re
 		return
 	}
 	bad[r] = refuse("self-check", "%s", why)
+}
+
+// blockOwn reports a refusal of the writer's that is another block's own,
+// not the routine's: logix/function-block naming a block other than name
+// (block Pulser: FUNCTION_BLOCK Pulser: line 35: …).
+func blockOwn(d writer.Diag, name string) bool {
+	rest, ok := strings.CutPrefix(d.Message, "block ")
+	if d.Rule != "logix/function-block" || !ok {
+		return false
+	}
+	if i := strings.IndexAny(rest, ": "); i >= 0 {
+		rest = rest[:i]
+	}
+	return !strings.EqualFold(rest, name)
 }
 
 // checkRung is a rung as the self-check compares it: respelled, its terms
@@ -222,7 +239,7 @@ func (rt *routine) writtenBack(p *pou, written []writer.WrittenRung) (int, strin
 			s, w = s+1, w+1
 			continue
 		}
-		if k := rt.splitBack(src[s], out[w:]); k > 0 {
+		if k := rt.peelBack(src[s].terms, out[w:]); k > 0 {
 			s, w = s+1, w+k
 			continue
 		}
@@ -503,32 +520,7 @@ func (sp *speller) respell(terms []l5x.Term) []l5x.Term {
 		}
 		return out
 	}
-	out := walk(terms)
-	for n := len(out); n > 0; n = len(out) {
-		last := out[n-1]
-		if !last.Branch() {
-			if !pureReadElem(last.Instr) {
-				break
-			}
-			out = out[:n-1]
-			continue
-		}
-		var legs [][]l5x.Term
-		for _, leg := range last.Legs {
-			if !readsOnly(leg) {
-				legs = append(legs, leg)
-			}
-		}
-		if len(legs) > 1 {
-			out[n-1] = l5x.Term{Legs: legs}
-			break
-		}
-		out = out[:n-1]
-		if len(legs) == 1 {
-			out = append(out, legs[0]...)
-		}
-	}
-	return out
+	return trimTail(walk(terms))
 }
 
 // newSpeller is the speller of r, the routine rt lowered.
@@ -645,80 +637,189 @@ func timerOf(d string) string {
 	return ""
 }
 
-// splitBack is how many of written, from the first, are the writer's split
-// of the source rung s, 0 when they are not. The one split known is a rung
-// whose last element is a branch, C [L1, …, Ln]: it comes back as rungs
-// C L1, C L2, … (or C [L1, L2] for legs taken together), in order, all
-// written for the same rung. Logix ran C once, the rungs run it again each:
-// that is the same only when no rung before the last writes anything C
-// reads (an ONS or OSR in C does; a coil C reads, a box's destination, an
-// instruction the import does not know, an Add-On Instruction's call and a
-// JSR may), but for a seal-in, C OTE(X) with X a whole tag C reads only
-// through XIC(X): C read again gives the value X was just given.
-func (rt *routine) splitBack(s checkRung, written []checkRung) int {
-	n := len(s.terms)
-	if n == 0 || !s.terms[n-1].Branch() || len(s.terms[n-1].Legs) < 2 || len(written) < 2 || written[0].at < 0 {
-		return 0
-	}
-	cond, legs := s.terms[:n-1], s.terms[n-1].Legs
-	j := 0
-	for li := 0; li < len(legs); {
-		if j >= len(written) || written[j].at != written[0].at {
-			return 0
-		}
-		took := 0
-		for g := 1; li+g <= len(legs) && !(li == 0 && g == len(legs)); g++ {
-			part := l5x.Term{Legs: legs[li : li+g]}
-			want := append(slices.Clone(cond), part)
-			if g == 1 {
-				want = append(slices.Clone(cond), legs[li]...)
-			}
-			if sameRung(termsText(want), written[j].text) {
-				took = g
-				break
-			}
-		}
-		if took == 0 {
-			return 0
-		}
-		li += took
-		j++
-	}
-	reads := map[string]bool{}
-	notXIC := map[string]bool{}
-	for _, in := range termInstrs(cond) {
-		for _, b := range rt.instrReads(in) {
-			reads[b] = true
-		}
-		for _, b := range rt.notXIC(in) {
-			notXIC[b] = true
-		}
-	}
-	for _, w := range written[:j-1] {
-		ins := termInstrs(w.terms)
-		for k, in := range ins {
-			switch strings.ToUpper(in.Mnemonic) {
-			case "JSR", "JXR", "SFR", "EVENT", "FOR":
-				return 0 // may write anything
-			}
-			if k == len(ins)-1 && len(w.terms) == len(cond)+1 && w.terms[len(cond)].Instr == in && rt.sealIn(in, notXIC) {
-				continue
-			}
-			for _, b := range rt.instrWrites(in) {
-				if reads[b] {
-					return 0
-				}
-			}
-		}
-	}
-	return j
+// passOn are the instructions that hand the rung condition on unchanged:
+// a rung may be written with one taken out ahead of it (peelBack). Never an
+// Add-On Instruction's call (its EnableOut may differ), a one-shot or a
+// compare.
+var passOn = map[string]bool{
+	"OTE": true, "OTL": true, "OTU": true, "TON": true, "TOF": true, "RTO": true, "CTU": true, "CTD": true, "RES": true,
+	"MOVE": true, "COP": true, "CPS": true, "FLL": true, "CLR": true, "CPT": true,
+	"ADD": true, "SUB": true, "MUL": true, "DIV": true, "MOD": true, "NEG": true, "ABS": true, "SQR": true, "SQRT": true,
+	"AND": true, "OR": true, "XOR": true, "NOT": true, "BAND": true, "BOR": true, "BXOR": true, "BNOT": true, "BTD": true, "SWPB": true,
 }
 
-// sealIn reports in, the last element of a split rung C OTE(X), as a
-// seal-in: X a whole tag that C reads, if at all, only through XIC(X).
-func (rt *routine) sealIn(in *l5x.Instr, notXIC map[string]bool) bool {
-	if !strings.EqualFold(in.Mnemonic, "OTE") || len(in.Args) != 1 || strings.ContainsAny(in.Args[0], ".[") {
-		return false
+// flow are the instructions that run other logic or change what runs
+// next: never taken out of their place.
+var flow = map[string]bool{"JSR": true, "JXR": true, "SFR": true, "SFP": true, "FOR": true, "BRK": true, "RET": true, "JMP": true, "LBL": true, "TND": true, "MCR": true, "UID": true, "UIE": true, "EVENT": true, "EOT": true}
+
+// peel is one run of instructions that pass the condition on, taken out of
+// a rung: path is the conditions on the way to it, rest the rung without
+// it, ahead every instruction before it in the rung.
+type peel struct {
+	run, path, rest []l5x.Term
+	ahead           []*l5x.Instr
+}
+
+// peels calls emit with every peel of series: each run of instructions in
+// passOn one after the other in it, or in a leg of a branch in it, and at
+// its end (tail: nothing after it reads what it passes on, as at the end
+// of the rung) a run that ends in any instruction. path and ahead are what
+// comes before series in the rung.
+func peels(series, path []l5x.Term, ahead []*l5x.Instr, tail bool, emit func(peel)) {
+	for i, t := range series {
+		before := slices.Concat(path, series[:i])
+		if t.Branch() {
+			for li, leg := range t.Legs {
+				legAhead := slices.Concat(ahead, termInstrs(series[:i]), legInstrs(t.Legs[:li]))
+				peels(leg, before, legAhead, tail && i == len(series)-1, func(p peel) {
+					legs := slices.Clone(t.Legs)
+					legs[li] = p.rest
+					p.rest = slices.Concat(series[:i], []l5x.Term{{Legs: legs}}, series[i+1:])
+					emit(p)
+				})
+			}
+			continue
+		}
+		for j := i; j < len(series) && !series[j].Branch(); j++ {
+			last := tail && j == len(series)-1
+			m := strings.ToUpper(series[j].Instr.Mnemonic)
+			if flow[m] || !passOn[m] && !last {
+				break
+			}
+			emit(peel{
+				run:   series[i : j+1],
+				path:  before,
+				rest:  slices.Concat(series[:i], series[j+1:]),
+				ahead: slices.Concat(ahead, termInstrs(series[:i])),
+			})
+		}
 	}
-	return !notXIC[rt.aliasBase(strings.TrimSpace(in.Args[0]))]
+}
+
+// peelBack is how many of written, from the first, the writer made of the
+// source rung s by taking runs out ahead of it one by one, 0 for none.
+// Written rung 1 is the conditions on the path to a run of instructions
+// that pass the condition on unchanged (passOn), plus the run; the next
+// written rungs are the source rung without it, so again (a rung split at
+// a coil or a block: XIC(a)OTE(x)TON(t) as XIC(a)OTE(x), XIC(a)TON(t);
+// each leg of a branch of outputs: C [L1, L2]; a block hoisted out of a
+// condition branch). At the end of the rung, or of a leg of a branch there,
+// nothing reads what the run passes on, so it may end in any instruction
+// (C [OSR(s,x), OTE(y)] as C OSR(s,x), C OTE(y)). The run now runs ahead
+// of everything else in the rung
+// and the path is read twice: that is the same when the path only reads,
+// the run writes nothing an instruction ahead of it reads, and nothing
+// ahead of it writes what the run reads or writes; but for a seal-in, C
+// OTE(X) with X a whole tag the path reads only through XIC(X) and
+// nothing else ahead reads: read again, the path gives the value X was
+// just given. The written rungs are all written for one source rung.
+func (rt *routine) peelBack(s []l5x.Term, written []checkRung) int {
+	if len(written) == 0 || written[0].at < 0 {
+		return 0
+	}
+	n := 1
+	for n < len(written) && written[n].at == written[0].at {
+		n++
+	}
+	return rt.peelInto(s, written[:n])
+}
+
+func (rt *routine) peelInto(s []l5x.Term, written []checkRung) int {
+	if len(written) == 0 {
+		return 0
+	}
+	if sameRung(termsText(s), written[0].text) {
+		return 1
+	}
+	got := 0
+	peels(s, nil, nil, true, func(p peel) {
+		if got > 0 || !rt.peelSafe(p) || !sameRung(termsText(slices.Concat(p.path, p.run)), written[0].text) {
+			return
+		}
+		rest := trimTail(p.rest)
+		if len(rest) == 0 {
+			got = 1
+			return
+		}
+		if k := rt.peelInto(rest, written[1:]); k > 0 {
+			got = k + 1
+		}
+	})
+	return got
+}
+
+// peelSafe: the path only reads, and the run and what is ahead of it touch
+// nothing of each other's (peelBack).
+func (rt *routine) peelSafe(p peel) bool {
+	pathIns := termInstrs(p.path)
+	for _, in := range pathIns {
+		if !pureRead(in) {
+			return false
+		}
+	}
+	runIns := termInstrs(p.run)
+	writes, touches := map[string]bool{}, map[string]bool{}
+	for _, in := range runIns {
+		for _, b := range rt.instrWrites(in) {
+			writes[b], touches[b] = true, true
+		}
+		for _, b := range rt.instrReads(in) {
+			touches[b] = true
+		}
+	}
+	seal := ""
+	if len(runIns) == 1 && strings.EqualFold(runIns[0].Mnemonic, "OTE") && len(runIns[0].Args) == 1 && !strings.ContainsAny(runIns[0].Args[0], ".[") {
+		seal = rt.aliasBase(strings.TrimSpace(runIns[0].Args[0]))
+	}
+	onPath := map[*l5x.Instr]bool{}
+	for _, in := range pathIns {
+		onPath[in] = true
+	}
+	for _, a := range p.ahead {
+		for _, b := range rt.instrWrites(a) {
+			if touches[b] {
+				return false
+			}
+		}
+		for _, b := range rt.instrReads(a) {
+			if !writes[b] {
+				continue
+			}
+			if b == seal && onPath[a] && !contains(rt.notXIC(a), b) {
+				continue // the seal-in's XIC(X)
+			}
+			return false
+		}
+	}
+	return true
+}
+
+// trimTail is terms without what only reads at their end (speller).
+func trimTail(out []l5x.Term) []l5x.Term {
+	out = slices.Clone(out)
+	for n := len(out); n > 0; n = len(out) {
+		last := out[n-1]
+		if !last.Branch() {
+			if !pureReadElem(last.Instr) {
+				break
+			}
+			out = out[:n-1]
+			continue
+		}
+		var legs [][]l5x.Term
+		for _, leg := range last.Legs {
+			if !readsOnly(leg) {
+				legs = append(legs, leg)
+			}
+		}
+		if len(legs) > 1 {
+			out[n-1] = l5x.Term{Legs: legs}
+			break
+		}
+		out = out[:n-1]
+		if len(legs) == 1 {
+			out = append(out, legs[0]...)
+		}
+	}
+	return out
 }
