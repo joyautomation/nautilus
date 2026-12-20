@@ -41,28 +41,12 @@ func tracedOpens(t *testing.T, dir string, args ...string) (opened, written []st
 	if err != nil {
 		t.Fatalf("strace: %v\n%s", err, b)
 	}
-	call := regexp.MustCompile(`^\d+ +(\w+)\((?:(?:AT_FDCWD|\d+)<([^>]*)>, )?"((?:[^"\\]|\\.)*)"(.*)`)
-	result := regexp.MustCompile(`^\d+ .*\) = \d+<([^>]*)>$`)
 	for _, line := range strings.Split(string(log), "\n") {
-		if m := call.FindStringSubmatch(line); m != nil {
-			p := m[3]
-			if !filepath.IsAbs(p) {
-				at := m[2]
-				if at == "" {
-					at = dir
-				}
-				p = filepath.Join(at, p)
-			}
-			opened = append(opened, filepath.Clean(p))
-			if strings.HasPrefix(m[1], "mkdir") || m[1] == "creat" || regexp.MustCompile(`O_WRONLY|O_RDWR|O_CREAT`).MatchString(m[4]) {
-				written = append(written, filepath.Clean(p))
-			}
-		} else if strings.Contains(line, "(") && !strings.Contains(line, "resumed>") {
+		o, w, ok := straceLine(line, dir)
+		if !ok {
 			t.Fatalf("a line of strace this test cannot read: %s", line)
 		}
-		if m := result.FindStringSubmatch(line); m != nil {
-			opened = append(opened, m[1])
-		}
+		opened, written = append(opened, o...), append(written, w...)
 	}
 	ofCover := func(p string) bool { return p == cover || filepath.Dir(p) == cover }
 	opened, written = slices.DeleteFunc(opened, ofCover), slices.DeleteFunc(written, ofCover)
@@ -70,6 +54,43 @@ func tracedOpens(t *testing.T, dir string, args ...string) (opened, written []st
 		t.Fatalf("strace saw nothing\n%s", b)
 	}
 	return opened, written, string(b)
+}
+
+var (
+	straceCall   = regexp.MustCompile(`^\d+ +(\w+)\((?:(?:AT_FDCWD|\d+)<([^>]*)>, )?"((?:[^"\\]|\\.)*)"(.*)`)
+	straceResult = regexp.MustCompile(`^\d+ .*\) = \d+<([^>]*)>$`)
+	straceWrite  = regexp.MustCompile(`O_WRONLY|O_RDWR|O_CREAT`)
+	// strace detached from a thread before it read which call the thread
+	// was in: the line names no call and no path.
+	straceDetached = regexp.MustCompile(`^\d+ +\?\?\?\( <detached \.\.\.>$`)
+)
+
+// straceLine reads one line of tracedOpens's trace: the paths it opened, as
+// asked for (relative to dir, or to the directory it names) and as the kernel
+// found them, and those it made or opened to write. ok is false for a line
+// that looks like a call and that it cannot read: the caller fails on it, so
+// that no open goes by unread.
+func straceLine(line, dir string) (opened, written []string, ok bool) {
+	if m := straceCall.FindStringSubmatch(line); m != nil {
+		p := m[3]
+		if !filepath.IsAbs(p) {
+			at := m[2]
+			if at == "" {
+				at = dir
+			}
+			p = filepath.Join(at, p)
+		}
+		opened = append(opened, filepath.Clean(p))
+		if strings.HasPrefix(m[1], "mkdir") || m[1] == "creat" || straceWrite.MatchString(m[4]) {
+			written = append(written, filepath.Clean(p))
+		}
+	} else if strings.Contains(line, "(") && !strings.Contains(line, "resumed>") && !straceDetached.MatchString(line) {
+		return nil, nil, false
+	}
+	if m := straceResult.FindStringSubmatch(line); m != nil {
+		opened = append(opened, m[1])
+	}
+	return opened, written, true
 }
 
 // Every route out of the project that a screen has, at once, and the kernel's
@@ -284,5 +305,31 @@ func TestCheckOpensProjectsThroughDirFS(t *testing.T) {
 	}
 	if len(seen) < 100 {
 		t.Errorf("only %d functions reached from runCheck", len(seen))
+	}
+}
+
+// The lines strace writes for tracedOpens, and what straceLine makes of
+// each. A line that looks like a call and is none of these is unreadable,
+// and TestSimOnlyOpensOnlyTheProject fails on it.
+func TestStraceLine(t *testing.T) {
+	for _, c := range []struct {
+		name, line      string
+		opened, written []string
+		ok              bool
+	}{
+		{"an open", `22546 openat(AT_FDCWD</box>, "p/x", O_RDONLY|O_CLOEXEC) = 3</box/p/x>`, []string{"/box/p/x", "/box/p/x"}, nil, true},
+		{"an open to write", `22546 openat(AT_FDCWD</box>, "o", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3</box/o>`, []string{"/box/o", "/box/o"}, []string{"/box/o"}, true},
+		{"an open from the working directory", `22546 open("x", O_RDONLY) = 3</run/x>`, []string{"/run/x", "/run/x"}, nil, true},
+		{"an open resumed", `22546 <... openat resumed>) = 5</box/z>`, []string{"/box/z"}, nil, true},
+		{"an open strace detached from", `22546 openat(AT_FDCWD</box>, "y", O_RDONLY <detached ...>`, []string{"/box/y"}, nil, true},
+		{"a call strace detached from before it read it", `22546 ???( <detached ...>`, nil, nil, true},
+		{"a call strace read no name of, with arguments", `22546 ???(0x7f, 0x1 <detached ...>`, nil, nil, false},
+		{"a call this test does not know", `22546 open_by_handle_at(3, 0x1, O_RDONLY) = 4`, nil, nil, false},
+		{"the end of a process", `22546 +++ exited with 0 +++`, nil, nil, true},
+	} {
+		opened, written, ok := straceLine(c.line, "/run")
+		if ok != c.ok || !slices.Equal(opened, c.opened) || !slices.Equal(written, c.written) {
+			t.Errorf("%s: %q gives %q, %q, %v; want %q, %q, %v", c.name, c.line, opened, written, ok, c.opened, c.written, c.ok)
+		}
 	}
 }

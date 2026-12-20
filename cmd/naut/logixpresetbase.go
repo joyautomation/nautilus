@@ -51,7 +51,17 @@ func holdPresets(dir string, rep *deploy.Report, err error) (line, warning strin
 		}
 		b = deploy.NewBase()
 	}
-	if !b.HoldPresets(rep.HeldPresets) {
+	// The record is the controller's own fact: stamped with the upload's, so
+	// that another controller does not believe it (deploy.Report.PresetController).
+	// A record that names no controller keeps its name off while an entry in
+	// it is believed (a kept tune): that entry was never read from this
+	// controller, and the name would vouch for it.
+	stamped := rep.PresetController != "" && (b.Controller != rep.PresetController || b.Processor != rep.PresetProcessor) &&
+		!(b.Controller == "" && len(rep.KeptPresets) > 0)
+	if stamped {
+		b.Controller, b.Processor = rep.PresetController, rep.PresetProcessor
+	}
+	if !b.HoldPresets(rep.HeldPresets) && !stamped {
 		return "", ""
 	}
 	if werr := b.Write(dir); werr != nil {

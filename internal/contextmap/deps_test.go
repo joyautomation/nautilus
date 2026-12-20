@@ -135,6 +135,11 @@ func rules(u universe) []rule {
 			why:  "drivers sit behind io.Driver and the tag file; the protocol side of the map never reaches back into the runtime side, nor knows the device library, the IO-Link layer, struct wiring or the I/O list above it",
 		},
 		{
+			from: []string{"logix/diff"},
+			to:   u.allBut("lang/l5x", "logix/diff"),
+			why:  "logix/diff judges the Logix side as Logix has it: it imports only lang/l5x, never the writer or the importer (the importer's self-check imports it)",
+		},
+		{
 			from: []string{"lang/plcopen"},
 			to:   u.allBut(),
 			why:  "the PLCopen TC6 reader is a leaf over the standard library: it keeps the document faithful and knows no nautilus model",

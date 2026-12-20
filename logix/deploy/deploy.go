@@ -290,6 +290,13 @@ func (o Options) presetBase(logf func(string, ...any)) *Base {
 	return b
 }
 
+// stampPresets names the controller the held presets are of.
+func (r *Report) stampPresets(f *l5x.File) {
+	if f != nil && f.Controller != nil && f.Controller.Name != "" {
+		r.PresetController, r.PresetProcessor = f.Controller.Name, f.Controller.ProcessorType
+	}
+}
+
 // beforeEdit runs an online edit's BeforeEdit hook (nil: nothing to
 // run), turning its error into a RecordError.
 func beforeEdit(hook func(*Report) (string, error), rep *Report, logf func(string, ...any)) error {
@@ -484,6 +491,10 @@ type Report struct {
 	// holds at the project's value, and each tune an online edit kept at
 	// the base's value. nil when there is nothing to record.
 	HeldPresets map[string]string
+	// PresetController and PresetProcessor are the controller whose
+	// upload HeldPresets was read from: what the base is stamped with
+	// (Base.MadeFrom), so that another controller does not believe it.
+	PresetController, PresetProcessor string
 	// records says HeldPresets is set at the verify: the project's
 	// presets (presets), from the judgement before an online edit
 	// (judged: an online edit writes no tag data, so a tune made during
@@ -935,6 +946,9 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	}
 	j := judgeCodeValues(code, before, base)
 	rep.CodeDiffs, rep.KeptPresets = j.diffs, j.kept
+	for _, n := range j.notes {
+		logf("%s", n)
+	}
 	rep.records, rep.presets = true, presetsOf(code)
 	if o.Mode == Online {
 		rep.judged = j.held
@@ -1057,6 +1071,7 @@ func verifyAgainst(ctx context.Context, commPath string, rep *Report, want *l5x.
 		if rep.HeldPresets == nil {
 			rep.HeldPresets = heldPresets(rep.presets, after)
 		}
+		rep.stampPresets(after)
 	}
 	logf("verified: the controller at %s runs what was sent", commPath)
 	return done(nil)

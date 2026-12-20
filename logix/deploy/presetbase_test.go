@@ -3,11 +3,13 @@ package deploy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/logix/writer"
 )
 
@@ -381,5 +383,109 @@ func TestTheBaseNeverSpeaksForABlockBodyPreset(t *testing.T) {
 	var nd *NeedsDownloadError
 	if !errors.As(err, &nd) || !strings.Contains(err.Error(), "Delay's local t1.PRE: 2000 in the controller's definition, 5000 in the project") || len(f.imports)+len(f.routineImports) > 0 {
 		t.Errorf("Run online with a base entry for it: err = %v, imports %d", err, len(f.imports))
+	}
+}
+
+// A record of another controller is not believed: an online edit judges as
+// with no base, and says so once, naming both. A record that names none
+// (an older one), or this controller, is believed. A verified transfer
+// names the controller its record is of, in the report.
+func TestAPresetRecordOfAnotherControllerIsNotBelieved(t *testing.T) {
+	recorded := func(controller string) func() (*Base, error) {
+		return func() (*Base, error) {
+			b := NewBase()
+			b.Controller = controller
+			b.Settings["MainProgram.d.PRE"] = "2000"
+			return b, nil
+		}
+	}
+	running := withPRE(t, dlySrc("T#2S", "/Go"), "7000") // tuned on the controller
+	src := dlySrc("T#2S", "Go")
+	for _, c := range []struct {
+		name, controller string
+		believed         bool
+	}{
+		{"this controller", "DemoLine", true},
+		{"this controller, another case", "demoline", true},
+		{"no controller", "", true},
+		{"another controller", "OtherLine", false},
+	} {
+		check := func(path string, f *fakeAgent, rep *Report, err error, lines []string) {
+			t.Helper()
+			said := strings.Join(lines, "\n")
+			if c.believed {
+				if err != nil || !rep.Verified || len(rep.KeptPresets) != 1 || strings.Contains(said, "are not believed") {
+					t.Errorf("%s, %s: err = %v, kept %q; want the tune kept, nothing said:\n%s", c.name, path, err, rep.KeptPresets, said)
+				}
+			} else {
+				var nd *NeedsDownloadError
+				if !errors.As(err, &nd) || len(f.imports) > 0 {
+					t.Errorf("%s, %s: err = %v, imports %d; want the preset refused as with no base", c.name, path, err, len(f.imports))
+				}
+				for _, want := range []string{`records presets of controller "OtherLine"`, `this is controller "DemoLine"`, "--controller DemoLine"} {
+					if strings.Count(said, want) != 1 {
+						t.Errorf("%s, %s: want one line with %s, said:\n%s", c.name, path, want, said)
+					}
+				}
+			}
+		}
+		var lines []string
+		f, cl := newFakeAgent(t, running)
+		rep, err := Run(context.Background(), src, Options{Client: cl, Target: target(), Mode: Online, Writes: WritesAllowed, PresetBase: recorded(c.controller), Log: func(format string, a ...any) { lines = append(lines, fmt.Sprintf(format, a...)) }})
+		check("Run online", f, rep, err, lines)
+
+		lines = nil
+		f, cl = newFakeAgent(t, running)
+		s, err := connect(context.Background(), f.checked(Options{Client: cl, Target: target(), PresetBase: recorded(c.controller), Log: func(format string, a ...any) { lines = append(lines, fmt.Sprintf(format, a...)) }}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rep, err = s.Edit(context.Background(), src)
+		check("session", f, rep, err, lines)
+		s.Close(context.Background())
+	}
+}
+
+// A verified download or online edit says which controller its record is of.
+func TestAVerifiedTransferNamesTheControllerOfItsRecord(t *testing.T) {
+	f, cl := newFakeAgent(t, withPRE(t, dlySrc("T#2S", "/Go"), "2000"))
+	rep, err := Run(context.Background(), dlySrc("T#2S", "Go"), Options{Client: cl, Target: target(), Mode: Online, Writes: WritesAllowed, PresetBase: baseAt("2000")})
+	if err != nil || !rep.Verified || rep.PresetController != "DemoLine" {
+		t.Errorf("Run online: err = %v, record of %q, want DemoLine", err, rep.PresetController)
+	}
+	f, cl = newFakeAgent(t, withPRE(t, dlySrc("T#2S", "/Go"), "7000"))
+	s, err := connect(context.Background(), f.checked(Options{Client: cl, Target: target(), PresetBase: baseAt("2000")}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(context.Background())
+	if rep, err = s.Edit(context.Background(), dlySrc("T#2S", "Go")); err != nil || rep.PresetController != "DemoLine" {
+		t.Errorf("session: err = %v, record of %q, want DemoLine", err, rep.PresetController)
+	}
+	f, cl = newFakeAgent(t, withPRE(t, dlySrc("T#2S", "/Go"), "7000"))
+	token := plannedToken(t, dlySrc("T#2S", "Go"), Options{Client: cl, Target: target()})
+	rep, err = Run(context.Background(), dlySrc("T#2S", "Go"), Options{Client: cl, Target: target(), Mode: Download, Writes: WritesAllowed, ByFlags: ByFlagsAllowed, Plan: token, Confirm: "DemoLine", ProgramMode: true, PresetBase: baseAt("2000")})
+	if err != nil || !rep.Verified || rep.PresetController != "DemoLine" {
+		t.Errorf("download: err = %v, record of %q, want DemoLine", err, rep.PresetController)
+	}
+	_ = f
+}
+
+// An upload with no controller name is "not known": no mismatch, no stamp.
+func TestAnUploadWithNoControllerNameIsNotAMismatch(t *testing.T) {
+	b := NewBase()
+	b.Controller = "Line"
+	b.Settings["Fill.d.PRE"] = "2000"
+	uf := &l5x.File{Controller: &l5x.Controller{}}
+	if err := b.CheckController(uf); err != nil {
+		t.Errorf("an unnamed upload is a mismatch: %v", err)
+	}
+	if nb, note := believedBase(b, uf); nb != b || note != "" {
+		t.Errorf("an unnamed upload made the base not believed: %q", note)
+	}
+	var r Report
+	r.stampPresets(uf)
+	if r.PresetController != "" {
+		t.Errorf("an unnamed upload stamps %q", r.PresetController)
 	}
 }

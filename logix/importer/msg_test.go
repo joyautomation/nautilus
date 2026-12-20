@@ -191,18 +191,23 @@ func TestMessagesSharedAndShadowed(t *testing.T) {
 	}
 }
 
-// A last output branch's one-shot or AFI leg stays a condition, as before
-// the dropped-leg fix: the rung still imports.
+// A last output branch's AFI leg stays a condition, as before the
+// dropped-leg fix: the rung still imports. A one-shot leg the writer drops
+// writes its storage bit: the import's self-check keeps that rung as its
+// Logix text.
 func TestLastBranchConditionLegsStay(t *testing.T) {
-	for _, rung := range []string{"XIC(a)[XIC(b) OTE(y) ,XIC(b) ONS(s) ];", "XIC(a)[XIC(b) OTE(y) ,AFI() ];"} {
-		p := mustImport(t, miniL5X([]string{"a:BOOL", "b:BOOL", "y:BOOL", "s:BOOL"}, rung))
+	for _, c := range []struct{ rung, want string }{
+		{"XIC(a)[XIC(b) OTE(y) ,AFI() ];", "a b ( y )"},
+		{"XIC(a)[XIC(b) OTE(y) ,XIC(b) ONS(s) ];", "reason: 'self-check: rung 0 comes back as XIC(a)XIC(b)OTE(y)' *)"},
+	} {
+		p := mustImport(t, miniL5X([]string{"a:BOOL", "b:BOOL", "y:BOOL", "s:BOOL"}, c.rung))
 		for _, n := range p.Notes {
-			if n.Rung >= 0 {
-				t.Errorf("%s: note %s", rung, n)
+			if n.Rung >= 0 && n.Reason != "self-check" {
+				t.Errorf("%s: note %s", c.rung, n)
 			}
 		}
-		if !strings.Contains(string(p.Files["Main.ld"]), "a b ( y )") {
-			t.Errorf("%s: imported as\n%s", rung, p.Files["Main.ld"])
+		if !strings.Contains(string(p.Files["Main.ld"]), c.want) {
+			t.Errorf("%s: imported as\n%s", c.rung, p.Files["Main.ld"])
 		}
 	}
 }

@@ -643,6 +643,15 @@ name. A rung with no nautilus form is never guessed at:
   reason it was not kept.
 - The import's summary counts the kept rungs by reason.
 
+The import checks its own ladder: it writes each imported ladder routine and
+Add-On Instruction back through the Logix writer and compares every rung with
+the export's. A rung that does not come back as the controller has it is kept
+as its Logix text (reason `self-check`), or as a comment where Logix text can't
+hold it (a rung that names a timer, counter or block instance), and then the
+routine is not complete. A routine the writer refuses comes in as not complete
+too. Structured text and function block diagram routines are not checked this
+way.
+
 `--comm-path` and `--host` fill in how to reach the controller.
 
 A ladder `TND` comes in as the `( RETURN )` coil and goes back out as `TND`:
@@ -1260,6 +1269,19 @@ restamp the base with `naut logix base --controller NewName --from now.L5X`; tha
 changes only the name, and everything else in the file is still believed, so use
 it for a rename and nothing else. For another controller, run `naut logix import`
 from its export, which writes the project's source files again.
+
+A one-routine project's file holds only its timer and counter presets, and
+names its controller the same way (every verified download or online edit
+writes it). An online edit of another controller does not believe those
+presets: it judges as with no record, refusing a preset the project and the
+controller differ on, and says so; a verified download or online edit then
+records them for that controller. A file that names no controller (an older
+one) is believed as before, and an online edit does not name it while a kept
+tune is in it: it is named when every entry was read from this controller (a
+download, or an edit that keeps no tune), or by the command below. For a
+renamed one, `naut logix base --controller NewName --from now.L5X` works on
+this file too (the plain restamp: it changes the name and no entry, and says
+how many presets the file now vouches for).
 
 A project without the file, or with one that does not read (a merge conflict left
 in it, a format this version does not know), counts as having no base. A routine
