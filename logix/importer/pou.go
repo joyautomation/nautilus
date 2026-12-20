@@ -1648,13 +1648,13 @@ func (im *importer) describe(owner string, d *decl, desc string) {
 		return
 	}
 	d.Comment = firstLine(desc)
-	im.proj.note(owner, -1, "desc", d.Name+": its description cannot be a declaration's comment (it has a line with blanks at its ends, a comment mark that does not pair, or starts with @): only its first line is carried")
+	im.proj.note(owner, -1, "desc", d.Name+": its description cannot be a declaration's comment (it has a line with blanks at its ends, a comment mark that does not pair, or starts with @ or like a note of the import's own): only its first line is carried")
 }
 
 // commentHolds: desc is what a (* … *) trailing comment gives back exactly
 // (the writer trims each line, so a line has no blank at its ends).
 func commentHolds(desc string) bool {
-	if desc != strings.TrimSpace(desc) || strings.HasPrefix(desc, "@") {
+	if desc != strings.TrimSpace(desc) || strings.HasPrefix(desc, "@") || l5x.StartsLikeNote(desc) {
 		return false
 	}
 	for _, l := range strings.Split(desc, "\n") {

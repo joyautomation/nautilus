@@ -35,3 +35,10 @@ func DescriptionOf(comment string) string {
 	}
 	return comment
 }
+
+// StartsLikeNote reports whether a description would read back as one of
+// the import's own notes (DescriptionOf would drop or trim it), so a
+// comment cannot carry it.
+func StartsLikeNote(desc string) bool {
+	return DescriptionOf(desc) != desc
+}

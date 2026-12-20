@@ -90,6 +90,8 @@ func TestLogixProgramTagDescriptionACommentCannotHold(t *testing.T) {
 		"at sign":            "@ first\nsecond",
 		"blanks at line end": "first \nsecond",
 		"indented line":      "first\n  second",
+		"like a note":        "the export's thing\nmore",
+		"like a preset note": "DINT milliseconds in the export; feeds a timer preset\nmore",
 	} {
 		name, d := name, d
 		t.Run(name, func(t *testing.T) {

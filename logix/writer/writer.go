@@ -58,6 +58,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/joyautomation/nautilus/lang/fbcatalog"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/lang/ld"
@@ -559,7 +560,7 @@ type lowered struct {
 	allDecls []st.TypeDecl
 	// typeSrc is the library source each raw type is declared in, for
 	// its descriptions (types.go).
-	typeSrc map[string]*commentSrc
+	typeSrc map[string]*fbcatalog.CommentSrc
 	// declName and declDesc are the declaration being lowered and the
 	// description its trailing comment gives (declDescription).
 	declName, declDesc string
@@ -696,7 +697,7 @@ func lowerSrc(m *ld.Model, src string, opts Options) *lowered {
 			lw.scanPresets(r.Elements)
 		}
 	}
-	cs := newCommentSrc(src)
+	cs := fbcatalog.NewCommentSrc(src)
 	for _, v := range m.Vars {
 		if v.POU == "" {
 			lw.declName, lw.declDesc = strings.ToLower(v.Name), lw.declDescription(cs, m.Vars, v)
