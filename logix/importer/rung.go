@@ -198,7 +198,7 @@ func (im *importer) lowerRoutine(sc *scope, r *l5x.Routine, p *pou) {
 		im.proj.note(rt.sc.owner, -1, "reset-res", "counters "+strings.Join(rt.sc.resetRES, ", ")+": reset with RES, which clears the count-up bit too, so on the controller an input still on at the reset counts once more, and in nautilus it does not; @logix reset: RES keeps RES on the way back")
 	}
 	if len(rt.sc.resetAfter) > 0 {
-		im.proj.note(rt.sc.owner, -1, "reset-after", "timers "+strings.Join(rt.sc.resetAfter, ", ")+": reset by their own done bit right after the TON; the done bit is on for one scan in nautilus, which a tool outside this routine (an HMI, another task, a message sending the timer) reads where the controller never shows it (expected, not measured); @logix reset: after keeps the RES right after the TON on the way back")
+		im.proj.note(rt.sc.owner, -1, "reset-after", "timers "+strings.Join(rt.sc.resetAfter, ", ")+": reset by their own done bit right after the TON; the done bit is on for one scan in nautilus, which a tool outside this routine (an HMI, another task) reads where the controller never shows it (expected, not measured); @logix reset: after keeps the RES right after the TON on the way back")
 	}
 	rt.scanPresetWrites()
 	for i, pr := range rt.rungs {
@@ -4125,6 +4125,13 @@ func (rt *routine) namedAway(f *found, base, t string) string {
 	if f.tag != nil {
 		scope = f.tag.Scope
 	}
+	// A MESSAGE writes its LocalElement, a read as well as a write: it may
+	// name t, whichever type it is.
+	if scope == "" {
+		if m := rt.messageNaming(rt.im.file.Controller.Tags, newTagNames(x.namesIn("", tags))); m != "" {
+			return fmt.Sprintf("the message %s may name timer %s", m, t)
+		}
+	}
 	for _, p := range rt.im.file.Controller.Programs {
 		if scope != "" && !strings.EqualFold(p.Name, scope) {
 			continue
@@ -4135,12 +4142,35 @@ func (rt *routine) namedAway(f *found, base, t string) string {
 				return fmt.Sprintf("routine %s/%s names timer %s too", p.Name, r.Name, t)
 			}
 		}
+		if m := rt.messageNaming(p.Tags, names); m != "" {
+			return fmt.Sprintf("the message %s may name timer %s", m, t)
+		}
 		if len(p.EncodedRoutines) > 0 {
 			return fmt.Sprintf("source-protected routine %s/%s may name timer %s", p.Name, p.EncodedRoutines[0].Name, t)
 		}
 	}
 	if len(rt.im.file.Controller.EncodedPrograms) > 0 && scope == "" {
 		return fmt.Sprintf("source-protected program %s may name timer %s", rt.im.file.Controller.EncodedPrograms[0].Name, t)
+	}
+	return ""
+}
+
+// messageNaming is the first MESSAGE tag of list whose LocalElement names
+// one of names (or that may: an array of MESSAGE, a UDT with a MESSAGE
+// member), or "".
+func (rt *routine) messageNaming(list []*l5x.Tag, names tagNames) string {
+	for _, tg := range list {
+		if tg.Message == nil {
+			if rt.im.holdsMessage(tg.DataType, 0) {
+				return tg.Name
+			}
+			continue
+		}
+		for _, a := range tg.Message {
+			if a.Name.Local == "LocalElement" && names.in(a.Value) {
+				return tg.Name
+			}
+		}
 	}
 	return ""
 }

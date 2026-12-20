@@ -38,6 +38,10 @@ func TestResetAfterWritesTheResetRightAfterTheTON(t *testing.T) {
 		{"a reader after the TON's rung", prog(after, call+"  RUNG r1\n    t.Q ( w )\n"), nil, "r1 reads it outside the TON's own rung"},
 		{"a reader ahead of the TON", prog(after, "  RUNG r1\n    t.Q ( w )\n"+call), nil, "r1 reads it outside the TON's own rung"},
 		{"a reader ahead of it on its rung", prog(after, "  RUNG r0\n    /t.Q a t:TONR(PT := T#1S, Reset := t.Q) ( y )\n"), nil, "r0 reads it outside the TON's own rung"},
+		{"a bit write of its done bit after the call", prog(after, "  RUNG r0\n    a t:TONR(PT := T#1S, Reset := t.Q) b ( R t.Q )\n"), nil, "writes the timer after its TON"},
+		{"a box write of its time after the call", prog(after, "  RUNG r0\n    a t:TONR(PT := T#1S, Reset := t.Q) { t.ET := T#0S }\n"), nil, "writes the timer after its TON"},
+		{"called on two rungs", prog(after, call+"  RUNG r1\n    b t:TONR(PT := T#1S, Reset := t.Q) ( w )\n"), nil, "calls the timer too"},
+		{"on an array", strings.Replace(prog("", call), "u : CTU;", "u : CTU;\n ts : ARRAY[0..1] OF TONR; "+after, 1), nil, "not an array"},
 		{"RES on a timer", strings.Replace(prog("", call), "t : TONR;", "t : TONR; (* @logix reset: RES *)", 1), nil, "@logix reset: RES is for a CTU"},
 		{"on a counter", strings.Replace(prog("", call), "u : CTU;", "u : CTU; "+after, 1), nil, "@logix reset: after is for a TON"},
 	} {
@@ -94,5 +98,27 @@ func TestResetAfterWithoutAResetWarns(t *testing.T) {
 	_, _, err = Write(src, Options{Controller: "T", ExportDate: "(pinned)", Libs: ls, Warn: func(s string) { warned = append(warned, s) }})
 	if err != nil || len(warned) != 1 || !strings.Contains(warned[0], "reset: after, but no rung binds its Reset") {
 		t.Errorf("warned %v %v", warned, err)
+	}
+}
+
+// A mark whose Reset is gone writes no RES: the unused warning says so, and
+// a rung that reads the timer is no error (nothing resets it after the TON).
+func TestResetAfterWithoutAResetOnlyWarns(t *testing.T) {
+	libs, err := dialect.Sources("logix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ls []string
+	for _, l := range libs {
+		ls = append(ls, l.ST)
+	}
+	src := "PROGRAM P\nVAR a, y, w : BOOL;\n t : TONR; (* @logix reset: after *)\nEND_VAR\nLD\n  RUNG r0\n    a t:TONR(PT := T#1S) ( y )\n  RUNG r1\n    t.Q ( w )\nEND_LD\nEND_PROGRAM\n"
+	var warns []string
+	_, diags, err := Write(src, Options{Controller: "T", ExportDate: "(pinned)", Libs: ls, Warn: func(s string) { warns = append(warns, s) }})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("want no error: %v %v", diags, err)
+	}
+	if !strings.Contains(strings.Join(warns, "\n"), "no rung binds its Reset") {
+		t.Errorf("want the unused warning: %v", warns)
 	}
 }

@@ -175,3 +175,55 @@ func TestSelfResetOfAControllerTimerNeedsNoOtherReader(t *testing.T) {
 		})
 	}
 }
+
+// A MESSAGE names the timer by its LocalElement: a write sets it, a read
+// sends it (also from a rung nobody sees here), so the RES stays a comment
+// whatever the message's type: "a MESSAGE may name timer t".
+func TestSelfResetStopsAtAMessageNamingTheTimer(t *testing.T) {
+	rungs := []string{"XIC(a)TON(t,?,?);", "XIC(t.DN)RES(t);"}
+	for _, c := range []struct{ name, msg string }{
+		{"a write", "msg1|CIP Data Table Write|rem|t|1, 0|"},
+		{"a read", "msg1|CIP Data Table Read|rem|t|1, 0|"},
+		{"a member", "msg1|CIP Data Table Read|rem|t.PRE|1, 0|"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := mustImport(t, msgL5X(pulseTags, []string{c.msg}, rungs...))
+			src := string(p.Files["Main.ld"])
+			found := false
+			for _, n := range p.Notes {
+				found = found || n.Reason == "RES" && strings.Contains(n.Why, "may name timer t")
+			}
+			if !found || strings.Contains(src, "reset: after") {
+				t.Errorf("want the RES kept, a message may name timer t:\n%v\n%s", p.Notes, src)
+			}
+		})
+	}
+	// Another tag's message leaves it folded.
+	p := mustImport(t, msgL5X(pulseTags, []string{"msg1|CIP Data Table Write|rem|n|1, 0|"}, rungs...))
+	if src := string(p.Files["Main.ld"]); !strings.Contains(src, "reset: after") {
+		t.Errorf("want it folded beside a message of another tag:\n%s", src)
+	}
+}
+
+// An alias of the timer, or of its done bit, is the timer: a reader through
+// it keeps the RES a comment.
+func TestSelfResetCountsAliases(t *testing.T) {
+	for _, c := range []struct{ name, alias, rung string }{
+		{"an alias of the timer", "t", "XIC(al.DN)OTE(y);"},
+		{"a bit alias of its done bit", "t.DN", "XIC(al)OTE(y);"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			doc := string(timerDoc(nil, "XIC(a)TON(t,?,?);", "XIC(t.DN)RES(t);", c.rung))
+			dt := "BOOL"
+			if c.alias == "t" {
+				dt = "TIMER"
+			}
+			al := `<Tag Name="al" TagType="Alias" DataType="` + dt + `" AliasFor="` + c.alias + `" ExternalAccess="Read/Write"/>`
+			doc = strings.Replace(doc, "<Tags><Tag Name=\"t\"", "<Tags>"+al+"<Tag Name=\"t\"", 1)
+			p := mustImport(t, []byte(doc))
+			if src := string(p.Files["Main.ld"]); strings.Contains(src, "reset: after") {
+				t.Errorf("want the RES kept, the alias reads the timer:\n%v\n%s", p.Notes, src)
+			}
+		})
+	}
+}
