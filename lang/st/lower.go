@@ -2144,6 +2144,11 @@ func (l *lowerer) lowerCallStmt(n *CallStmt) (ir.Stmt, error) {
 		if ot := def.OutputType(idx); ot != nil && ot.IsInteger() && ot.Name == "" {
 			fo.Wrap = ir.NewWrap(target.ExprType())
 		}
+		// An integer output into a REAL or LREAL is stored as a REAL, as
+		// the assignment does (coerce).
+		if ot := def.OutputType(idx); ot != nil && ot.IsInteger() && target.ExprType().Kind == ir.TypeReal {
+			fo.Real = true
+		}
 		outputs = append(outputs, fo)
 	}
 	call := &ir.FBCall{InstanceSlot: instanceSlot, Instance: instance, Def: def, Inputs: bindings, Outputs: outputs, Refs: refs}
