@@ -136,3 +136,13 @@ test('ladderLayout: a coil mid-rung is drawn in the series, where it sits, addre
 	assert.ok(series[0].x < series[1].x && series[1].x < series[2].x, 'left to right');
 	assert.equal(lay.nodes.filter((n) => n.coil !== undefined).length, 1, 'the trailing coil stays in the coil zone');
 });
+
+test('a timer or counter box reserves its live line, live or not; others do not', () => {
+	const mk = (type: string, pass = false): Ann => ({ el: { kind: 'fb', inst: 'x', type, args: 'a', pass } });
+	const h = (a: Ann) => layoutRung([a], [], 800).nodes[0].h;
+	assert.equal(h(mk('TON', true)), h(mk('MSG', true)) + L.FB_LIVE_H);
+	assert.equal(h(mk('CTU')), h(mk('PID')) + L.FB_LIVE_H);
+	const live: Ann = { ...mk('TON', true), acc: 1200, pre: 5000, val: true, out: true };
+	assert.equal(h(live), h(mk('TON', true)), 'values arriving change no size');
+	assert.equal(fbWidth(live), fbWidth(mk('TON', true)));
+});

@@ -11,10 +11,10 @@
 	// SVG), resolved at pointerup via elementFromPoint with a
 	// nearest-hotspot snap fallback.
 	import { isToggleKey, ldElementTag, tagContext } from './liveTag';
-	import { annotate, argIdents, operandValues, isNoAccess, NO_ACCESS, NO_ACCESS_FULL, offerType, useTypes, type Ann, type LdElement, type LdFbType, type LdModel, type LdRung, type RungStatus } from './ladder';
+	import { annotate, liveLine, argIdents, operandValues, isNoAccess, NO_ACCESS, NO_ACCESS_FULL, offerType, useTypes, type Ann, type LdElement, type LdFbType, type LdModel, type LdRung, type RungStatus } from './ladder';
 	import LdBlockPicker from './LdBlockPicker.svelte';
 	import { FB_TYPES } from './suggest';
-	import { layoutRung, rungMinWidth, fitArgs, assignLines, assignLineDy, L, OPERAND_LABEL_MAX, type LSpot, type LNode, type LBranch, type RungLayout } from './ladderLayout';
+	import { layoutRung, hasLiveLine, rungMinWidth, fitArgs, assignLines, assignLineDy, L, OPERAND_LABEL_MAX, type LSpot, type LNode, type LBranch, type RungLayout } from './ladderLayout';
 	import { afterWrapOr, deleteOrder, inSel, orOp, selPaths, seriesKey, toggleSel, type LdSel } from './ladderSelect';
 	import { live, liveValue, liveForced, liveEnum, liveTypeNote, formatLive, liveAddress, fbMonitor } from './liveState.svelte';
 	import { fbMonitorTitle } from '../../src/fbMonitorTitle';
@@ -1088,7 +1088,10 @@
 			<text x={n.w / 2} y="-4" text-anchor="middle" class="operand inst">{n.ann.el.inst}</text>
 			<text x={n.w / 2} y="15" text-anchor="middle" class="fbtype">{n.ann.el.type}</text>
 			{#if n.ann.el.args}
-				<text x={n.w / 2} y={n.h - 5} text-anchor="middle" class="fbargs">{fitArgs(n.ann.el.args)}</text>
+				<text x={n.w / 2} y={n.h - 5 - (hasLiveLine(n.ann) ? L.FB_LIVE_H : 0)} text-anchor="middle" class="fbargs">{fitArgs(n.ann.el.args)}</text>
+			{/if}
+			{#if hasLiveLine(n.ann)}
+				<text x={n.w / 2} y={n.h - 5} text-anchor="middle" class="liveval fblive" class:lit={n.ann.val === true}>{showVal ? liveLine(n.ann, (v) => formatLive(v)) : ''}</text>
 			{/if}
 			<text x="3" y="9" class="pin">{n.ann.el.powerIn}</text>
 			<text x={n.w - 3} y="9" text-anchor="end" class="pin">{n.ann.el.powerOut}</text>

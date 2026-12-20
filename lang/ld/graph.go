@@ -115,9 +115,14 @@ type Element struct {
 	// Text is an assignment element's body: `y := a + b; z := 0`.
 	Text string `json:"text,omitempty"`
 	// The boolean pins a rung's power enters/leaves an FB on.
-	PowerIn  string      `json:"powerIn,omitempty"`
-	PowerOut string      `json:"powerOut,omitempty"`
-	Legs     [][]Element `json:"legs,omitempty"`
+	PowerIn  string `json:"powerIn,omitempty"`
+	PowerOut string `json:"powerOut,omitempty"`
+	// Pass marks a block that hands the rung condition on unchanged
+	// whatever its own output does: a Logix timer or counter instruction
+	// (TON, CTU …). Its .DN is not the power that leaves it, so a live view
+	// carries the power in through. Only an L5X ladder sets it.
+	Pass bool        `json:"pass,omitempty"`
+	Legs [][]Element `json:"legs,omitempty"`
 	// Trig is an edge contact's implicit R_TRIG / F_TRIG instance, as the
 	// compiler names it (rt_<rung>_<ref>): its .Q is the contact's state,
 	// for a live overlay. Output only — an edit ignores it.

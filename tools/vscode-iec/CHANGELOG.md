@@ -7,6 +7,15 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **A timer or counter block in a ladder shows its live values.** TON, TOF, RTO, CTU,
+  CTD and the rest draw a line of their own under the arguments: `1200 / 5000 ms` for a
+  timer, `3 / 10` for a counter, with `· DN` once it is done. On a Logix controller it
+  reads ACC and PRE; on a nautilus program ET/PT and CV/PV. The line is reserved
+  whether the diagram is live or not, so the box never changes size. On a Logix rung
+  the green wire after the block is the rung condition, as on the controller (not
+  `.DN`, which a Logix timer's output is not); a block whose tag the server does not
+  serve looks as it did.
+
 - **Push Online Edit to Logix Controller** works in a project with several Logix
   routines (`target.logix.programs`), from a ladder, an ST or an FBD routine, in the
   text and the diagram editor. It first shows the plan: the routine that would go,
