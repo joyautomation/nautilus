@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/joyautomation/nautilus/lang/fbcatalog"
 	"github.com/joyautomation/nautilus/lang/fbd"
@@ -878,4 +879,96 @@ func (rt *routine) edgeMarker(body []string, rung string) string {
 		return ""
 	}
 	return pragma.EdgeRungMarker(part)
+}
+
+// dropClashingEdgeRungs takes the edge-rung marker off a rung of the
+// routine (its rungs from first on) whose edge bits, named after the rung
+// the marker names, would be named as another rung's are: the writer would
+// refuse the routine. An export can name two edges that way (rt_r3_x_2 on
+// rung 3, the one edge there, and rt_r3_x on rung 6), and the writer names
+// a rung's lone edge on x rt_<rung>_x. Without its marker the rung's bits
+// are named after the rung itself, and so change name, as before markers.
+func (rt *routine) dropClashingEdgeRungs(first int) {
+	for again := true; again; {
+		again = false
+		owner := map[string]int{}
+	rungs:
+		for k := first; k < len(rt.p.rungs); k++ {
+			o := rt.p.rungs[k]
+			if o.Skipped != "" {
+				continue
+			}
+			part := pragma.EdgeRung(o.Comment)
+			if part == "" {
+				part = o.Name
+			}
+			for _, b := range edgeBits(o.Body, part) {
+				j, ok := owner[b]
+				if !ok {
+					owner[b] = k
+					continue
+				}
+				if j == k {
+					continue
+				}
+				// the later rung gives its marker up first: the earlier
+				// keeps the export's names
+				for _, m := range []int{k, j} {
+					if c := rt.p.rungs[m].Comment; pragma.EdgeRung(c) != "" {
+						rt.p.rungs[m].Comment = stripEdgeRung(c)
+						again = true
+						break rungs
+					}
+				}
+			}
+		}
+	}
+}
+
+// stripEdgeRung is a header comment without its edge-rung marker.
+func stripEdgeRung(comment string) string {
+	m := pragma.EdgeRungMarker(pragma.EdgeRung(comment))
+	i := strings.Index(comment, m)
+	if i < 0 {
+		return comment
+	}
+	return strings.TrimSpace(strings.TrimSpace(comment[:i]) + " " + strings.TrimSpace(comment[i+len(m):]))
+}
+
+// edgeBits is the storage bits, and the output bits, the Logix writer may
+// generate for the edges of a rung body (+x, -x, ( P x ), ( N x )) named
+// after the rung part, lower case: rt_<part>_x, a repeat on one rung with
+// _2, _3, and each one's _Q. It may list more than the writer makes (an
+// edge whose storage a header marker carries, a head ONS's _Q), never
+// fewer.
+func edgeBits(body, part string) []string {
+	f := strings.Fields(body)
+	seen := map[string]int{}
+	var out []string
+	add := func(kind, ref string) {
+		base := strings.ToLower(kind + "_" + pragma.SanitizeIdent(part) + "_" + pragma.SanitizeIdent(ref))
+		st := base
+		if n := seen[base]; n > 0 {
+			st = fmt.Sprintf("%s_%d", base, n+1)
+		}
+		seen[base]++
+		out = append(out, st, st+"_q")
+	}
+	for i, tok := range f {
+		switch {
+		case len(tok) > 1 && (tok[0] == '+' || tok[0] == '-') && (tok[1] == '_' || unicode.IsLetter(rune(tok[1]))):
+			kind := "rt"
+			if tok[0] == '-' {
+				kind = "ft"
+			}
+			add(kind, tok[1:])
+		case tok == "(" && i+3 < len(f) && (f[i+1] == "P" || f[i+1] == "N") && f[i+3] == ")":
+			kind := "rt"
+			if f[i+1] == "N" {
+				kind = "ft"
+			}
+			add(kind, f[i+2])
+		}
+	}
+	return out
 }

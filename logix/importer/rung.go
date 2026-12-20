@@ -192,6 +192,7 @@ func (im *importer) lowerRoutine(sc *scope, r *l5x.Routine, p *pou) {
 	for _, j := range slices.Sorted(maps.Keys(rt.folded)) {
 		rt.giveBack(j, "the block rung it was folded into, rung "+fmt.Sprint(rt.rungs[j].rg.Number)+", is not carried")
 	}
+	rt.dropClashingEdgeRungs(first)
 	rt.keptNames(first)
 	p.complete = p.imported == p.total
 	if !p.complete {
