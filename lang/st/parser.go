@@ -277,7 +277,7 @@ func (p *Parser) parseFunctionBlock() (*FunctionBlockDecl, error) {
 	if err := p.ooFunctionBlockHeaderErr(nameTok); err != nil {
 		return nil, err
 	}
-	fb := &FunctionBlockDecl{Name: nameTok.Literal, Pos: tokPos(startTok)}
+	fb := &FunctionBlockDecl{Name: nameTok.Literal, Pos: tokPos(startTok), BodyStart: nameTok.End}
 	for p.peek().Type != TokenEndFunctionBlock && p.peek().Type != TokenEOF {
 		switch {
 		case p.isVarBlockStart():
@@ -286,6 +286,7 @@ func (p *Parser) parseFunctionBlock() (*FunctionBlockDecl, error) {
 				return nil, fmt.Errorf("FUNCTION_BLOCK %s: %w", fb.Name, err)
 			}
 			fb.VarBlocks = append(fb.VarBlocks, *vb)
+			fb.BodyStart = p.tokens[p.pos-1].End
 		default:
 			stmt, err := p.parseStatement()
 			if err != nil {
@@ -294,6 +295,7 @@ func (p *Parser) parseFunctionBlock() (*FunctionBlockDecl, error) {
 			fb.Statements = appendStmt(fb.Statements, stmt)
 		}
 	}
+	fb.BodyEnd = p.peek().Off
 	if _, err := p.expect(TokenEndFunctionBlock); err != nil {
 		return nil, fmt.Errorf("FUNCTION_BLOCK %s: expected END_FUNCTION_BLOCK", fb.Name)
 	}

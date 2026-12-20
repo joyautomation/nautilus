@@ -211,8 +211,9 @@ func TestAOICallEnableOutRoundTrip(t *testing.T) {
 					}
 					if r.Type == "ST" {
 						body = nil
-						text := strings.ToUpper(strings.Join(strings.Fields(r.Text), " "))
-						if strings.Contains(text, "ENO") || strings.Count(text, "ENABLEOUT := ") != 1 || !strings.HasPrefix(text, "N := (N + 1);") {
+						// The routine as the export had it, line for line: no
+						// preset, no ENO, no parentheses of the writer's.
+						if strings.TrimSpace(r.Text) != "N := N + 1;\nIF N > Limit THEN EnableOut := 0; END_IF;\nIF N = 1 THEN Pass := 1; ELSE Pass := 0; END_IF;" {
 							t.Errorf("ST body written back as %q", r.Text)
 						}
 						c.body = nil

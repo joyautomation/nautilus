@@ -395,15 +395,26 @@ func (lw *lowered) warnSTSource(name string, line int, hadComments bool, src str
 	if !hadComments || lw.opts.Quiet[STSourceRule] || allowed(lw.allows, STSourceRule, line) {
 		return
 	}
-	if lw.opts.Program != "" && lw.opts.Routine != "" {
+	if lw.opts.Program != "" && lw.opts.Routine != "" && !lw.inAOI {
 		name = lw.opts.Program + "/" + lw.opts.Routine
 	}
-	msg := fmt.Sprintf("routine %s: its own text, once the program tags in it are renamed, no longer reads as the statements the tree says (a member written with spaces round the dot, as in `s . Name`, is read as another name), so it is written from the tree, without its comments and layout; write the member without spaces or switch the warning off", name)
+	renamed := "the program tags in it are renamed"
+	if lw.inAOI {
+		renamed = "its names are renamed"
+	}
+	msg := fmt.Sprintf("routine %s: its own text, once "+renamed+", no longer reads as the statements the tree says (a member written with spaces round the dot, as in `s . Name`, is read as another name), so it is written from the tree, without its comments and layout; write the member without spaces or switch the warning off", name)
 	if bad > 0 {
 		msg = fmt.Sprintf("routine %s: line %d holds a character an L5X file cannot hold (a control character or invalid UTF-8), so the routine is written from the tree, without its comments and layout; take the character out or switch the warning off", name, bad)
 	}
-	lw.warns = append(lw.warns, Diag{Rule: STSourceRule, Line: line, Message: msg})
-	if lw.opts.Warn != nil {
-		lw.opts.Warn(tagged(STSourceRule, msg))
+	top := lw.top()
+	if lw != top {
+		// A block's body: its line is in the block's own source, not the
+		// program's the warning is reported on.
+		msg = fmt.Sprintf("block %s, line %d of its source: %s", lw.opts.Program, line, msg)
+		line = 0
+	}
+	top.warns = append(top.warns, Diag{Rule: STSourceRule, Line: line, Message: msg})
+	if top.opts.Warn != nil {
+		top.opts.Warn(tagged(STSourceRule, msg))
 	}
 }
