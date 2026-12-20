@@ -86,6 +86,8 @@ type fakeLogixd struct {
 	// downloadFails, when set, is the message a download answers with,
 	// as an SDK failure (500).
 	downloadFails string
+	// downloadDiffers is what a plan_mismatch of it names.
+	downloadDiffers []string
 }
 
 func newFakeLogixd(t *testing.T) (*fakeLogixd, string, func()) {
@@ -246,7 +248,7 @@ func newFakeLogixd(t *testing.T) (*fakeLogixd, string, func()) {
 		case strings.HasSuffix(r.URL.Path, "/download") && f.downloadFails != "":
 			w.WriteHeader(500)
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false,
-				"error": map[string]any{"kind": f.downloadKind(), "message": f.downloadFails, "fatal": f.downloadKind() != "operation_failed"}})
+				"error": map[string]any{"kind": f.downloadKind(), "message": f.downloadFails, "differs": f.downloadDiffers, "fatal": f.downloadKind() != "operation_failed"}})
 		case strings.HasSuffix(r.URL.Path, "/download"):
 			ok(map[string]any{"downloaded": "p", "elapsedMs": 9})
 		case strings.HasSuffix(r.URL.Path, "/build"):

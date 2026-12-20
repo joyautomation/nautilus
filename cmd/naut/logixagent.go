@@ -886,7 +886,7 @@ func runLogixDownload(args []string) (code int) {
 		return fail(err)
 	}
 
-	s, err := c.Open(ctx, plan.Staged)
+	s, err := plan.Open(ctx)
 	if err != nil {
 		return fail(err)
 	}
@@ -906,8 +906,11 @@ func runLogixDownload(args []string) (code int) {
 		return fail(&deploy.RecordError{Err: err})
 	}
 	fmt.Println(deploy.LoudLine(*confirm, *commPath, c.BaseURL) + note)
-	evs, err := s.Download(rec.withRef(ctx), *programMode)
+	checked, evs, err := plan.Send(rec.withRef(ctx), s, string(mode))
 	printEvents(evs)
+	if errors.As(err, new(*deploy.PlanMismatchError)) {
+		return fail(err) // the agent compared first: nothing was changed
+	}
 	if err != nil {
 		// A plain download to a controller in Run: the SDK refused it
 		// before it began, and nothing changed. The kind first: an answer
@@ -928,7 +931,7 @@ func runLogixDownload(args []string) (code int) {
 		}
 		return 1
 	}
-	fmt.Printf("downloaded %s to %s\n", filepath.Base(fs.Arg(0)), *commPath)
+	fmt.Printf("downloaded %s to %s\n%s\n", filepath.Base(fs.Arg(0)), *commPath, checked)
 	modeAfter := ""
 	if mode, err := s.Mode(ctx); err == nil {
 		modeAfter = string(mode)

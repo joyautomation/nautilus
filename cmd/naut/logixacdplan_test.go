@@ -154,7 +154,7 @@ func TestLogixDownloadToAnEmptyController(t *testing.T) {
 	f.noProject, f.projectL5X, f.controllerL5X = true, skidL5X, skidL5X
 	args := withACDPlan(t, "--agent", url, "--project", skidProject(t, "allowed"), "--yes", "--confirm", "Skid", writeTemp(t, "Skid.ACD", "x"))
 	out, errOut, code := runACD(t, args...)
-	if code != 0 || !sent(f) || !strings.Contains(out, "holds no project") || strings.Contains(out, "before") {
+	if code != 0 || !sent(f) || !strings.Contains(out, "holds no project") || strings.Contains(out, "what was on the controller") || strings.Contains(out, "is kept in") {
 		t.Errorf("exit %d, sent %v\n%s%s", code, sent(f), out, errOut)
 	}
 }

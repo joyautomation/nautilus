@@ -119,8 +119,9 @@ func PlanACD(ctx context.Context, o Options, d ACDDownload) (*ACDPlan, error) {
 	}
 	id, note := readIdentity(ctx, c, t.CommPath)
 	if in.note = note; id != nil {
-		in.serial, a.product = formatSerial(id.Serial), id.ProductName
+		in.who, in.serial, a.product = id, formatSerial(id.Serial), id.ProductName
 	}
+	in.notRechecked = checksPlan(ctx, c)
 	a.rep.bindSignal(id, note)
 	in.checked, in.unchecked = a.rep.signalOK, a.rep.signalNote
 
@@ -427,6 +428,9 @@ func (a *ACDPlan) Lines() []string {
 		add("  NOT CHECKED for edits after this plan's upload: %s", a.Unchecked)
 	} else {
 		add("  edits after this plan's upload: the controller's change counters are read again just before the download, and a change refuses it, nothing sent")
+	}
+	if a.NotRechecked != "" {
+		add(notRecheckedLine, a.NotRechecked)
 	}
 	add("  this plan is good for %s", planMaxAge)
 	return out

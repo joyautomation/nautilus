@@ -7,6 +7,7 @@ import (
 
 	"github.com/joyautomation/nautilus/logix/deploy"
 	"github.com/joyautomation/nautilus/logix/facade"
+	"github.com/joyautomation/nautilus/logix/logixd"
 )
 
 // A plan's or a download's change signal is the manifest's as it is now,
@@ -40,8 +41,13 @@ func TestServeDownloadOptionsReadTheChangeSignalFromTheManifestNow(t *testing.T)
 // while serve runs, and is opened again when it does.
 func TestServeSessionFollowsTheChangeSignal(t *testing.T) {
 	cp := deploy.Target{CommPath: `EmulateEthernet\192.0.2.1`}
-	withHost := &logixProject{host: "192.0.2.1", target: cp}
-	o, at := sessionOptions(nil, withHost, nil), signalHost(withHost)
+	withHost := &logixProject{dir: "./plant", host: "192.0.2.1", target: cp}
+	o, at := sessionOptions(logixd.New("http://192.0.2.9:8188", ""), withHost, nil), signalHost(withHost)
+	// A download from the editor keeps the command that puts the controller
+	// back in Run, through the logixd this serve uses.
+	if d := downloadOptions(o, withHost, deploy.Download, facade.DownloadOptions{}); d.RunCommand != "naut logix mode --yes --agent http://192.0.2.9:8188 run ./plant" {
+		t.Errorf("the command that puts it back in Run: %q", d.RunCommand)
+	}
 	if o.ChangeSignal == nil || o.Mode != deploy.Online {
 		t.Fatalf("session options with a host: signal %v, mode %v", o.ChangeSignal != nil, o.Mode)
 	}
