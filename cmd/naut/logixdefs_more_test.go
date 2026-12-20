@@ -67,8 +67,10 @@ QUJDREVGR0g=
 )
 
 // memberMod is an edit of the upload for defsVariant: StepData's member
-// constant is called mod, which the writer refuses (Logix's operator).
-var memberMod = []string{`Name="constant"`, `Name="mod"`, "Steps[0].constant", "Steps[0].mod"}
+// constant is called true, which the writer refuses (Logix's literal; a
+// member called mod, and, or, not or xor is written, and is no longer one the
+// writer cannot carry).
+var memberMod = []string{`Name="constant"`, `Name="true"`, "Steps[0].constant", "Steps[0].true"}
 
 // What an import keeps is what the write of that import leaves out, so an
 // untouched import never refuses its own write: not for a type only a tag

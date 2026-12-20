@@ -202,7 +202,7 @@ func (lw *lowered) resolveType(name string, line int, use string) (*udt, bool) {
 func hostBits(ms []udtMember) {
 	taken := map[string]bool{}
 	for _, m := range ms {
-		taken[strings.ToLower(l5x.LogixName(m.Name))] = true
+		taken[strings.ToLower(l5x.LogixMemberName(m.Name))] = true
 	}
 	host, first, next, ok := "", "", 0, true
 	for i, m := range ms {
@@ -229,7 +229,7 @@ func hostBits(ms []udtMember) {
 
 func (lw *lowered) udtMember(typeName string, f st.VarDecl) (udtMember, bool) {
 	m := udtMember{Name: f.Name, Key: f.Name, Line: f.Pos.Line}
-	if !lw.checkName(f.Name, f.Pos.Line, "") {
+	if !lw.checkMemberName(f.Name, f.Pos.Line) {
 		return m, false
 	}
 	te := f.Type
