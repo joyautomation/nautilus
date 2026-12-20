@@ -14,9 +14,10 @@ import (
 // edges so (rt_r3_x_2 on rung 3, its one edge, which the writer names
 // rt_r3_x, and rt_r3_x on rung 6). Then the later rung has no marker and
 // its bit is named after it. Either way the routine is complete and its
-// write is never refused.
+// write is never refused. An edge whose storage its header carries (a
+// person's bit) takes no generated name, so it never costs a marker.
 func TestEdgeRungMarkerNeverClashes(t *testing.T) {
-	tags := append([]string{"c:BOOL", "d:BOOL", "e:BOOL", "rt_r3_x:BOOL", "rt_r3_x_2:BOOL", "rt_nested_x:BOOL", "rt_nested_y:BOOL"}, midrungTags...)
+	tags := append([]string{"c:BOOL", "d:BOOL", "e:BOOL", "s:BOOL", "rt_r3_x:BOOL", "rt_r3_x_2:BOOL", "rt_nested_x:BOOL", "rt_nested_y:BOOL"}, midrungTags...)
 	fill := []string{"XIC(a)OTE(z);", "XIC(a)OTE(z);", "XIC(a)OTE(z);"}
 	rungs := func(more ...string) []string { return append(append([]string{}, fill...), more...) }
 	for _, c := range []struct {
@@ -42,6 +43,16 @@ func TestEdgeRungMarkerNeverClashes(t *testing.T) {
 			rungs("XIC(x)ONS(rt_r3_x_2)OTE(c);", "XIC(a)[OSR(rt_r3_x,x) ,OTE(e) ];"),
 			nil, []string{"RUNG r3\n", "RUNG r4\n"},
 			[]string{"XIC(x)ONS(rt_r3_x)OTE(c);", "XIC(a)[OSR(rt_r4_x,x) ,OTE(e) ];"}},
+		// the rung the marker names has its own edge on x, its storage
+		// a person's bit the header carries: no clash, the marker stays
+		{"the named rung's edge on the tag, its storage carried by its header (ONS)",
+			rungs("XIC(x)ONS(s)OTE(c);", "XIC(a)OTE(z);", "XIC(a)OTE(z);", "XIC(x)ONS(rt_r3_x)OTE(d);"),
+			[]string{"RUNG r3 (* @logix ONS x=s *)", "RUNG r6 (* @logix edge-rung r3 *)"}, nil,
+			[]string{"XIC(x)ONS(s)OTE(c);", "XIC(x)ONS(rt_r3_x)OTE(d);"}},
+		{"the named rung's edge coil on the tag, its storage carried by its header (OSR)",
+			rungs("XIC(a)[OSR(s,x) ,OTE(y) ];", "XIC(a)OTE(z);", "XIC(a)OTE(z);", "XIC(x)ONS(rt_r3_x)OTE(d);"),
+			[]string{"RUNG r3 (* @logix OSR s *)", "RUNG r6 (* @logix edge-rung r3 *)"}, nil,
+			[]string{"XIC(x)ONS(rt_r3_x)OTE(d);"}},
 		{"two rungs that name one rung part on other tags both keep it",
 			rungs("XIC(x)ONS(rt_nested_x)OTE(c);", "XIC(a)OTE(z);", "XIC(a)OTE(z);", "XIC(y)ONS(rt_nested_y)OTE(d);"),
 			[]string{"RUNG r3 (* @logix edge-rung nested *)", "RUNG r6 (* @logix edge-rung nested *)"}, nil,
@@ -80,5 +91,15 @@ func TestEdgeRungMarkerNeverClashes(t *testing.T) {
 				}
 			}
 		})
+	}
+	// one bit the export itself gives two edges: neither rung is an edge
+	// of the writer's, both stay Logix text, and the write is not refused
+	p := mustImport(t, miniL5X(tags, rungs("XIC(x)ONS(rt_r3_x)OTE(c);", "XIC(a)OTE(z);", "XIC(a)OTE(z);", "XIC(x)ONS(rt_r3_x)OTE(d);")...))
+	src := string(p.Files["Main.ld"])
+	if strings.Contains(src, "edge-rung") || strings.Count(src, "@logix verbatim text: 'XIC(x)ONS(rt_r3_x)") != 2 {
+		t.Errorf("want both rungs kept as Logix text, no marker:\n%s", src)
+	}
+	if _, diags, err := writer.Write(src, writer.Options{Libs: libsOf(p)}); err != nil || len(diags) > 0 {
+		t.Errorf("write refused: %v %v", err, diags)
 	}
 }

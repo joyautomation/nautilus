@@ -902,7 +902,7 @@ func (rt *routine) dropClashingEdgeRungs(first int) {
 			if part == "" {
 				part = o.Name
 			}
-			for _, b := range edgeBits(o.Body, part) {
+			for _, b := range edgeBits(o.Body, part, o.Comment) {
 				j, ok := owner[b]
 				if !ok {
 					owner[b] = k
@@ -938,10 +938,28 @@ func stripEdgeRung(comment string) string {
 // edgeBits is the storage bits, and the output bits, the Logix writer may
 // generate for the edges of a rung body (+x, -x, ( P x ), ( N x )) named
 // after the rung part, lower case: rt_<part>_x, a repeat on one rung with
-// _2, _3, and each one's _Q. It may list more than the writer makes (an
-// edge whose storage a header marker carries, a head ONS's _Q), never
-// fewer.
-func edgeBits(body, part string) []string {
+// _2, _3, and each one's _Q. An edge whose storage the header comment
+// carries is left out: one per @logix ONS x=st (the writer takes each once,
+// and refuses one left over), and an edge coil ( P q ) ( st ) whose st an
+// @logix OSR (OSF for ( N q )) names. It may list more than the writer
+// makes (a head ONS's _Q), never fewer.
+func edgeBits(body, part, comment string) []string {
+	ons := map[string]int{}
+	pairs := map[string]bool{}
+	for _, sh := range pragma.OneShots(comment) {
+		if sh.Instr == "ONS" {
+			ons[strings.ToLower(sh.Edge)]++
+		} else {
+			pairs[sh.Instr+" "+strings.ToLower(sh.Storage)] = true
+		}
+	}
+	carried := func(ref string) bool {
+		if k := strings.ToLower(ref); ons[k] > 0 {
+			ons[k]--
+			return true
+		}
+		return false
+	}
 	f := strings.Fields(body)
 	seen := map[string]int{}
 	var out []string
@@ -957,15 +975,24 @@ func edgeBits(body, part string) []string {
 	for i, tok := range f {
 		switch {
 		case len(tok) > 1 && (tok[0] == '+' || tok[0] == '-') && (tok[1] == '_' || unicode.IsLetter(rune(tok[1]))):
+			if carried(tok[1:]) {
+				continue
+			}
 			kind := "rt"
 			if tok[0] == '-' {
 				kind = "ft"
 			}
 			add(kind, tok[1:])
 		case tok == "(" && i+3 < len(f) && (f[i+1] == "P" || f[i+1] == "N") && f[i+3] == ")":
-			kind := "rt"
+			instr, kind := "OSR", "rt"
 			if f[i+1] == "N" {
-				kind = "ft"
+				instr, kind = "OSF", "ft"
+			}
+			if i+6 < len(f) && f[i+4] == "(" && f[i+6] == ")" && pairs[instr+" "+strings.ToLower(f[i+5])] {
+				continue
+			}
+			if f[i+1] == "P" && carried(f[i+2]) {
+				continue
 			}
 			add(kind, f[i+2])
 		}
