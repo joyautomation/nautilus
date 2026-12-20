@@ -32,9 +32,10 @@ import (
 // converted SLC or PLC-5 program), which gets Ts_3_PRE. A preset written on
 // an element at a computed index or on a member, or one a MOVE ahead of the
 // block also sets (the writer's own preset fold, which the pre-pass takes
-// for an element of an array run at a computed index), has no such form:
-// the writing rung is refused by name rather than imported with the preset
-// ignored.
+// for an element of an array run at a computed index), or any write that
+// stays a rung on an element of such an array (the writer sets the preset
+// of each call on it), has no such form: the writing rung is refused by
+// name rather than imported with the preset ignored.
 
 // presetFolded reports whether the pre-pass folded a MOVE onto the preset
 // of inst into a call.
@@ -133,6 +134,8 @@ func (rt *routine) scanPresetWrites() {
 				bad("the logic writes the preset of " + inst + ", an element at a computed index or a member; a computed preset is carried only for a plain " + strings.ToLower(up) + " or an array element at a literal index")
 			case rt.presetFolded(inst):
 				bad("the logic writes the preset of " + inst + ", which a MOVE ahead of its block also sets")
+			case rt.reasserted(inst):
+				bad("the logic writes the preset of " + inst + ", an element of an array the routine also runs at a computed index, whose calls set the preset of the element they land on")
 			case rt.runsBlock(inst):
 				name, of := f.name, f.name
 				if m := literalIndex.FindStringSubmatch(inst[len(baseOf(inst)):]); m != nil {

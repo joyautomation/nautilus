@@ -74,6 +74,9 @@ func TestEachResetAndPresetIsCarriedOnceOrNotAtAll(t *testing.T) {
 		{"one RES ahead of two TONs",
 			[]string{"XIC(b)RES(t);", "XIC(a)TON(t,?,?);", "XIC(c)TON(t,?,?);"},
 			false, 2, "c t:TON(PT := T#1S)", "a reset of t, which 2 block instructions in this routine run"},
+		{"a RES after a counter rung with an output after the CTU",
+			[]string{"XIC(a)CTU(k,?,?)OTE(y);", "XIC(b)RES(k);"},
+			false, 1, "a ( y )", "the CTU of counter k on rung 0 is not the last instruction of its rung"},
 		{"two counts and then two RES",
 			[]string{"XIC(a)CTU(k,?,?);", "XIC(c)CTU(k,?,?);", "XIC(b)RES(k);", "XIC(x)RES(k);"},
 			false, 2, "c k:CTU(PV := 5)", "2 RES on k in this routine"},
@@ -122,6 +125,13 @@ func TestEachResetAndPresetIsCarriedOnceOrNotAtAll(t *testing.T) {
 		// reads, keeps it a rung.
 		{"a MOVE two rungs ahead of the counter whose done bit runs the TON", []string{"MOVE(n,t.PRE);", "XIC(a)MOVE(5,n)CTU(k,?,?);", "XIC(a)CTU(k,?,?);", "XIC(k.DN)TON(t,?,?);"}, true, 4, "{ t_PRE := n }", ""},
 		{"a MOVE ahead of a TON on another block's done bit", []string{"MOVE(n,t.PRE);", "XIC(a)TOF(t2,?,?);", "XIC(k.DN)TON(t,?,?);"}, true, 3, "{ t_PRE := n }", ""},
+		// A variable becomes a TIME only where the MOVEs that fold into
+		// timer calls are all it feeds: one also kept a rung onto a
+		// counter's preset leaves it a DINT, and the timer runs on
+		// TO_TIME of it.
+		{"one variable onto a counter's and a timer's preset", []string{"MOVE(n,k.PRE);", "MOVE(n,t.PRE);", "XIC(k.DN)TON(t,?,?);", "XIC(a)CTU(k,?,?);"}, true, 4, "k.Q t:TON(PT := TO_TIME(n))", ""},
+		{"one variable onto a counter's and a timer's preset, both folded", []string{"MOVE(n,k.PRE);", "XIC(a)CTU(k,?,?);", "MOVE(n,t.PRE);", "XIC(a)TON(t,?,?);"}, true, 4, "a t:TON(PT := TO_TIME(n))", ""},
+		{"one variable onto two timers' presets, one kept a rung", []string{"MOVE(n,t.PRE);", "XIC(a)TON(t,?,?);", "MOVE(n,t2.PRE);", "XIC(b)OTE(x);", "XIC(c)OTE(y);", "XIC(c)TON(t2,?,?);"}, true, 6, "a t:TON(PT := TO_TIME(n))", ""},
 		{"a MOVE and a CLR onto one preset", []string{"MOVE(n,t.PRE);", "XIC(a)TON(t,?,?);", "CLR(t.PRE);"}, true, 3, "{ t_PRE := n }", ""},
 	} {
 		for _, pl := range pulsePlaces {
@@ -198,14 +208,31 @@ func TestATONAndATONROnElementsOfOneArray(t *testing.T) {
 	}
 }
 
-// A MOVE onto an element's preset that a MOVE ahead of its block also sets
-// (the writer's fold, beside a computed index) has no form of its own.
-func TestAPresetWriteBesideAFoldedMoveIsRefused(t *testing.T) {
-	tags := []string{"a:BOOL", "b:BOOL", "c:BOOL", "i:DINT", "ts:TIMER[4]"}
-	p := mustImport(t, miniL5X(tags, "MOVE(300,ts[1].PRE);", "XIC(c)TON(ts[1],?,?);", "XIC(b)MOVE(900,ts[1].PRE);", "MOVE(500,ts[i].PRE);", "XIC(a)TON(ts[i],?,?);"))
-	src := string(p.Files["Main.ld"])
-	if p.Complete == p.Routines || !strings.Contains(src, "// not imported (preset: the logic writes the preset of ts[1], which a MOVE ahead of its block also sets; ") {
-		t.Errorf("want the preset write refused\n%s", src)
+// A MOVE onto an element's preset that does not fold has no form of its
+// own: one a MOVE ahead of its block also sets (the writer's fold, beside a
+// computed index), or one at a computed index with a rung between it and
+// the rung its block continues.
+func TestAPresetWriteOnAnElementThatDoesNotFoldIsRefused(t *testing.T) {
+	tags := []string{"a:BOOL", "b:BOOL", "c:BOOL", "i:DINT", "k:COUNTER=5", "ts:TIMER[4]"}
+	for _, c := range []struct {
+		name  string
+		rungs []string
+		why   string
+	}{
+		{"beside a folded MOVE", []string{"MOVE(300,ts[1].PRE);", "XIC(c)TON(ts[1],?,?);", "XIC(b)MOVE(900,ts[1].PRE);", "MOVE(500,ts[i].PRE);", "XIC(a)TON(ts[i],?,?);"},
+			"// not imported (preset: the logic writes the preset of ts[1], which a MOVE ahead of its block also sets; "},
+		{"a MOVE kept a rung, on a literal element", []string{"MOVE(300,ts[1].PRE);", "XIC(a)TON(ts[i],?,?);", "XIC(c)TON(ts[1],?,?);"},
+			"// not imported (preset: the logic writes the preset of ts[1], an element of an array the routine also runs at a computed index, "},
+		{"a rung between that changes the index", []string{"MOVE(500,ts[i].PRE);", "XIC(a)ADD(i,1,i)CTU(k,?,?);", "XIC(c)CTU(k,?,?);", "XIC(k.DN)TON(ts[i],?,?);"},
+			"// not imported (preset: the logic writes the preset of ts[i], an element at a computed index or a member; "},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := mustImport(t, miniL5X(tags, c.rungs...))
+			src := string(p.Files["Main.ld"])
+			if p.Complete == p.Routines || !strings.Contains(src, c.why) {
+				t.Errorf("want the preset write refused: %s\n%s", c.why, src)
+			}
+		})
 	}
 }
 
@@ -336,7 +363,7 @@ func TestFoldedHelperOfARungNotCarriedIsGivenBack(t *testing.T) {
 		helper string // the comment given back, ahead of block
 		block  string
 	}{
-		{"a counter's RES", []string{"XIC(a)CTU(k,?,?)FOO(y);", "XIC(b)RES(k);"},
+		{"a counter's RES", []string{"XIC(a)FOO(y)CTU(k,?,?);", "XIC(b)RES(k);"},
 			"// not imported (RES: the block rung it was folded into, rung 0, is kept as Logix text or skipped", "// not imported (FOO:"},
 		{"a timer's RES", []string{"XIC(b)RES(t);", "XIC(a)TON(t,?,?)FOO(y);"},
 			"// not imported (RES: the block rung it was folded into, rung 1, is kept as Logix text or skipped", "// not imported (FOO:"},

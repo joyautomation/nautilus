@@ -612,13 +612,25 @@ func isPlainRef(s string) bool {
 	return s != "" && !strings.ContainsAny(s, ".[:?") && !numLit.MatchString(s)
 }
 
+// presetMoves counts the MOVE rungs of v onto the preset of a plain timer
+// that fold into the call of its block, as the pre-pass folds them: v
+// becomes a TIME only when those are all it feeds.
 func (rt *routine) presetMoves(v string) int {
 	n := 0
-	for _, pr := range rt.rungs {
-		if len(pr.terms) == 1 {
-			if mv := instrIs(pr.terms[0], "MOVE", "MOV"); mv != nil && len(mv.Args) == 2 && strings.EqualFold(mv.Args[0], v) && strings.HasSuffix(strings.ToUpper(mv.Args[1]), ".PRE") {
-				n++
-			}
+	for k, pr := range rt.rungs {
+		if len(pr.terms) != 1 {
+			continue
+		}
+		mv := instrIs(pr.terms[0], "MOVE", "MOV")
+		if mv == nil || len(mv.Args) != 2 || !strings.EqualFold(mv.Args[0], v) || !strings.HasSuffix(strings.ToUpper(mv.Args[1]), ".PRE") {
+			continue
+		}
+		inst := mv.Args[1][:len(mv.Args[1])-4]
+		if f := rt.sc.lookup(inst); f == nil || !strings.EqualFold(f.dtype, "TIMER") || inst != baseOf(inst) {
+			continue
+		}
+		if blk, j := rt.blockRungAfter(k, inst); blk != "" && rt.presetFoldable(k, j, inst) {
+			n++
 		}
 	}
 	return n
@@ -794,8 +806,13 @@ func (rt *routine) resetOf(k int, inst string) bool {
 // resetAfter is why the RES of counter c on rung i is not where the writer
 // writes the reset of the CTU on rung j, or "": right after the CTU's rung
 // and the rungs that continue it (XIC(c.DN)…), ahead of a capture of its
-// done bit (XIC(c.DN)OTE(x), which the import binds as Q => x).
+// done bit (XIC(c.DN)OTE(x), which the import binds as Q => x), and the
+// CTU ends its rung (the writer splits off what follows it, after the
+// reset).
 func (rt *routine) resetAfter(j, i int, c string) string {
+	if t := rt.rungs[j].terms; len(t) == 0 || instrIs(t[len(t)-1], "CTU") == nil {
+		return fmt.Sprintf("the CTU of counter %s on rung %d is not the last instruction of its rung: nautilus would write the rest of that rung as a rung of its own, after the reset", c, rt.rungs[j].rg.Number)
+	}
 	for k := j + 1; k < i; k++ {
 		if !rt.contOf(k, k-1) {
 			return fmt.Sprintf("the reset of counter %s is not right after its CTU on rung %d and the rungs that continue it, where nautilus would write it: other rungs would see the counter at another point of the scan", c, rt.rungs[j].rg.Number)
