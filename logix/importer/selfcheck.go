@@ -204,7 +204,8 @@ func blockOwn(d writer.Diag, name string) bool {
 type checkRung struct {
 	at    int // the source rung's index; for a written rung, the source rung it came from, -1 for none
 	terms []l5x.Term
-	text  string
+	text  string // terms respelled (speller), as neutral text
+	raw   string // a written rung's text as the writer wrote it
 }
 
 var sourceRungRe = regexp.MustCompile(`^r(\d+)`)
@@ -241,10 +242,11 @@ func (rt *routine) writtenBack(p *pou, written []writer.WrittenRung) (int, strin
 		}
 		terms, err := l5x.ParseRung(w.Text + ";")
 		if err != nil {
-			out[k] = checkRung{at: at, text: w.Text}
+			out[k] = checkRung{at: at, text: w.Text, raw: w.Text}
 			continue
 		}
 		out[k] = newCheckRung(at, sp.respell(terms))
+		out[k].raw = w.Text
 	}
 	s, w := 0, 0
 	for s < len(src) && w < len(out) {
@@ -279,14 +281,14 @@ func (rt *routine) writtenBack(p *pou, written []writer.WrittenRung) (int, strin
 		if at < 0 {
 			at = src[len(src)-1].at
 		}
-		return at, fmt.Sprintf("the Logix writer writes %s after the last rung", out[w].text)
+		return at, fmt.Sprintf("the Logix writer writes %s after the last rung", out[w].raw)
 	}
 	if at := out[w].at; at >= 0 && at != src[s].at {
 		// the writer writes another rung where this one stood: this one
 		// is written elsewhere, or not at all
-		return src[s].at, fmt.Sprintf("rung %d does not come back where it stood: the Logix writer writes rung %d there, as %s", number(src[s].at), number(at), out[w].text)
+		return src[s].at, fmt.Sprintf("rung %d does not come back where it stood: the Logix writer writes rung %d there, as %s", number(src[s].at), number(at), out[w].raw)
 	}
-	return src[s].at, fmt.Sprintf("rung %d comes back as %s", number(src[s].at), out[w].text)
+	return src[s].at, fmt.Sprintf("rung %d comes back as %s", number(src[s].at), out[w].raw)
 }
 
 func newCheckRung(at int, terms []l5x.Term) checkRung {
@@ -774,20 +776,25 @@ var flow = map[string]bool{"JSR": true, "JXR": true, "SFR": true, "SFP": true, "
 type peel struct {
 	run, path, rest []l5x.Term
 	ahead           []*l5x.Instr
+	seal            bool // the rest re-reads the whole path (peels)
 }
 
 // peels calls emit with every peel of series: each run of instructions in
 // passOn one after the other in it, or in a leg of a branch in it, and at
 // its end (tail: nothing after it reads what it passes on, as at the end
 // of the rung) a run that ends in any instruction. path and ahead are what
-// comes before series in the rung.
-func peels(series, path []l5x.Term, ahead []*l5x.Instr, tail bool, emit func(peel)) {
+// comes before series in the rung; top says series is the rung itself.
+// seal says the path re-read by the rest of the rung is the run's whole
+// path (sealIn): true for the rung, and in a leg only for a run at the
+// leg's head in a leg the same holds for.
+func peels(series, path []l5x.Term, ahead []*l5x.Instr, top, tail, seal bool, emit func(peel)) {
 	for i, t := range series {
 		before := slices.Concat(path, series[:i])
+		sealHere := seal && (top || i == 0)
 		if t.Branch() {
 			for li, leg := range t.Legs {
 				legAhead := slices.Concat(ahead, termInstrs(series[:i]), legInstrs(t.Legs[:li]))
-				peels(leg, before, legAhead, tail && i == len(series)-1, func(p peel) {
+				peels(leg, before, legAhead, false, tail && i == len(series)-1, sealHere, func(p peel) {
 					legs := slices.Clone(t.Legs)
 					legs[li] = p.rest
 					p.rest = slices.Concat(series[:i], []l5x.Term{{Legs: legs}}, series[i+1:])
@@ -807,6 +814,7 @@ func peels(series, path []l5x.Term, ahead []*l5x.Instr, tail bool, emit func(pee
 				path:  before,
 				rest:  slices.Concat(series[:i], series[j+1:]),
 				ahead: slices.Concat(ahead, termInstrs(series[:i])),
+				seal:  sealHere,
 			})
 		}
 	}
@@ -828,7 +836,11 @@ func peels(series, path []l5x.Term, ahead []*l5x.Instr, tail bool, emit func(pee
 // ahead of it writes what the run reads or writes; but for a seal-in, C
 // OTE(X) with X a whole tag the path reads only through XIC(X) and
 // nothing else ahead reads: read again, the path gives the value X was
-// just given. The written rungs are all written for one source rung.
+// just given. So only where the rest of the rung reads the whole path
+// again: the rung's own series ahead of the run, and in a branch's leg
+// nothing ahead of the run in the leg. The path is read first, too: what
+// is ahead of the run but not on its path (an earlier leg) writes nothing
+// it reads. The written rungs are all written for one source rung.
 func (rt *routine) peelBack(s []l5x.Term, written []checkRung) int {
 	if len(written) == 0 || written[0].at < 0 {
 		return 0
@@ -848,7 +860,7 @@ func (rt *routine) peelInto(s []l5x.Term, written []checkRung) int {
 		return 1
 	}
 	got := 0
-	peels(s, nil, nil, true, func(p peel) {
+	peels(s, nil, nil, true, true, true, func(p peel) {
 		if got > 0 || !rt.peelSafe(p) || !sameRung(termsText(slices.Concat(p.path, p.run)), written[0].text) {
 			return
 		}
@@ -884,16 +896,22 @@ func (rt *routine) peelSafe(p peel) bool {
 		}
 	}
 	seal := ""
-	if len(runIns) == 1 && strings.EqualFold(runIns[0].Mnemonic, "OTE") && len(runIns[0].Args) == 1 && !strings.ContainsAny(runIns[0].Args[0], ".[") {
+	if p.seal && len(runIns) == 1 && strings.EqualFold(runIns[0].Mnemonic, "OTE") && len(runIns[0].Args) == 1 && !strings.ContainsAny(runIns[0].Args[0], ".[") {
 		seal = rt.aliasBase(strings.TrimSpace(runIns[0].Args[0]))
 	}
 	onPath := map[*l5x.Instr]bool{}
+	pathReads := map[string]bool{}
 	for _, in := range pathIns {
 		onPath[in] = true
+		for _, b := range rt.instrReads(in) {
+			pathReads[b] = true
+		}
 	}
 	for _, a := range p.ahead {
 		for _, b := range rt.instrWrites(a) {
-			if touches[b] {
+			// what is ahead of the run but not on its path runs after the
+			// path's first read, too
+			if touches[b] || pathReads[b] && !onPath[a] {
 				return false
 			}
 		}

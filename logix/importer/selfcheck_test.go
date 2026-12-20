@@ -348,3 +348,126 @@ func TestSelfCheckSplitRule(t *testing.T) {
 		t.Errorf("rungs of two source rungs taken as a split: %d", got)
 	}
 }
+
+// Each of the import's own respellings the self-check takes (speller),
+// both ways: the source rung and the rung the writer gives back compare
+// the same only where the class's rule holds.
+func TestSelfCheckSpellings(t *testing.T) {
+	types := map[string]string{"n": "DINT", "m": "DINT", "i": "INT", "d": "DINT", "r": "REAL", "q": "REAL"}
+	sp := &speller{
+		tt:      map[string]bool{"t": true},
+		typeOf:  func(a string) string { return types[a] },
+		oneDim:  func(a string) bool { return a == "A" || a == "B" },
+		ioAlias: map[string]string{"Local:1:I.Data.4": "Local_1_I_Data_4"},
+		en:      map[string]bool{"en_r_g": true},
+		uses:    map[string]int{"en_r_g": 2, "en_x_y": 3},
+	}
+	for _, c := range []struct {
+		class, src, written string
+		same                bool
+	}{
+		{"legacy name", "XIC(a)MOV(1,n)", "XIC(a)MOVE(1,n)", true},
+		{"legacy name", "XIC(a)MOV(1,n)", "XIC(a)MOVE(2,n)", false},
+		{"TT", "XIC(t.TT)OTE(y)", "XIC(t.EN)XIO(t.DN)OTE(y)", true},
+		{"TT", "XIO(t.TT)OTE(y)", "[XIO(t.EN),XIC(t.DN)]OTE(y)", true},
+		{"TT", "XIC(u.TT)OTE(y)", "XIC(u.EN)XIO(u.DN)OTE(y)", false}, // a TOF's, or bits written
+		{"3b CMP", "CMP(n >= 10)OTE(y)", "GE(n,10)OTE(y)", true},
+		{"3b CMP", "CMP((n >= m))OTE(y)", "GE(n,m)OTE(y)", true},
+		{"3b CMP", "CMP(r > 1)OTE(y)", "GT(r,1)OTE(y)", true},
+		{"3b CMP", "CMP(r > q)OTE(y)", "GT(r,q)OTE(y)", true},
+		{"3b CMP", "CMP(n > 1.5)OTE(y)", "GT(n,1.5)OTE(y)", false},
+		{"3b CMP", "CMP(n > i)OTE(y)", "GT(n,i)OTE(y)", false},
+		{"3b CMP", "CMP(d > r)OTE(y)", "GT(d,r)OTE(y)", false},
+		{"3b CMP", "CMP(n + 1 > m)OTE(y)", "GT(n + 1,m)OTE(y)", false},
+		{"3b CMP", "CMP(n > z)OTE(y)", "GT(n,z)OTE(y)", false}, // a type not known
+		{"3c COP", "XIC(a)COP(A,B,1)", "XIC(a)COP(A[0],B[0],1)", true},
+		{"3c COP", "XIC(a)COP(G,B,1)", "XIC(a)COP(G[0],B[0],1)", false},
+		{"3f rack point", "XIC(Local:1:I.Data.4)OTE(y)", "XIC(Local_1_I_Data_4)OTE(y)", true},
+		{"3f rack point", "XIC(Local:1:I.Data.5)OTE(y)", "XIC(Local_1_I_Data_5)OTE(y)", false},
+		{"2a en_ helper", "XIC(a)OTE(en_r_g)", "XIC(a)OTE(en_r2_g)", true},
+		{"2a en_ helper", "XIC(a)OTE(en_x_y)", "XIC(a)OTE(en_r2_y)", false},
+		{"2a en_ helper", "XIC(a)OTE(en_r_g)", "XIC(a)OTE(en_x_y)", false}, // a name of the export's
+		{"4c dead tail", "XIC(a)OTE(x)XIC(b)", "XIC(a)OTE(x)", true},
+		{"4c dead tail", "XIC(a)OTE(x)GT(n,m)AFI()NOP()", "XIC(a)OTE(x)", true},
+		{"4c dead tail", "XIC(a)OTE(x)ONS(s)", "XIC(a)OTE(x)", false},
+		{"4c dead tail", "XIC(a)OTE(x)GT(n + 1,m)", "XIC(a)OTE(x)", false},
+		{"4c dead tail", "XIC(a)[XIC(b)OTE(y),AFI()]", "XIC(a)XIC(b)OTE(y)", true},
+		{"4c dead tail", "XIC(a)[XIC(b)OTE(y), ]", "XIC(a)XIC(b)OTE(y)", true},
+		{"4c dead tail", "XIC(a)[XIC(b)OTE(y),XIC(b)ONS(s)]", "XIC(a)XIC(b)OTE(y)", false},
+		{"4c dead tail", "XIC(a)[XIC(b)OTE(y),XIC(c)OTE(z),XIO(b)]", "XIC(a)[XIC(b)OTE(y),XIC(c)OTE(z)]", true},
+	} {
+		parse := func(s string) []l5x.Term {
+			terms, err := l5x.ParseRung(s + ";")
+			if err != nil {
+				t.Fatalf("%s: %v", s, err)
+			}
+			return terms
+		}
+		a, b := termsText(sp.respell(parse(c.src))), termsText(sp.respell(parse(c.written)))
+		if got := sameRung(a, b); got != c.same {
+			t.Errorf("%s: %s and %s the same: %v, want %v (%s, %s)", c.class, c.src, c.written, got, c.same, a, b)
+		}
+	}
+}
+
+// The import's guards for TT and the en_ helper, both ways: a timer whose
+// bits something else writes, or that a TOF runs, keeps its XIC(t.TT); an
+// en_ helper anything else names keeps its name.
+func TestSelfCheckGuards(t *testing.T) {
+	tags := []string{"a:BOOL", "y:BOOL", "z:BOOL", "t:TIMER=1000", "u:TIMER=1000"}
+	for _, c := range []struct {
+		name  string
+		rungs []string
+		kept  bool
+	}{
+		{"TT of a TON", []string{"XIC(a)TON(t,?,?);", "XIC(t.TT)OTE(y);"}, false},
+		{"TT of a TON a TOF also runs", []string{"XIC(a)TON(t,?,?);", "XIC(t.TT)OTE(y);", "XIC(z)TOF(t,?,?);"}, true},
+		{"TT of a TON whose DN a coil writes", []string{"XIC(a)TON(t,?,?);", "XIC(t.TT)OTE(y);", "XIC(z)OTE(t.DN);"}, true},
+		{"TT of a TON a MOVE writes over", []string{"XIC(a)TON(t,?,?);", "XIC(t.TT)OTE(y);", "XIC(z)CLR(t);"}, true},
+		{"TT of a TON whose ACC a MOVE writes", []string{"XIC(a)TON(t,?,?);", "XIC(t.TT)OTE(y);", "XIC(z)MOVE(0,t.ACC);"}, false},
+		{"TT of another TON's DN written", []string{"XIC(a)TON(t,?,?);", "XIC(t.TT)OTE(y);", "XIC(z)OTE(u.DN);"}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := importMini(t, tags, c.rungs...)
+			src := string(p.Files["Main.ld"])
+			// a rung naming a timer is no Logix text the write keeps: a comment
+			if got := strings.Contains(src, "self-check: rung 1 comes back as XIC(t.EN)XIO(t.DN)OTE(y)"); got != c.kept {
+				t.Errorf("kept by the self-check: %v, want %v\n%s", got, c.kept, src)
+			}
+		})
+	}
+	ldLib := "FUNCTION_BLOCK Gate\nVAR_INPUT  Open : BOOL; Level : REAL; END_VAR\nVAR_OUTPUT Pass : BOOL; END_VAR\nLD\n  RUNG p Open GT(Level, 1.0) ( Pass )\nEND_LD\nEND_FUNCTION_BLOCK\n"
+	prog := "PROGRAM P\nVAR_EXTERNAL\n  A : BOOL; B : BOOL; L : REAL; Y : BOOL; Z : BOOL;\nEND_VAR\nVAR g : Gate; END_VAR\nLD\n  RUNG r A B g:Gate(Level := L) ( Y )\nEND_LD\nEND_PROGRAM\n"
+	doc, diags, err := writer.Write(prog, writer.Options{Libs: []string{ldLib}})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	const helper = "XIC(A)XIC(B)OTE(en_r_g);"
+	if !strings.Contains(string(doc), helper) {
+		t.Fatalf("the writer's helper rung is not %s:\n%s", helper, doc)
+	}
+	end := strings.LastIndex(string(doc), "</RLLContent>")
+	for _, c := range []struct {
+		name, more string
+		kept       bool
+	}{
+		{"an en_ helper only its call reads", "", false},
+		{"an en_ helper another rung reads", `<Rung Number="2" Type="N"><Text><![CDATA[XIC(en_r_g)OTE(Z);]]></Text></Rung>`, true},
+		{"an en_ helper in a routine that jumps", `<Rung Number="2" Type="N"><Text><![CDATA[XIC(Z)JMP(skip);]]></Text></Rung><Rung Number="3" Type="N"><Text><![CDATA[LBL(skip)NOP();]]></Text></Rung>`, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, err := l5x.Parse([]byte(string(doc[:end]) + c.more + string(doc[end:])))
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := Import(f, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			src := string(p.Files["P.ld"])
+			if got := regexp.MustCompile(`RUNG r0 \(\* @logix verbatim text: 'XIC\(A\)XIC\(B\)OTE\(en_r_g\);', operands: 'A, B, en_r_g', reason: 'self-check: rung 0 [^']*en_r1_g\)'`).MatchString(src); got != c.kept {
+				t.Errorf("kept by the self-check: %v, want %v\n%s", got, c.kept, src)
+			}
+		})
+	}
+}
