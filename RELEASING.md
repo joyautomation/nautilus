@@ -592,6 +592,36 @@ logix-keep-en-helper-name: A Logix import of an export the Logix writer made kee
 
 logix-copy-read-same-rung: `naut logix write` refuses a ladder rung in two orders the controller runs otherwise than nautilus (rule `logix/rung-order`). First, a call's `Out => t` is copied on a rung after the rung, so an element later on the same rung that names t (a contact or compare, a box, another call's input, a branch or a coil after the call, the rung a TOF or CTU continues on; t by any road: a member, bit or element of it, the structure it sits in, an element at an index a tag gives, an alias) saw on the controller the value of the scan before, where nautilus sees the call's new one; and the copy itself took a store into the output it copies made later on the rung (`k.CV := 0`, `q.N := 0`). Another member, bit or literal element of the same structure, word or array is other storage and passes. Second, a preset, a TONR reset or an edge's one-shot the writer sets ahead of the rung read what the rung writes or copies ahead of its element before that write. Not covered, and still written without a word: a read, ahead of a block on its rung, of what such a rung sets (`GT(k.PV, 2) k:CTU(PV := D)`, `/t3.Q t3:TONR(..., Reset := B)`); it goes with the counter's reset order in a later change. Such a project is refused at its next write, the rung named, until it is rewritten: read the block's own member there (`q.N`, `t.ET`), write it on a rung after this one, or move the read, or the write, to a rung of its own. A whole write, `write --onto`, an online edit and a one-routine write refuse it alike. A call's Output and InOut operands count as written, its Input operands as read. `naut logix import` no longer folds such a copy, preset or edge (a preset MOVE whose source the block's rung writes ahead of the block used to fold, and nautilus then read it after that write; so did a copy whose output the rung stores into after the call; so did an edge's one-shot on a tag the rung writes ahead of the edge's contact, which the self-check then kept as Logix text): each stays a rung of its own, a one-shot with both its bits, and the routine stays complete. A TONR reset whose contact the TON's rung writes ahead of the timer stays not complete, as before, now with that reason. Remove this line after the release.
 
+The release with #2042 (the left-out pins of an ST call of a TON, TOF or CTU).
+Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries these lines, in this order:**
+  - **A timer or counter that never ran on the controller now runs after the next
+    download. Look at what it drives before you confirm the download.** A pin an
+    ST call leaves out (`t.IN := x; t(PT := T#1S);`, `c.CU := x; c(PV := 3);`) was
+    written as 0 after the statement that set it (`t.TimerEnable := 0`,
+    `c.CUEnable := 0`), so the Logix timer or counter never ran where nautilus's
+    did. Now the pin keeps what the earlier statement put there. A left-out `R`
+    of a CTU is no longer written as `c.Reset := 0` either, so a counter that an
+    earlier call reset stays reset. An explicit `IN := FALSE` or `R := FALSE`
+    still writes 0.
+  - **A second call of one instance without IN no longer resets the timer on
+    every scan.** `t(IN := x, PT := T#1S); t();` wrote `Reset := NOT (0)` for the
+    second call; it now reads the member the first call set.
+  - **`naut logix diff` shows the change** on an unchanged project as a CHANGED
+    routine near `.TimerEnable := 0`, `.CUEnable := 0` or `.Reset := 0`: write the
+    project again and read the diff before the download.
+  - **The member keeps the last value written.** If the statement that set the
+    pin is later taken out of the project, the controller may still hold 1 where
+    nautilus starts at FALSE.
+  - **`naut logix import` keeps an Add-On Instruction instance's stored value**
+    for an input an ST call passes its own parameter for (it came back at the
+    parameter's default), and a block's ST body gets its locals' stored values as
+    a ladder body did. A TIME literal bound to a block's input in a ladder call is
+    refused with a text that says what to write.
+
+After that release, remove this paragraph.
+
 ## Guard rails
 
 The extension's channel logic lives in two scripts that every workflow
@@ -881,5 +911,3 @@ The first release that keeps a structure's values by name where its bits moved
     downgrade past it. Export without one: unchanged.
 
 After that release, remove this paragraph.
-
-#2042: `naut logix write` no longer writes a pin an ST call of a TON, TOF or CTU leaves out as 0 after the statements that set it (`t.IN := x; t(PT := T#1S);` wrote `t.TimerEnable := 0`, so the Logix timer never ran where nautilus's did); the pin keeps what an earlier statement put there. This changes the text written for every such call, and a timer that never ran on the controller now runs: write the project again and read the diff before the download. An explicit `IN := FALSE` still writes 0. A TIME literal bound to a block's input in a ladder call is refused with a text that says to leave the input out and give the instance the value. `naut logix import` keeps an Add-On Instruction instance's stored value for a Required input that an ST call passes its own parameter for (it came back at the parameter's default). Remove this line after that release.

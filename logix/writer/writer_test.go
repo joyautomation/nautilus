@@ -795,7 +795,6 @@ func TestStructuredText(t *testing.T) {
 		"Elapsed := t.ACC;",
 		"c.PRE := 3;",
 		"c.CUEnable := Done;",
-		"c.Reset := 0;",
 		"CTUD(c);",
 		"IF c.DN THEN",
 	} {
@@ -1818,6 +1817,41 @@ func TestRungEndingOnABlockWithNoOutputRefused(t *testing.T) {
 			}
 			if c.refused && !hasDiag(diags, ruleFBNoOutput, "or put a coil after") {
 				t.Errorf("message lacks the coil fix:\n%s", joinDiags(diags))
+			}
+		})
+	}
+}
+
+// A CTU call that leaves R out writes no Reset line: the member keeps what
+// an earlier call put there, as nautilus's pin does. A counter nothing
+// resets has the member's own 0, which is nautilus's R of FALSE, so no
+// line is needed. An explicit R := FALSE is a statement and writes 0.
+func TestCTULeftOutResetIsNotWritten(t *testing.T) {
+	for _, c := range []struct {
+		name, body string
+		reset      []string // the Reset lines, in order
+	}{
+		{"never given", "c(CU := X, PV := 3);", nil},
+		{"given FALSE", "c(CU := X, R := FALSE, PV := 3);", []string{"c.Reset := 0;"}},
+		{"left out after a TRUE", "IF Z THEN c(CU := X, R := TRUE, PV := 3); ELSE c(CU := X, PV := 3); END_IF;", []string{"c.Reset := 1;"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			doc, diags, err := WriteST("PROGRAM P\nVAR\n  X : BOOL; Z : BOOL; c : CTU;\nEND_VAR\n"+c.body+"\nEND_PROGRAM\n", Options{Controller: "C"})
+			if err != nil || len(diags) > 0 {
+				t.Fatalf("%v %v", err, joinDiags(diags))
+			}
+			f, err := l5x.Parse(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, ln := range strings.Split(f.Controller.Programs[0].Routines[0].Text, "\n") {
+				if ln = strings.TrimSpace(ln); strings.HasPrefix(ln, "c.Reset") {
+					got = append(got, ln)
+				}
+			}
+			if strings.Join(got, "|") != strings.Join(c.reset, "|") {
+				t.Errorf("Reset lines %v, want %v\n%s", got, c.reset, f.Controller.Programs[0].Routines[0].Text)
 			}
 		})
 	}

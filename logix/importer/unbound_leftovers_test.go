@@ -107,3 +107,27 @@ func TestStOwnParameterAlsoInLadder(t *testing.T) {
 		}
 	}
 }
+
+// A call that passes another instance's parameter of the same name
+// (`Count := b.Count`) does not carry a's stored value: only a's own
+// parameter is the held one.
+func TestStOtherInstancesParameterIsNotHeld(t *testing.T) {
+	doc, diags, err := writer.WriteST(`PROGRAM Main
+VAR
+  a : Hold := (Count := 9, Level := 7.25);
+  b : Hold := (Count := 5);
+  Go : BOOL;
+  Y : BOOL;
+END_VAR
+a(Run := Go, Auto := TRUE, Count := b.Count, Level := a.Level);
+Y := a.Q;
+END_PROGRAM
+`, writer.Options{Controller: "C", Libs: []string{heldLib}})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("write: %v %v", err, diags)
+	}
+	src := string(mustImport(t, doc).Files["Main.st"])
+	if strings.Contains(src, "Count := 9") || !strings.Contains(src, "Level := 7.25") {
+		t.Errorf("want a's Level carried (its own parameter) and its Count not (b's):\n%s", src)
+	}
+}

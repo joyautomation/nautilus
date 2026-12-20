@@ -681,11 +681,13 @@ func (w *stWriter) call(c *st.CallExpr, depth int) {
 		if cu := inputs["CU"]; cu != "" { // left out: it keeps its last value, as above
 			w.emitf(depth, "%s.CUEnable := %s;", inst, cu)
 		}
-		r := inputs["R"]
-		if r == "" {
-			r = "0"
+		// R left out keeps its last value too: after a call that passed
+		// R := TRUE it stays reset in nautilus, and a line writing 0 would
+		// let the controller count again. A counter nothing ever resets
+		// has the member's own 0, which is nautilus's R of FALSE.
+		if r := inputs["R"]; r != "" {
+			w.emitf(depth, "%s.Reset := %s;", inst, r)
 		}
-		w.emitf(depth, "%s.Reset := %s;", inst, r)
 		w.emitf(depth, "CTUD(%s);", inst)
 	}
 	for _, ob := range c.OutputBindings {
