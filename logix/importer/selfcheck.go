@@ -41,6 +41,10 @@ type finding struct {
 	// makes of it (the writer refuses it or fails, or the rung that comes
 	// back changed is not ladder already). It is not checked again.
 	final bool
+	// quiet: a note only, the routine as complete as it was (a refusal
+	// of declarations every write repeats; one of a block nothing uses,
+	// whose definition the write sends as the controller has it).
+	quiet bool
 }
 
 // The seam: what the Logix writer makes of a ladder routine's file, and of
@@ -76,6 +80,13 @@ func guarded(write func() writer.BlockWrite) (w writer.BlockWrite) {
 func (im *importer) selfCheck() (map[rungAt]*refusal, map[*l5x.Routine]*finding) {
 	bad, found := map[rungAt]*refusal{}, map[*l5x.Routine]*finding{}
 	set := im.librarySet()
+	im.unusedBlocks = map[string]bool{}
+	carried, _ := im.carriedDefinitions(im.selected)
+	for _, d := range carried {
+		if d.AOI {
+			im.unusedBlocks[strings.ToLower(d.Name)] = true
+		}
+	}
 	var blocks []*pou
 	for _, l := range im.ladders {
 		p := l.p
@@ -160,14 +171,20 @@ func (im *importer) judgeWritten(p *pou, w writer.BlockWrite, bad map[rungAt]*re
 		case blockOwn(d, p.name):
 			return // the block's own trouble, as with a library that does not parse (net.go)
 		case d.Rung == "" && len(w.Rungs) > 0:
-			// a declaration's refusal, the writer's at every write: the
-			// rungs it made are judged as ever
+			// a declaration's refusal, the writer's at every write: noted,
+			// and the rungs it made are judged as ever
+			found[p.src] = &finding{why: fmt.Sprintf("the writer refuses this routine's declarations at every write: %s [%s]; its rungs are checked", d.Message, d.Rule), quiet: true}
 		default:
 			why = fmt.Sprintf("the writer refuses this routine: %s [%s]", d.Message, d.Rule)
 		}
 	}
 	if why != "" {
-		if p.complete { // one the import left incomplete the writer refuses anyway
+		switch {
+		case p.kind == "FUNCTION_BLOCK" && im.unusedBlocks[strings.ToLower(p.name)]:
+			// nothing uses the block: a write sends its definition as the
+			// controller has it, and refuses this source if it comes into use
+			found[p.src] = &finding{why: why + "; nothing uses the block, so a write sends it as the controller has it, and its rungs are not checked", text: text, final: true, quiet: true}
+		case p.complete: // one the import left incomplete the writer refuses anyway
 			found[p.src] = &finding{why: why, text: text, final: true}
 		}
 		return

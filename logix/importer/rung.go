@@ -197,7 +197,10 @@ func (im *importer) lowerRoutine(sc *scope, r *l5x.Routine, p *pou) {
 	rt.dropClashingEdgeRungs(first)
 	rt.keptNames(first)
 	p.complete = p.imported == p.total
-	if f := im.forced[r]; f != nil {
+	if f := im.forced[r]; f != nil && f.quiet {
+		im.proj.Notes = append(im.proj.Notes, Note{Owner: sc.owner, Rung: -1, Reason: "self-check", Why: f.why, Text: f.text})
+	}
+	if f := im.forced[r]; f != nil && !f.quiet {
 		p.complete, p.selfCheck = false, f.why
 		p.header = append(p.header,
 			fmt.Sprintf("Imported from %s by `naut logix import`: %d of %d rungs carried.", sc.owner, p.imported, p.total),

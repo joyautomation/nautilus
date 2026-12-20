@@ -970,13 +970,16 @@ type importer struct {
 	// nameUse counts the names the export's logic names, once the
 	// self-check asks (nameUses).
 	nameUse map[string]int
-	file    *l5x.File
-	opts    Options
-	proj    *Project
-	aois    map[string]*l5x.AddOnInstruction
-	snaps   map[*l5x.AddOnInstruction]map[string]bool // snapshotOutputs, by AOI
-	ctrl    map[string]*l5x.Tag
-	types   map[string]bool
+	// unusedBlocks are the Add-On Instructions nothing uses, lower-cased,
+	// as the self-check last found them (carriedDefinitions).
+	unusedBlocks map[string]bool
+	file         *l5x.File
+	opts         Options
+	proj         *Project
+	aois         map[string]*l5x.AddOnInstruction
+	snaps        map[*l5x.AddOnInstruction]map[string]bool // snapshotOutputs, by AOI
+	ctrl         map[string]*l5x.Tag
+	types        map[string]bool
 	// written collects controller tags the imported logic drives, for
 	// the tag file's roles.
 	written map[string]bool
