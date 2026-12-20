@@ -947,14 +947,23 @@ CTU back onto the block's rung; the `en_` helper rung back to the AOI
 call's condition (a refused call rung takes its helper with it: both are
 kept as comments, `enable-helper` the helper's reason); the capture rung `XIC(c.DN)OTE(x)` after a folded
 reset to `Q => x`. Such a helper folds only where the writer puts it, so
-it comes back in its place: the one RES of an instance one block rung
-runs (a counter's right after its rung and the rungs that continue it, a
-timer's on the rung right ahead of the TON's), and a MOVE that is the one
-write of a preset one block rung takes, right ahead of it (a literal one
-only on an element of an array run at a computed index, where each call's
-MOVE folds into that call). Any other RES stays a comment, with its
-reason; any other MOVE is a rung that sets the instance's preset
-variable. People's idioms the writer never emits map too: a
+it comes back in its place. A RES with a condition folds as the reset of
+one call: a counter's right after its CTU rung and the rungs that
+continue it, ahead of a copy of its done bit, where it is the one RES of
+a counter one block rung runs or each CTU rung of the counter has its
+own; a timer's on the rung right ahead of the rung of the one TON that
+runs it, or of the rung that rung continues. A MOVE onto a preset folds
+right ahead of its block's rung, or of the rung that rung continues,
+where it is the one write of a preset one block rung takes, or a literal
+one on an element of an array run at a computed index, where each call's
+MOVE folds into that call. The import folds one level: a block on a rung
+that itself continues another is placed as a head of its own. Any other
+RES stays a comment, with its reason, and the routine is not complete.
+Any other MOVE onto the preset of a plain timer or counter or of an
+element at a literal index is a rung that sets the instance's preset
+variable; one onto an element at a computed index or a member, or onto
+an element whose preset a folded MOVE also sets, stays a comment with
+its reason. People's idioms the writer never emits map too: a
 one-shot at the head of a leg of the rung's first branch is `+x` (and
 the writer now inlines ONS there as well); a one-shot of the whole
 condition driving one OTE is the `( P x )` coil — **edge coils joined
@@ -1312,7 +1321,8 @@ empty. The first `logix` block is **`TONR`** — a TON with a `Reset` pin,
 the `RES(t)` idiom: the writer emits `<Reset>RES(t)` ahead of the timer's
 rung (ladder) or `t.Reset := NOT(IN) OR (Reset)` with `TONR(t)` (ST); the
 importer folds `XIC(x)RES(t)` right ahead of the rung of the one TON
-that runs the timer into `t:TONR(Reset := x)` and sets `dialect: logix`
+that runs the timer, or of the rung that rung continues, into
+`t:TONR(Reset := x)` and sets `dialect: logix`
 in the manifest it writes (a RES elsewhere stays a comment: other rungs
 would see the timer at another point of the scan).
 

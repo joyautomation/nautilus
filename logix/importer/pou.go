@@ -121,6 +121,9 @@ type decl struct {
 	Comment          string
 	// Pragma is the (* @logix ... *) text written on the line above, "" for none.
 	Pragma string
+	// ranTON: a TON call has run this timer (or an element of this array)
+	// as a plain TON, so it cannot become a TONR for another call.
+	ranTON bool
 }
 
 // pou is one emitted POU: a PROGRAM per routine, a FUNCTION_BLOCK per
@@ -1181,12 +1184,16 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 				have = have[i+4:]
 			}
 			if blockType != "" && have != blockType {
-				if have == "TON" && blockType == "TONR" {
+				// Declared a TON by a member it was read through, it is
+				// the TONR its call runs; one a TON call ran stays a TON:
+				// an array holds one block type for all its elements.
+				if have == "TON" && blockType == "TONR" && !d.ranTON {
 					d.Type = strings.Replace(d.Type, "TON", "TONR", 1)
 					return true
 				}
 				return false
 			}
+			d.ranTON = d.ranTON || blockType == "TON"
 			return true
 		}
 		if f.dims != "" {
@@ -1197,7 +1204,7 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 			}
 			typ = fmt.Sprintf("ARRAY [0..%d] OF %s", n-1, typ)
 		}
-		d := decl{Name: l5x.Ident(f.tag.Name), Type: typ, Section: "VAR", Comment: firstLine(f.tag.Description)}
+		d := decl{Name: l5x.Ident(f.tag.Name), Type: typ, Section: "VAR", Comment: firstLine(f.tag.Description), ranTON: blockType == "TON"}
 		if f.ext && sc.ctrl != nil && !im.promotedLocal(f) {
 			d.Comment = strings.TrimSpace(movedComment + d.Comment)
 			im.movedInstance(f)

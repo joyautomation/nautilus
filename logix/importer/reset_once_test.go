@@ -74,6 +74,30 @@ func TestEachResetAndPresetIsCarriedOnceOrNotAtAll(t *testing.T) {
 		{"one RES ahead of two TONs",
 			[]string{"XIC(b)RES(t);", "XIC(a)TON(t,?,?);", "XIC(c)TON(t,?,?);"},
 			false, 2, "c t:TON(PT := T#1S)", "a reset of t, which 2 block instructions in this routine run"},
+		{"two counts and then two RES",
+			[]string{"XIC(a)CTU(k,?,?);", "XIC(c)CTU(k,?,?);", "XIC(b)RES(k);", "XIC(x)RES(k);"},
+			false, 2, "c k:CTU(PV := 5)", "2 RES on k in this routine"},
+		// The import folds one level: a counter on a rung that continues a
+		// TOF folds into the TOF's call, and a rung continuing the counter
+		// stays a rung of its own, which the writer puts after the reset.
+		{"a RES after the done bit of a counter that continues a TOF",
+			[]string{"XIC(a)TOF(t2,?,?);", "XIC(t2.DN)CTU(k,?,?);", "XIC(k.DN)OTE(x);", "XIC(b)RES(k);"},
+			false, 3, "a t2:TOF(PT := T#500MS) k:CTU(PV := 5)", "the reset of counter k is not right after its CTU on rung 1"},
+		{"a RES after the TON a counter that continues a TOF runs",
+			[]string{"XIC(a)TOF(t2,?,?);", "XIC(t2.DN)CTU(k,?,?);", "XIC(k.DN)TON(t,?,?);", "XIC(b)RES(k);"},
+			false, 3, "k.Q t:TON(PT := T#1S)", "the reset of counter k is not right after its CTU on rung 1"},
+		{"a timer's RES ahead of a counter that continues a TOF",
+			[]string{"XIC(a)TOF(t2,?,?);", "XIC(b)RES(t);", "XIC(t2.DN)CTU(k,?,?);", "XIC(k.DN)TON(t,?,?);"},
+			false, 3, "a t2:TOF(PT := T#500MS)", "the reset of timer t is not on the rung right ahead of its TON on rung 3"},
+		{"a MOVE, a TOF, a counter that continues it, its TON and its RES",
+			[]string{"MOVE(n,t.PRE);", "XIC(a)TOF(t2,?,?);", "XIC(t2.DN)CTU(k,?,?);", "XIC(k.DN)TON(t,?,?);", "XIC(b)RES(k);"},
+			false, 4, "{ t_PRE := n }", "the reset of counter k is not right after its CTU on rung 2"},
+		// A rung that stays between a TOF and the rung reading its done bit
+		// makes that rung a head of its own, which its continuation folds
+		// into: the RES must come after it.
+		{"a counter's RES ahead of its continuation, a MOVE kept between it and a TOF",
+			[]string{"XIC(a)TOF(t2,?,?);", "MOVE(n,k.PRE);", "XIC(t2.DN)CTU(k,?,?);", "XIC(b)RES(k);", "XIC(k.DN)TON(t,?,?);"},
+			false, 4, "{ k_PRE := n }", "the reset of counter k comes before a rung that continues its CTU on rung 2"},
 
 		{"a counter and its RES", []string{"XIC(a)CTU(k,?,?);", "XIC(b)RES(k);"}, true, 2, "a k:CTU(PV := 5, R := b)", ""},
 		{"a counter, its done bit and its RES", []string{"XIC(a)CTU(k,?,?);", "XIC(k.DN)OTE(x);", "XIC(b)RES(k);"}, true, 3, "a k:CTU(PV := 5, R := b) ( x )", ""},
@@ -88,6 +112,17 @@ func TestEachResetAndPresetIsCarriedOnceOrNotAtAll(t *testing.T) {
 		{"one MOVE onto a plain timer", []string{"MOVE(500,t.PRE);", "XIC(a)TON(t,?,?);"}, true, 2, "a t:TON(PT := TO_TIME(t_PRE))", ""},
 		{"an empty rung between a MOVE and its TON", []string{"MOVE(n,t.PRE);", "NOP();", "XIC(a)TON(t,?,?);"}, true, 3, "a t:TON(PT := TO_TIME(t_PRE))", ""},
 		{"an empty rung between a counter and its continuation", []string{"XIC(a)CTU(k,?,?);", "NOP();", "XIC(k.DN)OTE(x);"}, true, 3, "k.Q ( x )", ""},
+		{"two counts, each with its RES", []string{"XIC(a)CTU(k,?,?);", "XIC(b)RES(k);", "XIC(a)CTU(k,?,?);", "XIC(b)RES(k);"}, true, 4, "a k:CTU(PV := 5, R := b)", ""},
+		{"two counts, each with a RES of its own", []string{"XIC(a)CTU(k,?,?);", "XIC(b)RES(k);", "XIC(c)CTU(k,?,?);", "XIC(x)RES(k);"}, true, 4, "c k:CTU(PV := 5, R := x)", ""},
+		{"two counts, a copy of the done bit before the second RES", []string{"XIC(a)CTU(k,?,?);", "XIC(b)RES(k);", "XIC(c)CTU(k,?,?);", "XIC(k.DN)OTE(x);", "XIC(y)RES(k);"}, true, 5, "c k:CTU(PV := 5, R := y) ( x )", ""},
+		{"a counter that continues a TOF, its RES, and a TON on its done bit", []string{"XIC(a)TOF(t2,?,?);", "XIC(t2.DN)CTU(k,?,?);", "XIC(b)RES(k);", "XIC(k.DN)TON(t,?,?);"}, true, 4, "a t2:TOF(PT := T#500MS) k:CTU(PV := 5, R := b)", ""},
+		{"a timer's RES between a counter that continues a TOF and the TON", []string{"XIC(a)TOF(t2,?,?);", "XIC(t2.DN)CTU(k,?,?);", "XIC(b)RES(t);", "XIC(k.DN)TON(t,?,?);"}, true, 4, "k.Q t:TONR(PT := T#1S, Reset := b)", ""},
+		// The writer puts a folded MOVE right ahead of the rung its block
+		// continues: one more rung between, which may change what the MOVE
+		// reads, keeps it a rung.
+		{"a MOVE two rungs ahead of the counter whose done bit runs the TON", []string{"MOVE(n,t.PRE);", "XIC(a)MOVE(5,n)CTU(k,?,?);", "XIC(a)CTU(k,?,?);", "XIC(k.DN)TON(t,?,?);"}, true, 4, "{ t_PRE := n }", ""},
+		{"a MOVE ahead of a TON on another block's done bit", []string{"MOVE(n,t.PRE);", "XIC(a)TOF(t2,?,?);", "XIC(k.DN)TON(t,?,?);"}, true, 3, "{ t_PRE := n }", ""},
+		{"a MOVE and a CLR onto one preset", []string{"MOVE(n,t.PRE);", "XIC(a)TON(t,?,?);", "CLR(t.PRE);"}, true, 3, "{ t_PRE := n }", ""},
 	} {
 		for _, pl := range pulsePlaces {
 			t.Run(c.name+"/"+pl.name, func(t *testing.T) {
@@ -121,6 +156,56 @@ func TestEachResetAndPresetIsCarriedOnceOrNotAtAll(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// An array holds one block type for all its elements: a plain TON on one
+// element and a TONR (a TON with a RES of its own) on another cannot both
+// be carried, whichever comes first, and the second call says why. An
+// element read through a member before its TONR is no such call.
+func TestATONAndATONROnElementsOfOneArray(t *testing.T) {
+	tags := []string{"a:BOOL", "b:BOOL", "c:BOOL", "x:BOOL", "i:DINT", "j:DINT", "ts:TIMER[4]"}
+	for _, c := range []struct {
+		name     string
+		rungs    []string
+		complete bool
+		refused  string // the rung refused with the block-type reason
+	}{
+		{"the TON first", []string{"XIC(a)TON(ts[2],?,?);", "XIC(b)RES(ts[1]);", "XIC(c)TON(ts[1],?,?);"}, false, "XIC(c)TON(ts[1],?,?);"},
+		{"the TONR first", []string{"XIC(b)RES(ts[1]);", "XIC(c)TON(ts[1],?,?);", "XIC(a)TON(ts[2],?,?);"}, false, "XIC(a)TON(ts[2],?,?);"},
+		{"at computed indexes", []string{"MOVE(500,ts[j].PRE);", "XIC(a)TON(ts[j],?,?);", "MOVE(700,ts[i].PRE);", "XIC(b)RES(ts[i]);", "XIC(a)TON(ts[i],?,?);"}, false, "XIC(a)TON(ts[i],?,?);"},
+		{"a computed TON, then a literal TONR", []string{"MOVE(300,ts[1].PRE);", "XIC(a)TON(ts[i],?,?);", "MOVE(300,ts[1].PRE);", "XIC(b)RES(ts[1]);", "XIC(c)TON(ts[1],?,?);"}, false, "XIC(c)TON(ts[1],?,?);"},
+		{"a member read, the TON, then the TONR", []string{"XIC(ts[2].DN)OTE(x);", "XIC(a)TON(ts[2],?,?);", "XIC(b)RES(ts[1]);", "XIC(c)TON(ts[1],?,?);"}, false, "XIC(c)TON(ts[1],?,?);"},
+		{"a member read, then the TONR", []string{"XIC(ts[1].DN)OTE(x);", "XIC(b)RES(ts[1]);", "XIC(c)TON(ts[1],?,?);"}, true, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := mustImport(t, miniL5X(tags, c.rungs...))
+			src := string(p.Files["Main.ld"])
+			if c.complete {
+				pl := pulsePlace{"program", func(rungs ...string) []byte { return miniL5X(tags, rungs...) }, "Main.ld"}
+				if _, back, _ := pl.back(t, p); !slices.Equal(back, c.rungs) {
+					t.Errorf("written back\n  %s\nwant\n  %s\n%s", strings.Join(back, "\n  "), strings.Join(c.rungs, "\n  "), src)
+				}
+				return
+			}
+			if p.Complete == p.Routines {
+				t.Fatalf("want not complete\n%s", src)
+			}
+			if !strings.Contains(src, "// not imported (block-type: ts is driven by two different instructions; ") || !strings.Contains(src, "): "+c.refused+"\n") {
+				t.Errorf("want %s refused: ts is driven by two different instructions\n%s", c.refused, src)
+			}
+		})
+	}
+}
+
+// A MOVE onto an element's preset that a MOVE ahead of its block also sets
+// (the writer's fold, beside a computed index) has no form of its own.
+func TestAPresetWriteBesideAFoldedMoveIsRefused(t *testing.T) {
+	tags := []string{"a:BOOL", "b:BOOL", "c:BOOL", "i:DINT", "ts:TIMER[4]"}
+	p := mustImport(t, miniL5X(tags, "MOVE(300,ts[1].PRE);", "XIC(c)TON(ts[1],?,?);", "XIC(b)MOVE(900,ts[1].PRE);", "MOVE(500,ts[i].PRE);", "XIC(a)TON(ts[i],?,?);"))
+	src := string(p.Files["Main.ld"])
+	if p.Complete == p.Routines || !strings.Contains(src, "// not imported (preset: the logic writes the preset of ts[1], which a MOVE ahead of its block also sets; ") {
+		t.Errorf("want the preset write refused\n%s", src)
 	}
 }
 

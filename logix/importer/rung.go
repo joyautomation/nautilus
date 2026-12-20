@@ -71,10 +71,11 @@ type routine struct {
 	// (siteKey) to the variable a MOVE ahead of it fed its preset from;
 	// the MOVE rung is dropped.
 	presetVar map[string]string
-	// resetCond maps a counter instance to the condition of the RES
-	// rung that followed its count; the RES rung is dropped.
+	// resetCond maps a block rung and the counter it counts (siteKey) to
+	// the condition of the RES rung that followed the count; the RES rung
+	// is dropped.
 	resetCond map[string]string
-	// resetRung is the index of the folded RES rung per counter.
+	// resetRung is the index of the folded RES rung, by the same key.
 	resetRung map[string]int
 	// presetLit maps a block rung and an instance it runs (siteKey) to
 	// the literal a MOVE ahead of the rung set its preset to.
@@ -89,6 +90,9 @@ type routine struct {
 	// counts: per instance (instKey), what the routine's rungs do with it
 	// (countInstances).
 	counts map[string]*instCounts
+	// passed is the index of the rung the pre-pass is at: it has decided
+	// which rungs ahead of it continue another (chained).
+	passed int
 	// at is the index of the source rung being lowered: the key, with the
 	// instance, of the preset a MOVE ahead of it folded into its call.
 	at int
@@ -385,6 +389,7 @@ func instrIs(t l5x.Term, mnemonics ...string) *l5x.Instr {
 
 func (rt *routine) prepass() {
 	for i, pr := range rt.rungs {
+		rt.passed = i
 		if pr.drop || pr.refused != nil {
 			continue
 		}
@@ -488,12 +493,14 @@ func (rt *routine) prepass() {
 		// A reset pin is one reset at one call, so only the one RES of an
 		// instance one block rung runs folds: two resets would come back
 		// as one, and one reset bound to two calls as two (resetOnce).
+		// Or each count has a RES of its own right behind it, which binds
+		// to that call (resetsPaired).
 		if n := len(terms); n >= 2 {
 			if res := instrIs(terms[n-1], "RES"); res != nil && len(res.Args) == 1 {
 				c := strings.ToLower(res.Args[0])
 				if f := rt.sc.lookup(res.Args[0]); f != nil && strings.EqualFold(f.dtype, "COUNTER") && rt.countRungBefore(i, c) {
 					if cond, ok := rt.boolCond(terms[:n-1]); ok {
-						if why := rt.resetOnce(res.Args[0]); why != "" {
+						if why := rt.resetOnce(res.Args[0]); why != "" && !rt.resetsPaired(res.Args[0]) {
 							pr.refused = refuse("RES", "%s", why)
 							continue
 						}
@@ -505,8 +512,8 @@ func (rt *routine) prepass() {
 							pr.refused = refuse("RES", "%s", why)
 							continue
 						}
-						rt.resetCond[c] = cond
-						rt.resetRung[c] = i
+						rt.resetCond[siteKey(j, c)] = cond
+						rt.resetRung[siteKey(j, c)] = i
 						rt.foldInto(j, pr)
 						pr.drop = true
 						rt.p.imported++
@@ -598,6 +605,7 @@ func (rt *routine) prepass() {
 			rt.p.imported++
 		}
 	}
+	rt.passed = len(rt.rungs)
 }
 
 func isPlainRef(s string) bool {
@@ -725,11 +733,31 @@ func (rt *routine) resetOnce(inst string) string {
 	return ""
 }
 
+// resetsPaired reports whether every count of counter c is a CTU rung
+// with a RES of c of its own after it, where resetAfter has the writer put
+// that rung's reset, and no other block or RES names c: each reset then
+// binds to its own call, where the writer gives it back.
+func (rt *routine) resetsPaired(c string) bool {
+	n, paired := rt.count(c), map[int]bool{}
+	for k := range rt.rungs {
+		if !rt.resetOf(k, c) {
+			continue
+		}
+		j := rt.countRungAt(k, c)
+		if j < 0 || rt.resetAfter(j, k, c) != "" {
+			return false
+		}
+		paired[j] = true
+	}
+	return n.resets == n.blocks && len(paired) == n.resets
+}
+
 // presetFoldable reports whether the MOVE onto inst.PRE on rung i can be
 // the preset of the call on block rung j. The writer puts that MOVE right
 // ahead of the rung the call is on, or of the rung that rung continues:
-// only the reset of a TONR, which the writer puts after it, may stand
-// between (even an empty rung would come back elsewhere). An
+// only that rung, right ahead of j, and the reset of a TONR, which the
+// writer puts after the MOVE, may stand between (even an empty rung would
+// come back elsewhere). An
 // element of an array run at a computed index has its preset set so ahead
 // of each call. Any other instance keeps its preset from one call to the
 // next on the controller: the MOVE folds only when it is the one write of
@@ -737,7 +765,7 @@ func (rt *routine) resetOnce(inst string) string {
 // rung, and the call runs on the variable they write (scanPresetWrites).
 func (rt *routine) presetFoldable(i, j int, inst string) bool {
 	for k := i + 1; k < j; k++ {
-		if !rt.contOf(j, k) && !rt.resetOf(k, inst) {
+		if !(k == j-1 && rt.contOf(j, k)) && !rt.resetOf(k, inst) {
 			return false
 		}
 	}
@@ -793,8 +821,28 @@ func (rt *routine) headsTON(h int, t string) bool {
 }
 
 // contOf reports whether rung j has the shape of the writer's continuation
-// of rung h (XIC(inst.DN)… after the rung a TOF or CTU on inst ends).
+// of rung h (XIC(inst.DN)… after the rung a TOF or CTU on inst ends), one
+// that folds into h's call. The import folds one level: where h itself
+// continues a rung ahead of it, h is folded into that rung's call and j
+// stays a rung of its own, so h counts as a head of its own.
 func (rt *routine) contOf(j, h int) bool {
+	return rt.contShape(j, h) && !rt.chained(h)
+}
+
+// chained reports whether rung h continues a rung ahead of it: as the
+// pre-pass found, for a rung it has passed; else by shape, as if a helper
+// rung between were folded away (where the helper being asked about is
+// that rung, folding it would make h a continuation).
+func (rt *routine) chained(h int) bool {
+	if h < rt.passed {
+		return rt.rungs[h].cont != nil
+	}
+	return rt.contShape(h, h-1) || rt.contShape(h, h-2)
+}
+
+// contShape reports whether rung j reads the done bit of the TOF or CTU
+// rung h ends with, as its first instruction.
+func (rt *routine) contShape(j, h int) bool {
 	if h < 0 || j >= len(rt.rungs) {
 		return false
 	}
@@ -1023,7 +1071,7 @@ func (rt *routine) lower(i int, pr *parsed) {
 			if ote := instrIs(next.terms[1], "OTE"); ote != nil && len(ote.Args) == 1 {
 				inst := strings.ToLower(next.terms[0].Instr.Args[0])
 				inst = inst[:len(inst)-3]
-				if k, folded := rt.resetRung[inst]; folded && k < j && k > i {
+				if k, folded := rt.resetRung[siteKey(i, inst)]; folded && k < j && k > i {
 					if target, err := rt.ref(ote.Args[0], ""); err == nil {
 						blk := bodies[0][len(bodies[0])-1]
 						bodies[0][len(bodies[0])-1] = strings.TrimSuffix(blk, ")") + ", Q => " + target + ")"
@@ -2840,7 +2888,7 @@ func (rt *routine) block(in *l5x.Instr) (string, *refusal) {
 		} else {
 			binds = append(binds, fmt.Sprintf("PV := %d", presetOf(f, inst)))
 		}
-		if cond, ok := rt.resetCond[strings.ToLower(inst)]; ok {
+		if cond, ok := rt.resetCond[site]; ok {
 			binds = append(binds, "R := "+cond)
 		}
 	}
