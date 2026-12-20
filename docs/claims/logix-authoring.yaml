@@ -2026,6 +2026,7 @@ claims:
       - go ./logix/deploy TestDownloadCarriesAliases
       - go ./logix/deploy TestDownloadRefusesAliases
       - go ./logix/deploy TestDownloadKeepsTheControllersAlias
+      - go ./logix/deploy TestPlanOntoRefusesATagThatHidesTheControllers
       - go ./cmd/naut TestLogixDownloadProjectReadBackRefusesByName
       - go ./cmd/naut TestLogixDownloadProjectInDoubtLeavesTheBase
       - go ./cmd/naut TestLogixDownloadProjectUnreadableBase

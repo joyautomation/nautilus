@@ -771,7 +771,9 @@ logix-download-alias). Before its tag:
   - **A Logix download of a project that records its programs now takes a
     routine that names an alias tag.** It was refused before. Each alias goes as
     the controller has it, and the plan says how many go along. A new alias goes
-    too, when what it names is on the controller or goes with it. An alias that
+    too, when the tag or the module it names is on the controller or goes with it;
+    a member, bit or point that does not exist is left to Logix's build, which
+    fails on it, and nothing is sent. An alias that
     nobody measured (of a produced or consumed tag, a block instance, a MESSAGE,
     a program parameter, or with comments of its own on an I/O point) is still
     refused, by name.
@@ -786,7 +788,13 @@ logix-download-alias). Before its tag:
   - **It also takes a routine that names only the target of an alias with
     comments of its own** (on a bit or a member). Such a download used to end at
     the read-back, nothing sent, with "its Comments changed". One case stays
-    refused: the alias belongs to another program.
+    refused: the alias belongs to another program. The download of a project with
+    one FBD routine still ends at the read-back there.
+  - **`naut logix write --onto` and such a download refuse a new program tag that
+    has the name of a controller tag** while an alias or another routine of that
+    program means the controller's. Logix looks in the program first, so they
+    could have come to mean the new tag, without a word. Give the new tag another
+    name.
 
 After that release, remove this paragraph.
 

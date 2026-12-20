@@ -73,6 +73,16 @@ func (m *aliasMap) next(t *l5x.Tag) string {
 	if strings.Contains(to, ":") {
 		return ""
 	}
+	if rest, ok := strings.CutPrefix(to, `\`); ok { // by its program: \P.R
+		prog, tag, _ := strings.Cut(rest, ".")
+		if i := strings.IndexAny(tag, ".["); i >= 0 {
+			tag = tag[:i]
+		}
+		if k := tagKey(strings.TrimSpace(prog), strings.TrimSpace(tag)); m.tags[k] != nil {
+			return k
+		}
+		return ""
+	}
 	if i := strings.IndexAny(to, ".["); i >= 0 {
 		to = to[:i]
 	}
@@ -199,6 +209,11 @@ func (m *aliasMap) unmeasured(key string) string {
 			return "an I/O point, with comments of its own,"
 		}
 		return ""
+	}
+	for _, k := range append([]string{key}, reached...) {
+		if m.is(k) && strings.HasPrefix(strings.TrimSpace(m.tags[k].AliasFor), `\`) {
+			return "a tag named with its program (" + m.tags[k].AliasFor + ")"
+		}
 	}
 	if len(reached) == 0 || m.is(reached[len(reached)-1]) {
 		return "itself"

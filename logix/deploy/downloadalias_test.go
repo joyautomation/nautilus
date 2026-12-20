@@ -260,9 +260,10 @@ func TestDownloadCarriesAliases(t *testing.T) {
 		"only reaching the target":      {ctl: ctlAB + aliasTag("a1", "A", ".5"), body: "B := A;", carries: "A B a1", says: "1 alias tag(s) go along"},
 		"of the program":                {ctl: ctlAB, prog: aliasTag("p1", "p2.1", "") + aliasTag("p2", "R", ".4") + baseTag("R", "DINT", "5") + aliasTag("p3", "A", ".6"), body: "R := A;", carries: "A P.R P.p2 P.p3 P.p1"},
 		// P's own tag A hides the controller's: an alias of the first is not one of the second.
-		"a name both scopes have":        {ctl: ctlAB + aliasTag("a1", "A", ".5"), prog: baseTag("A", "DINT", "5") + aliasTag("p1", "A", ".6"), body: "B := A;", carries: "B P.A P.p1"},
-		"nothing it names":               {ctl: ctlAB + aliasTag("a1", "A", ".5"), body: "B := 1;", carries: "B"},
-		"another program's, no comments": {ctl: ctlAB, other: aliasTag("q1", "A", ""), body: "A := 1;", carries: "A"},
+		"a name both scopes have":               {ctl: ctlAB + aliasTag("a1", "A", ".5"), prog: baseTag("A", "DINT", "5") + aliasTag("p1", "A", ".6"), body: "B := A;", carries: "B P.A P.p1"},
+		"nothing it names":                      {ctl: ctlAB + aliasTag("a1", "A", ".5"), body: "B := 1;", carries: "B"},
+		"another program's, by this one's name": {prog: baseTag("R", "DINT", "5"), other: aliasTag("q1", `\P.R[0].1`, ""), body: "R := 1;", carries: "P.R"},
+		"another program's, no comments":        {ctl: ctlAB, other: aliasTag("q1", "A", ""), body: "A := 1;", carries: "A"},
 		// Without comments it stays as it is when it is left out.
 		"of a block, not named":       {ctl: ctlAB + baseTag("V", "Valve", "[0]") + aliasTag("v1", "V.Cmd", ""), body: "V.Cmd := A;", carries: "A V"},
 		"new":                         {ctl: ctlAB, newCtl: aliasTag("n1", "A", ""), body: "B := n1;", carries: "B n1", says: "new tag n1: alias for A"},
@@ -297,21 +298,25 @@ func TestDownloadRefusesAliases(t *testing.T) {
 	param := strings.Replace(baseTag("R", "DINT", "5"), `TagType`, `Usage="InOut" TagType`, 1)
 	const instead = "change the routine in Studio, or write the whole project onto an upload"
 	for name, c := range map[string]aliasCase{
-		"another program's, with comments":     {ctl: ctlAB, other: aliasTag("q1", "A", ".5"), body: "A := 1;", says: "alias tag Q.q1 (for A) of another program has comments of its own, and an import of routine P/Main, which names A, loses them; " + instead},
-		"another program's, through an alias":  {ctl: ctlAB + aliasTag("a1", "A", ""), other: aliasTag("q1", "a1", ".5"), body: "A := 1;", says: "alias tag Q.q1 (for a1) of another program"},
-		"of a produced tag":                    {ctl: produced + aliasTag("a1", "A", ""), body: "a1 := 1;", says: "alias tag a1 (for A): routine P/Main names it, and what an import does to an alias of a produced tag (A) is not measured; " + instead},
-		"of a consumed tag, through another":   {ctl: consumed + aliasTag("a1", "a2", "") + aliasTag("a2", "A.1", ""), body: "a1 := 1;", says: "alias of a consumed tag (A) is not measured"},
-		"of a block":                           {ctl: baseTag("V", "Valve", "[0]") + aliasTag("a1", "V.Cmd", ""), body: "a1 := 1;", says: "alias of an instance of Valve (V) is not measured"},
-		"of a structure with a block":          {ctl: baseTag("V", "Rack", "[0]") + aliasTag("a1", "V", ""), body: "a1 := 1;", says: "alias of an instance of Valve (V) is not measured"},
-		"of a message":                         {ctl: baseTag("M", "MESSAGE", "[0]") + aliasTag("a1", "M.DN", ""), body: "a1 := 1;", says: "alias of a MESSAGE tag (M) is not measured"},
-		"of a program parameter":               {prog: param + aliasTag("p1", "R", ""), body: "p1 := 1;", says: "alias of a program parameter (P.R) is not measured"},
-		"of an I/O point, with comments":       {ctl: aliasTag("a1", "Local:1:I.Data", ".5"), body: "a1 := 1;", says: "alias of an I/O point, with comments of its own, is not measured"},
-		"of a block, with comments, not named": {ctl: baseTag("V", "Valve", "[0]") + aliasTag("a1", "V", ".Cmd"), body: "V.Cmd := 1;", says: "alias tag a1 (for V) has comments of its own and goes with routine P/Main, which names V; what an import does to an alias of an instance of Valve (V) is not measured"},
-		"of another program's tag":             {prog: aliasTag("p1", `\Q.X`, ""), body: "p1 := 1;", says: `something that is not in the controller's export (\Q.X)`},
-		"new, of nothing":                      {ctl: ctlAB, newCtl: aliasTag("n1", "Gone.3", ""), body: "B := n1;", says: "new alias tag n1 (for Gone.3): the controller has no Gone.3, and this download does not add it"},
-		"new, of another program's tag":        {ctl: ctlAB, other: baseTag("X", "DINT", "1"), newCtl: aliasTag("n1", "X", ""), body: "B := n1;", says: "new alias tag n1 (for X): the controller has no X"},
-		"new, of a module that is not there":   {ctl: ctlAB, newCtl: aliasTag("n1", "Local:7:I.Data.3", ""), body: "B := n1;", says: "new alias tag n1 (for Local:7:I.Data.3): the controller has no module for Local:7:I.Data.3"},
-		"new, and nothing names it":            {ctl: ctlAB, newCtl: aliasTag("n1", "A", ""), body: "A := 1;", says: "new tag n1: no routine this download sends names it"},
+		"another program's, with comments":      {ctl: ctlAB, other: aliasTag("q1", "A", ".5"), body: "A := 1;", says: "alias tag Q.q1 (for A) of another program has comments of its own, and an import of routine P/Main, which names A, loses them; " + instead},
+		"another program's, through an alias":   {ctl: ctlAB + aliasTag("a1", "A", ""), other: aliasTag("q1", "a1", ".5"), body: "A := 1;", says: "alias tag Q.q1 (for a1) of another program"},
+		"of a produced tag":                     {ctl: produced + aliasTag("a1", "A", ""), body: "a1 := 1;", says: "alias tag a1 (for A): routine P/Main names it, and what an import does to an alias of a produced tag (A) is not measured; " + instead},
+		"of a consumed tag, through another":    {ctl: consumed + aliasTag("a1", "a2", "") + aliasTag("a2", "A.1", ""), body: "a1 := 1;", says: "alias of a consumed tag (A) is not measured"},
+		"of a block":                            {ctl: baseTag("V", "Valve", "[0]") + aliasTag("a1", "V.Cmd", ""), body: "a1 := 1;", says: "alias of an instance of Valve (V) is not measured"},
+		"of a structure with a block":           {ctl: baseTag("V", "Rack", "[0]") + aliasTag("a1", "V", ""), body: "a1 := 1;", says: "alias of an instance of Valve (V) is not measured"},
+		"of a message":                          {ctl: baseTag("M", "MESSAGE", "[0]") + aliasTag("a1", "M.DN", ""), body: "a1 := 1;", says: "alias of a MESSAGE tag (M) is not measured"},
+		"of a program parameter":                {prog: param + aliasTag("p1", "R", ""), body: "p1 := 1;", says: "alias of a program parameter (P.R) is not measured"},
+		"of an I/O point, with comments":        {ctl: aliasTag("a1", "Local:1:I.Data", ".5"), body: "a1 := 1;", says: "alias of an I/O point, with comments of its own, is not measured"},
+		"of a block, with comments, not named":  {ctl: baseTag("V", "Valve", "[0]") + aliasTag("a1", "V", ".Cmd"), body: "V.Cmd := 1;", says: "alias tag a1 (for V) has comments of its own and goes with routine P/Main, which names V; what an import does to an alias of an instance of Valve (V) is not measured"},
+		"of another program's tag":              {prog: aliasTag("p1", `\Q.X`, ""), body: "p1 := 1;", says: `something that is not in the controller's export (\Q.X)`},
+		"of another program's tag, there":       {prog: aliasTag("p1", `\Q.X`, ""), other: baseTag("X", "DINT", "1"), body: "p1 := 1;", says: `alias of a tag named with its program (\Q.X) is not measured`},
+		"another program's, by this one's name": {prog: baseTag("R", "DINT", "5"), other: aliasTag("q1", `\P.R`, ".5"), body: "R := 1;", says: `alias tag Q.q1 (for \P.R) of another program has comments of its own, and an import of routine P/Main, which names P.R, loses them; ` + instead},
+		"a program parameter itself":            {ctl: ctlAB, prog: strings.Replace(aliasTag("p1", "A", ""), `TagType`, `Usage="Input" TagType`, 1), body: "p1 := 1;", says: "alias of a program parameter (P.p1) is not measured"},
+		"of a tag a new one hides":              {ctl: ctlAB, prog: aliasTag("p1", "A", ".5"), newProg: baseTag("A", "DINT", "9") + baseTag("K", "DINT", "9"), body: "K := p1;", says: "new tag P.A has the name of the controller's tag A, and in program P these mean the controller's: alias tag P.p1 (for A). Logix looks in the program first"},
+		"new, of nothing":                       {ctl: ctlAB, newCtl: aliasTag("n1", "Gone.3", ""), body: "B := n1;", says: "new alias tag n1 (for Gone.3): the controller has no Gone.3, and this download does not add it"},
+		"new, of another program's tag":         {ctl: ctlAB, other: baseTag("X", "DINT", "1"), newCtl: aliasTag("n1", "X", ""), body: "B := n1;", says: "new alias tag n1 (for X): the controller has no X"},
+		"new, of a module that is not there":    {ctl: ctlAB, newCtl: aliasTag("n1", "Local:7:I.Data.3", ""), body: "B := n1;", says: "new alias tag n1 (for Local:7:I.Data.3): the controller has no module for Local:7:I.Data.3"},
+		"new, and nothing names it":             {ctl: ctlAB, newCtl: aliasTag("n1", "A", ""), body: "A := 1;", says: "new tag n1: no routine this download sends names it"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, _, _, _, err := c.run(t, nil)
@@ -385,13 +390,18 @@ func TestDownloadKeepsTheControllersAlias(t *testing.T) {
 // The read-back is the last guard: what an import does to an alias that the
 // plan did not say refuses the download, whatever the plan knows.
 func TestReadBackRefusesAChangedAlias(t *testing.T) {
-	c := aliasCase{ctl: ctlAB + aliasTag("a1", "A", ".5"), other: aliasTag("q1", "B", ".5"), body: "A := a1;"}
+	withID := strings.Replace(aliasTag("a2", "B", ""), `AliasFor="B"`, `AliasFor="B" DataExchangeId="{X}"`, 1)
+	c := aliasCase{ctl: ctlAB + aliasTag("a1", "A", ".5") + withID, other: aliasTag("q1", "B", ".5"), body: "A := a1 + a2;"}
 	for name, tc := range map[string]struct{ old, new, says string }{
 		"retargeted":                {`AliasFor="A"`, `AliasFor="B"`, "tag a1: its AliasFor changed (A → B)"},
 		"its description":           {"<Description>\n<![CDATA[the a1]]>\n</Description>\n", "", "tag a1: its Description changed"},
 		"its comments":              {"<Comments>\n<Comment Operand=\".5\">\n<![CDATA[by a1]]>\n</Comment>\n</Comments>\n", "", "tag a1: its Comments changed"},
 		"its access":                {`AliasFor="A" ExternalAccess="Read/Write"`, `AliasFor="A" ExternalAccess="Read Only"`, "tag a1: its ExternalAccess changed"},
 		"another program's comment": {"<Comments>\n<Comment Operand=\".5\">\n<![CDATA[by q1]]>\n</Comment>\n</Comments>\n", "", "tag Q.q1: its Comments changed"},
+		"its id removed":            {` DataExchangeId="{X}"`, "", "tag a2: its DataExchangeId ({X}) is gone"},
+		"its id changed":            {"{X}", "{Y}", "tag a2: its DataExchangeId changed ({X} → {Y})"},
+		"an id it had not":          {`AliasFor="A"`, `AliasFor="A" DataExchangeId="{Z}"`, "tag a1: it has a DataExchangeId ({Z}) it did not have"},
+		"access for OPC UA":         {`AliasFor="A"`, `AliasFor="A" OpcUaAccess="None"`, "tag a1: it has a OpcUaAccess (None) it did not have"},
 		"gone":                      {aliasTag("q1", "B", ".5"), "", "tag Q.q1: gone"},
 	} {
 		t.Run(name, func(t *testing.T) {

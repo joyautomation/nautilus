@@ -296,6 +296,9 @@ func PlanOnto(in OntoInput) (*OntoPlan, error) {
 		return nil, err
 	}
 	p.checkGone(uf)
+	if err := p.checkHiding(uf, rep.Items); err != nil {
+		return nil, err
+	}
 	if err := p.takeSettings(uf, held, overwrite); err != nil {
 		return nil, err
 	}
@@ -684,6 +687,103 @@ func (p *OntoPlan) checkGone(uf *l5x.File) {
 			needs("tag "+it.Name+" (an alias)", scope, names([]byte(`<a AliasFor="`+to+`"/>`)))
 		}
 	}
+}
+
+// checkHiding refuses a new program tag of a controller tag's name while
+// something of that program means the controller's: Logix looks in the program
+// first. That is an alias of the program, and a routine of it as it will
+// stand, unless its file declares the name itself, so that its render has the
+// program's tag. (A file that names both is refused by the writer.) An alias
+// for the name is the same text before and after, so no read-back sees it.
+func (p *OntoPlan) checkHiding(uf *l5x.File, items []diff.Item) error {
+	ctl := map[string]string{} // folded → the controller tag's name
+	for _, t := range uf.Controller.Tags {
+		ctl[strings.ToLower(t.Name)] = t.Name
+	}
+	type hiding struct{ it, prog, tag string }
+	var hide []hiding
+	for _, it := range p.Tags {
+		if _, _, scoped := strings.Cut(it.Name, "."); !scoped {
+			ctl[strings.ToLower(it.Name)] = it.Name
+		}
+	}
+	for _, it := range p.Tags {
+		if prog, tag, scoped := strings.Cut(it.Name, "."); scoped && ctl[strings.ToLower(tag)] != "" {
+			hide = append(hide, hiding{it.Name, prog, strings.ToLower(tag)})
+		}
+	}
+	if len(hide) == 0 {
+		return nil
+	}
+	l, err := layoutOf(p.in.Upload)
+	if err != nil {
+		return fmt.Errorf("the controller's export: %w", err)
+	}
+	same := map[string]bool{} // folded routines the two sides hold alike
+	for _, it := range items {
+		if it.Kind == "routine" && it.Verdict <= diff.EquivalentText {
+			same[strings.ToLower(it.Name)] = true
+		}
+	}
+	own := map[string]map[string]bool{} // folded routine → the program tags its render has
+	for _, pc := range p.in.Pieces {
+		if pc.Part == diff.PartDecls {
+			continue // a placeholder's
+		}
+		f, err := l5x.Parse(pc.XML)
+		if err != nil {
+			return err
+		}
+		if f.Controller == nil {
+			continue
+		}
+		for _, pg := range f.Controller.Programs {
+			tags := map[string]bool{}
+			for _, t := range pg.Tags {
+				tags[strings.ToLower(t.Name)] = true
+			}
+			for _, r := range pg.Routines {
+				own[strings.ToLower(pg.Name+"/"+r.Name)] = tags
+			}
+		}
+	}
+	for _, h := range hide {
+		var who []string
+		for _, t := range scopedTags(uf) {
+			if t.tag.TagType == "Alias" && strings.EqualFold(t.tag.Scope, h.prog) && names([]byte(`<a AliasFor="` + t.tag.AliasFor + `"/>`))[h.tag] {
+				who = append(who, fmt.Sprintf("alias tag %s (for %s)", tagName(t.tag), t.tag.AliasFor))
+			}
+		}
+		means := func(name string, body []byte, declares bool) {
+			if !declares && names(body)[h.tag] {
+				who = append(who, "routine "+name)
+			}
+		}
+		for _, pg := range uf.Controller.Programs {
+			if !strings.EqualFold(pg.Name, h.prog) {
+				continue
+			}
+			for _, r := range pg.Routines {
+				name := pg.Name + "/" + r.Name
+				key := strings.ToLower(name)
+				if body := p.bodies[key]; body != nil {
+					means(name, body, own[key][h.tag])
+				} else if s, ok := l.routines[key]; ok {
+					means(name, p.in.Upload[s.start:s.end], same[key] && own[key][h.tag])
+				}
+			}
+		}
+		for _, it := range p.Add {
+			if prog, _, _ := strings.Cut(it.Name, "/"); strings.EqualFold(prog, h.prog) {
+				key := strings.ToLower(it.Name)
+				means(it.Name, p.bodies[key], own[key][h.tag])
+			}
+		}
+		if len(who) > 0 {
+			p.refuse("new tag %s has the name of the controller's tag %s, and in program %s these mean the controller's: %s. Logix looks in the program first, so they could come to mean the new tag; give the new tag another name", h.it, ctl[h.tag], h.prog, strings.Join(who, ", "))
+		}
+	}
+	return nil
 }
 
 func acceptTag(name string) string {
