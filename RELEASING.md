@@ -743,5 +743,15 @@ skipped (task logix-copy-rung-false). Before its tag:
     text with a note.** Before, it came in as code that did not compile. A
     copy rung whose target the call's own rung reads later stays such text
     too, and nautilus does not run it.
+  - **A one-routine project's `logix-base.json` is cleared of its timer and
+    counter presets before a download or online edit sends anything.** It is
+    written again only after the verify. Before, a crash or a kill of naut, or a failed write,
+    between the send and the clear could leave a preset that an online edit
+    then kept as "tuned on the controller" when nobody tuned it. A record that
+    cannot be cleared stops the transfer, nothing sent. It goes back as it was
+    only when the controller is certain to hold what it held (a refusal before a
+    download began, or the editor's session reading the routine back unchanged);
+    any other failed transfer leaves it cleared and says so, so a failed
+    transfer can leave a changed `logix-base.json` to commit.
 
 After that release, remove this paragraph.

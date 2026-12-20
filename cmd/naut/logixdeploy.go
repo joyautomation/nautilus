@@ -544,14 +544,18 @@ func runLogixDeploy(args []string) (code int) {
 		ChangeSignal: sessionSignal(p),
 	}
 	opts.BeforeEdit = editHook(erec)
-	if !records {
-		opts.PresetBase = presetBaseOf(dir)
-	}
 	if rec != nil {
 		opts.BeforeDownload = func(rep *deploy.Report) (string, error) {
 			rec.fromReport(rep)
 			return rec.Intent()
 		}
+	}
+	guard := &presetGuard{dir: dir}
+	if !records {
+		opts.PresetBase = presetBaseOf(dir)
+		// Last, after the audit record: the preset record is cleared
+		// right before the send.
+		opts.BeforeDownload, opts.BeforeEdit = guard.before(opts.BeforeDownload), guard.before(opts.BeforeEdit)
 	}
 	// A recorded project's download refuses the missing token itself,
 	// before its upload.
@@ -657,7 +661,7 @@ func runLogixDeploy(args []string) (code int) {
 		}
 		// A verified transfer records its presets; one in doubt clears
 		// them (holdPresets).
-		line, warning := holdPresets(dir, rep, err)
+		line, warning := guard.settle(rep, err)
 		if warning != "" {
 			fmt.Fprintln(os.Stderr, "naut logix deploy: warning:", warning)
 		}

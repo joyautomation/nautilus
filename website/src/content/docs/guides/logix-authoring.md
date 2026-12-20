@@ -1370,10 +1370,16 @@ and build it, and then:
   - no record of it (a project last sent by an older naut, or a record
     that does not read): refused, as above; nobody can tell who changed
     it. A record that does not read is never written over.
-  A transfer that failed or was refused records nothing. One in doubt
-  (OUTCOME UNKNOWN) clears the record's presets: the controller may now
-  run logic that set one, and until a verified download or online edit
-  records them again any difference is refused. The record judges the
+  The record's presets are cleared on disk before a download or online edit
+  sends anything, and written again only after the verify. They go back as they
+  were only when it is certain the controller holds what it held: a download
+  refused before it began (the start state, a keyswitch that kept the
+  controller in Run), or an import the editor's session answered with an error
+  and then read the routine back unchanged. Any other failure leaves them
+  cleared, and says so in one line, and so does one in doubt (OUTCOME UNKNOWN):
+  the controller may now run logic that set one, and until a verified download
+  or online edit records them again any difference is refused. So a failed
+  transfer can leave a changed `logix-base.json` to commit. The record judges the
   source and controller by what it says, so check it out with the source
   it was written for: a record and a source taken back together (a git
   checkout of an older commit) read a value a later download put on the
