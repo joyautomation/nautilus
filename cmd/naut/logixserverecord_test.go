@@ -296,8 +296,9 @@ func TestLogixServeRecordedPlans(t *testing.T) {
 	}{
 		{name: "nothing changed", same: true},
 		{name: "another changed", setup: func(t *testing.T, proj string) { editProject(t, proj, "Line_Ladder.ld", "GT(", "GE(") }, same: true},
-		{name: "a preset", setup: func(t *testing.T, proj string) {
-			editProject(t, proj, "Line_Calc.st", "END_VAR", "END_VAR\nVAR\n  Extra : DINT;\nEND_VAR")
+		// An INT in an ST routine is not in the online allowlist.
+		{name: "a new tag not made online", setup: func(t *testing.T, proj string) {
+			editProject(t, proj, "Line_Calc.st", "END_VAR", "END_VAR\nVAR\n  Extra : INT;\nEND_VAR")
 			editProject(t, proj, "Line_Calc.st", "1000", "Extra")
 		}, refused: []string{"a download is needed", "naut logix deploy --download sends it"}},
 		{name: "no base", setup: func(t *testing.T, proj string) { calc(t, proj); _ = os.Remove(filepath.Join(proj, deploy.BaseName)) },
