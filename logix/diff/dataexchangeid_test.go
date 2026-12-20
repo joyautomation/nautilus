@@ -28,11 +28,10 @@ func aliasX(id string) string {
 }
 
 // A DataExchangeId is compared by its value. The same GUID on both sides
-// is the same; two GUIDs are a change. A controller GUID the upload alone
-// has is the one Logix Designer gives a project it imports without one:
-// EQUIVALENT, with a note. Any other one only one side has is a change:
-// an alias tag's, and a controller GUID the project gives that the
-// controller lacks.
+// is the same; two GUIDs are a change. One the upload alone has, the
+// controller's or an alias tag's, is the one Logix gives it when it imports it
+// without (an alias: measured 2026-12-20, 38.11): EQUIVALENT, with a note. One
+// the project gives and the controller lacks is a change.
 func TestDataExchangeIDsAreComparedByValue(t *testing.T) {
 	for _, c := range []struct {
 		name         string
@@ -46,7 +45,7 @@ func TestDataExchangeIDsAreComparedByValue(t *testing.T) {
 		{"a controller GUID in the upload alone", idA, "", "", "", EquivalentText, Same},
 		{"a controller GUID in the project alone", "", idA, "", "", Changed, Same},
 		{"another alias tag GUID", "", "", idA, idB, Same, Changed},
-		{"an alias tag GUID in the upload alone", "", "", idA, "", Same, Changed},
+		{"an alias tag GUID in the upload alone", "", "", idA, "", Same, EquivalentText},
 		{"an alias tag GUID in the project alone", "", "", "", idA, Same, Changed},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -61,6 +60,9 @@ func TestDataExchangeIDsAreComparedByValue(t *testing.T) {
 			ctrl := verdictOf(t, r, "controller", "C")
 			if c.ctrl != Same && !strings.Contains(strings.Join(ctrl.Details, "\n"), "DataExchangeId") {
 				t.Errorf("the controller's details do not name the DataExchangeId: %v", ctrl.Details)
+			}
+			if tag := verdictOf(t, r, "tag", "A"); c.tag != Same && !strings.Contains(strings.Join(tag.Details, "\n"), "DataExchangeId") {
+				t.Errorf("the alias's details do not name the DataExchangeId: %v", tag.Details)
 			}
 			if c.ctrl == Changed && c.upID != "" && !strings.Contains(strings.Join(ctrl.Details, "\n"), c.prID) {
 				t.Errorf("the details do not quote both GUIDs: %v", ctrl.Details)
