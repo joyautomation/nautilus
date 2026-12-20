@@ -58,7 +58,12 @@ import (
 //   - except an Add-On Instruction input the source leaves out, where the
 //     running rungs passed a literal and the controller holds it (#1977):
 //     that value is the old rung's, so the project's goes in its place
-//     (heldinput.go).
+//     (heldinput.go). For such an instance that is another block's local,
+//     whose value naut cannot read, the holder is kept whole and the input
+//     named (nestedHeld).
+//   - except an instance of a source-protected block that uses a block whose
+//     local preset changed: kept whole, and named, since the protected
+//     definition decides where its locals start (Unsure).
 //   - new: only in the project; it starts at the project's value.
 //
 // Tags only on the controller are dropped by the download and reported.
@@ -90,6 +95,12 @@ type ValuePlan struct {
 	// value the download puts in its place. InputsKept are the ones where
 	// that is not certain: the controller's value stays, with why.
 	Inputs, InputsKept []string
+	// Unsure are tags kept whole whose running value naut cannot vouch
+	// for: an instance of a source-protected block that uses a block whose
+	// local preset changed. The protected definition holds the start value
+	// of what it stores, and naut cannot read it: "Main.p: kept as the
+	// controller has it; …: check it in Studio".
+	Unsure []string
 	// New are tags only in the project.
 	New []string
 	// Dropped are tags only on the controller: the download removes them.
@@ -119,6 +130,9 @@ func (p *ValuePlan) Summary() string {
 	}
 	if len(p.InputsKept) > 0 {
 		s += fmt.Sprintf(", %d input(s) to look at (%s)", len(p.InputsKept), strings.Join(p.InputsKept, "; "))
+	}
+	if len(p.Unsure) > 0 {
+		s += fmt.Sprintf(", %d kept that naut cannot vouch for (%s)", len(p.Unsure), strings.Join(p.Unsure, "; "))
 	}
 	if len(p.New) > 0 {
 		s += fmt.Sprintf(", %d new (%s)", len(p.New), strings.Join(p.New, ", "))
@@ -159,7 +173,9 @@ func PlanValues(project *l5x.File, running []byte) (*ValuePlan, error) {
 		}
 	}
 	seen := map[string]bool{}
-	named := map[string][]string{} // why a tag goes by name → the tags
+	named := map[string][]string{}    // why a tag goes by name → the tags
+	nested := map[string][]string{}   // a nestedHeld sentence → the tags kept whole
+	nestedOf := map[string][]string{} // a type → its nestedHeld
 	for _, pt := range scopedTags(project) {
 		t := pt.tag
 		if t.TagType == "Alias" {
@@ -256,6 +272,21 @@ func PlanValues(project *l5x.File, running []byte) (*ValuePlan, error) {
 			} else {
 				p.data[pt.key] = data
 				p.Kept = append(p.Kept, label)
+				if e := encodedOf(project, t.DataType); e != nil {
+					if changed := localPresetChanges(have, project, t.DataType); len(changed) > 0 {
+						p.Unsure = append(p.Unsure, label+": kept as the controller has it; the source-protected "+e.Name+" uses "+strings.Join(changed, "; ")+
+							", and naut cannot tell which preset the instance runs with, which the protected definition decides: check it in Studio")
+					}
+				}
+				if aoiOf(project, t.DataType) != nil {
+					k := strings.ToLower(t.DataType)
+					if _, ok := nestedOf[k]; !ok {
+						nestedOf[k] = nestedHeld(have, project, t.DataType)
+					}
+					for _, l := range nestedOf[k] {
+						nested[l] = append(nested[l], label)
+					}
+				}
 				continue
 			}
 		}
@@ -284,11 +315,15 @@ func PlanValues(project *l5x.File, running []byte) (*ValuePlan, error) {
 			p.Dropped = append(p.Dropped, tagName(ht.tag))
 		}
 	}
+	for what, labels := range nested {
+		sort.Strings(labels)
+		p.InputsKept = append(p.InputsKept, nestedLine(what, labels))
+	}
 	for why, labels := range named {
 		sort.Strings(labels)
 		p.ByName = append(p.ByName, fmt.Sprintf("%d kept by name: %s (%s)", len(labels), why, strings.Join(labels, ", ")))
 	}
-	for _, l := range [][]string{p.Kept, p.ByName, p.Reset, p.Fresh, p.Inputs, p.InputsKept, p.New, p.Dropped} {
+	for _, l := range [][]string{p.Kept, p.ByName, p.Reset, p.Fresh, p.Inputs, p.InputsKept, p.Unsure, p.New, p.Dropped} {
 		sort.Strings(l)
 	}
 	return p, nil

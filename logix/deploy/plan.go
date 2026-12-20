@@ -292,6 +292,9 @@ func (p *DownloadPlan) Lines() []string {
 		for _, r := range p.Values.InputsKept {
 			add("    %s", r)
 		}
+		for _, r := range p.Values.Unsure {
+			add("    %s", r)
+		}
 	}
 	for _, l := range p.FromUpload {
 		add("    %s", l)

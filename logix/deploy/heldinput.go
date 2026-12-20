@@ -210,6 +210,22 @@ func inputOperands(f *l5x.File, t *l5x.Tag) operands {
 	if a == nil {
 		return out
 	}
+	for _, o := range scopedTags(f) {
+		out.other = out.other || o.tag.TagType == "Alias" && strings.EqualFold(o.tag.AliasFor, t.Name)
+	}
+	for _, pr := range f.Controller.Programs {
+		if t.Scope != "" && !strings.EqualFold(pr.Name, t.Scope) ||
+			t.Scope == "" && slices.ContainsFunc(pr.Tags, func(o *l5x.Tag) bool { return strings.EqualFold(o.Name, t.Name) }) {
+			continue // the name is another tag's there
+		}
+		out.scan(a, t.Name, pr.Routines, steadyRoutines(f.Controller, pr))
+	}
+	return out
+}
+
+// scan adds what routines pass name, an instance of a, to out. steady are
+// the routines, lower-cased, that run whole on every scan.
+func (out *operands) scan(a *l5x.AddOnInstruction, name string, routines []*l5x.Routine, steady []string) {
 	var inputs []string // "" for an Output or InOut, whose operand is not a value
 	for _, p := range a.CallParams() {
 		if p.Usage == "Input" {
@@ -222,17 +238,14 @@ func inputOperands(f *l5x.File, t *l5x.Tag) operands {
 	left := func() {
 		for _, p := range a.Parameters {
 			if k := strings.ToLower(p.Name); p.Usage == "Input" && k != "enablein" && !slices.Contains(inputs, k) {
-				out.by[k] = append(out.by[k], t.Name+"."+p.Name)
+				out.by[k] = append(out.by[k], name+"."+p.Name)
 			}
 		}
 	}
-	name := regexp.QuoteMeta(t.Name)
-	whole := regexp.MustCompile(`(?i)([(,]\s*` + name + `\s*[,)]|Operand="` + name + `")`)
-	for _, o := range scopedTags(f) {
-		out.other = out.other || o.tag.TagType == "Alias" && strings.EqualFold(o.tag.AliasFor, t.Name)
-	}
+	quoted := regexp.QuoteMeta(name)
+	whole := regexp.MustCompile(`(?i)([(,]\s*` + quoted + `\s*[,)]|Operand="` + quoted + `")`)
 	ownCall := func(x *l5x.Instr) bool {
-		return x != nil && strings.EqualFold(x.Mnemonic, a.Name) && len(x.Args) == len(inputs)+1 && strings.EqualFold(strings.TrimSpace(x.Args[0]), t.Name)
+		return x != nil && strings.EqualFold(x.Mnemonic, a.Name) && len(x.Args) == len(inputs)+1 && strings.EqualFold(strings.TrimSpace(x.Args[0]), name)
 	}
 	var walk func([]l5x.Term)
 	walk = func(ts []l5x.Term) {
@@ -253,34 +266,26 @@ func inputOperands(f *l5x.File, t *l5x.Tag) operands {
 				if own && i > 0 && inputs[i-1] != "" {
 					out.by[inputs[i-1]] = append(out.by[inputs[i-1]], v)
 				} else if !own || i > 0 {
-					out.other = out.other || strings.EqualFold(v, t.Name)
+					out.other = out.other || strings.EqualFold(v, name)
 				}
 			}
 		}
 	}
-	for _, pr := range f.Controller.Programs {
-		if t.Scope != "" && !strings.EqualFold(pr.Name, t.Scope) ||
-			t.Scope == "" && slices.ContainsFunc(pr.Tags, func(o *l5x.Tag) bool { return strings.EqualFold(o.Name, t.Name) }) {
-			continue // the name is another tag's there
+	for _, r := range routines {
+		if r.Type != "RLL" {
+			out.other = out.other || whole.MatchString(r.Text) || whole.Match(r.Raw)
+			continue
 		}
-		steady := steadyRoutines(f.Controller, pr)
-		for _, r := range pr.Routines {
-			if r.Type != "RLL" {
-				out.other = out.other || whole.MatchString(r.Text) || whole.Match(r.Raw)
+		for _, g := range r.Rungs {
+			ts, err := l5x.ParseRung(g.Text)
+			if err != nil {
+				out.other = out.other || whole.MatchString(g.Text)
 				continue
 			}
-			for _, g := range r.Rungs {
-				ts, err := l5x.ParseRung(g.Text)
-				if err != nil {
-					out.other = out.other || whole.MatchString(g.Text)
-					continue
-				}
-				walk(ts)
-				out.steady = out.steady || len(ts) > 0 && ownCall(ts[0].Instr) && slices.Contains(steady, strings.ToLower(r.Name))
-			}
+			walk(ts)
+			out.steady = out.steady || len(ts) > 0 && ownCall(ts[0].Instr) && slices.Contains(steady, strings.ToLower(r.Name))
 		}
 	}
-	return out
 }
 
 // steadyRoutines are pr's ladder routines, lower-cased, that are certain to
@@ -436,4 +441,126 @@ func aoiParamType(f *l5x.File, aoi, param string) string {
 		}
 	}
 	return ""
+}
+
+// An instance that is a local of another block (logix-stale-zero-nested).
+//
+// Before #1977 the holding block's ladder body passed it the literal too,
+// and its value is in the holder's packed data alone: the Decorated form
+// lists the holder's parameters, and LayoutOf refuses a nested instance,
+// so naut can neither read nor set it. A download that keeps the holder
+// whole keeps that value. The plan names it, for the instances it keeps
+// whole: where the controller's body of the holding block passes a literal
+// for the input, the project's leaves the input at its own value, and the
+// literal is not the project's default for it. A holder whose locals start
+// at the new definition (Fresh) or that is reset gets the project's value
+// and no line.
+
+// nestedHeld is a sentence for each such input of the blocks stored in a
+// tag of type typ, without the tag: "Outer's local inner.Lim may hold 9, …".
+func nestedHeld(have, project *l5x.File, typ string) []string {
+	var out []string
+	storedPairs(have, project, typ, func(ht, pt string) {
+		ha, pa := aoiOf(have, ht), aoiOf(project, pt)
+		if ha == nil || pa == nil {
+			return
+		}
+		for _, l := range pa.LocalTags {
+			i := slices.IndexFunc(ha.LocalTags, func(h *l5x.Tag) bool { return strings.EqualFold(h.Name, l.Name) })
+			if i < 0 || dims(l.Dimensions) != "" {
+				continue
+			}
+			hl := ha.LocalTags[i]
+			b, hb := aoiOf(project, l.DataType), aoiOf(have, hl.DataType)
+			if b == nil || hb == nil {
+				continue
+			}
+			was, now := operands{by: map[string][]string{}}, operands{by: map[string][]string{}}
+			was.scan(hb, hl.Name, ha.Routines, nil)
+			now.scan(b, l.Name, pa.Routines, nil)
+			for _, p := range b.Parameters {
+				k := strings.ToLower(p.Name)
+				if p.Usage != "Input" || !allOf(now.by[k], func(v string) bool { return strings.EqualFold(v, l.Name+"."+p.Name) }) ||
+					writesMember(project, pa.Routines, l.Name, p.Name) {
+					continue
+				}
+				lits := slices.Compact(slices.Sorted(slices.Values(slices.DeleteFunc(slices.Clone(was.by[k]), func(v string) bool { return !literalRe.MatchString(v) }))))
+				if len(lits) == 0 {
+					continue
+				}
+				// What the input starts at inside the holder: the holder's
+				// own value for its local, where it states one, else the
+				// block's default.
+				want, ok := inputValue(l.Value, p.Name)
+				if !ok {
+					want, ok = number(p.Default)
+				}
+				isReal := strings.EqualFold(p.DataType, "REAL")
+				if ok && allOf(lits, func(v string) bool {
+					lit, err := strconv.ParseFloat(v, 64)
+					return err == nil && same(lit, want, isReal)
+				}) {
+					continue // the literal is the project's value
+				}
+				w := "the project's value"
+				if ok {
+					w = "the project's " + spell(want, p.DataType)
+				}
+				out = append(out, fmt.Sprintf("%s's local %s.%s may hold %s, the literal the controller's %s passes there, not %s: the project's %s leaves the input at its own value", pa.Name, l.Name, p.Name, strings.Join(lits, " or "), ha.Name, w, pa.Name))
+			}
+		}
+	})
+	return out
+}
+
+// writesMember says whether routines, a block's body in f, write member
+// param of its local instance local in a ladder rung: an operand that names
+// it, or the instance whole, where the instruction writes (rllWrites, or an
+// Output or InOut of a block's call). Then the input is the new body's,
+// whatever the old one left in it. An instruction or a body it does not
+// read counts as no write: the line says "may hold" either way, and a write
+// it missed costs a line, where one it made up would cost the line.
+func writesMember(f *l5x.File, routines []*l5x.Routine, local, param string) bool {
+	member := strings.ToLower(local + "." + param)
+	names := func(a string) bool {
+		a = strings.ToLower(strings.TrimSpace(a))
+		rest, ok := strings.CutPrefix(a, member)
+		return a == strings.ToLower(local) || ok && (rest == "" || rest[0] == '.' || rest[0] == '[')
+	}
+	writes := func(in *l5x.Instr, i int) bool {
+		if a := aoiOf(f, in.Mnemonic); a != nil {
+			ps := a.CallParams()
+			return i > 0 && i <= len(ps) && ps[i-1].Usage != "Input" // 0 is the instance its call is
+		}
+		return slices.Contains(rllWrites[strings.ToUpper(in.Mnemonic)], i)
+	}
+	found := false
+	var walk func([]l5x.Term)
+	walk = func(ts []l5x.Term) {
+		for _, t := range ts {
+			for _, leg := range t.Legs {
+				walk(leg)
+			}
+			if t.Instr == nil {
+				continue
+			}
+			for i, a := range t.Instr.Args {
+				found = found || names(a) && writes(t.Instr, i)
+			}
+		}
+	}
+	for _, r := range routines {
+		for _, g := range r.Rungs {
+			if ts, err := l5x.ParseRung(g.Text); err == nil && r.Type == "RLL" {
+				walk(ts)
+			}
+		}
+	}
+	return found
+}
+
+// nestedLine is the plan's line of one nestedHeld sentence, for the tags
+// the download keeps whole that hold it.
+func nestedLine(what string, labels []string) string {
+	return fmt.Sprintf("%s, and the download keeps the locals of %s as the controller has them, where naut cannot read them: check it in Studio and set it on the instance, or give the instance a new name so that it starts at the project's values", what, strings.Join(labels, ", "))
 }

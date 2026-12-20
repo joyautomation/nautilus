@@ -713,9 +713,10 @@ out (#1977). Before its tag:
     a download onto an imported project, write no such value, only name the
     inputs that keep the 0, and once an online edit has replaced the rung a
     later download keeps the 0 too. An instance inside another block's body
-    (a local of that block) is neither set nor named: look at it yourself,
-    or download once with `--reset-values`, which puts every tag at the
-    project's value. Set single values with *Set Live Value…* in VS Code or
+    (a local of that block) is not set, since naut cannot read it there; the
+    download's plan names it where the old body passed it a literal: set it
+    in Studio, on the instance, or download once with `--reset-values`,
+    which puts every tag at the project's value. Set single values with *Set Live Value…* in VS Code or
     a POST to `/api/tags`, on `naut logix serve --project .`, which names
     program Main's tag `h1` `Main_h1` (so `Main_h1.Wait`). It writes only to
     the project's own controller, `target.logix.host`, and only with

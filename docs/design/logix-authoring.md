@@ -2066,9 +2066,24 @@ The rule:
   is kept and named. An online edit and a download
   `--onto` a recorded project write no such value: they name each one.
   After such an online edit the running rung passes no literal, so a later
-  download has nothing to tell the value by and keeps it. Not looked at: an
-  instance that is another block's local (its data is in the packed form
-  alone), which keeps its value with no line.
+  download has nothing to tell the value by and keeps it. An instance that
+  is another block's local got the literal from that block's body, and its
+  data is in the holder's packed form alone, which naut does not read (a
+  nested instance's layout is not measured): where the download keeps the
+  holder whole, the controller's body of the holding block passes a literal
+  for the input, the project's leaves it at its own value and no rung of it
+  writes it otherwise (an instruction's destination, a block call's Output or
+  InOut; an instruction naut does not know counts as no write, so the line
+  stays), and the literal is not what the input starts at inside the
+  holder (the holder's own value for its local, else the block's default),
+  the plan names it, once for all the tags that hold it ("Outer's local
+  inner.N may hold 0, …: check it in Studio and set it on the instance, or
+  give the instance a new name so that it starts at the project's values").
+  Its value stays. A holder whose locals start at the new definition, or
+  that is reset, gets the project's value and no line. A local that is an
+  array of blocks is not looked at: a naut project cannot state one. A block's local has
+  no external access unless its pragma gives it one, so `naut logix serve`
+  is not offered as the way out.
 - **by name, when the type is packed otherwise** (`packing.go`): two sides
   can have the same visible members at other places of the packed L5K form,
   when a `@logix bit` number was edited, the type was packed anew in
@@ -2092,7 +2107,16 @@ The rule:
   parameters by name, when the export shows every one, of the same type, and
   no other (the block may be another revision there; `EnableIn` and
   `EnableOut` say nothing of that), and no locals. Not
-  measured: that Logix then starts those at the definition. The plan also
+  measured: that Logix then starts those at the definition. A changed local
+  preset in a block that a source-protected block uses is not sent that way:
+  the protected definition holds the start value of what it stores, most
+  likely still the old one, so starting its locals at the definition may
+  change nothing and still lose the block's running values. Its instance is
+  kept whole and named ("MainProgram.p: kept as the controller has it; the
+  source-protected Prot uses Delay's local t1.PRE 5000 → 2000, and naut
+  cannot tell which preset the instance runs with, …: check it in Studio"),
+  only where a preset really changed. A clear block that holds the protected
+  one goes as above (its parameters kept, its locals at the definition). The plan also
   names each type the download writes over with another layout ("data type
   Panel: packed otherwise than on the controller"), since the count of logic
   differences does not have it.
