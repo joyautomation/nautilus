@@ -884,7 +884,7 @@ The first release that keeps a structure's values by name where its bits moved
     that failed `naut check` ("VAR_EXTERNAL n : TIME disagrees"), and in an
     Add-On Instruction the write refused it. Now only a program's own tag
     becomes a TIME; any other stays a DINT and the timer runs on `TO_TIME(n)`.
-    A timer whose own PRE in the export is not zero keeps that value (the
+    A timer or counter whose own PRE in the export is not zero keeps that value (the
     MOVE stays a rung that writes the preset variable, which starts at the
     PRE); it used to come back as 0. A MOVE or a continuation rung with a
     comment keeps it on its own rung. A RES with a comment that folds into its

@@ -21,10 +21,14 @@ func heldTrip(t *testing.T, rungs ...string) (p *Project, program string, back [
 		}
 		b.WriteString(`<Rung Number="` + string(rune('0'+i)) + `" Type="N">` + comment + `<Text><![CDATA[` + r + `]]></Text></Rung>`)
 	}
+	timerPRE := "1000"
+	if strings.Contains(strings.Join(rungs, ""), "T1.PRE") {
+		timerPRE = "0" // a timer with its own PRE keeps the MOVE a rung: the fold is what these rows are about
+	}
 	doc := strings.Replace(enoDoc, "@LOGIC@", enoRLL, 1)
 	doc = strings.Replace(doc, "@MAIN@", `<Routine Name="Main" Type="RLL"><RLLContent>`+b.String()+`</RLLContent></Routine>`, 1)
 	doc = strings.Replace(doc, `<Tag Name="Inst" `, `<Tag Name="Two" TagType="Base" DataType="Tally" Constant="false" ExternalAccess="Read/Write"/>
-<Tag Name="T1" TagType="Base" DataType="TIMER" Constant="false" ExternalAccess="Read/Write"><Data Format="Decorated"><Structure DataType="TIMER"><DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="1000"/></Structure></Data></Tag>
+<Tag Name="T1" TagType="Base" DataType="TIMER" Constant="false" ExternalAccess="Read/Write"><Data Format="Decorated"><Structure DataType="TIMER"><DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="`+timerPRE+`"/></Structure></Data></Tag>
 <Tag Name="i" TagType="Base" DataType="DINT" Constant="false" ExternalAccess="Read/Write"/>
 <Tag Name="Arr" TagType="Base" DataType="DINT" Dimensions="4" Constant="false" ExternalAccess="Read/Write"/>
 <Tag Name="Inst" `, 1)
@@ -89,7 +93,7 @@ func TestAOIHeldCopyRoundTrip(t *testing.T) {
 		{"its target written again on the next rung", []string{"XIC(A)Tally(Inst,2)OTE(Y);", heldCnt, "MOVE(5,Cnt);"}, "A Inst:Tally(Limit := 2, N => Cnt) ( Y )"},
 		// a call's input is read, not written: a preset it names ahead of
 		// the timer folds
-		{"a later timer's preset the call's input", []string{"MOVE(i,T1.PRE);", "XIC(A)Tally(Inst,i)TON(T1,?,?);"}, "A Inst:Tally(Limit := i) T1:TON(PT := TO_TIME(T1_PRE))"},
+		{"a later timer's preset the call's input", []string{"MOVE(i,T1.PRE);", "XIC(A)Tally(Inst,i)TON(T1,?,?);"}, "A Inst:Tally(Limit := i) T1:TON(PT := TO_TIME(i))"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p, program, back := heldTrip(t, c.rungs...)
@@ -137,6 +141,7 @@ func TestAOICopyThatIsNotTheWritersStays(t *testing.T) {
 		{"the copied output stored into on the rung", []string{"XIC(A)Tally(Inst,2)MOVE(0,Inst.N)OTE(Y);", heldCnt}, 1},
 		{"the target indexes an array read on the rung", []string{"XIC(A)Tally(Inst,2)GT(Arr[i],1)OTE(Y);", "XIC(Inst.EnableIn)MOVE(Inst.N,i);"}, 1},
 		{"the target an edge later on the rung reads", []string{"XIC(X)OSR(rt_r1_X,rt_r1_X_Q);", "XIC(A)Tally(Inst,2)XIC(rt_r1_X_Q)OTE(Y);", heldX}, 1},
+		{"the target set ahead as a later timer's preset", []string{"MOVE(i,T1.PRE);", "XIC(A)Tally(Inst,2)TON(T1,?,?);", "XIC(Inst.EnableIn)MOVE(Inst.N,i);"}, 1},
 		{"the instance called again", []string{"XIC(A)Tally(Inst,2)Tally(Inst,3)OTE(Y);", heldCnt, "MOVE(Inst.N,i);", heldX}, 1},
 		{"the instance called again, both copied", []string{"Tally(Inst,2)Tally(Inst,3);", "MOVE(Inst.N,Cnt);", "XIC(Inst.EnableIn)MOVE(Inst.N,i);"}, 1},
 		{"the second call's copy first", []string{"XIC(A)Tally(Inst,2)Tally(Two,3)OTE(Y);", "XIC(Two.EnableIn)MOVE(Two.N,i);", heldCnt}, 1},

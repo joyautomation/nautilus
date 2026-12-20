@@ -503,11 +503,11 @@ func (rt *routine) prepass() {
 				if blk, j := rt.blockRungAfter(i, inst); blk != "" && rt.presetFoldable(i, j, inst, mv.Args[0]) {
 					v := rt.sc.lookup(mv.Args[0])
 					f := rt.sc.lookup(baseOf(inst))
-					// The timer's own PRE in the export has no place once the
-					// call takes PT from a variable (the call's literal is
+					// The timer's or counter's own PRE in the export has no place once the
+					// call takes PT or PV from a variable (the call's literal is
 					// where the writer reads it): a nonzero one keeps the MOVE
 					// a rung, and the pre-of variable carries the PRE.
-					keepsPRE := f != nil && strings.EqualFold(f.dtype, "TIMER") && presetOf(f, inst) != 0
+					keepsPRE := f != nil && (strings.EqualFold(f.dtype, "TIMER") || strings.EqualFold(f.dtype, "COUNTER")) && presetOf(f, inst) != 0
 					if v != nil && f != nil && v.tag != nil && v.dims == "" && !keepsPRE {
 						vt := strings.ToUpper(v.dtype)
 						ok := false
