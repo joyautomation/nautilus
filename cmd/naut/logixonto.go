@@ -68,6 +68,9 @@ func readBase(who, dir string, strict bool) (*deploy.Base, error) {
 	return b, err
 }
 
+// baseWayOut is what a base of another controller can be put right with.
+const baseWayOut = "if the controller was renamed, `naut logix base --accept NAME --from UPLOAD.L5X --controller NAME` takes this one as the base's own and keeps the rest; if the project is of the controller named in the upload, `naut logix import` again from its export replaces the file; or delete logix-base.json, and every routine that differs is refused until it is named (--overwrite)"
+
 // planLogixOnto compares a recorded project with an upload of its
 // controller: what would go, what stays and why.
 // online says it is an online edit's plan, and only then names the one
@@ -88,6 +91,9 @@ func planLogixProject(who, dir string, upload []byte, uf *l5x.File, overwrite []
 	base, err := readBase(who, dir, online)
 	if err != nil {
 		return nil, err
+	}
+	if err := base.CheckController(uf); err != nil {
+		return nil, fmt.Errorf("%w: %s", err, baseWayOut)
 	}
 	var defs *logixDefs
 	if definitions {
@@ -198,7 +204,7 @@ func recordSent(who, dir string, p *deploy.OntoPlan) {
 			if len(p.Replace)+len(p.Add)+len(p.Settings) == 0 {
 				return // new tags alone: without a base, the next plan warns of them anyway
 			}
-			b = deploy.NewBase()
+			b = p.NewBase()
 		}
 		if !p.RecordSent(b) {
 			return
@@ -416,7 +422,7 @@ func logixProjectEdit(who, dir, routine string, overwrite []string, say io.Write
 				return err // one this naut cannot read is never written over
 			}
 			if b == nil {
-				b = deploy.NewBase()
+				b = p.NewBase()
 			}
 			p.Settle(b, n, r)
 			if err := b.Write(dir); err != nil {
@@ -449,7 +455,7 @@ func logixProjectDownload(who, dir string, overwrite []string, say io.Writer) (d
 				return err // one this naut cannot read is never written over
 			}
 			if b == nil {
-				b = deploy.NewBase()
+				b = p.NewBase()
 			}
 			if err := p.SettleDownload(b, after); err != nil {
 				return err
@@ -507,6 +513,7 @@ func importBase(dir string, uf *l5x.File, upload []byte) (*deploy.Base, error) {
 		return nil, err
 	}
 	b := deploy.NewBase()
+	b.MadeFrom(uf)
 	b.SetHad(uf)
 	if err := b.SetDiffering(upload, r.pieces, r.opts); err != nil {
 		return nil, err
@@ -540,12 +547,17 @@ func importBase(dir string, uf *l5x.File, upload []byte) (*deploy.Base, error) {
 const logixBaseUsage = `usage: naut logix base --accept PROGRAM/ROUTINE --from UPLOAD.L5X [--project DIR]
        naut logix base --accept PROGRAM.TAG.PRE --from UPLOAD.L5X [--project DIR]
        naut logix base --accept PROGRAM.TAG --from UPLOAD.L5X [--project DIR]
+       naut logix base --accept NAME --from UPLOAD.L5X --controller NAME [--project DIR]
 
 Takes the controller's version of one routine (or one block setting, or the
 deletion of a routine or a tag) as the new base, from a fresh upload. Use it after both sides changed a routine and
 you merged the controller's change into the project by hand: the next write
 then replaces the controller's routine with the project's. It changes
 logix-base.json and nothing else.
+
+The base names the controller it was made from. An upload of another
+controller is refused; --controller NAME, the upload's own, makes the base
+this one's from now on (a renamed controller).
 `
 
 // runLogixBase is `naut logix base --accept NAME --from UPLOAD.L5X`.
@@ -555,6 +567,7 @@ func runLogixBase(args []string) int {
 	fs.Usage = func() { fmt.Fprint(os.Stderr, logixBaseUsage) }
 	accept := fs.String("accept", "", "the routine (PROGRAM/ROUTINE), block setting (PROGRAM.TAG.PRE) or deleted tag (PROGRAM.TAG)")
 	from := fs.String("from", "", "a fresh export of the whole controller")
+	controller := fs.String("controller", "", "the controller the base is for from now on, when the upload's is not the one it names (a renamed controller)")
 	dir := fs.String("project", ".", "the project")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -598,6 +611,24 @@ func runLogixBase(args []string) int {
 	}
 	if b == nil {
 		b = deploy.NewBase()
+		b.MadeFrom(uf)
+	}
+	switch {
+	case *controller != "":
+		if !strings.EqualFold(*controller, uf.Controller.Name) {
+			return fail(fmt.Errorf("--controller %s: the upload is of controller %q", *controller, uf.Controller.Name))
+		}
+		if b.Controller != "" && !strings.EqualFold(b.Controller, uf.Controller.Name) {
+			fmt.Printf("%s was made from controller %q: it is now for controller %q\n", deploy.BaseName, b.Controller, uf.Controller.Name)
+		}
+		b.MadeFrom(uf)
+	case b.Controller == "":
+		b.MadeFrom(uf)
+		fmt.Printf("%s named no controller, so it could not be checked against this upload: it is now for controller %q\n", deploy.BaseName, uf.Controller.Name)
+	default:
+		if err := b.CheckController(uf); err != nil {
+			return fail(fmt.Errorf("%w; nothing accepted: %s", err, baseWayOut))
+		}
 	}
 	r := logixRenderRecorded(*dir, m, uf, diff.Options{NotCarried: logixNotCarriedIn(uf)})
 	lines, err := b.Accept(*accept, upload, r.pieces, r.opts, r.settings)

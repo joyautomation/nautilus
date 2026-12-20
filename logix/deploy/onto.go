@@ -125,6 +125,7 @@ type OntoPlan struct {
 	Refusals []string
 
 	in      OntoInput
+	uf      *l5x.File         // the controller's export
 	bodies  map[string][]byte // folded routine → its element, for Replace and Add
 	sums    map[string]string // folded routine → its fingerprint in the result
 	ours    map[string]string // folded routine → the project's fingerprint
@@ -145,6 +146,13 @@ type OntoPlan struct {
 		tags     map[string]bool   // folded, as BaseNames spells them
 		settings map[string]string // folded setting → the value sent, where the controller holds it
 	}
+}
+
+// NewBase is a base for what the plan was made of: the upload's controller.
+func (p *OntoPlan) NewBase() *Base {
+	b := NewBase()
+	b.MadeFrom(p.uf)
+	return b
 }
 
 // Empty says the plan changes nothing.
@@ -213,6 +221,7 @@ func PlanOnto(in OntoInput) (*OntoPlan, error) {
 		return nil, err
 	}
 	p := &OntoPlan{in: in, mine: pr, bodies: map[string][]byte{}, sums: map[string]string{}, ours: map[string]string{}, tags: map[string][]byte{}, aliases: map[string]string{}, patches: map[string][]byte{}}
+	p.uf = uf
 	p.theirs.routines, p.theirs.tags, p.theirs.settings = up, map[string]bool{}, map[string]string{}
 	for _, t := range scopedTags(uf) {
 		p.theirs.tags[strings.TrimPrefix(strings.ReplaceAll(t.key, "/", "."), ".")] = true
