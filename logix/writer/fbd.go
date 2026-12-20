@@ -518,6 +518,8 @@ func (w *fbdWriter) refuseLogixName(v fbd.VarDecl) {
 	}
 	if word, ok := l5x.OperatorName(name); ok {
 		w.diagRule(ruleName, v.Line, "%s", operatorWhy(v.Name, word))
+	} else if was := l5x.LogixName(name); l5x.ReservedWord(was) {
+		w.diagRule(ruleName, v.Line, "%s", reservedWhy(v.Name, strings.ToUpper(was)))
 	}
 	typ := strings.TrimSpace(v.Type)
 	if m := arrayRe.FindStringSubmatch(typ); m != nil {

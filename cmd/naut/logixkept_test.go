@@ -116,7 +116,7 @@ func TestLogixKeptTagDataGoesBackAsUploaded(t *testing.T) {
 // tag, a program's tag and a block named like a keyword.
 func TestLogixKeptTagDataOfKeywordNames(t *testing.T) {
 	raw := readText(t, keptUpload)
-	for _, r := range [][2]string{{"Spare", "Type"}, {"s1", "retain"}, {"Scaler", "Return"}} {
+	for _, r := range [][2]string{{"Spare", "Type"}, {"s1", "retain"}, {"Scaler", "Constant"}} {
 		raw = regexp.MustCompile(`\b`+r[0]+`\b`).ReplaceAllString(raw, r[1])
 	}
 	up := filepath.Join(t.TempDir(), "up.L5X")
