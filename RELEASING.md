@@ -909,6 +909,18 @@ The first release that keeps a structure's values by name where its bits moved
     imported from an export that has one cannot be read by an older naut, which
     stops at `field protected not found in type project.LogixProgram`: do not
     downgrade past it. Export without one: unchanged.
+  - **A MOVE onto a timer's preset imports as it was written (#2044).** `MOVE(n,t.PRE)`
+    ahead of `TON(t)` used to make `n` a TIME: where `n` is a controller tag
+    that failed `naut check` ("VAR_EXTERNAL n : TIME disagrees"), and in an
+    Add-On Instruction the write refused it. Now only a program's own tag
+    becomes a TIME; any other stays a DINT and the timer runs on `TO_TIME(n)`.
+    A timer or counter whose own PRE in the export is not zero keeps that value (the
+    MOVE stays a rung that writes the preset variable, which starts at the
+    PRE); it used to come back as 0. A MOVE or a continuation rung with a
+    comment keeps it on its own rung. A RES with a comment that folds into its
+    call still loses the comment, and the import now says so in a note, with the
+    rung's number, the instance and the comment's text, so you can put it back by
+    hand.
 
 After that release, remove this paragraph.
 
