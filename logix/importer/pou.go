@@ -452,16 +452,7 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile
 	var starts map[string]bool
 	if !multi {
 		starts = im.promotedStructs(prog)
-		why := ""
-		switch {
-		case !im.soleProgram():
-			why = "the project has more than one program"
-		case len(logic) == 1 && logic[0].Type == "FBD":
-			// The FBD writer refuses a program tag's start values, so the
-			// diff and the write of the routine would be refused whole.
-			why = "the FBD writer does not write a program tag's start values yet"
-		}
-		if len(starts) > 0 && why == "" {
+		if len(starts) > 0 && im.soleProgram() {
 			if im.starts == nil {
 				im.starts = map[string]map[string]bool{}
 			}
@@ -469,7 +460,7 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile
 		} else {
 			for _, t := range prog.Tags {
 				if starts[strings.ToLower(t.Name)] {
-					im.proj.note(prog.Name, -1, "init", t.Name+" ("+logixTypeOf(t)+"): the export's start values are not carried, as "+why+"; the tag starts at zero")
+					im.proj.note(prog.Name, -1, "init", t.Name+" ("+logixTypeOf(t)+"): the export's start values are not carried, as the project has more than one program; the tag starts at zero")
 				}
 			}
 			starts = nil

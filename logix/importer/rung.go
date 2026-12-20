@@ -96,6 +96,13 @@ type routine struct {
 	// at is the index of the source rung being lowered: the key, with the
 	// instance, of the preset a MOVE ahead of it folded into its call.
 	at int
+	// edgeParts maps an edge of the rung being lowered (+x, ( P y )),
+	// whose storage bit the export names as the writer does, to the rung
+	// part of that name; helperParts maps the output bit of a writer's edge
+	// helper the pre-pass folded to its storage's rung part. The rung's
+	// header names the part when it is not the rung's own (edgeMarker).
+	edgeParts   map[string]string
+	helperParts map[string]string
 	// timerReset maps a timer run by TON to the condition of a RES rung on
 	// it: the dialect's TONR Reset pin.
 	timerReset map[string]string
@@ -421,6 +428,12 @@ func (rt *routine) prepass() {
 					}
 					rt.edges[strings.ToLower(os.Args[1])] = sign + x.Args[0]
 					rt.edges["st:"+strings.ToLower(os.Args[0])] = ""
+					if part, ok := rt.edgePart(os.Mnemonic, os.Args[0], x.Args[0]); ok {
+						if rt.helperParts == nil {
+							rt.helperParts = map[string]string{}
+						}
+						rt.helperParts[strings.ToLower(os.Args[1])] = part
+					}
 					pr.drop = true
 					rt.p.imported++
 					continue
@@ -1033,6 +1046,7 @@ func (rt *routine) lower(i int, pr *parsed) {
 	rt.placed = nil
 	rt.limits = rt.enableLimits[i]
 	rt.oneShots, rt.onsEdges = nil, nil
+	rt.edgeParts = map[string]string{}
 	rt.pulses = map[string]bool{}
 	rt.onRung, rt.allRung = pr.terms, slices.Concat(rt.enableTerms[i], pr.terms)
 	rt.elems, rt.instrIdx = map[string]elemSrc{}, map[*l5x.Instr]int{}
@@ -1155,6 +1169,9 @@ func (rt *routine) lower(i int, pr *parsed) {
 		}
 		marks, pulses := rt.markers(body)
 		out.Comment = strings.TrimSpace(out.Comment + " " + marks)
+		if m := rt.edgeMarker(body, out.Name); m != "" {
+			out.Comment = strings.TrimSpace(out.Comment + " " + m)
+		}
 		for _, d := range pulses {
 			rt.p.declare(d)
 			if rt.sc.routine != nil {
@@ -1484,6 +1501,7 @@ func (rt *routine) edgeOutputLegs(legs [][]l5x.Term, ahead bool) (coils []string
 			if m == "OSF" {
 				mode = "N"
 			}
+			rt.noteEdgePart("( "+mode+" "+q+" )", in.Mnemonic, in.Args[0], in.Args[1])
 			coils = append(coils, "( "+mode+" "+q+" )")
 			continue
 		}
@@ -1969,6 +1987,11 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 			var coils []string
 			if rt.writerEdge(in) {
 				rt.edges["st:"+strings.ToLower(in.Args[0])] = ""
+				mode := "P"
+				if m == "OSF" {
+					mode = "N"
+				}
+				rt.noteEdgePart("( "+mode+" "+q+" )", in.Mnemonic, in.Args[0], in.Args[1])
 			} else {
 				if why := rt.storageShared(in); why != "" {
 					return nil, refuse(m, "%s", why)
@@ -2545,6 +2568,9 @@ func (rt *routine) contact(in *l5x.Instr) ([]string, *refusal) {
 		ref, err := rt.ref(e[1:], "")
 		if err != nil {
 			return nil, err
+		}
+		if part, ok := rt.helperParts[strings.ToLower(a)]; ok {
+			rt.noteHelperPart(e[:1]+ref, part)
 		}
 		return []string{e[:1] + ref}, nil
 	}

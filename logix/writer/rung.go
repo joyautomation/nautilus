@@ -889,8 +889,9 @@ func splitArgs(args string) []string {
 
 // edgeName is lang/ld's implicit-instance name for an edge: kind, rung,
 // reference, with a counter for repeats of the same triple in one rung.
+// The rung is the one the header names for its edges, if any (edgeRung).
 func (c *rungCtx) edgeName(kind, ref string) string {
-	base := kind + "_" + sanitizeIdent(c.r.Name) + "_" + sanitizeIdent(ref)
+	base := kind + "_" + sanitizeIdent(edgeRung(c.r)) + "_" + sanitizeIdent(ref)
 	key := strings.ToLower(base)
 	n := c.seen[key]
 	c.seen[key] = n + 1
@@ -901,6 +902,15 @@ func (c *rungCtx) edgeName(kind, ref string) string {
 }
 
 func sanitizeIdent(s string) string { return pragma.SanitizeIdent(s) }
+
+// edgeRung is the rung name the storage bits of r's edges take: the one its
+// header names (an import's, pragma.EdgeRung), else its own.
+func edgeRung(r ld.Rung) string {
+	if n := pragma.EdgeRung(r.Comment); n != "" {
+		return n
+	}
+	return r.Name
+}
 
 // edge lowers +Name / -Name. At the head of the rung a rising edge is the
 // Logix idiom XIC(Name)ONS(storage): ONS acts on the rung-in condition,

@@ -1154,7 +1154,11 @@ every ONS the import lowers names its storage bit in the rung's header,
 tag. The compound one-shot stays one rung: the condition drives
 `st_trig:R_TRIG()`, an instance with no Logix tag, and the rest of the rung
 runs on its Q. The importer asks the writer for each such rung's text and
-keeps the Logix text unless it is the export's own, byte for byte.)
+keeps the Logix text unless it is the export's own, byte for byte. The
+storage bit of an edge the writer made, `rt_<rung>_<x>`, is named after
+the nautilus rung, which an import names `r<number>`; when the export's
+bits name another rung, the header says which, `@logix edge-rung nested`,
+and the writer names them as the export does.)
 
 **Measured on Echo:** the `data` conformance project (an ADD per edge, a
 CPT scaling and an ABS, MUL/SUB, a CMP, boxes in parallel legs, a

@@ -22,7 +22,7 @@ import (
 func (im *importer) promotedStructs(prog *l5x.Program) map[string]bool {
 	var out map[string]bool
 	for _, t := range prog.Tags {
-		if t.AliasFor != "" || !(im.types[l5x.Ident(t.DataType)] || im.plainArray(t)) || isZero(t.Value) {
+		if t.AliasFor != "" || !im.types[l5x.Ident(t.DataType)] || isZero(t.Value) {
 			continue
 		}
 		if c := im.ctrl[strings.ToLower(l5x.Ident(prog.Name)+"_"+l5x.Ident(t.Name))]; c != nil {
@@ -37,17 +37,6 @@ func (im *importer) promotedStructs(prog *l5x.Program) map[string]bool {
 		out[strings.ToLower(t.Name)] = true
 	}
 	return out
-}
-
-// plainArray reports an array tag of an elementary type: its values are in the
-// tag file's init: as a controller tag's are. (An array of strings is not in
-// the Logix subset, so it stays the program's, noted as before; an array of
-// TIMER, COUNTER or an Add-On Instruction is the program's VAR, as it was.)
-func (im *importer) plainArray(t *l5x.Tag) bool {
-	if t.Dimensions == "" || strings.ContainsAny(t.Dimensions, " ,") {
-		return false // not an array, or a multi-dimensional one (typeText has no form for it)
-	}
-	return elementary[strings.ToUpper(t.DataType)]
 }
 
 // promotes reports a tag the scope names <Program>_<Tag> as a tag of the

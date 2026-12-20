@@ -773,6 +773,13 @@ func (rt *routine) carryONS(ons *l5x.Instr, kind, edge string, names ...string) 
 			break
 		}
 	}
+	if !carried {
+		elem := kind + edge
+		if kind == "P" {
+			elem = "( P " + edge + " )"
+		}
+		rt.noteEdgePart(elem, "ONS", ons.Args[0], append([]string{edge}, names...)...)
+	}
 	for _, e := range rt.onsEdges {
 		if strings.EqualFold(e.edge, edge) && e.kind != kind && (carried || e.carried) {
 			return refuse("ONS", "%s", onsKinds)
@@ -810,4 +817,65 @@ const onsKinds = "one-shots of two kinds on one tag (XIC and XIO, or an edge and
 func onsIn(body []string, edge string) bool {
 	re := regexp.MustCompile(`(?:^|[\s\[|])(?:[+-]` + regexp.QuoteMeta(edge) + `|\( P ` + regexp.QuoteMeta(edge) + ` \)|` + regexp.QuoteMeta(edge) + `:R_TRIG\(\))(?:$|[\s\]|])`)
 	return slices.ContainsFunc(body, re.MatchString)
+}
+
+// edgePart is the rung part of st, a storage bit the writer names for an
+// edge on x (pragma.EdgeRungOf). The writer names it from the nautilus
+// spelling of x, so that one is tried first: a promoted tag (Main_y) holds
+// the export's spelling (y) at its end.
+func (rt *routine) edgePart(instr, st, x string) (string, bool) {
+	if n, err := rt.ref(x, ""); err == nil {
+		if part, ok := pragma.EdgeRungOf(instr, st, n); ok {
+			return part, true
+		}
+	}
+	return pragma.EdgeRungOf(instr, st, x)
+}
+
+// noteEdgePart records the rung part of the storage bit st of the edge
+// elem, the writer's for an edge on one of refs.
+func (rt *routine) noteEdgePart(elem, instr, st string, refs ...string) {
+	for _, x := range refs {
+		if part, ok := rt.edgePart(instr, st, x); ok {
+			if rt.edgeParts == nil {
+				rt.edgeParts = map[string]string{}
+			}
+			rt.edgeParts[elem] = part
+			return
+		}
+	}
+}
+
+// noteHelperPart records part as the rung part of the edge elem, a
+// writer's edge helper the pre-pass folded.
+func (rt *routine) noteHelperPart(elem, part string) {
+	if rt.edgeParts == nil {
+		rt.edgeParts = map[string]string{}
+	}
+	rt.edgeParts[elem] = part
+}
+
+// edgeMarker is the header text naming the rung part of the storage bits
+// of the edges in body, when the export's names have one part and it is
+// not the rung's own name: the writer then names them as the export does.
+// Two parts on one rung have no marker, and their names change.
+func (rt *routine) edgeMarker(body []string, rung string) string {
+	part := ""
+	for elem, p := range rt.edgeParts {
+		re := regexp.MustCompile(`(?:^|[\s\[|])` + regexp.QuoteMeta(elem) + `(?:$|[\s\]|])`)
+		if !slices.ContainsFunc(body, re.MatchString) {
+			continue
+		}
+		if part != "" && !strings.EqualFold(part, p) {
+			return ""
+		}
+		part = p
+		// one Logix edge lowered into two split rungs: the first takes
+		// its name, the second is named after itself, as before
+		delete(rt.edgeParts, elem)
+	}
+	if part == "" || strings.EqualFold(pragma.SanitizeIdent(part), pragma.SanitizeIdent(rung)) {
+		return ""
+	}
+	return pragma.EdgeRungMarker(part)
 }

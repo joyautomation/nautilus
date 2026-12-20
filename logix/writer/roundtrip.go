@@ -243,7 +243,7 @@ func (c *cmp) edgeCoil(r ld.Rung, ec ld.Element) []ld.Element {
 	if ec.Mode == "N" {
 		kind, fn = "ft", "OSF"
 	}
-	base := kind + "_" + sanitizeIdent(r.Name) + "_" + sanitizeIdent(ec.Ref)
+	base := kind + "_" + sanitizeIdent(edgeRung(r)) + "_" + sanitizeIdent(ec.Ref)
 	st := base
 	if n := c.seen[strings.ToLower(base)]; n > 0 {
 		st = fmt.Sprintf("%s_%d", base, n+1)
@@ -297,7 +297,7 @@ func (c *cmp) edgeLegs(r ld.Rung, coils []ld.Element) []ld.Element {
 			if ec.Mode == "N" {
 				kind, fn = "ft", "OSF"
 			}
-			base := kind + "_" + sanitizeIdent(r.Name) + "_" + sanitizeIdent(ec.Ref)
+			base := kind + "_" + sanitizeIdent(edgeRung(r)) + "_" + sanitizeIdent(ec.Ref)
 			st := base
 			if n := c.seen[strings.ToLower(base)]; n > 0 {
 				st = fmt.Sprintf("%s_%d", base, n+1)
@@ -370,14 +370,14 @@ func (c *cmp) helpers(r ld.Rung, elems []ld.Element, top bool) {
 				}
 			}
 			if e.Mode == "P" && head {
-				c.seen[strings.ToLower("rt_"+sanitizeIdent(r.Name)+"_"+sanitizeIdent(e.Ref))]++
+				c.seen[strings.ToLower("rt_"+sanitizeIdent(edgeRung(r))+"_"+sanitizeIdent(e.Ref))]++
 				continue
 			}
 			kind, instr := "rt", "OSR"
 			if e.Mode == "N" {
 				kind, instr = "ft", "OSF"
 			}
-			base := kind + "_" + sanitizeIdent(r.Name) + "_" + sanitizeIdent(e.Ref)
+			base := kind + "_" + sanitizeIdent(edgeRung(r)) + "_" + sanitizeIdent(e.Ref)
 			n := c.seen[strings.ToLower(base)]
 			c.seen[strings.ToLower(base)]++
 			st := base
@@ -542,7 +542,7 @@ func (c *cmp) series(r ld.Rung, elems []ld.Element, top, noCoils bool) {
 				if !ok {
 					return
 				}
-				st := "rt_" + sanitizeIdent(r.Name) + "_" + sanitizeIdent(e.Ref)
+				st := "rt_" + sanitizeIdent(edgeRung(r)) + "_" + sanitizeIdent(e.Ref)
 				if g1.Kind != "contact" || g1.Ref != c.logixRef(e.Ref) || g1.Neg || g2.Kind != "fn" || g2.Fn != "ONS" || g2.Args != st {
 					c.problemf(r.Name, "elements %+v %+v, want XIC(%s)ONS(%s)", g1, g2, e.Ref, st)
 				}
@@ -576,7 +576,7 @@ func (c *cmp) series(r ld.Rung, elems []ld.Element, top, noCoils bool) {
 				if e.Mode == "N" {
 					kind, fn = "ft", "OSF"
 				}
-				base := kind + "_" + sanitizeIdent(r.Name) + "_" + sanitizeIdent(e.Ref)
+				base := kind + "_" + sanitizeIdent(edgeRung(r)) + "_" + sanitizeIdent(e.Ref)
 				st := base
 				if n := c.seen[strings.ToLower(base)]; n > 0 {
 					st = fmt.Sprintf("%s_%d", base, n+1)
