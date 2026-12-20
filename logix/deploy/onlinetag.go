@@ -82,7 +82,7 @@ func (p *OntoPlan) onlineWhy(t *l5x.Tag, lang string) string {
 func madeLine(t *l5x.Tag, body []byte) []string {
 	out := []string{"made by this edit, := " + valueText(t.Value)}
 	edge := regexp.MustCompile(`(?i)\b(ONS|OSR|OSF)\(\s*` + regexp.QuoteMeta(t.Name) + `\s*[,)]`)
-	if t.DataType == "BOOL" && edge.Match(body) {
+	if edge.Match(body) {
 		out = append(out, "starts at 0: if its condition holds on the first scan, the edge fires")
 	}
 	return out
@@ -100,7 +100,7 @@ func valueText(v any) string {
 	}
 	var parts []string
 	for k, x := range m {
-		if s := scalarText(x); s != "0" && s != "false" {
+		if s := scalarText(x); s != "0" {
 			parts = append(parts, k+" "+s)
 		}
 	}

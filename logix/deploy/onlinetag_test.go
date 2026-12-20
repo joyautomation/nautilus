@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/joyautomation/nautilus/lang/l5x"
 )
 
 const madePartial = `<RSLogix5000Content><Controller Name="C">
@@ -98,5 +100,28 @@ func TestMadeValues(t *testing.T) {
 				t.Errorf("said %q, bad %q\nwant %q, %q", said, bad, c.said, c.bad)
 			}
 		})
+	}
+}
+
+// A made tag's plan line says its value, and for a one-shot's storage bit
+// what its first scan does.
+func TestMadeLine(t *testing.T) {
+	for name, c := range map[string]struct {
+		tag  *l5x.Tag
+		body string
+		want string
+	}{
+		"a DINT":           {&l5x.Tag{Name: "N", DataType: "DINT", Value: int64(500)}, "MOV(N,B);", "made by this edit, := 500"},
+		"no value":         {&l5x.Tag{Name: "N", DataType: "DINT"}, "", "made by this edit, := its type's default"},
+		"a timer":          {&l5x.Tag{Name: "T", DataType: "TIMER", Value: map[string]any{"PRE": int64(60000), "ACC": int64(0), "DN": false}}, "TON(T,?,?);", "made by this edit, := PRE 60000"},
+		"a zero timer":     {&l5x.Tag{Name: "T", DataType: "TIMER", Value: map[string]any{"PRE": int64(0)}}, "", "made by this edit, := every member 0"},
+		"a one-shot's bit": {&l5x.Tag{Name: "St", DataType: "BOOL", Value: false}, "XIC(A)ONS(st)OTE(B);", "made by this edit, := 0|starts at 0: if its condition holds on the first scan, the edge fires"},
+		"an OSR's bit":     {&l5x.Tag{Name: "St", DataType: "BOOL", Value: false}, "XIC(A)OSR(St,B);", "made by this edit, := 0|starts at 0: if its condition holds on the first scan, the edge fires"},
+		"an OSR's output":  {&l5x.Tag{Name: "Q", DataType: "BOOL", Value: false}, "XIC(A)OSR(St,Q);", "made by this edit, := 0"},
+		"another's bit":    {&l5x.Tag{Name: "St", DataType: "BOOL", Value: false}, "XIC(A)ONS(Store)OTE(B);", "made by this edit, := 0"},
+	} {
+		if got := strings.Join(madeLine(c.tag, []byte(c.body)), "|"); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
 	}
 }
