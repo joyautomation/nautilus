@@ -18,6 +18,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/joyautomation/nautilus/lang/ld"
 )
@@ -645,6 +646,21 @@ var (
 	dateRe        = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$`)
 	softwareRevRe = regexp.MustCompile(`^v\d+\.\d+$`)
 )
+
+// LogixDate is an Add-On Instruction's created or edited date as a
+// created-date or edited-date takes it, the shape Logix writes
+// (2026-01-01T00:00:00.000Z): as it is in that shape, or read from the
+// shape some other tools write an export in (Sat Aug 22 00:00:00 2026,
+// UTC). ok is false for a date in neither, "" then.
+func LogixDate(v string) (date string, ok bool) {
+	if v == "" || dateRe.MatchString(v) {
+		return v, true
+	}
+	if t, err := time.Parse(time.ANSIC, v); err == nil {
+		return t.UTC().Format("2006-01-02T15:04:05.000Z"), true
+	}
+	return "", false
+}
 
 // Escape spells text as a pragma's quoted value: $ is the escape, so a
 // quote, a line break and the `*)` or `(*` that would end or nest the
