@@ -207,7 +207,7 @@ func (rt *routine) dataInstr(in *l5x.Instr) (string, *refusal) {
 	if err != nil {
 		return "", err
 	}
-	if timeMember(rt.operandType(target), t) && rt.im.timerRun[strings.ToLower(baseOf(target))] {
+	if timeMember(rt.operandType(target), t) && (rt.im.timerRun[strings.ToLower(baseOf(target))] || rt.hiddenTag(baseOf(target))) {
 		// nautilus's TON/TOF computes ET, and takes PT from its call, every
 		// scan: a write to either would be lost (#793). Logix lets a rung
 		// set ACC or PRE of a running timer.

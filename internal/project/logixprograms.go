@@ -38,6 +38,10 @@ type LogixProgram struct {
 	Dispatcher *LogixDispatcher `yaml:"dispatcher"`
 	// Routines are the program's routines with a file.
 	Routines []LogixRoutine `yaml:"routines"`
+	// Protected are the program's source-protected routines: nothing but
+	// Logix reads them, so they have no file, and a write onto an upload
+	// keeps them as the controller has them. The main routine may be one.
+	Protected []string `yaml:"protected"`
 }
 
 // LogixDispatcher is the FBD main routine that only calls the program's
@@ -143,10 +147,23 @@ func (t *LogixTarget) ProgramProblems(tasks []TaskConfig, tags []TagConfig) []st
 		if p.Main == "" {
 			add("program %s names no main routine", p.Name)
 		}
-		if len(p.Routines) == 0 {
+		if len(p.Routines) == 0 && len(p.Protected) == 0 {
 			add("program %s lists no routines", p.Name)
 		}
 		names := map[string]bool{}
+		protected := map[string]bool{}
+		protectedMain := false
+		for _, n := range p.Protected {
+			k := strings.ToLower(n)
+			switch {
+			case n == "":
+				add("program %s: protected: a routine has no name", p.Name)
+			case protected[k]:
+				add("program %s: protected: routine %s is listed twice", p.Name, n)
+			}
+			protected[k] = true
+			protectedMain = protectedMain || strings.EqualFold(n, p.Main)
+		}
 		mainHasFile := false
 		for _, r := range p.Routines {
 			k := strings.ToLower(r.Name)
@@ -155,6 +172,9 @@ func (t *LogixTarget) ProgramProblems(tasks []TaskConfig, tags []TagConfig) []st
 				add("program %s: a routine has no name", p.Name)
 			case names[k]:
 				add("program %s: routine %s is listed twice", p.Name, r.Name)
+			}
+			if protected[k] {
+				add("program %s: routine %s is source-protected (protected:) and has a file too", p.Name, r.Name)
 			}
 			names[k] = true
 			if strings.EqualFold(r.Name, p.Main) {
@@ -204,7 +224,7 @@ func (t *LogixTarget) ProgramProblems(tasks []TaskConfig, tags []TagConfig) []st
 					add("program %s: a sheet description names sheet %d, which the main routine does not have (1 to %d)", p.Name, d.Sheet, p.Dispatcher.sheets())
 				}
 			}
-		} else if p.Main != "" && !mainHasFile {
+		} else if p.Main != "" && !mainHasFile && !protectedMain {
 			add("program %s: main routine %s is none of its routines; list it with its file, or add dispatcher: if the writer generates it", p.Name, p.Main)
 		}
 	}

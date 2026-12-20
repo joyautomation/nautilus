@@ -441,11 +441,15 @@ func (p *OntoPlan) sends(item string) bool {
 // downloadNotes are the plan's lines a download adds: what stays only on the
 // controller, and what is not checked.
 func (p *OntoPlan) downloadNotes() []string {
-	var routines, tags, defs, other []string
+	var routines, tags, defs, other, protected []string
 	for _, it := range p.Kept {
 		kind, name, _ := strings.Cut(it.Name, " ")
 		switch kind {
 		case "routine":
+			if slices.ContainsFunc(it.Details, func(d string) bool { return strings.Contains(d, "source-protected") }) {
+				protected = append(protected, name)
+				continue
+			}
 			routines = append(routines, name)
 		case "tag":
 			tags = append(tags, name)
@@ -464,6 +468,9 @@ func (p *OntoPlan) downloadNotes() []string {
 			line += " (naut logix diff names them)"
 		}
 		out = append(out, line)
+	}
+	if len(protected) > 0 {
+		out = append(out, "source-protected routine(s) "+strings.Join(protected, ", ")+": naut cannot read them, so the download does not send them, and they stay as the controller has them (a tag they name may be one the project calls unused)")
 	}
 	out = append(out, p.carriers...)
 	if n := len(p.along); n > 0 {

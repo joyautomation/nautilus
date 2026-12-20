@@ -32,6 +32,10 @@ type lostSeen struct {
 	// scope's text routines and of its ladder: a tag a text routine names is
 	// not judged, one no rung names at all is not created by a write.
 	textIds, rungIds map[string]bool
+	// blind: a source-protected routine may run any tag of the scope, which
+	// no count of what the readable ladder runs can rule out: nothing is
+	// judged unrun.
+	blind bool
 }
 
 func newLostSeen() *lostSeen {
@@ -39,6 +43,7 @@ func newLostSeen() *lostSeen {
 }
 
 func (s *lostSeen) add(o *lostSeen) {
+	s.blind = s.blind || o.blind
 	for k, m := range o.run {
 		if s.run[k] == nil {
 			s.run[k] = map[int]bool{}
@@ -109,11 +114,13 @@ func seenIn(routines []*l5x.Routine) *lostSeen {
 func (im *importer) noteLostPresets() {
 	c := im.file.Controller
 	ctrlSeen := newLostSeen()
+	ctrlSeen.blind = im.hidden("")
 	for _, prog := range c.Programs {
 		if len(im.selected) > 0 && !im.selected[strings.ToLower(prog.Name)] {
 			continue
 		}
 		s := seenIn(prog.Routines)
+		s.blind = im.hidden(prog.Name)
 		for _, t := range prog.Tags {
 			if im.starts[prog.Name][strings.ToLower(t.Name)] && strings.EqualFold(t.DataType, "TIMER") {
 				continue // a tag of the project with the timer's init: nothing is lost
@@ -232,6 +239,10 @@ func (im *importer) noteLostIn(scope string, t *l5x.Tag, s *lostSeen, aoi bool) 
 			if len(pre) > 1 {
 				why = "no TON, TOF or CTU runs those elements"
 			}
+		}
+		if s.blind {
+			// the readable ladder does not; a source-protected routine may
+			why = strings.Replace(why, "no TON", "no readable TON", 1) + ", but a source-protected routine may"
 		}
 		parts = append(parts, "PRE"+listed(pre)+" ("+why+")")
 	}

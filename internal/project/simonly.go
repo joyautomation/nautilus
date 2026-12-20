@@ -138,7 +138,7 @@ var simKeys = []simRow{
 	{"target", simKeep, "logix siemens"},
 	{"target.logix", simKeep, "controller processor revision comm-path serial host slot port agent program routine task programs continuous all-tags controller-scoped messages hardware definitions controller-attributes side downloads writes"},
 	{"target.logix.definitions", simKeep, "file sha256 sources tags"},
-	{"target.logix.programs", simKeep, "name main dispatcher routines"},
+	{"target.logix.programs", simKeep, "name main dispatcher routines protected"},
 	{"target.logix.programs.dispatcher", simKeep, "sheets sheet-descriptions sheet-size sheet-orientation text-boxes"},
 	{"target.logix.programs.dispatcher.sheet-descriptions", simKeep, "sheet text"},
 	{"target.logix.programs.dispatcher.text-boxes", simKeep, "sheet x y text"},
