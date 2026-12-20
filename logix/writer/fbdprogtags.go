@@ -7,6 +7,7 @@ import (
 	"github.com/joyautomation/nautilus/lang/fbd"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/lang/ld"
 )
 
 // A split program's own tags in an FBD routine, from the project.
@@ -24,6 +25,7 @@ import (
 type ownTag struct {
 	from, name string // the routine's name for it, and the program tag's
 	init       string // the manifest's init:, as an ST literal ("" none)
+	data       bool   // the init: is a list or a map: written by declareOwnedData
 	own        fbdOwn
 }
 
@@ -49,13 +51,12 @@ func (w *fbdWriter) projectProgramTag(v fbd.VarDecl) (owned *ownTag, refused boo
 	}
 	o := &ownTag{from: v.Name, name: pt.Name}
 	if iv, _, ok := ir.Lookup(w.opts.Inits, v.Name); ok && iv != nil {
-		if _, list := iv.([]any); list {
-			w.diagRule(ruleProgramTag, v.Line, "%s: an array program tag's initial values are not written by the FBD writer yet", v.Name)
-			return nil, true
-		}
-		if _, isMap := iv.(map[string]any); isMap {
-			w.diagRule(ruleProgramTag, v.Line, "%s: a structure program tag's initial values are not written by the FBD writer yet", v.Name)
-			return nil, true
+		switch iv.(type) {
+		case []any, map[string]any:
+			// An array's or a structure's start values: written by the
+			// ladder and ST writer's own code (declareOwnedData).
+			o.data = true
+			return o, false
 		}
 		o.init = fmt.Sprint(iv)
 	}
@@ -99,4 +100,32 @@ func ownDesc(wr func(string, ...any), t *fbdTag) {
 	wr(`<Description>`)
 	wr(`%s`, cdata(t.own.desc))
 	wr(`</Description>`)
+}
+
+// declareOwnedData declares a marked program tag whose start values are a
+// list or a map (an array's, a structure's) with the ladder and ST
+// writer's own declaration (lowered.declare, as a controller tag the
+// routine names, as an import's tag file has it), then takes the tag
+// definition it makes under the program tag's name: emitTag writes it as it
+// does there, so the two writers cannot differ on what a start value is.
+// What that code cannot write is refused by name, never written as zero.
+func (w *fbdWriter) declareOwnedData(v fbd.VarDecl, o *ownTag) {
+	lw := &lowered{opts: w.opts, vars: map[string]ld.VarDecl{}, presetVars: map[string]bool{}, computedIdx: map[string]bool{},
+		genNames: map[string]string{}, aois: map[string]*aoiDef{}, clocks: map[string]bool{}, clockUsed: map[string]bool{}}
+	lw.loadTypes()
+	lw.declare(ld.VarDecl{Name: v.Name, Type: v.Type, Section: "VAR_EXTERNAL", Line: v.Line})
+	for _, d := range lw.diags {
+		w.diagRule(d.Rule, d.Line, "%s", d.Message)
+	}
+	if len(lw.diags) > 0 {
+		return
+	}
+	if len(lw.ctrlTags) != 1 {
+		w.diagRule(ruleProgramTag, v.Line, "%s: its start values are not written by the FBD writer (its type is not one the ladder and ST writer writes values for)", v.Name)
+		return
+	}
+	def := lw.ctrlTags[0]
+	def.Name, def.Scope = o.name, w.opts.Program
+	t := w.addTag(v.Name, def.DataType, w.opts.Program)
+	t.dim, t.def = def.Dim, &def
 }
