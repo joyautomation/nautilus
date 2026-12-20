@@ -373,13 +373,14 @@ func (pe *preparedEdit) verify(ctx context.Context, o Options, e ProjectEdit, re
 		case err != nil:
 			rep.Warnings = append(rep.Warnings, "NOT CHECKED: whether something else changed on the controller in the same seconds, source-protected code too: its change counters could not be read after the edit: "+err.Error())
 		case now != rep.signal && !oneOnlineEdit(rep.signal, now): // unmoved: nothing changed at all
-			v.diffs = append(v.diffs, "something else changed on the controller in the same seconds (its change counters did not move by this edit alone), and source-protected code can't be compared")
+			v.diffs = append(v.diffs, "something else may have changed on the controller in the same seconds (its change counters moved by more than one edit does), and source-protected code can't be compared")
 		}
 	}
 	if len(v.diffs) > 0 {
 		return doubt(&VerifyError{Diffs: v.diffs})
 	}
 	rep.Verified = true
+	rep.Warnings = append(rep.Warnings, v.otherLength()...)
 	but := ""
 	if len(v.unread) > 0 {
 		but = "; not compared, because naut cannot read it: " + strings.Join(v.unread, ", ")

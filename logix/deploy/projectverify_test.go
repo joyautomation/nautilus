@@ -81,19 +81,23 @@ func TestVerifyComparesProtectedCodeByItsClearPart(t *testing.T) {
 	up := strings.Replace(verifyUp, `Name="Locked" Revision="1.0" EncryptionConfig="8">AAAA`,
 		`Name="Locked" Revision="1.0" EditedDate="2026-01-01T00:00:00.000Z" EncryptionConfig="8"><Parameters><Parameter Name="Lvl" DataType="DINT" Usage="Input"/></Parameters>AAAA`, 1)
 	again := strings.NewReplacer("AAAA<", "ZAAA<", "BBBB<", "ZBBB<", "CCCC<", "ZCCC<", "EEEE<", "ZEEE<").Replace(up)
-	for _, c := range []struct{ name, from, to, diff string }{
-		{"encoded anew", "", "", ""},
-		{"a block edited", `EditedDate="2026-01-01T00`, `EditedDate="2026-01-02T00`, "aoi Locked: source-protected, and what can be read of it"},
-		{"another revision", `Name="Locked" Revision="1.0"`, `Name="Locked" Revision="1.1"`, "aoi Locked: source-protected, and what can be read of it"},
-		{"another parameter", `Name="Lvl" DataType="DINT"`, `Name="Lvl" DataType="REAL"`, "aoi Locked: source-protected, and what can be read of it"},
-		{"another kind of routine", `Name="Secret" Type="RLL"`, `Name="Secret" Type="ST"`, "routine P/Secret: source-protected, and what can be read of it"},
-		{"a block's routine", `Name="Hidden" Type="RLL"`, `Name="Hidden" Type="ST"`, "routine AOI:Open/Hidden: source-protected, and what can be read of it"},
-		{"a tag", `Name="Hid" EncryptionConfig="8"`, `Name="Hid" EncryptionConfig="9"`, "tag Hid: source-protected, and what can be read of it"},
+	for _, c := range []struct{ name, from, to, diff, resized string }{
+		{"encoded anew", "", "", "", ""},
+		{"another length", "ZBBB<", "ZBBBZBBB<", "", "routine P/Secret"},
+		{"broken into lines", "ZBBB<", "\nZB\nBB\n<", "", ""},
+		{"no encoded text left", "ZBBB<", "<", "routine P/Secret: source-protected, and its encoded text is there on one side only", ""},
+		{"a block with no encoded text left", "ZAAA<", "<", "aoi Locked: source-protected, and its encoded text is there on one side only", ""},
+		{"a block edited", `EditedDate="2026-01-01T00`, `EditedDate="2026-01-02T00`, "aoi Locked: source-protected, and what can be read of it", ""},
+		{"another revision", `Name="Locked" Revision="1.0"`, `Name="Locked" Revision="1.1"`, "aoi Locked: source-protected, and what can be read of it", ""},
+		{"another parameter", `Name="Lvl" DataType="DINT"`, `Name="Lvl" DataType="REAL"`, "aoi Locked: source-protected, and what can be read of it", ""},
+		{"another kind of routine", `Name="Secret" Type="RLL"`, `Name="Secret" Type="ST"`, "routine P/Secret: source-protected, and what can be read of it", ""},
+		{"a block's routine", `Name="Hidden" Type="RLL"`, `Name="Hidden" Type="ST"`, "routine AOI:Open/Hidden: source-protected, and what can be read of it", ""},
+		{"a tag", `Name="Hid" EncryptionConfig="8"`, `Name="Hid" EncryptionConfig="9"`, "tag Hid: source-protected, and what can be read of it", ""},
 		{"no longer protected", `<EncodedData EncodedType="Routine" Name="Secret" Type="RLL" EncryptionConfig="8">ZBBB</EncodedData>`,
-			`<Routine Name="Secret" Type="RLL"><RLLContent/></Routine>`, "routine P/Secret"},
+			`<Routine Name="Secret" Type="RLL"><RLLContent/></Routine>`, "routine P/Secret", ""},
 		{"no longer protected, nor readable", `<EncodedData EncodedType="Routine" Name="Secret" Type="RLL" EncryptionConfig="8">ZBBB</EncodedData>`,
-			`<Routine Name="Secret" Type="SFC"><SFCContent><Step ID="1"/></SFCContent></Routine>`, "routine P/Secret"},
-		{"one more", `<Routine Name="Seq"`, `<EncodedData EncodedType="Routine" Name="More" Type="RLL" EncryptionConfig="8">DDDD</EncodedData><Routine Name="Seq"`, "routine P/More"},
+			`<Routine Name="Secret" Type="SFC"><SFCContent><Step ID="1"/></SFCContent></Routine>`, "routine P/Secret", ""},
+		{"one more", `<Routine Name="Seq"`, `<EncodedData EncodedType="Routine" Name="More" Type="RLL" EncryptionConfig="8">DDDD</EncodedData><Routine Name="Seq"`, "routine P/More", ""},
 	} {
 		after := again
 		if c.from != "" {
@@ -105,6 +109,9 @@ func TestVerifyComparesProtectedCodeByItsClearPart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if resized := strings.Join(v.resized, ", "); resized != c.resized {
+			t.Errorf("%s: another length of %q, want %q", c.name, resized, c.resized)
+		}
 		if c.diff == "" {
 			slices.Sort(v.protected)
 			if len(v.diffs)+len(v.unread) != 0 || strings.Join(v.protected, ", ") != all {
@@ -114,6 +121,18 @@ func TestVerifyComparesProtectedCodeByItsClearPart(t *testing.T) {
 		}
 		if len(v.diffs) != 1 || !strings.HasPrefix(v.diffs[0], c.diff) {
 			t.Errorf("%s: differences %q, want %q", c.name, v.diffs, c.diff)
+		}
+	}
+}
+
+// Two protected items of one name are compared both.
+func TestVerifyComparesBothOfOneProtectedName(t *testing.T) {
+	secret := `<EncodedData EncodedType="Routine" Name="Secret" Type="RLL" EncryptionConfig="8">BBBB</EncodedData>`
+	other := strings.Replace(secret, `Type="RLL"`, `Type="ST"`, 1)
+	up := strings.Replace(verifyUp, secret, secret+other, 1)
+	for after, diffs := range map[string]int{up: 0, strings.Replace(up, secret+other, other+other, 1): 1, strings.Replace(up, secret+other, secret+strings.Replace(other, "BBBB", "", 1), 1): 1} {
+		if v, err := differsFrom([]byte(up), []byte(after)); err != nil || len(v.diffs) != diffs {
+			t.Errorf("%+v, %v, want %d difference(s)", v, err, diffs)
 		}
 	}
 }
@@ -136,6 +155,15 @@ func TestVerifyNamesProtectedCodeThatIsGone(t *testing.T) {
 		if err != nil || len(v.diffs) != 1 || !strings.HasPrefix(v.diffs[0], want+": gone from the controller's export") {
 			t.Errorf("%s gone: %+v, %v", want, v, err)
 		}
+	}
+}
+
+// Code that cannot be read and is not protected goes by its bytes.
+func TestVerifyComparesConnectorsByTheirBytes(t *testing.T) {
+	up := strings.Replace(verifyUp, `<Routine Name="Seq"`, `<Routine Name="Con" Type="FBD"><FBDContent><Sheet Number="1"><ICon ID="0" X="1" Y="1" Name="c"/></Sheet></FBDContent></Routine><Routine Name="Seq"`, 1)
+	v, err := differsFrom([]byte(up), []byte(strings.Replace(up, `X="1"`, `X="2"`, 1)))
+	if err != nil || len(v.diffs) != 1 || !strings.HasPrefix(v.diffs[0], "routine P/Con: naut cannot read its code") {
+		t.Errorf("%+v, %v", v, err)
 	}
 }
 

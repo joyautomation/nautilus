@@ -1372,8 +1372,10 @@ compared: the name, the header (with an Add-On Instruction's revision and edit
 date), the parameters and the texts. The `verified` line names each such part and
 says `not by code`. A changed protected routine looks the same in an upload as an
 unchanged one, so nautilus reads the change counters once more after the edit. If
-something else changed in the same seconds, the result is reported as unknown. If
-they cannot be read then, a warning says `NOT CHECKED`.
+they moved by more than one edit does, the result is reported as unknown. If they
+did not move, nothing changed. If they cannot be read then, a warning says
+`NOT CHECKED`. Encoded text that is missing on one side makes the result unknown
+too, and text of another length is a warning, because the code may have changed.
 
 Tried on one emulated ControlLogix 5580 (version 38.11) in Run: a ladder, an ST
 and an FBD routine, one after the other, each sent and verified in two to four minutes.

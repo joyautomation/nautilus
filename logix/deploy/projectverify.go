@@ -30,6 +30,17 @@ type verified struct {
 	// part. Whether its code is the same nothing can say: the SDK encodes it
 	// anew at every export.
 	protected []string
+	// resized are those of them whose encoded text has another length.
+	resized []string
+}
+
+// otherLength warns of protected code whose encoded text has another length:
+// encoded anew it keeps its length, as far as measured.
+func (v *verified) otherLength() []string {
+	if len(v.resized) == 0 {
+		return nil
+	}
+	return []string{"source-protected " + strings.Join(v.resized, ", ") + ": its encoded text has another length than before, so its code may have changed"}
 }
 
 // notByCode says of protected code how far it was compared, "" for none.
@@ -87,7 +98,7 @@ func differsFrom(expected, after []byte) (*verified, error) {
 		}
 	}
 	var want, have map[string][]byte
-	var wantClear, haveClear map[string]string
+	var wantClear, haveClear map[string]clearPart
 	if len(blind) > 0 {
 		if wantClear, err = clearParts(expected); err != nil {
 			return nil, err
@@ -116,9 +127,16 @@ func differsFrom(expected, after []byte) (*verified, error) {
 			w, h := want[k], have[k]
 			wc, hc := wantClear[k], haveClear[k]
 			switch {
-			case wc != "" && wc == hc:
+			case wc.sum != "" && wc.sum == hc.sum:
+				if wc.empty != hc.empty {
+					v.diffs = append(v.diffs, line.Name+": source-protected, and its encoded text is there on one side only")
+					continue
+				}
 				v.protected = append(v.protected, line.Name)
-			case wc != "" && hc != "":
+				if wc.sizes != hc.sizes {
+					v.resized = append(v.resized, line.Name)
+				}
+			case wc.sum != "" && hc.sum != "":
 				v.diffs = append(v.diffs, line.Name+": source-protected, and what can be read of it (its header, parameters or texts) is another than before")
 			case w == nil || h == nil:
 				v.unread = append(v.unread, line.Name)
@@ -141,16 +159,29 @@ func differsFrom(expected, after []byte) (*verified, error) {
 	return v, nil
 }
 
-// clearParts are the hashes of an export's source-protected items' clear
-// parts, by itemKey; a name met twice has both.
-func clearParts(doc []byte) (map[string]string, error) {
+// clearPart is what can be compared of a source-protected item: the hash of
+// its clear part, the length of its encoded text, and how many have none. A
+// name met twice has both.
+type clearPart struct {
+	sum, sizes string
+	empty      int
+}
+
+// clearParts are those of an export, by itemKey.
+func clearParts(doc []byte) (map[string]clearPart, error) {
 	items, err := diff.Protected(doc)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]string{}
+	out := map[string]clearPart{}
 	for _, p := range items {
-		out[itemKey(p.Kind, p.Name)] += p.Clear
+		k := itemKey(p.Kind, p.Name)
+		c := out[k]
+		c.sum, c.sizes = c.sum+p.Clear, c.sizes+fmt.Sprint(p.Size, " ")
+		if p.Size == 0 {
+			c.empty++
+		}
+		out[k] = c
 	}
 	return out, nil
 }

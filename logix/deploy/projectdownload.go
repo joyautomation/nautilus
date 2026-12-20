@@ -347,7 +347,7 @@ func RunProjectDownload(ctx context.Context, o Options, e ProjectDownload) (*Rep
 
 	// The download, and the verify against the plan's document.
 	var after []byte
-	var protected []string // what the verify compared, but not by code
+	var protected, resized []string // what the verify compared, but not by code, and its warning
 	watched := func(ctx context.Context, name string) (*l5x.File, []byte, error) {
 		f, r, err := upload(ctx, name)
 		after = r
@@ -359,7 +359,7 @@ func RunProjectDownload(ctx context.Context, o Options, e ProjectDownload) (*Rep
 		if err != nil {
 			return []string{"the controller's upload after the download does not compare: " + err.Error()}
 		}
-		protected = v.protected
+		protected, resized = v.protected, v.otherLength()
 		out := append([]string{}, v.diffs...)
 		for _, it := range v.text {
 			if !p.sends(it.Name) {
@@ -387,6 +387,7 @@ func RunProjectDownload(ctx context.Context, o Options, e ProjectDownload) (*Rep
 	}
 	if rep.Verified && len(protected) > 0 {
 		logf("of it %s; the code is the copy this plan's upload made", notByCode(protected))
+		rep.Warnings = append(rep.Warnings, resized...)
 	}
 	if rep.Verified && e.Settled != nil {
 		if err := e.Settled(p, after); err != nil {
@@ -940,6 +941,9 @@ func projectReadBack(expected, built []byte, p *OntoPlan) (notes []string, err e
 	}
 	if s := notByCode(v.protected); s != "" {
 		notes = append(notes, "read back "+s)
+	}
+	for _, s := range v.otherLength() {
+		notes = append(notes, "WARNING: read back "+s)
 	}
 	ef, err := l5x.Parse(expected)
 	if err != nil {

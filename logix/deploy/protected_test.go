@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -30,6 +31,16 @@ func encodedAnew(f *fakeAgent) {
 	}
 }
 
+// lockedAs gives the block another encoded text in the exports from then on.
+func lockedAs(code string) func(*fakeAgent) {
+	return func(f *fakeAgent) {
+		was := f.export
+		f.export = func(doc []byte) []byte {
+			return was(bytes.Replace(doc, []byte(`EncryptionConfig="9">CODE0<`), []byte(`EncryptionConfig="9">`+code+"<"), 1))
+		}
+	}
+}
+
 const protectedSaid = "source-protected, so compared by name, header and parameters only, not by code: aoi Locked, routine P/Secret"
 
 func protectedPlan(t *testing.T) func([]byte) (*OntoPlan, error) {
@@ -56,11 +67,13 @@ func TestOnlineEditBesideProtectedCode(t *testing.T) {
 	}{
 		{name: "encoded anew", up: protectedUp, then: func(*fakeAgent) {}, says: protectedSaid},
 		{name: "another edit in the same seconds", up: protectedUp, then: func(f *fakeAgent) { f.tookEdit() },
-			doubt: "its change counters did not move by this edit alone), and source-protected code can't be compared"},
-		{name: "a download in the same seconds", up: protectedUp, then: func(f *fakeAgent) { f.edits, f.downloads = 0, f.downloads+1 }, doubt: "something else changed on the controller"},
+			doubt: "something else may have changed on the controller in the same seconds (its change counters moved by more than one edit does), and source-protected code can't be compared"},
+		{name: "a download in the same seconds", up: protectedUp, then: func(f *fakeAgent) { f.edits, f.downloads = 0, f.downloads+1 }, doubt: "something else may have changed on the controller"},
 		{name: "an edit Logix does not count", up: protectedUp, then: func(f *fakeAgent) { f.edits -= onlineEditStep }, says: protectedSaid},
 		{name: "the counters do not read", up: protectedUp, then: func(f *fakeAgent) { f.signalErr = errors.New("no answer") }, says: protectedSaid,
 			warns: "NOT CHECKED: whether something else changed on the controller in the same seconds"},
+		{name: "another length", up: protectedUp, then: lockedAs("CODE0CODE0"), says: protectedSaid, warns: "source-protected aoi Locked: its encoded text has another length than before, so its code may have changed"},
+		{name: "no encoded text left", up: protectedUp, then: lockedAs(""), doubt: "aoi Locked: source-protected, and its encoded text is there on one side only"},
 		{name: "another edit, no protected code", up: plainUp, then: func(f *fakeAgent) { f.tookEdit() }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -102,7 +115,7 @@ func TestOnlineEditBesideProtectedCode(t *testing.T) {
 			if c.doubt == "" && !strings.Contains(log.String(), "with P/Main replaced"+map[bool]string{true: "; " + c.says}[c.says != ""]+"\n") {
 				t.Errorf("the verified line:\n%s", log.String())
 			}
-			if w := strings.Join(rep.Warnings, "\n"); !strings.Contains(w, c.warns) || c.warns == "" && strings.Contains(w, "NOT CHECKED") {
+			if w := strings.Join(rep.Warnings, "\n"); !strings.Contains(w, c.warns) || c.warns == "" && (strings.Contains(w, "NOT CHECKED") || strings.Contains(w, "another length")) {
 				t.Errorf("warnings %q, want %q", w, c.warns)
 			}
 		})
@@ -136,5 +149,63 @@ func TestProjectDownloadBesideProtectedCode(t *testing.T) {
 		if !strings.Contains(log.String(), want) {
 			t.Errorf("no %q in\n%s", want, log.String())
 		}
+	}
+}
+
+// Protected code whose encoded text is gone from the built project, or from
+// the controller after the download, fails it; one of another length is a
+// warning, at both.
+func TestProjectDownloadWhereProtectedCodeLostItsText(t *testing.T) {
+	const locked = `EncryptionConfig="9">CODE0<`
+	for _, c := range []struct {
+		name, code string
+		from       string // the first file that holds it: the built project, or the upload after
+		fails      string
+	}{
+		{"gone from the built project", "", "built", "aoi Locked: source-protected, and its encoded text is there on one side only"},
+		{"gone after the download", "", "after", "aoi Locked: source-protected, and its encoded text is there on one side only"},
+		{"another length in the built project", "CODE0CODE0", "built", ""},
+		{"another length after the download", "CODE0CODE0", "after", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, client := newFakeAgent(t, []byte(protectedUp))
+			f.fbdOverwrite = true
+			plan := protectedPlan(t)
+			e := ProjectDownload{Plan: func(up []byte, _ *l5x.File) (*OntoPlan, error) { return plan(up) }}
+			var log strings.Builder
+			downloaded := false
+			f.export = func(doc []byte) []byte {
+				if built := bytes.Contains(doc, []byte("A := 2;")); built && downloaded == (c.from == "after") {
+					return bytes.Replace(doc, []byte(locked), []byte(`EncryptionConfig="9">`+c.code+"<"), 1)
+				}
+				return doc
+			}
+			o := f.checked(Options{Client: client, Target: Target{Controller: "C", Revision: "38.11"}, Mode: BuildOnly, ProgramMode: true, Confirm: "C", ByFlags: ByFlagsAllowed})
+			o.Log = func(format string, a ...any) {
+				line := fmt.Sprintf(format, a...)
+				downloaded = downloaded || strings.HasPrefix(line, "downloaded ")
+				log.WriteString(line + "\n")
+			}
+			rep, err := RunProjectDownload(context.Background(), o, e)
+			if err != nil {
+				t.Fatal(err)
+			}
+			o.Mode, o.Plan = Download, rep.Plan.Token
+			rep, err = RunProjectDownload(context.Background(), o, e)
+			if c.fails != "" {
+				why := fmt.Sprint(err)
+				if ve := (*VerifyError)(nil); errors.As(err, &ve) {
+					why += strings.Join(ve.Diffs, "\n")
+				}
+				if err == nil || !strings.Contains(why, c.fails) || rep.Verified || downloaded != (c.from == "after") {
+					t.Errorf("err = %v, downloaded %v\n%s", err, downloaded, log.String())
+				}
+				return
+			}
+			said := map[string]string{"built": log.String(), "after": strings.Join(rep.Warnings, "\n")}[c.from]
+			if err != nil || !strings.Contains(said, "source-protected aoi Locked: its encoded text has another length than before, so its code may have changed") {
+				t.Errorf("%v:\n%s\n%q", err, log.String(), rep.Warnings)
+			}
+		})
 	}
 }
