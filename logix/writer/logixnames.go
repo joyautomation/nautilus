@@ -72,23 +72,44 @@ func declaredNameWhy(name string) string {
 }
 
 // standsForSystemType says whether a declared type is the import's stand-in
-// for Logix's own TIMER or COUNTER: the name and every member of the system
-// type's, no other. The project declares it so that a structure can have a
-// member of it; the controller already has the type, and it is not written.
+// for Logix's own TIMER or COUNTER: the name, and every member's name and
+// type, of the system type's (what lang/l5x declares for them), no other.
+// The project declares it so that a structure can have a member of it; the
+// controller already has the type, and it is not written. A type of that
+// name with other members, or the same names of other types, is the user's
+// own and is refused (Logix cancels an import that redefines a system type).
 func standsForSystemType(u *udt) bool {
-	want := map[string][]string{
-		"TIMER":   {"PRE", "ACC", "EN", "TT", "DN"},
-		"COUNTER": {"PRE", "ACC", "CU", "CD", "DN", "OV", "UN"},
+	type member struct{ name, typ string }
+	want := map[string][]member{
+		"TIMER":   {{"PRE", "DINT"}, {"ACC", "DINT"}, {"EN", "BOOL"}, {"TT", "BOOL"}, {"DN", "BOOL"}},
+		"COUNTER": {{"PRE", "DINT"}, {"ACC", "DINT"}, {"CU", "BOOL"}, {"CD", "BOOL"}, {"DN", "BOOL"}, {"OV", "BOOL"}, {"UN", "BOOL"}},
 	}[strings.ToUpper(u.Name)]
 	if want == nil || len(u.Members) != len(want) {
 		return false
 	}
 	for _, m := range u.Members {
-		if !slices.ContainsFunc(want, func(w string) bool { return strings.EqualFold(w, m.Name) }) {
+		if m.Dim != 0 || m.Struct != nil || m.Str || !slices.ContainsFunc(want, func(w member) bool {
+			return strings.EqualFold(w.name, m.Name) && strings.EqualFold(w.typ, m.DataType)
+		}) {
 			return false
 		}
 	}
 	return true
+}
+
+// blockNameWhy is declaredNameWhy for a block, which cannot be called like an
+// instruction either (Xic): a call of it would read as the instruction. The
+// instructions are the writer's own (Mnemonics), those it emits and the
+// controller has been measured to refuse; a type may have such a name.
+func blockNameWhy(name string) string {
+	if why := declaredNameWhy(name); why != "" {
+		return why
+	}
+	was := l5x.LogixName(name)
+	if slices.ContainsFunc(Mnemonics, func(m string) bool { return strings.EqualFold(m, was) }) {
+		return typeWordWhy(name, was, "an instruction")
+	}
+	return ""
 }
 
 func typeWordWhy(name, was, what string) string {
@@ -211,7 +232,7 @@ func (lw *lowered) refuseLogixNames() {
 	}
 	lineOf := func(name string) int { return lw.vars[strings.ToLower(name)].Line }
 	for _, a := range lw.aoiOrder {
-		if why := declaredNameWhy(a.Name); why != "" {
+		if why := blockNameWhy(a.Name); why != "" {
 			lw.diag(ruleName, 0, "", "block %s", why)
 		}
 		lw.refuseSTWords(strings.Join(a.Lines, "\n"), "block "+a.Name, func(string) int { return 0 })

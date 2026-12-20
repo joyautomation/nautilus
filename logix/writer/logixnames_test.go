@@ -366,7 +366,7 @@ func TestNamesLogixDoesNotTake(t *testing.T) {
 		return "FUNCTION_BLOCK " + name + "\nVAR_INPUT x : BOOL; END_VAR\nVAR_OUTPUT y : BOOL; END_VAR\ny := x;\nEND_FUNCTION_BLOCK\n"
 	}
 	const operator = ", which Logix reads as its own operator or literal; give it another name"
-	tags := map[string]ProgramTag{"line_by_": {"Line", "By"}} // in the one row that names it
+	tags := map[string]ProgramTag{"line_by_": {"Line", "By"}, "line_if_": {"Line", "If"}}
 	for _, c := range []struct{ name, path, src, lib, want string }{
 		{"an operator, ladder", "p.ld", ladder("Mod_ : BOOL;", "( Mod_ )"), "", "Mod_: on the controller this would be called MOD" + operator},
 		{"an operator, ST", "p.st", text("true_ : BOOL;", "true_ := a;"), "", "true_: on the controller this would be called TRUE" + operator},
@@ -378,7 +378,9 @@ func TestNamesLogixDoesNotTake(t *testing.T) {
 		{"a string type", "p.ld", ladder("t : String_;", "( a )"), "TYPE String_ : STRING; (* @logix STRING 12 *)\nEND_TYPE\n", "type String_: on the controller this would be called STRING, which is a type of Logix's own"},
 		{"a block", "p.ld", ladder("b : For_;", "b:For_()"), block("For_"), "block For_: on the controller this would be called FOR, which is an instruction of Logix's own"},
 		{"a word of ST", "p.st", text("If_ : BOOL;", "If_ := a;\nIf_ := If_;"), "", "If_: on the controller this would be called If, which Logix's structured text reads as a word of its own, and the routine names it in structured text"},
-		{"a word of ST, a program's own tag", "p.st", "PROGRAM P\nVAR_EXTERNAL\n  a : BOOL; Line_by_ : DINT;\nEND_VAR\nIF a THEN Line_by_ := Line_by_ + 1; END_IF;\nEND_PROGRAM\n", "", "Line_by_ (program Line's tag By): on the controller this would be called By, which Logix's structured text reads as a word of its own, and the routine names it in structured text"},
+		{"a word of ST, a program's own tag", "p.st", "PROGRAM P\nVAR_EXTERNAL\n  a : BOOL; Line_by_ : DINT;\nEND_VAR\nIF a THEN Line_by_ := Line_by_ + 1; END_IF;\nEND_PROGRAM\n", "", "Line_by_ (program Line's tag By): on the controller this would be called BY, a word Logix does not take as the name of a tag, type, block, parameter or local; rename it"},
+		{"a program's own tag, a rung names it", "p.ld", "PROGRAM P\nVAR_EXTERNAL\n  a : BOOL; Line_if_ : BOOL;\nEND_VAR\nLD\n  RUNG r a ( Line_if_ )\nEND_LD\nEND_PROGRAM\n", "", "Line_if_ (program Line's tag If): on the controller this would be called IF, a word Logix does not take"},
+		{"a program's own tag, nothing names it", "p.ld", "PROGRAM P\nVAR_EXTERNAL\n  a : BOOL; Line_if_ : BOOL;\nEND_VAR\nLD\n  RUNG r a ( a )\nEND_LD\nEND_PROGRAM\n", "", "Line_if_ (program Line's tag If): on the controller this would be called IF, a word Logix does not take"},
 		{"a word of ST in a block", "p.ld", ladder("b : B;", "b:B()"), strings.ReplaceAll(block("B"), "x", "to_"), "to_: on the controller this would be called TO, a word Logix does not take as the name of a tag, type, block, parameter or local; rename it"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -409,12 +411,6 @@ func TestNamesLogixDoesNotTake(t *testing.T) {
 				}
 			}
 		})
-	}
-	// A program's own tag only where the text names it: not declared and
-	// unused, nor in a comment, and not beside the statement's own BY.
-	src := "PROGRAM P\nVAR_EXTERNAL\n  i : DINT; Line_by_ : DINT;\nEND_VAR\nFOR i := 0 TO 4 BY 2 DO (* Line_by_ *)\n  i := i;\nEND_FOR;\nEND_PROGRAM\n"
-	if _, diags, err := WriteRoutine("p.st", src, Options{Controller: "C", Program: "Line", ProgramTags: tags}); err != nil || len(diags) > 0 {
-		t.Errorf("a program's tag the text does not name: %v\n%s", err, joinDiags(diags))
 	}
 	// As a member, such a word is a name like any other, in ST and on a rung,
 	// the operators included.
@@ -603,10 +599,13 @@ func TestWhichNamesLogixTakesByKind(t *testing.T) {
 			}
 		}
 	}
-	// A type may be called like an instruction.
+	// A type may be called like an instruction, a block may not.
 	for _, n := range []string{"Xic", "Ons"} {
 		if got, msg := refused(3, n); got {
 			t.Errorf("type %s is taken by Logix: %s", n, msg)
+		}
+		if got, _ := refused(4, n); !got {
+			t.Errorf("block %s is not refused, and a call of it reads as the instruction", n)
 		}
 	}
 }

@@ -664,14 +664,19 @@ Instruction, one of its parameters or a local tag: `IF`, `THEN`, `ELSIF`, `ELSE`
 `END_IF`, `FOR`, `TO`, `BY`, `DO`, `END_FOR`, `WHILE`, `END_WHILE`, `REPEAT`,
 `UNTIL`, `END_REPEAT`, `CASE`, `OF`, `END_CASE`, `RETURN`, `EXIT`, `AND`, `OR`,
 `NOT`, `XOR` and `MOD`. A write refuses them (`logix/name`), by name and source
-line, before anything is sent: rename it. A data type or Add-On Instruction
-cannot be called like one of Logix's own types either (`Timer`, `Counter`, `Int`,
-`Real`, `Bool`, `String`, `Dint`, `Lreal`, `Time`, `Sint`, `Lint`, `Uint`).
+line, before anything is sent: rename it. This holds for a Logix program's own
+tag too (`Line_if_` for program `Line`'s `If`), whoever names it. A data type
+or Add-On Instruction cannot be called like one of Logix's own types either
+(`Timer` or `Counter` with members other than the import's stand-in, `Int`,
+`Real`, `Bool`, `String`, `Dint`, `Lreal`); an Add-On Instruction cannot be
+called `Time`, `Sint`, `Lint` or `Uint` (a type of that name is read as the
+builtin), nor like an instruction the writer emits (`Xic`, `Ons`, `Move` …).
 
 A data type's member takes every word, these 25 included: a member `Mod_` or
 `And_` in the project is the controller's `Mod` or `And`, and an upload that has
 one imports and writes back as it was. `TRUE` and `FALSE` stay refused as a
-name of any kind, a member's too. Every other word of the language is a name on
+name of any kind, a member's too: Logix takes the name, nautilus does not,
+because `TRUE` is a literal here. Every other word of the language is a name on
 the controller, as it is here.
 
 ### The instruction a box was

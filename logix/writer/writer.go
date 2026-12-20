@@ -1186,9 +1186,10 @@ func (lw *lowered) checkNameKind(shown, name, prefix string, line int, rung stri
 		return false
 	}
 	name = logixName(name)
-	// A program's own tag (a prefix) is refused where the text names it
-	// (refuseProgramTagWords).
-	if !member && prefix == "" && l5x.ReservedWord(name) {
+	// A program's own tag is judged by its name on the controller too: a
+	// Logix program has no tag called If, so an imported project has none,
+	// and one written by hand is refused whoever names it.
+	if !member && l5x.ReservedWord(name) {
 		lw.diag(ruleName, line, rung, "%s", reservedWhy(shown, strings.ToUpper(name)))
 		return false
 	}
