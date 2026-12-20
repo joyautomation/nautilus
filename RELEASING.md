@@ -558,6 +558,8 @@ and checks the right rail. Before its tag:
 
 After that release, remove this paragraph.
 
+#2024: the first release where `naut logix import` checks its own ladder: it writes each imported ladder routine and Add-On Instruction back through the Logix writer, up to three times, and compares every rung with the export's. A rung that does not come back as the controller has it (a one-shot at the rung's end, a renamed edge bit, XPY or SQR, a CMP of two types, a split past a one-shot) is now kept as its Logix text, or as a comment, where it used to come in as ladder that writes back changed; a routine the writer refuses comes in as not complete. Re-importing an export can change those `.ld` files. Imports take about 7 % longer. Structured text and function block diagram routines are not checked. Remove this paragraph after that release.
+
 ## Guard rails
 
 The extension's channel logic lives in two scripts that every workflow
