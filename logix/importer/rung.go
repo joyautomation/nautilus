@@ -558,11 +558,7 @@ func (rt *routine) prepass() {
 		// CU alone, folds the same; a RES keeps its form by the pragma
 		// reset: RES on the counter.
 		if n := len(terms); n >= 2 {
-			res, nc := instrIs(terms[n-1], "RES"), n-1
-			if u, cl := instrIs(terms[n-1], "OTU"), instrIs(terms[max(n-2, 0)], "CLR"); res == nil && n >= 3 && u != nil && cl != nil && len(cl.Args) == 1 &&
-				strings.HasSuffix(strings.ToUpper(cl.Args[0]), ".ACC") && len(u.Args) == 1 && strings.EqualFold(u.Args[0], cl.Args[0][:len(cl.Args[0])-4]+".DN") {
-				res, nc = &l5x.Instr{Mnemonic: "CLR", Args: []string{cl.Args[0][:len(cl.Args[0])-4]}}, n-2
-			}
+			res, nc := resetIn(terms)
 			if res != nil && len(res.Args) == 1 {
 				c := strings.ToLower(res.Args[0])
 				if f := rt.sc.lookup(baseOf(res.Args[0])); f != nil && strings.EqualFold(f.dtype, "COUNTER") && rt.countRungBefore(i, c) {
@@ -902,6 +898,9 @@ func (rt *routine) countInstances() map[string]*instCounts {
 		return n[k]
 	}
 	for _, pr := range rt.rungs {
+		if res, _ := resetIn(pr.terms); res != nil && res.Mnemonic == "CLR" {
+			at(res.Args[0]).resets++
+		}
 		walkTerms(pr.terms, func(in *l5x.Instr) {
 			m := strings.ToUpper(in.Mnemonic)
 			switch {
@@ -1049,14 +1048,29 @@ func (rt *routine) stores(in *l5x.Instr) []string {
 	return l5x.Written(in)
 }
 
-// resetOf reports whether rung k is <cond>RES(inst).
+// resetOf reports whether rung k is a reset of inst (resetIn).
 func (rt *routine) resetOf(k int, inst string) bool {
-	t := rt.rungs[k].terms
-	if len(t) < 2 {
-		return false
-	}
-	res := instrIs(t[len(t)-1], "RES")
+	res, _ := resetIn(rt.rungs[k].terms)
 	return res != nil && len(res.Args) == 1 && instKey(res.Args[0]) == instKey(inst)
+}
+
+// resetIn is the reset rung t ends in, after its condition t[:n]: RES(x),
+// or the writer's CLR(x.ACC)OTU(x.DN), which it gives as CLR(x).
+func resetIn(t []l5x.Term) (res *l5x.Instr, n int) {
+	if n = len(t) - 1; n < 1 {
+		return nil, 0
+	}
+	if res = instrIs(t[n], "RES"); res != nil || n < 2 {
+		return res, n
+	}
+	u, cl := instrIs(t[n], "OTU"), instrIs(t[n-1], "CLR")
+	if u == nil || cl == nil || len(u.Args) != 1 || len(cl.Args) != 1 || !strings.HasSuffix(strings.ToUpper(cl.Args[0]), ".ACC") {
+		return nil, 0
+	}
+	if x := cl.Args[0][:len(cl.Args[0])-4]; strings.EqualFold(u.Args[0], x+".DN") {
+		return &l5x.Instr{Mnemonic: "CLR", Args: []string{x}}, n - 1
+	}
+	return nil, 0
 }
 
 // resetAfter is why the reset of counter c on rung i is not where the

@@ -26,6 +26,10 @@ func TestCounterResetForms(t *testing.T) {
 		{"a RES", nil, []string{"XIC(a)CTU(k,?,?);", "XIC(b)RES(k);", "XIC(k.DN)XIC(c)OTE(y);"}, "a k:CTU(PV := 5, R := b) c ( y )", "k"},
 		{"two counters of one array, each with a RES", []string{"ks:COUNTER[2]"},
 			[]string{"XIC(a)CTU(ks[0],?,?);", "XIC(b)RES(ks[0]);", "XIC(c)CTU(ks[1],?,?);", "XIC(x)RES(ks[1]);"}, "c ks[1]:CTU(PV := 0, R := x)", "ks"},
+		{"two counts, each with the writer's reset", nil,
+			[]string{"XIC(a)CTU(k,?,?);", "XIC(b)CLR(k.ACC)OTU(k.DN);", "XIC(c)CTU(k,?,?);", "XIC(x)CLR(k.ACC)OTU(k.DN);"}, "c k:CTU(PV := 5, R := x)", ""},
+		{"two counts, each with a RES", nil,
+			[]string{"XIC(a)CTU(k,?,?);", "XIC(b)RES(k);", "XIC(c)CTU(k,?,?);", "XIC(x)RES(k);"}, "c k:CTU(PV := 5, R := x)", "k"},
 		{"a counter of the controller's", []string{"kr:COUNTER=5"},
 			[]string{"XIC(a)CTU(kr,?,?);", "XIC(b)RES(kr);"}, "a kr:CTU(PV := 5, R := b)", "kr"},
 	} {
@@ -125,5 +129,27 @@ func TestCounterResetTwoForms(t *testing.T) {
 	p := mustImport(t, miniL5X(append(append([]string{}, pulseTags...), "ks:COUNTER[2]"), "XIC(a)CTU(ks[0],?,?);", "XIC(b)RES(ks[0]);", "XIC(c)CTU(ks[1],?,?);", "XIC(x)CLR(ks[1].ACC)OTU(ks[1].DN);"))
 	if src := string(p.Files["Main.ld"]); !strings.Contains(src, "counter ks is reset with RES and with CLR") || !strings.Contains(src, "NOT deployable") {
 		t.Errorf("want the second reset refused:\n%s", src)
+	}
+}
+
+// A RES of a counter an Add-On Instruction gets as an InOut parameter is
+// not folded, and no note names it: a parameter takes no @logix reset:
+// RES (the CTU on it does not come back from the writer either).
+func TestCounterResetOfAParameter(t *testing.T) {
+	doc := string(pulseAOI("XIC(a)CTU(kp,?,?);", "XIC(b)RES(kp);"))
+	doc = strings.Replace(doc, "</Parameters>", `<Parameter Name="kp" TagType="Base" DataType="COUNTER" Usage="InOut" Required="true" Visible="true" Constant="false"/>
+</Parameters>`, 1)
+	doc = strings.Replace(doc, "Pulser(p1,i1,i1,i1);", "Pulser(p1,i1,i1,i1,kc);", 1)
+	doc = strings.Replace(doc, `<Tag Name="i1" `, `<Tag Name="kc" TagType="Base" DataType="COUNTER" Constant="false" ExternalAccess="Read/Write"/>
+<Tag Name="i1" `, 1)
+	p := mustImport(t, []byte(doc))
+	src := string(p.Files["lib/Pulser.ld"])
+	if !strings.Contains(src, "XIC(b)RES(kp);") || strings.Contains(src, "R := b") || strings.Contains(src, "reset: RES") {
+		t.Errorf("want the RES not folded:\n%s", src)
+	}
+	for _, n := range p.Notes {
+		if n.Reason == "reset-res" {
+			t.Errorf("want no note: %s", n.Text)
+		}
 	}
 }
