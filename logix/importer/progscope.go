@@ -22,6 +22,16 @@ import (
 func (im *importer) promotedStructs(prog *l5x.Program) map[string]bool {
 	var out map[string]bool
 	var seen *lostSeen
+	// The names of the program's own tags, lower-cased: <Program>_<Tag> must
+	// not be one of them (any type, any case).
+	own := map[string]bool{}
+	ladder := true // an ST or FBD program types a TON FBD_TIMER, which has no init:
+	for _, t := range prog.Tags {
+		own[strings.ToLower(l5x.Ident(t.Name))] = true
+	}
+	for _, r := range prog.Routines {
+		ladder = ladder && r.Type == "RLL"
+	}
 	for _, t := range prog.Tags {
 		if t.AliasFor != "" || isZero(t.Value) {
 			continue
@@ -32,9 +42,18 @@ func (im *importer) promotedStructs(prog *l5x.Program) map[string]bool {
 			if seen == nil {
 				seen = seenIn(prog.Routines)
 			}
-			if !im.idleTimer(t, seen) {
+			if !ladder || !im.idleTimer(t, seen) {
 				continue
 			}
+		}
+		if o := own[strings.ToLower(l5x.Ident(prog.Name)+"_"+l5x.Ident(t.Name))]; o {
+			// <Program>_<Tag> is the name of a tag of the program: the two
+			// would be one declaration, so the tag stays the program's VAR.
+			if strings.EqualFold(t.DataType, "TIMER") {
+				continue // noteLostPresets says what is lost
+			}
+			im.proj.note(prog.Name, -1, "init", fmt.Sprintf("%s (%s): the export's start values are not carried, because %s_%s is the name of another tag of the program; rename one of them in Logix and export again", t.Name, logixTypeOf(t), l5x.Ident(prog.Name), l5x.Ident(t.Name)))
+			continue
 		}
 		if c := im.ctrl[strings.ToLower(l5x.Ident(prog.Name)+"_"+l5x.Ident(t.Name))]; c != nil {
 			// <Program>_<Tag> is a controller tag's name: the tag stays the
