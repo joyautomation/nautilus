@@ -45,6 +45,11 @@ func TestSpliceMade(t *testing.T) {
 	if _, err := spliceMade([]byte(madePartial), map[string][]byte{"line/extra": []byte(strings.Split(madeExtra, "\n")[0] + "\n</Tag>")}); err == nil || !strings.Contains(err.Error(), "tag line.extra would be made without its data, so at 0: not sent") {
 		t.Errorf("a made tag without data: %v", err)
 	}
+	// A rung of the partial that gives the timer another preset.
+	bare := `<Tag Name="NewT" TagType="Base" DataType="TIMER" Constant="false" ExternalAccess="Read/Write"/>`
+	if _, err := spliceMade(madeDoc(bare, "TON(NewT,600000,0);", ""), map[string][]byte{"p/newt": []byte(madeTimer("NewT", "60000", "0"))}); err == nil || !strings.Contains(err.Error(), "a rung gives it 600000 in its text") {
+		t.Errorf("a preset in the rung's text: %v", err)
+	}
 	// An element that carries another tag along is refused by that tag's name.
 	two := madeExtra + "\n" + strings.Replace(madeExtra, `Name="Extra"`, `Name="Old"`, 1)
 	var de *OnlineDataError
