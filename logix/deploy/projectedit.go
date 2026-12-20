@@ -370,12 +370,22 @@ func (pe *preparedEdit) verify(ctx context.Context, e ProjectEdit, rep *Report, 
 	if len(v.diffs) > 0 {
 		return doubt(&VerifyError{Diffs: v.diffs})
 	}
+	made, bad, err := p.madeValues(pe.expected, after)
+	if err != nil {
+		return doubt(err)
+	}
+	if len(bad) > 0 {
+		return doubt(&VerifyError{Diffs: bad})
+	}
 	rep.Verified = true
 	but := ""
 	if len(v.unread) > 0 {
 		but = "; not compared, because naut cannot read it: " + strings.Join(v.unread, ", ")
 	}
 	logf("verified: the controller at %s holds what it held before, with %s replaced%s", commPath, name, but)
+	for _, m := range made {
+		logf("%s", m)
+	}
 	for _, it := range v.alarms {
 		logf("alarm state moved during the edit, and is not compared: %s", it)
 	}

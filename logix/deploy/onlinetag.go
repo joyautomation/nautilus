@@ -182,3 +182,64 @@ func (p *OntoPlan) hidingOnline(uf *l5x.File, l *layout, made, prog, tag, ctl st
 	}
 	return who
 }
+
+// madeValues reads each tag the plan made in the controller's upload after
+// the edit. One no routine of its program writes must hold what was sent,
+// else bad says what moved; one a routine writes is printed and not
+// compared, but for a preset no logic writes. said is what verify prints.
+func (p *OntoPlan) madeValues(expected, after []byte) (said, bad []string, err error) {
+	if len(p.Tags) == 0 {
+		return nil, nil, nil
+	}
+	ef, err := l5x.Parse(expected)
+	if err != nil {
+		return nil, nil, err
+	}
+	af, err := l5x.Parse(after)
+	if err != nil {
+		return nil, nil, err
+	}
+	types := newTypeRes(ef, af)
+	find := func(f *l5x.File, prog, name string) (*l5x.Tag, *l5x.Program) {
+		for _, pg := range f.Controller.Programs {
+			for _, t := range pg.Tags {
+				if strings.EqualFold(pg.Name, prog) && strings.EqualFold(t.Name, name) {
+					return t, pg
+				}
+			}
+		}
+		return nil, nil
+	}
+	for _, it := range p.Tags {
+		prog, name, _ := strings.Cut(it.Name, ".")
+		want, _ := find(ef, prog, name)
+		got, pg := find(af, prog, name)
+		if want == nil || got == nil || want.Value == nil || got.Value == nil {
+			bad = append(bad, "tag "+it.Name+", made by this edit: naut reads no value of it in what was sent or in what the controller holds")
+			continue
+		}
+		writer, code := "", map[string]*l5x.RoutineLogic{}
+		for _, r := range pg.Routines {
+			code[r.Name] = &l5x.RoutineLogic{Rungs: r.Rungs, Text: r.Text}
+			if writer == "" && routineWrites(r, name) {
+				writer = pg.Name + "/" + r.Name
+			}
+		}
+		if writer == "" {
+			if !valueCovers(want.Value, got.Value, want.DataType, types) {
+				bad = append(bad, fmt.Sprintf("tag %s, made by this edit, does not hold what was sent, and no routine writes it: %s", it.Name, coverDiff(want.Value, got.Value, want.DataType, types)))
+				continue
+			}
+			said = append(said, fmt.Sprintf("tag %s, made by this edit, holds %s, as sent", it.Name, valueText(got.Value)))
+			continue
+		}
+		said = append(said, fmt.Sprintf("tag %s, made by this edit: sent %s, reads %s; not compared, routine %s writes it", it.Name, valueText(want.Value), valueText(got.Value), writer))
+		w, _ := want.Value.(map[string]any)
+		for k, pre := range w {
+			if strings.EqualFold(k, "PRE") && !preWrites(code)[strings.ToLower(name)] && !valueCovers(map[string]any{k: pre}, got.Value, want.DataType, types) {
+				bad = append(bad, fmt.Sprintf("tag %s, made by this edit: %s (sent → read), and no logic writes its preset", it.Name, coverDiff(map[string]any{k: pre}, got.Value, want.DataType, types)))
+			}
+		}
+	}
+	return said, bad, nil
+}

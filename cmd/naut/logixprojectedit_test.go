@@ -399,7 +399,7 @@ func TestLogixOnlineProjectTable(t *testing.T) {
 		{name: "no base, the other listed", setup: edits{ladder, calc, noBase}, upload: up, more: []string{"--routine", "Line/Calc", "--overwrite", "Line/Calc"}, sent: "Calc", says: []string{"routine Line/Ladder\n      differs, and this project has no record of what the controller held at the import"}},
 		{name: "overwrite of another", setup: edits{ladder, calc}, upload: up, more: []string{"--routine", "Line/Calc", "--overwrite", "Line/Ladder"}, code: 1, says: []string{"overwrite Line/Ladder: this edit sends Line/Calc only"}},
 		{name: "a new tag", setup: edits{newTag}, upload: up, more: []string{"--routine", "Line/Calc"}, code: 1, says: []string{"tag Line.Extra (DINT): not on the controller, and this online edit does not make it", "an online edit does not make it (what the import makes of a new DINT tag in an ST routine is not measured", "a download is needed"}},
-		{name: "a new tag, measured", setup: edits{newTag, newInit, measured}, upload: up, more: []string{"--routine", "Line/Calc"}, sent: "Calc", made: `<Tag Name="Extra" TagType="Base" DataType="DINT"`, says: []string{"tags to add:\n  Line.Extra\n      DINT\n      made by this edit, := 500\n", "done and verified"}},
+		{name: "a new tag, measured", setup: edits{newTag, newInit, measured}, upload: up, more: []string{"--routine", "Line/Calc"}, sent: "Calc", made: `<Tag Name="Extra" TagType="Base" DataType="DINT"`, says: []string{"tags to add:\n  Line.Extra\n      DINT\n      made by this edit, := 500\n", "tag Line.Extra, made by this edit, holds 500, as sent\n", "done and verified"}},
 		{name: "a new tag, measured, not named", setup: edits{newTag, measured}, upload: up, sent: "Calc", made: `<Tag Name="Extra" TagType="Base" DataType="DINT"`, says: []string{"made by this edit, := 0"}},
 		{name: "a new array, measured", setup: edits{newTag, newArray, measured}, upload: up, more: []string{"--routine", "Line/Calc"}, code: 1, says: []string{"tag Line.Extra\n      not on the controller, and an online edit does not make it (it is an array)", "a download is needed"}},
 		{name: "a new tag sent before, measured", setup: edits{newTag, measured, sentBefore}, upload: up, more: []string{"--routine", "Line/Calc"}, code: 1, says: []string{"tag Line.Extra\n      not on the controller\n      the last write held it too: if that was loaded, it was deleted on the controller since\n", "a download is needed"}},
@@ -470,6 +470,30 @@ func TestLogixOnlineProjectTable(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A tag the edit made that does not hold what was sent, and that no routine
+// writes, puts the edit in doubt: the base keeps the note of what was sent.
+func TestLogixOnlineProjectMadeTagInDoubt(t *testing.T) {
+	up := splitUpload(t)
+	proj := lineProject(t, up)
+	editProject(t, proj, "Line_Calc.st", "END_VAR", "END_VAR\nVAR\n  Extra : DINT := 500;\nEND_VAR")
+	editProject(t, proj, "Line_Calc.st", "1000", "Extra")
+	old := onlineNewTags
+	onlineNewTags = map[string]bool{"DINT/ST": true}
+	t.Cleanup(func() { onlineNewTags = old })
+	f := newLineController(t, up)
+	f.onImport = func(s string) string {
+		return regexp.MustCompile(`(?s)(<Tag Name="Extra".*?)Value="500"`).ReplaceAllString(s, `${1}Value="0"`)
+	}
+	out, stderr, code := f.edit(proj)
+	if code != 1 || len(f.imports) != 1 || strings.Contains(out, "done and verified") {
+		t.Fatalf("exit %d, %d import(s):\n%s%s", code, len(f.imports), out, stderr)
+	}
+	wantAll(t, stderr, "OUTCOME UNKNOWN", "tag Line.Extra, made by this edit, does not hold what was sent, and no routine writes it: 500 → 0")
+	if b := baseOf(t, proj); b.Routines["Line/Calc"].Sent == nil || len(b.SentTags) != 1 {
+		t.Errorf("the base lost the note of what was sent: %+v, %v", b.Routines["Line/Calc"], b.SentTags)
 	}
 }
 
