@@ -771,12 +771,29 @@ The first release that keeps a structure's values by name where its bits moved
     such a type in a local keeps its parameters, and its locals start at the
     definition. A value that cannot go by name starts at the project's value,
     and the plan names the tag and says its running value is lost.
-  - **Import a Logix project again before its next download if it was imported
-    before `@logix bit` existed** and its controller's types were made in
-    Studio. Such a project does not say where a type's BOOLs sit, so its first
-    download sends every structure with one "by name", and starts the locals of
-    every block that has such a type in a local at the definition. A new import
-    states the controller's layout and keeps both. Without it this happens
-    once: after that download the controller has the project's layout.
+  - **A project imported before `@logix bit` existed** does not say where a
+    type's BOOLs sit. You can tell by its `lib/logix_types.st`: types with
+    BOOL members and no `@logix bit` anywhere. Its first download writes each
+    such type on the controller over as plain BOOLs, and the plan names each
+    type ("packed otherwise than on the controller"). What that does to the
+    values:
+    - A structure with such a type goes "by name" and keeps its values.
+    - A block with such a type in a local keeps its parameters, and its locals
+      start at the definition. The same goes for a source-protected block that
+      uses such a type anywhere, since nautilus cannot see whether it stores
+      one. It sends no locals then; that Logix starts those at the definition
+      is not measured for a protected block.
+    - **These lose their running values and start at the project's:** an array
+      of such block instances, a structure with an Add-On Instruction in it,
+      and a structure with a hidden member of its own, a TIME, or a member of
+      type ALARM_DIGITAL, PIDE, MESSAGE or a module's.
+
+    The plan lists each tag before you confirm. To avoid it, import the
+    controller again from a fresh export, into a new folder, and carry your
+    edits over: an import writes its files over the ones in its folder. The new
+    import states the controller's layout, so all of these are kept, but for a
+    type its report lists as `bit-host` (its bits are not as Studio lays them
+    out). Without it this happens once: after that download the controller has
+    the project's layout.
 
 After that release, remove this paragraph.

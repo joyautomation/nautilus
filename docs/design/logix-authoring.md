@@ -2061,11 +2061,19 @@ The rule:
   status bits of a TIMER, COUNTER or CONTROL that have no name, and a
   string's characters past its length. An Add-On Instruction instance
   with such a type in a local keeps its parameters, and its locals start
-  at the definition, as for a changed preset above.
+  at the definition, as for a changed preset above. The types are compared
+  local by local, so a local whose type was renamed and repacked at once is
+  seen too. A source-protected block does not show whether it stores a type
+  it uses, so an instance of one that uses such a type goes the same way: its
+  parameters by name, when the export shows every one, and no locals. Not
+  measured: that Logix then starts those at the definition. The plan also
+  names each type the download writes over with another layout ("data type
+  Panel: packed otherwise than on the controller"), since the count of logic
+  differences does not have it.
 - **reset, with the reason reported:** type, dimensions or definition
   changed; constant in the project; no data in the upload. Also a type
   packed otherwise whose Decorated form does not hold the whole value: a
-  hidden member that holds no bits, a visible one that does, an Add-On
+  hidden member that holds no bits (on either side), a visible one that does, an Add-On
   Instruction inside the structure, a type of Logix's own that was not
   measured, or a text the SDK writes and does not read back (a date out of
   range, a string with `]]>` in it). The line ends "so its running value is
@@ -2089,7 +2097,7 @@ added): 1 m 57 s to verified, against 2 m 0 s before.
 | `naut logix deploy --download --yes --program-mode` of a changed project: a new rung, a new tag `NewSP` (init 7), `SpareSP` DINT → REAL (init 5.0), the timer's `PT` 30 s → 45 s | "tag values: 11 kept from the controller, 1 reset to the project's value (SpareSP: DINT → REAL), 1 new (NewSP)"; verified in 1 m 57 s |
 | read back over EtherNet/IP | HiLevelSP 72.5, Pump1.Speed 55.5, Pump1.Status.Mode 3, LevelLog[2] 12.25, counter ACC 17 (PRE 1000): kept. SpareSP 5.0: reset. NewSP 7: initial. Timer PRE 45000: the project's |
 | Run, StartPB pulsed | RunCmd sealed in, the counter counted on from the kept 17 to 18, Pump1.Run on (from the kept speed), the scan counter counting |
-| download from the editor endpoint (`POST /api/logix/deploy`, Switch to Program Mode) of the project rewritten in ST, after writing HiLevelSP 66, SpareSP 9.5, NewSP 12 | "11 kept, 2 reset (MainProgram.RunTmr: TIMER → FBD_TIMER; MainProgram.Starts: COUNTER → FBD_COUNTER)"; done event `valuesKept: 11` and the two `resets`; HiLevelSP 66, SpareSP 9.5, NewSP 12, Pump1 and LevelLog read back kept |
+| download from the editor endpoint (`POST /api/logix/deploy`, Switch to Program Mode) of the project rewritten in ST, after writing HiLevelSP 66, SpareSP 9.5, NewSP 12 | "11 kept, 2 reset (MainProgram.RunTmr: TIMER → FBD_TIMER; MainProgram.Starts: COUNTER → FBD_COUNTER)"; done event `valuesKept: 11` and the two `resets` (since 2026-12-20 also `valuesByName`, the lines on tags kept by name); HiLevelSP 66, SpareSP 9.5, NewSP 12, Pump1 and LevelLog read back kept |
 
 `TestHardwareDownloadKeepsValuesUnlessReset` (LGA-037, LGA-047) is the
 repeatable check: download with values reset (85), write 70, online edit

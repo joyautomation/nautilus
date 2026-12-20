@@ -215,6 +215,25 @@ func PlanValues(project *l5x.File, running []byte) (*ValuePlan, error) {
 				continue
 			}
 			reason = "its locals start at the new definition (" + why + ") and " + lost + ", so its running value is lost"
+		case len(moved) > 0 && encodedOf(project, t.DataType) != nil:
+			// Where the block keeps the type is in its protected part, so
+			// its packed data may hold one. Not measured: that Logix starts
+			// the locals it is not sent at the definition, as it does for a
+			// block in the clear.
+			why := "in what the protected block " + t.DataType + " uses, " + packedOtherwise(moved)
+			data, ok := protectedParams(encodedOf(project, t.DataType), rawData[pt.key])
+			lost := "the controller's export does not show every parameter of it"
+			if ok {
+				if l := unreadable(data); l != "" {
+					ok, lost = false, l
+				}
+			}
+			if ok && dims(t.Dimensions) == "" {
+				p.data[pt.key] = data
+				p.Fresh = append(p.Fresh, label+": parameters kept, locals not sent, so they should start at the definition, which is not measured for a protected block ("+why+")")
+				continue
+			}
+			reason = why + ", and " + lost + ", so its running value is lost"
 		case len(moved) > 0:
 			why := packedOtherwise(moved)
 			data, left, lost := byName(have, project, t.DataType, rawData[pt.key])

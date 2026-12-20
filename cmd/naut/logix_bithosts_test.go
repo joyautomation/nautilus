@@ -228,9 +228,10 @@ func TestLogixDownloadValuesOfATypeWithBitHosts(t *testing.T) {
 		if m == nil {
 			t.Fatalf("%s: no plan:\n%s", c.name, said)
 		}
-		const byName = "kept by name: Panel is packed otherwise than on the controller (p1)"
-		if strings.Contains(said, byName) != (c.late != "3") {
-			t.Errorf("%s: the plan says %q when it should not, or does not when it should:\n%s", c.name, byName, said)
+		for _, line := range []string{"kept by name: Panel is packed otherwise than on the controller (p1)", "data type Panel: packed otherwise than on the controller, and the download writes the project's layout over it"} {
+			if strings.Contains(said, line) != (c.late != "3") {
+				t.Errorf("%s: the plan says %q when it should not, or does not when it should:\n%s", c.name, line, said)
+			}
 		}
 		f.files, f.seen = map[string][]byte{}, nil
 		said = run("--yes", "--program-mode", "--confirm", m[1], "--plan", m[2])

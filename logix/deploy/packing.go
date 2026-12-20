@@ -1,7 +1,9 @@
 package deploy
 
 import (
+	"encoding/xml"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -78,10 +80,35 @@ func dataTypeOf(f *l5x.File, name string) *l5x.DataType {
 	return nil
 }
 
-// storedTypes calls visit for typ and every type stored inside it, once
-// each: a data type's members, and an Add-On Instruction's parameters and
-// locals, but for an InOut, which is a reference and no data of it. Of a
-// source-protected one it is every type its clear part names.
+// storedIn is what a value of type name stores, each part's type by its
+// folded name: a data type's members, and an Add-On Instruction's parameters
+// and locals, but for an InOut, which is a reference and no data of it. Of a
+// source-protected one it is every type its clear part names, which says
+// neither where nor whether it is stored.
+func storedIn(f *l5x.File, name string) map[string]string {
+	out := map[string]string{}
+	if d := dataTypeOf(f, name); d != nil {
+		for _, m := range d.Members {
+			out[strings.ToLower(m.Name)] = m.DataType
+		}
+	} else if a := aoiOf(f, name); a != nil {
+		for _, p := range a.Parameters {
+			if !strings.EqualFold(p.Usage, "InOut") {
+				out[strings.ToLower(p.Name)] = p.DataType
+			}
+		}
+		for _, t := range a.LocalTags {
+			out[strings.ToLower(t.Name)] = t.DataType
+		}
+	} else if e := encodedOf(f, name); e != nil {
+		for _, u := range e.Uses {
+			out["uses "+strings.ToLower(u)] = u
+		}
+	}
+	return out
+}
+
+// storedTypes calls visit for typ and every type stored inside it, once each.
 func storedTypes(f *l5x.File, typ string, visit func(name string)) {
 	seen := map[string]bool{}
 	var walk func(string)
@@ -91,43 +118,106 @@ func storedTypes(f *l5x.File, typ string, visit func(name string)) {
 		}
 		seen[strings.ToLower(name)] = true
 		visit(name)
-		if d := dataTypeOf(f, name); d != nil {
-			for _, m := range d.Members {
-				walk(m.DataType)
-			}
-		} else if a := aoiOf(f, name); a != nil {
-			for _, p := range a.Parameters {
-				if !strings.EqualFold(p.Usage, "InOut") {
-					walk(p.DataType)
-				}
-			}
-			for _, t := range a.LocalTags {
-				walk(t.DataType)
-			}
-		} else if f != nil && f.Controller != nil {
-			for _, e := range f.Controller.EncodedAOIs {
-				if strings.EqualFold(e.Name, name) {
-					for _, u := range e.Uses {
-						walk(u)
-					}
-				}
-			}
+		in := storedIn(f, name)
+		for _, k := range sortedNames(in) {
+			walk(in[k])
 		}
 	}
 	walk(typ)
 }
 
-// repacked names the data types stored in a typ that the controller packs
-// otherwise than the project: "Panel". The two sides have the same members
-// (typeSig).
+// encodedOf is the source-protected Add-On Instruction named name in f.
+func encodedOf(f *l5x.File, name string) *l5x.EncodedAOI {
+	if f == nil || f.Controller == nil {
+		return nil
+	}
+	for _, e := range f.Controller.EncodedAOIs {
+		if strings.EqualFold(e.Name, name) {
+			return e
+		}
+	}
+	return nil
+}
+
+// protectedParams is an instance of a source-protected block by name: its
+// parameters, which its definition states in the clear, without the packed
+// form that holds its locals. ok is false when the definition states none or
+// the data has not every one.
+func protectedParams(e *l5x.EncodedAOI, data []dataElem) (out []byte, ok bool) {
+	var want []string
+	dec := xml.NewDecoder(strings.NewReader(e.XML))
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, false
+		}
+		if se, isStart := tok.(xml.StartElement); isStart && se.Name.Local == "Parameter" && !strings.EqualFold(attrOf(se, "Usage"), "InOut") {
+			want = append(want, strings.ToLower(attrOf(se, "Name")))
+		}
+	}
+	var named []dataElem
+	for _, d := range data {
+		if d.format != "Decorated" {
+			continue
+		}
+		has, err := topMembers(d.raw)
+		if err != nil {
+			return nil, false
+		}
+		for _, n := range want {
+			if !slices.ContainsFunc(has, func(h string) bool { return strings.EqualFold(h, n) }) {
+				return nil, false
+			}
+		}
+		named = append(named, d)
+	}
+	return joinData(named), len(want) > 0 && len(named) > 0
+}
+
+// repacked names the data types stored in a tag of type typ that the
+// controller and the project pack otherwise: "Panel". The two sides have the
+// same members (typeSig), which is why they are walked together: a member's
+// or a local's type can have another name on each.
 func repacked(have, project *l5x.File, typ string) []string {
 	var out []string
-	storedTypes(project, typ, func(name string) {
-		h, p := dataTypeOf(have, name), dataTypeOf(project, name)
-		if h != nil && p != nil && packing(h) != packing(p) {
-			out = append(out, p.Name)
+	seen := map[[2]string]bool{}
+	var walk func(ht, pt string)
+	walk = func(ht, pt string) {
+		pair := [2]string{strings.ToLower(ht), strings.ToLower(pt)}
+		if seen[pair] {
+			return
 		}
-	})
+		seen[pair] = true
+		h, p := storedIn(have, ht), storedIn(project, pt)
+		if hd, pd := dataTypeOf(have, ht), dataTypeOf(project, pt); hd != nil && pd != nil && packing(hd) != packing(pd) && !slices.Contains(out, pd.Name) {
+			out = append(out, pd.Name)
+		}
+		for name, typ := range p {
+			if t, ok := h[name]; ok {
+				walk(t, typ)
+			}
+		}
+	}
+	walk(typ, typ)
+	slices.Sort(out)
+	return out
+}
+
+// repackedTypes names the data types both sides have, with the same members,
+// that the download packs otherwise than the controller does.
+func repackedTypes(have, project *l5x.File) []string {
+	if project == nil || project.Controller == nil {
+		return nil
+	}
+	var out []string
+	for _, d := range project.Controller.DataTypes {
+		if h := dataTypeOf(have, d.Name); h != nil && packing(h) != packing(d) && typeSig(have, d.Name, nil) == typeSig(project, d.Name, nil) {
+			out = append(out, d.Name)
+		}
+	}
 	slices.Sort(out)
 	return out
 }
@@ -161,11 +251,16 @@ func byName(have, project *l5x.File, typ string, data []dataElem) (out []byte, l
 			case d != nil:
 				hosts := hostsOf(d)
 				for _, m := range d.Members {
-					if host := hosts[strings.ToLower(m.Name)]; m.Hidden != host && why == "" {
+					switch host := hosts[strings.ToLower(m.Name)]; {
+					case why != "" || m.Hidden == host:
+					case host:
+						why = fmt.Sprintf("%s.%s holds bits and is a member of its own", d.Name, m.Name)
+					case f == have:
 						why = fmt.Sprintf("%s.%s is hidden, so the controller's export has it in the packed data alone", d.Name, m.Name)
-						if host {
-							why = fmt.Sprintf("%s.%s holds bits and is a member of its own", d.Name, m.Name)
-						}
+					default:
+						// Whether Logix takes data by name that lacks one is
+						// not measured.
+						why = fmt.Sprintf("the project's %s has the hidden member %s, which the controller's has not", d.Name, m.Name)
 					}
 				}
 			case aoiOf(f, name) != nil:

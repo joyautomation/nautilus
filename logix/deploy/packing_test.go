@@ -70,6 +70,20 @@ func pkBlock(name, params, locals string) string {
 		`</Parameters><LocalTags>` + locals + `</LocalTags><Routines/></AddOnInstructionDefinition>`
 }
 
+// pkInner is a type of another name than Panel with Late on bit late.
+func pkInner(name string, late int) string {
+	return strings.Replace(pkPanel(late), `"Panel"`, `"`+name+`"`, 1)
+}
+
+// pkProtected is a source-protected Blk with a parameter Lvl and an InOut of
+// Panel, and pkNoParams one whose clear part states no parameter.
+const (
+	pkUses      = `<Dependencies><Dependency Type="DataType" Name="Panel"/></Dependencies>QUJD</EncodedData>`
+	pkNoParams  = `<EncodedData EncodedType="AddOnInstructionDefinition" Name="Blk">` + pkUses
+	pkProtected = `<EncodedData EncodedType="AddOnInstructionDefinition" Name="Blk"><Parameters><Parameter Name="Lvl" TagType="Base" DataType="DINT" Usage="Input"/>` +
+		`<Parameter Name="Io" TagType="Base" DataType="Panel" Usage="InOut"/></Parameters>` + pkUses
+)
+
 func TestKeepValuesOfATypePackedOtherwise(t *testing.T) {
 	const local = `<LocalTag Name="G" DataType="Panel"/>`
 	const inout = `<Parameter Name="Io" TagType="Base" DataType="Panel" Usage="InOut"/>`
@@ -149,11 +163,46 @@ func TestKeepValuesOfATypePackedOtherwise(t *testing.T) {
 			wantAOI: pkBlock("Blk", `<Parameter Name="At" TagType="Base" DataType="LINT" Usage="Input"/>`, local), typ: "Blk", packed: "[1,5,-9,[7,8]]", named: pkStruct("Blk", date("&lt;Date/Time value is out of range>")),
 			reset: "t1: its locals start at the new definition (in its locals " + moved + ") and it holds a date out of range, which the controller's export does not spell, so its running value is lost"},
 		{name: "a block that only refers to it", have: pkPanel(3), want: pkPanel(4), haveAOI: pkBlock("Blk", inout, ""), wantAOI: pkBlock("Blk", inout, ""), typ: "Blk", packed: "[1,5]", named: lvl},
-		{name: "a protected block that uses it", have: pkPanel(3), want: pkPanel(4),
-			haveAOI: `<EncodedData EncodedType="AddOnInstructionDefinition" Name="Blk"><Dependencies><Dependency Type="DataType" Name="Panel"/></Dependencies></EncodedData>`,
-			wantAOI: `<EncodedData EncodedType="AddOnInstructionDefinition" Name="Blk"><Dependencies><Dependency Type="DataType" Name="Panel"/></Dependencies></EncodedData>`,
-			typ:     "Blk", packed: "[1,5,[7,8]]", named: lvl,
-			reset: "t1: " + moved + ", and it holds Blk data, which is not known to be whole by name, so its running value is lost"},
+		{name: "a block with a local whose type has another name and other bits", have: pkInner("Inner", 3), want: pkInner("Inner2", 4),
+			haveAOI: pkBlock("Blk", "", `<LocalTag Name="G" DataType="Inner"/>`), wantAOI: pkBlock("Blk", "", `<LocalTag Name="G" DataType="Inner2"/>`), typ: "Blk", packed: "[1,5,[7,8]]", named: lvl,
+			fresh: "t1: parameters kept, locals start at the new definition (in its locals Inner2 is packed otherwise than on the controller)"},
+		{name: "and the controller has the new name too", have: pkInner("Inner", 3) + pkInner("Inner2", 4), want: pkInner("Inner2", 4),
+			haveAOI: pkBlock("Blk", "", `<LocalTag Name="G" DataType="Inner"/>`), wantAOI: pkBlock("Blk", "", `<LocalTag Name="G" DataType="Inner2"/>`), typ: "Blk", packed: "[1,5,[7,8]]", named: lvl,
+			fresh: "t1: parameters kept, locals start at the new definition (in its locals Inner2 is packed otherwise than on the controller)"},
+		{name: "a local whose type has another name alone", have: pkInner("Inner", 3), want: pkInner("Inner2", 3),
+			haveAOI: pkBlock("Blk", "", `<LocalTag Name="G" DataType="Inner"/>`), wantAOI: pkBlock("Blk", "", `<LocalTag Name="G" DataType="Inner2"/>`), typ: "Blk", packed: "[1,5,[7,8]]", named: lvl},
+		{name: "a block's block with such a local, under another name itself", have: pkInner("Inner", 3), want: pkInner("Inner2", 4),
+			haveAOI: pkBlock("In", "", `<LocalTag Name="G" DataType="Inner"/>`) + pkBlock("Blk", "", `<LocalTag Name="I" DataType="In"/>`),
+			wantAOI: pkBlock("In2", "", `<LocalTag Name="G" DataType="Inner2"/>`) + pkBlock("Blk", "", `<LocalTag Name="I" DataType="In2"/>`), typ: "Blk", packed: "[1,5,[1,5,[7,8]]]", named: lvl,
+			fresh: "t1: parameters kept, locals start at the new definition (in its locals Inner2 is packed otherwise than on the controller)"},
+		{name: "an array of blocks with such a local", have: pkInner("Inner", 3), want: pkInner("Inner2", 4),
+			haveAOI: pkBlock("Blk", "", `<LocalTag Name="G" DataType="Inner"/>`), wantAOI: pkBlock("Blk", "", `<LocalTag Name="G" DataType="Inner2"/>`), typ: "Blk", attrs: `Dimensions="1"`, packed: "[[1,5,[7,8]]]",
+			named: `<Array DataType="Blk" Dimensions="1"><Element Index="[0]">` + lvl + `</Element></Array>`,
+			reset: "t1: its locals start at the new definition (in its locals Inner2 is packed otherwise than on the controller) and the controller's export does not carry its parameters apart from them, so its running value is lost"},
+		{name: "a block with such a local in a structure", have: pkInner("Inner", 3) + pkType("Line", pkMember("B", "Blk")), want: pkInner("Inner2", 4) + pkType("Line", pkMember("B", "Blk")),
+			haveAOI: pkBlock("Blk", "", `<LocalTag Name="G" DataType="Inner"/>`), wantAOI: pkBlock("Blk", "", `<LocalTag Name="G" DataType="Inner2"/>`), typ: "Line", packed: "[[1,5,[7,8]]]",
+			named: pkStruct("Line", `<StructureMember Name="B" DataType="Blk"/>`),
+			reset: "t1: Inner2 is packed otherwise than on the controller, and the controller's export has the locals of the Blk in it in the packed data alone, so its running value is lost"},
+
+		{name: "another size of a hidden array", have: pkPanel(3, strings.Replace(pkMember("Raw", "DINT", "hidden"), `"0"`, `"2"`, 1)), want: pkPanel(3, strings.Replace(pkMember("Raw", "DINT", "hidden"), `"0"`, `"4"`, 1)), packed: "[7,8,[1,2]]", named: p1(""),
+			reset: "t1: " + moved + ", and Panel.Raw is hidden, so the controller's export has it in the packed data alone, so its running value is lost"},
+		{name: "a member's type in another case", have: pkPanel(3), want: strings.Replace(pkPanel(3), `"SINT"`, `"sint"`, 1), packed: "[7,8]", named: p1("")},
+		{name: "a hidden member only the project has", have: pkPanel(3), want: pkPanel(3, pkMember("Raw", "DINT", "hidden")), packed: "[7,8]", named: p1(""),
+			reset: "t1: " + moved + ", and the project's Panel has the hidden member Raw, which the controller's has not, so its running value is lost"},
+
+		{name: "a protected block that uses it", have: pkPanel(3), want: pkPanel(4), haveAOI: pkProtected, wantAOI: pkProtected, typ: "Blk", packed: "[1,5,[7,8]]", named: lvl,
+			fresh: "t1: parameters kept, locals not sent, so they should start at the definition, which is not measured for a protected block (in what the protected block Blk uses, " + moved + ")"},
+		{name: "a protected block that uses nothing packed otherwise", have: pkPanel(3), want: pkPanel(3), haveAOI: pkProtected, wantAOI: pkProtected, typ: "Blk", packed: "[1,5,[7,8]]", named: lvl},
+		{name: "a protected block whose data lacks a parameter", have: pkPanel(3), want: pkPanel(4), haveAOI: pkProtected, wantAOI: pkProtected, typ: "Blk", packed: "[1,5,[7,8]]",
+			named: pkStruct("Blk", `<DataValueMember Name="Go" DataType="BOOL" Value="1"/>`),
+			reset: "t1: in what the protected block Blk uses, " + moved + ", and the controller's export does not show every parameter of it, so its running value is lost"},
+		{name: "a protected block that states no parameter", have: pkPanel(3), want: pkPanel(4), haveAOI: pkNoParams, wantAOI: pkNoParams, typ: "Blk", packed: "[1,5,[7,8]]", named: lvl,
+			reset: "t1: in what the protected block Blk uses, " + moved + ", and the controller's export does not show every parameter of it, so its running value is lost"},
+		{name: "a protected block with no data by name", have: pkPanel(3), want: pkPanel(4), haveAOI: pkProtected, wantAOI: pkProtected, typ: "Blk", packed: "[1,5,[7,8]]",
+			reset: "t1: in what the protected block Blk uses, " + moved + ", and the controller's export does not show every parameter of it, so its running value is lost"},
+		{name: "an array of protected blocks", have: pkPanel(3), want: pkPanel(4), haveAOI: pkProtected, wantAOI: pkProtected, typ: "Blk", attrs: `Dimensions="1"`, packed: "[[1,5,[7,8]]]",
+			named: `<Array DataType="Blk" Dimensions="1"><Element Index="[0]">` + lvl + `</Element></Array>`,
+			reset: "t1: in what the protected block Blk uses, " + moved + ", and the controller's export does not show every parameter of it, so its running value is lost"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if c.typ == "" {
@@ -206,6 +255,32 @@ func TestKeepValuesOfATypePackedOtherwise(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The plan names each type the download writes over with another layout: the
+// count of logic differences does not have it. One whose members changed is
+// a difference of its own, and one of one side alone is dropped or new.
+func TestPlanNamesATypePackedOtherwise(t *testing.T) {
+	parse := func(types string) *l5x.File {
+		f, err := l5x.Parse([]byte(pkDoc(types, "", "")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	more := func(name, member string) string { return pkType(name, pkMember(member, "DINT")) }
+	have := parse(pkPanel(3) + pkInner("Same", 3) + pkInner("Alone", 3) + more("Grown", "A"))
+	want := parse(pkPanel(4) + pkInner("Same", 3) + pkInner("New", 4) + pkType("Grown", pkMember("A", "DINT"), pkMember("B", "DINT")))
+	p := makePlan(planInput{gen: want, before: have, genRaw: []byte("<a/>"), o: Options{ResetValues: true}})
+	p.Diffs = []string{}
+	got := strings.Join(p.Lines(), "\n")
+	const line = "data type Panel: packed otherwise than on the controller, and the download writes the project's layout over it"
+	if !slices.Equal(p.Repacked, []string{"Panel"}) || !strings.Contains(got, line+"\n  logic: 0 difference(s)") {
+		t.Errorf("repacked = %q, want Panel; the plan:\n%s", p.Repacked, got)
+	}
+	if p := makePlan(planInput{gen: have, before: have, genRaw: []byte("<a/>")}); len(p.Repacked) > 0 {
+		t.Errorf("repacked = %q for the controller's own types", p.Repacked)
 	}
 }
 
