@@ -581,6 +581,7 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile
 				rec.Vars[strings.ToLower(d.Name)] = true
 			}
 		}
+		im.noteLiteralNames(sc.owner, p)
 		pf := progFile{File: file, Program: prog.Name, Routine: r.Name, At: at[strings.ToLower(r.Name)]}
 		if order != nil && !calls(order, r.Name) {
 			pf.Unscheduled = true
@@ -657,6 +658,7 @@ func (im *importer) declareUnused(sc *scope, tags []*l5x.Tag, p *pou, unit strin
 		}
 		added = true
 	}
+	im.noteLiteralNames(sc.owner, p) // a tag no rung names is declared too
 	return added
 }
 
@@ -856,6 +858,7 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 		// all the same: declared, as a ladder instruction's is.
 		im.declareUnused(sc, a.LocalTags, p, "statement")
 		p.markGap()
+		im.noteLiteralNames(owner, p)
 		im.addLib(im.fileName(p.name, ".st"), p.stSource(logic.Text))
 		return
 	}
@@ -863,6 +866,7 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 		fl := im.lowerFBD(sc, logic, p)
 		// The same for a local tag no block or wire names.
 		im.declareUnused(sc, a.LocalTags, p, "block")
+		im.noteLiteralNames(owner, p)
 		if p.gap != "" {
 			fl.refused = append(fl.refused, p.gap)
 		}
@@ -884,6 +888,7 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 	// same: declared, as a program's is (#1877).
 	im.declareUnused(sc, a.LocalTags, p, "rung")
 	p.markGap()
+	im.noteLiteralNames(owner, p)
 	file := im.addLib(im.fileName(p.name, ".ld"), p.source(im.ldPragma()))
 	im.ladders = append(im.ladders, ladderFile{file, sc.owner, p})
 }
@@ -1018,6 +1023,57 @@ func firstLine(s string) string {
 
 var identRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_]*)`)
 
+// literalTagsNamed lists the tags named TRUE or FALSE (any case) that ST text
+// names by a bare name, once each, as the text spells them first: a name
+// after a dot is a member, and a string or a comment names nothing.
+func literalTagsNamed(sc *scope, text string) []string {
+	var out []string
+	seen := map[string]bool{}
+	toks, _ := tokens(text)
+	for i, t := range toks {
+		if t.Type != st.TokenTrue && t.Type != st.TokenFalse {
+			continue
+		}
+		qualified := i > 1 && toks[i-1].Type == st.TokenDot && qualifiedBy(text, toks[i-2])
+		if i > 0 && toks[i-1].Type == st.TokenDot && !qualified {
+			continue // a member (`\Prog.True`, a program's tag, is not one)
+		}
+		k := strings.ToLower(t.Literal)
+		if !seen[k] && (qualified || sc.lookup(t.Literal) != nil) {
+			seen[k] = true
+			out = append(out, t.Literal)
+		}
+	}
+	return out
+}
+
+// noteLiteralNames says, once for each name a pou declares, which of the pou's names are a tag
+// called TRUE or FALSE that came in escaped (True_): a program's tag, a
+// block's local or parameter, in a body of any language.
+func (im *importer) noteLiteralNames(owner string, p *pou) {
+	for _, d := range p.decls {
+		if k := strings.ToLower(d.Name); k != "true_" && k != "false_" || im.litNoted[owner+"|"+k] {
+			continue
+		}
+		if im.litNoted == nil {
+			im.litNoted = map[string]bool{}
+		}
+		im.litNoted[owner+"|"+strings.ToLower(d.Name)] = true
+		im.proj.note(owner, -1, "true-false-tag-name", fmt.Sprintf("tag %s comes in as %s: TRUE and FALSE are literals in nautilus, so `naut logix write` refuses that name until the tag is renamed (in Logix, then export again)", strings.TrimSuffix(d.Name, "_"), d.Name))
+	}
+}
+
+// qualifiedBy says the token is the program name of a `\Prog.Tag`.
+func qualifiedBy(text string, t st.Token) bool {
+	return t.Off > 0 && t.Off <= len(text) && text[t.Off-1] == '\\'
+}
+
+// literalTagWhy is why a routine, or an FBD sheet, that names a tag called TRUE
+// or FALSE is not carried.
+func literalTagWhy(name, where, what string) string {
+	return fmt.Sprintf("%s is a tag, and %s names it: Logix reads the tag there, and nautilus's TRUE and FALSE are the literals, so the %s is not carried; rename the tag in Logix and export again", name, where, what)
+}
+
 // lowerST declares what an ST routine refers to. The text is carried as
 // written but for the string instructions, a string's .LEN and the REAL
 // stored into an integer, which Logix spells otherwise (strings.go, each
@@ -1029,6 +1085,13 @@ func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 	renames := map[string]string{} // by lower-cased name: Logix names ignore case
 	spelled := map[string]string{} // the first spelling of each
 	refused := false
+	// A tag called TRUE or FALSE: Logix's ST reads the tag where nautilus's
+	// reads the literal, so the text cannot be carried (measured: with a tag
+	// True at 0, `y := True` gave 0).
+	for _, n := range literalTagsNamed(sc, r.Text) {
+		refused = true
+		im.proj.note(sc.owner, -1, "true-false-tag", literalTagWhy(n, "the ST text", "routine"))
+	}
 	rewritten, rw := im.rewriteST(sc, r.Text)
 	for _, m := range identRe.FindAllStringSubmatch(rewritten, -1) {
 		name := m[1]
@@ -1037,6 +1100,11 @@ func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 			continue
 		}
 		seen[k] = true
+		if k == "true" || k == "false" {
+			// The literal: the import's own spelling of a BOOL's 1 and 0, or
+			// the text's (a tag of that name was refused above). Never a tag.
+			continue
+		}
 		f := sc.lookup(name)
 		if f == nil {
 			continue
