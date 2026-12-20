@@ -179,14 +179,26 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 			}
 		}
 		marked := false
-		if len(bad) == 0 && checks < selfCheckPasses {
+		if len(bad) == 0 {
+			// every lowering the import keeps is checked; from the last of the
+			// passes on, what a check finds is kept as Logix text or a comment
+			// and marks its routine, so none is left unchecked and unmarked
 			checks++
 			found, routines := im.selfCheck()
 			maps.Copy(bad, found)
-			if checks == selfCheckPasses { // the last: what it found stays so
-				for r, why := range found {
-					if f := routines[r.routine]; f == nil || f.quiet {
-						routines[r.routine] = &finding{why: fmt.Sprintf("still after %d checks: %s", checks, why.text), final: true}
+			if checks >= selfCheckPasses {
+				still := map[*l5x.Routine][]int{}
+				for r := range found {
+					still[r.routine] = append(still[r.routine], r.index)
+				}
+				for r, ats := range still {
+					if f := routines[r]; f == nil || f.quiet {
+						sort.Ints(ats)
+						whys := make([]string, len(ats))
+						for i, at := range ats {
+							whys[i] = found[rungAt{r, at}].text
+						}
+						routines[r] = &finding{why: fmt.Sprintf("still after %d checks: %s", selfCheckPasses, strings.Join(whys, "; ")), final: true}
 					}
 				}
 			}

@@ -2,6 +2,7 @@ package importer
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -244,6 +245,154 @@ func TestSelfCheckNoteNeverHidesAFinding(t *testing.T) {
 // The check runs at most three times. A writer that changes one more rung
 // each time leaves the routine not complete after the third: the rungs it
 // changed are kept as Logix text (not ladder a write could send changed),
+// Every lowering the import keeps is checked, the one after the last pass
+// too: what a check finds from the last pass on is kept as Logix text and
+// marks its routine, and the reason names every rung that differs. Here
+// the writer changes a rung of program Main at each of the passes (a
+// cascade), and a rung of program Other only in the lowering after them,
+// as keeping a rung can change how another routine lowers.
+func TestSelfCheckChecksTheLoweringAfterTheLastPass(t *testing.T) {
+	doc := string(miniL5X(selfTags, "XIC(a)OTE(x);", "XIC(b)OTE(y);", "XIC(a)OTE(z);", "XIC(b)OTE(x);"))
+	prog := regexp.MustCompile(`(?s)<Program Name="Main".*?</Program>`).FindString(doc)
+	other := strings.Replace(prog, `<Program Name="Main"`, `<Program Name="Other"`, 1)
+	doc = strings.Replace(doc, prog, prog+"\n"+other, 1)
+	doc = strings.Replace(doc, `<ScheduledProgram Name="Main"/>`, `<ScheduledProgram Name="Main"/>`+"\n"+`<ScheduledProgram Name="Other"/>`, 1)
+	f, err := l5x.Parse([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := map[string]int{}
+	withSeam(t, func(src, block, program string, own map[string]writer.ProgramTag, libs ...string) ([]writer.WrittenRung, []writer.Diag, error) {
+		name := "Main"
+		if strings.Contains(src, "PROGRAM Other") {
+			name = "Other"
+		}
+		calls[name]++
+		kept := map[string]bool{}
+		for _, m := range verbatimRungRe.FindAllStringSubmatch(src, -1) {
+			kept[m[1]] = true
+		}
+		rungs, diags, err := writer.WrittenRungs(src, block, program, own, libs...)
+		change := map[string]int{"Main": 1, "Other": 0}[name] // rungs to change
+		if name == "Main" && calls[name] == selfCheckPasses {
+			change = 2 // the last pass finds two
+		}
+		if name == "Other" && calls[name] > selfCheckPasses {
+			change = 1 // only after the passes
+		}
+		for i := range rungs {
+			if change > 0 && !kept[rungs[i].Source] {
+				rungs[i].Text = strings.Replace(rungs[i].Text, "OTE(", "OTL(", 1)
+				change--
+			}
+		}
+		return rungs, diags, err
+	}, nil)
+	p, err := Import(f, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := map[string]RoutineResult{}
+	for _, r := range p.RoutineResults {
+		results[r.Program] = r
+	}
+	main, oth := results["Main"], results["Other"]
+	if main.Complete || !strings.Contains(strings.Join(main.Reasons, "\n"), "still after 3 checks: rung 2 comes back as XIC(a)OTL(z); rung 3 comes back as XIC(b)OTL(x)") {
+		t.Errorf("Main: %+v", main)
+	}
+	if oth.Complete || !strings.Contains(strings.Join(oth.Reasons, "\n"), "still after 3 checks: rung 0 comes back as XIC(a)OTL(x)") {
+		t.Errorf("Other: %+v (writer calls %v)", oth, calls)
+	}
+	for file, kept := range map[string][]string{"Main.ld": {"r0", "r1", "r2", "r3"}, "Other.ld": {"r0"}} {
+		src := string(p.Files[file])
+		for _, n := range kept {
+			if !strings.Contains(src, "RUNG "+n+" (* @logix verbatim") {
+				t.Errorf("%s rung %s is not kept as Logix text:\n%s", file, n, src)
+			}
+		}
+		if writer.IncompleteImport(src) == nil {
+			t.Errorf("a write of %s is not refused:\n%s", file, src)
+		}
+	}
+}
+
+// One check finds every rung of a routine that comes back changed, so a
+// routine with many is complete, each kept as its Logix text, and the
+// write gives each back as the export has it: three and four of a kind
+// (a rising edge coil nautilus wrote, imported back; XPY; an OSR beside a
+// coil), and all of them in one routine.
+func TestSelfCheckFindsEveryChangedRung(t *testing.T) {
+	edges := func(n int) []string {
+		var b strings.Builder
+		b.WriteString("PROGRAM Main\nVAR_EXTERNAL\n")
+		for i := 0; i < n; i++ {
+			fmt.Fprintf(&b, "    A%d : BOOL;\n    X%d : BOOL;\n", i, i)
+		}
+		b.WriteString("END_VAR\nLD\n")
+		for i := 0; i < n; i++ {
+			fmt.Fprintf(&b, "  RUNG r%d\n    A%d ( P X%d )\n", i, i, i)
+		}
+		b.WriteString("END_LD\nEND_PROGRAM\n")
+		doc, diags, err := writer.Write(b.String(), writer.Options{Controller: "Mini"})
+		if err != nil || len(diags) > 0 {
+			t.Fatal(err, diags)
+		}
+		return regexp.MustCompile(`<!\[CDATA\[([^\]]*)\]\]>`).FindAllString(string(doc), -1)
+	}
+	tags := []string{"a:BOOL", "b:BOOL", "c:BOOL", "d:BOOL", "f:REAL", "g:REAL", "s0:BOOL", "s1:BOOL", "s2:BOOL", "s3:BOOL", "o0:BOOL", "o1:BOOL", "o2:BOOL", "o3:BOOL", "x:BOOL", "y:BOOL"}
+	var rising []string
+	for i := 0; i < 4; i++ {
+		tags = append(tags, fmt.Sprintf("A%d:BOOL", i), fmt.Sprintf("X%d:BOOL", i), fmt.Sprintf("rt_r%d_X%d:BOOL", i, i))
+	}
+	for _, c := range edges(4) {
+		if r := strings.TrimSuffix(strings.TrimPrefix(c, "<![CDATA["), "]]>"); strings.Contains(r, "ONS(") || strings.Contains(r, "OSR(") {
+			rising = append(rising, r)
+		}
+	}
+	if len(rising) != 4 {
+		t.Fatalf("the writer's rising edge coils: %q", rising)
+	}
+	xpy := []string{"XIC(a)XPY(f,2,g)OTE(x);", "XIC(b)XPY(f,3,g)OTE(x);", "XIC(c)XPY(g,2,f)OTE(y);", "XIC(d)XPY(g,3,f)OTE(y);"}
+	osr := []string{"XIC(a)OSR(s0,o0)OTE(y);", "XIC(b)OSR(s1,o1)OTE(y);", "XIC(c)OSR(s2,o2)OTE(y);", "XIC(d)OSR(s3,o3)OTE(y);"}
+	for _, c := range []struct {
+		name  string
+		rungs []string
+	}{
+		{"three rising edge coils", rising[:3]},
+		{"four rising edge coils", rising},
+		{"three XPY", xpy[:3]},
+		{"four XPY", xpy},
+		{"three OSR beside a coil", osr[:3]},
+		{"four OSR beside a coil", osr},
+		{"all of them", append(append(append([]string{}, rising...), xpy...), osr...)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := importMini(t, tags, c.rungs...)
+			if r := mainResult(t, p); !r.Complete {
+				t.Fatalf("want complete: %+v", r)
+			}
+			src := string(p.Files["Main.ld"])
+			for i, rg := range c.rungs {
+				if !strings.Contains(src, fmt.Sprintf("RUNG r%d (* @logix verbatim text: '%s'", i, rg)) {
+					t.Errorf("rung %d is not kept as Logix text:\n%s", i, src)
+				}
+			}
+			if writer.IncompleteImport(src) != nil {
+				t.Errorf("a write of the routine is refused:\n%s", src)
+			}
+			back, diags, err := writer.Write(src, writer.Options{Libs: libsOf(p)})
+			if err != nil || len(diags) > 0 {
+				t.Fatalf("write refused: %v %v", err, diags)
+			}
+			for _, rg := range c.rungs {
+				if !strings.Contains(string(back), "<![CDATA["+rg+"]]>") {
+					t.Errorf("%s is not written back as the export has it:\n%s", rg, back)
+				}
+			}
+		})
+	}
+}
+
 // and the NOT deployable header refuses any write of it.
 func TestSelfCheckGivesUpAfterThreePasses(t *testing.T) {
 	calls := 0

@@ -196,16 +196,18 @@ func (im *importer) judgeWritten(p *pou, w writer.BlockWrite, bad map[rungAt]*re
 		return
 	}
 	rt := &routine{im: im, sc: p.sc, src: p.src}
-	at, why := rt.writtenBack(p, w.Rungs)
-	if why == "" {
-		return
+	var whole []string // what marks the routine: a rung the next lowering keeps no other way
+	for _, b := range rt.writtenBack(p, w.Rungs) {
+		r := rungAt{p.src, b.at}
+		if _, notLadder := p.notLadder[b.at]; b.at < 0 || notLadder || im.refused[r] != nil {
+			whole = append(whole, b.why)
+			continue
+		}
+		bad[r] = refuse("self-check", "%s", b.why)
 	}
-	r := rungAt{p.src, at}
-	if _, notLadder := p.notLadder[at]; notLadder || im.refused[r] != nil {
-		found[p.src] = &finding{why: why, final: true}
-		return
+	if len(whole) > 0 {
+		found[p.src] = &finding{why: strings.Join(whole, "; "), final: true}
 	}
-	bad[r] = refuse("self-check", "%s", why)
 }
 
 // blockOwn reports a refusal of the writer's that is another block's own,
@@ -233,12 +235,23 @@ type checkRung struct {
 
 var sourceRungRe = regexp.MustCompile(`^r(\d+)`)
 
+// blame is a source rung that does not come back as the export has it,
+// and why; at is -1 when no source rung can be named (a routine with none
+// the writer could write).
+type blame struct {
+	at  int
+	why string
+}
+
 // writtenBack compares the rungs the writer made of p, written, with the
-// routine's rungs the import did not keep as comments, in order. It is the
-// index of the source rung to refuse and why, or "" when they say the same.
-// Each source rung comes back as one written rung that is the same, or as
-// the writer's split of it (splitBack).
-func (rt *routine) writtenBack(p *pou, written []writer.WrittenRung) (int, string) {
+// routine's rungs the import did not keep as comments, in order: every
+// source rung that does not come back the same, and why. Each source rung
+// comes back as one written rung that is the same, or as the writer's
+// split of it (peelBack). After one that comes back changed, the
+// comparison goes on past what the writer made of it, so one check finds
+// every such rung and the pass limit bounds only what keeping one changes
+// in another; after one the writer writes elsewhere, it stops there.
+func (rt *routine) writtenBack(p *pou, written []writer.WrittenRung) []blame {
 	sp := rt.newSpeller(p.src)
 	byNumber := map[int]int{}
 	var src []checkRung
@@ -271,8 +284,19 @@ func (rt *routine) writtenBack(p *pou, written []writer.WrittenRung) (int, strin
 		out[k] = newCheckRung(at, sp.respell(terms))
 		out[k].raw = w.Text
 	}
+	number := func(i int) int { return p.src.Rungs[i].Number }
+	var blames []blame
+	blamed := map[int]bool{}
+	add := func(at int, why string) {
+		blamed[at] = true
+		blames = append(blames, blame{at, why})
+	}
 	s, w := 0, 0
 	for s < len(src) && w < len(out) {
+		if at := out[w].at; at >= 0 && blamed[at] {
+			w++ // the writer's form of a rung already found, written elsewhere
+			continue
+		}
 		if sameRung(src[s].text, out[w].text) {
 			s, w = s+1, w+1
 			continue
@@ -281,27 +305,42 @@ func (rt *routine) writtenBack(p *pou, written []writer.WrittenRung) (int, strin
 			s, w = s+1, w+k
 			continue
 		}
-		break
+		here := src[s].at
+		switch at := out[w].at; {
+		case at >= 0 && at != here:
+			// the writer writes another rung where this one stood: this one
+			// is written elsewhere, or not at all, and what follows may hold
+			// it, so nothing past it is judged until it is kept (the next check)
+			add(here, fmt.Sprintf("rung %d does not come back where it stood: the Logix writer writes rung %d there, as %s", number(here), number(at), out[w].raw))
+			return blames
+		case at < 0:
+			add(here, fmt.Sprintf("rung %d comes back as %s", number(here), out[w].raw))
+			w++
+		default:
+			add(here, fmt.Sprintf("rung %d comes back as %s", number(here), out[w].raw))
+			for w < len(out) && out[w].at == here {
+				w++ // the rest of what the writer made of it
+			}
+		}
+		s++
 	}
-	number := func(i int) int { return p.src.Rungs[i].Number }
-	switch {
-	case s == len(src) && w == len(out):
-		return -1, ""
-	case w == len(out):
-		return src[s].at, fmt.Sprintf("rung %d does not come back from the Logix writer", number(src[s].at))
-	case s == len(src):
+	for ; s < len(src); s++ {
+		if !blamed[src[s].at] {
+			add(src[s].at, fmt.Sprintf("rung %d does not come back from the Logix writer", number(src[s].at)))
+		}
+	}
+	for ; w < len(out); w++ {
 		at := out[w].at
-		if at < 0 {
+		if at >= 0 && blamed[at] {
+			continue
+		}
+		if at < 0 && len(src) > 0 {
 			at = src[len(src)-1].at
 		}
-		return at, fmt.Sprintf("the Logix writer writes %s after the last rung", out[w].raw)
+		blames = append(blames, blame{at, fmt.Sprintf("the Logix writer writes %s after the last rung", out[w].raw)})
+		break
 	}
-	if at := out[w].at; at >= 0 && at != src[s].at {
-		// the writer writes another rung where this one stood: this one
-		// is written elsewhere, or not at all
-		return src[s].at, fmt.Sprintf("rung %d does not come back where it stood: the Logix writer writes rung %d there, as %s", number(src[s].at), number(at), out[w].raw)
-	}
-	return src[s].at, fmt.Sprintf("rung %d comes back as %s", number(src[s].at), out[w].raw)
+	return blames
 }
 
 func newCheckRung(at int, terms []l5x.Term) checkRung {

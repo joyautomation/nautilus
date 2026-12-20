@@ -14,8 +14,9 @@ import (
 // edges so (rt_r3_x_2 on rung 3, its one edge, which the writer names
 // rt_r3_x, and rt_r3_x on rung 6). Then the import's self-check finds the
 // bit renamed (a bit with state: class 2b) and keeps that rung as its
-// Logix text, and the other keeps its marker: every rung is written back
-// as the export has it. Either way the routine is complete and its write
+// Logix text; the one check finds the other's bit renamed too, its marker
+// lost to the first in that lowering, and keeps it as well: every rung is
+// written back as the export has it. Either way the routine is complete and its write
 // is never refused. An edge whose storage its header carries (a
 // person's bit) takes no generated name, so it never costs a marker.
 func TestEdgeRungMarkerNeverClashes(t *testing.T) {
@@ -35,7 +36,7 @@ func TestEdgeRungMarkerNeverClashes(t *testing.T) {
 			[]string{"XIC(x)ONS(rt_r3_x)OTE(d);"}},
 		{"the export's repeat suffix on a rung's one edge, and the name it loses to on a later rung",
 			rungs("XIC(x)ONS(rt_r3_x_2)OTE(c);", "XIC(a)OTE(z);", "XIC(a)OTE(z);", "XIC(x)ONS(rt_r3_x)OTE(d);"),
-			[]string{"RUNG r3 (* @logix verbatim text: 'XIC(x)ONS(rt_r3_x_2)OTE(c);', operands: 'x, rt_r3_x_2, c', reason: 'self-check: rung 3 comes back as XIC(x)ONS(rt_r3_x)OTE(c)' *)", "RUNG r6 (* @logix edge-rung r3 *)"}, nil,
+			[]string{"RUNG r3 (* @logix verbatim text: 'XIC(x)ONS(rt_r3_x_2)OTE(c);', operands: 'x, rt_r3_x_2, c', reason: 'self-check: rung 3 comes back as XIC(x)ONS(rt_r3_x)OTE(c)' *)", "RUNG r6 (* @logix verbatim text: 'XIC(x)ONS(rt_r3_x)OTE(d);', operands: 'x, rt_r3_x, d', reason: 'self-check: rung 6 comes back as XIC(x)ONS(rt_r6_x)OTE(d)' *)"}, nil,
 			[]string{"XIC(x)ONS(rt_r3_x_2)OTE(c);", "XIC(x)ONS(rt_r3_x)OTE(d);"}},
 		{"two later rungs that both name r3: the first keeps it",
 			rungs("XIC(a)OTE(z);", "XIC(x)ONS(rt_r3_x)OTE(c);", "XIC(a)OTE(z);", "XIC(x)ONS(rt_r3_x_2)OTE(d);"),
@@ -43,7 +44,7 @@ func TestEdgeRungMarkerNeverClashes(t *testing.T) {
 			[]string{"XIC(x)ONS(rt_r3_x)OTE(c);", "XIC(x)ONS(rt_r3_x_2)OTE(d);"}},
 		{"a marker on a rung's edge coil and the rung it names, with an edge on that tag",
 			rungs("XIC(x)ONS(rt_r3_x_2)OTE(c);", "XIC(a)[OSR(rt_r3_x,x) ,OTE(e) ];"),
-			[]string{"RUNG r3 (* @logix verbatim text: 'XIC(x)ONS(rt_r3_x_2)OTE(c);', operands: 'x, rt_r3_x_2, c', reason: 'self-check: rung 3 comes back as XIC(x)ONS(rt_r3_x)OTE(c)' *)", "RUNG r4 (* @logix edge-rung r3 *)"}, nil,
+			[]string{"RUNG r3 (* @logix verbatim text: 'XIC(x)ONS(rt_r3_x_2)OTE(c);', operands: 'x, rt_r3_x_2, c', reason: 'self-check: rung 3 comes back as XIC(x)ONS(rt_r3_x)OTE(c)' *)", "RUNG r4 (* @logix verbatim text: 'XIC(a)[OSR(rt_r3_x,x) ,OTE(e) ];', operands: 'a, rt_r3_x, x, e', reason: 'self-check: rung 4 comes back as XIC(a)[OSR(rt_r4_x,x) ,OTE(e) ]' *)"}, nil,
 			[]string{"XIC(x)ONS(rt_r3_x_2)OTE(c);", "XIC(a)[OSR(rt_r3_x,x) ,OTE(e) ];"}},
 		// the rung the marker names has its own edge on x, its storage
 		// a person's bit the header carries: no clash, the marker stays
