@@ -463,7 +463,8 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile
 			im.starts[prog.Name] = starts
 		} else {
 			for _, t := range prog.Tags {
-				if starts[strings.ToLower(t.Name)] {
+				// (An idle timer's loss is said by noteLostPresets.)
+				if starts[strings.ToLower(t.Name)] && !strings.EqualFold(t.DataType, "TIMER") {
 					im.proj.note(prog.Name, -1, "init", t.Name+" ("+logixTypeOf(t)+"): the export's start values are not carried, as "+why+"; the tag starts at zero")
 				}
 			}
@@ -1200,6 +1201,12 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 		if blockType != "" && blockType != "TON" {
 			return false
 		}
+		p.declare(decl{Name: f.name, Type: "TON", Section: "VAR_EXTERNAL"})
+		return true
+	}
+	if up == "TIMER" && f.tag != nil && f.dims == "" && f.ext && blockType == "" && sc != nil && sc.promoted != "" && sc.only[strings.ToLower(f.tag.Name)] && sc.local[strings.ToLower(f.tag.Name)] == f.tag {
+		// An idle timer the program's start values made a tag of the project
+		// (idleTimer): a global TON in the tag file, named <Program>_<Tag>.
 		p.declare(decl{Name: f.name, Type: "TON", Section: "VAR_EXTERNAL"})
 		return true
 	}

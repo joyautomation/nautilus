@@ -21,13 +21,46 @@ import (
 // one, whose export value is not all at its type's start.
 func (im *importer) promotedStructs(prog *l5x.Program) map[string]bool {
 	var out map[string]bool
+	var seen *lostSeen
+	// The names of the program's own tags, lower-cased: <Program>_<Tag> must
+	// not be one of them (any type, any case).
+	own := map[string]bool{}
+	ladder := true // an ST or FBD program types a TON FBD_TIMER, which has no init:
 	for _, t := range prog.Tags {
-		if t.AliasFor != "" || !(im.types[l5x.Ident(t.DataType)] || im.plainArray(t)) || isZero(t.Value) {
+		own[strings.ToLower(l5x.Ident(t.Name))] = true
+	}
+	for _, r := range prog.Routines {
+		ladder = ladder && r.Type == "RLL"
+	}
+	for _, t := range prog.Tags {
+		if t.AliasFor != "" || isZero(t.Value) {
+			continue
+		}
+		if !(im.types[l5x.Ident(t.DataType)] || im.plainArray(t)) {
+			// A plain TIMER no rung runs has no call to carry its PRE: it
+			// is a tag of the project, with the init: a controller TON has.
+			if seen == nil {
+				seen = seenIn(prog.Routines)
+			}
+			if !ladder || !im.idleTimer(t, seen) {
+				continue
+			}
+		}
+		if o := own[strings.ToLower(l5x.Ident(prog.Name)+"_"+l5x.Ident(t.Name))]; o {
+			// <Program>_<Tag> is the name of a tag of the program: the two
+			// would be one declaration, so the tag stays the program's VAR.
+			if strings.EqualFold(t.DataType, "TIMER") {
+				continue // noteLostPresets says what is lost
+			}
+			im.proj.note(prog.Name, -1, "init", fmt.Sprintf("%s (%s): the export's start values are not carried, because %s_%s is the name of another tag of the program; rename one of them in Logix and export again", t.Name, logixTypeOf(t), l5x.Ident(prog.Name), l5x.Ident(t.Name)))
 			continue
 		}
 		if c := im.ctrl[strings.ToLower(l5x.Ident(prog.Name)+"_"+l5x.Ident(t.Name))]; c != nil {
 			// <Program>_<Tag> is a controller tag's name: the tag stays the
 			// program's VAR, as it was, with its rungs.
+			if strings.EqualFold(t.DataType, "TIMER") {
+				continue // noteLostPresets says what is lost
+			}
 			im.proj.note(prog.Name, -1, "init", fmt.Sprintf("%s (%s): the export's start values are not carried, because %s_%s is a controller tag's name (%s); rename one of them in Logix and export again", t.Name, logixTypeOf(t), l5x.Ident(prog.Name), l5x.Ident(t.Name), c.Name))
 			continue
 		}
@@ -44,6 +77,17 @@ func (im *importer) promotedStructs(prog *l5x.Program) map[string]bool {
 		out[strings.ToLower(t.Name)] = true
 	}
 	return out
+}
+
+// idleTimer reports a program's plain (not array) TIMER that nothing runs or
+// names, whose state is a TON's (timerInit has a form for it) and not at zero.
+func (im *importer) idleTimer(t *l5x.Tag, s *lostSeen) bool {
+	k := strings.ToLower(t.Name)
+	if !strings.EqualFold(t.DataType, "TIMER") || t.Dimensions != "" || s.skip[k] || s.textIds[k] || len(s.run[k]) > 0 {
+		return false
+	}
+	_, why := timerInit(t.Value)
+	return why == ""
 }
 
 // plainArray reports an array tag of an elementary type: its values are in the

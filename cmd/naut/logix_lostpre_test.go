@@ -143,6 +143,14 @@ func TestLogixImportNotesTheTimerPresetsNothingCarries(t *testing.T) {
 					rows = append(rows, row{"plain not run, ACC non-zero", []int{2000}, 7, "XIC(Go)OTE(Out);", []string{"PRE=2000 (no TON, TOF or CTU runs it); ACC=7"}})
 				}
 			}
+			for i := range rows {
+				// A program's plain TIMER no rung runs is a tag of the project,
+				// a TON with an init:, so its PRE is carried (a COUNTER has no
+				// such form, and is still noted).
+				if scope == "prog" && typ == "TIMER" && strings.HasPrefix(rows[i].name, "plain ") && rows[i].name != "plain run" {
+					rows[i].want = nil
+				}
+			}
 			for _, r := range rows {
 				r := r
 				t.Run(scope+" "+typ+" "+r.name, func(t *testing.T) {
@@ -218,5 +226,41 @@ func TestLogixImportNotesALongTimerArrayBriefly(t *testing.T) {
 	said, _ := capture(t, func() int { return runLogix([]string{"import", "--project", filepath.Join(dir, "mini"), up}) })
 	if want := "PRE[0]=100, [1]=200, [2]=300, [3]=400, [4]=500, [5]=600, [6]=700, [7]=800 and 4 more"; !strings.Contains(said, want) || strings.Contains(said, "[8]=900") {
 		t.Errorf("want %q and no ninth element:\n%s", want, said)
+	}
+}
+
+// A program's plain TIMER no rung runs is a tag of the project, a TON with
+// the init: a controller TON has (PT, ET), declared VAR_EXTERNAL, so the write
+// gives the controller its PRE and ACC back. Where it cannot be a tag of the
+// project (a second program), the note says the PRE is lost.
+func TestLogixImportCarriesAnIdleProgramTimer(t *testing.T) {
+	src := lostL5X(true, lostPlain("Tp", "TIMER", 2000, 7), "XIC(Go)OTE(Out);|XIC(Tp.DN)OTE(Out2);")
+	proj, _, said := progScopeImport(t, src)
+	tags := readText(t, filepath.Join(proj, "tags", "logix.yaml"))
+	if !strings.Contains(tags, "name: Main_Tp, role: state, type: TON, init: { ET: 7, PT: 2000 }") {
+		t.Errorf("the tag file lacks the timer:\n%s", tags)
+	}
+	if strings.Contains(said, lostNote) {
+		t.Errorf("a note where the PRE is carried:\n%s", said)
+	}
+	f := progScopeWrite(t, proj)
+	v, ok := programTagValue(f, "Tp")
+	m, _ := v.(map[string]any)
+	if !ok || m["PRE"] != int64(2000) || m["ACC"] != int64(7) {
+		t.Errorf("program tag Tp = %#v", v)
+	}
+
+	// A second program: the tag cannot go back, and the note says so.
+	two := strings.Replace(src, "</Programs>", `<Program Name="Aux" TestEdits="false" MainRoutineName="MainRoutine" Disabled="false" UseAsFolder="false">
+<Routines><Routine Name="MainRoutine" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text><![CDATA[OTE(Out);]]></Text></Rung></RLLContent></Routine></Routines>
+</Program>
+</Programs>`, 1)
+	two = strings.Replace(two, `<ScheduledProgram Name="Main"/>`, `<ScheduledProgram Name="Main"/><ScheduledProgram Name="Aux"/>`, 1)
+	proj2, _, said2 := progScopeImport(t, two)
+	if tags := readText(t, filepath.Join(proj2, "tags", "logix.yaml")); strings.Contains(tags, "Main_Tp") {
+		t.Errorf("promoted in a project of two programs:\n%s", tags)
+	}
+	if !strings.Contains(said2, "Tp (TIMER): the export's PRE=2000 (no TON, TOF or CTU runs it) "+lostNote) || strings.Count(said2, "Tp (TIMER)") != 1 {
+		t.Errorf("want the one lost-PRE note:\n%s", said2)
 	}
 }
