@@ -771,6 +771,12 @@ logix-download-alias). Before its tag:
     nobody measured (of a produced or consumed tag, a block instance, a MESSAGE,
     a program parameter, or with comments of its own on an I/O point) is still
     refused, by name.
+  - **A Logix download of such a project with a new tag goes through.** On a
+    38.11 controller it always ended at the read-back, nothing sent, because
+    Logix writes `OpcUaAccess="None"` on the new tag.
+  - **`naut logix diff` calls an alias tag the same when only the controller gives
+    it a `DataExchangeId`** (it says EQUIVALENT-TEXT, and did say CHANGED): Logix
+    gives an alias one when it imports it.
   - **It also takes a routine that names only the target of an alias with
     comments of its own** (on a bit or a member). Such a download used to end at
     the read-back, nothing sent, with "its Comments changed". One case stays

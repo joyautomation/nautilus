@@ -70,6 +70,23 @@ func loseAliasComments(doc, scope, name string) string {
 	})
 }
 
+// logixOwn is a tag the project did not have before, as Logix makes it: it
+// writes OPC UA access off, and gives an alias an id.
+func logixOwn(el, name string) string {
+	own := ""
+	if !strings.Contains(el, "OpcUaAccess=") {
+		own += ` OpcUaAccess="None"`
+	}
+	if strings.Contains(el, `TagType="Alias"`) && !strings.Contains(el, "DataExchangeId=") {
+		own += ` DataExchangeId="{` + name + `}"`
+	}
+	i := strings.Index(el, ">")
+	if el[i-1] == '/' {
+		i--
+	}
+	return el[:i] + own + el[i:]
+}
+
 func baseTag(name, dt, l5k string) string {
 	return fmt.Sprintf(`<Tag Name="%s" TagType="Base" DataType="%s" Constant="false" ExternalAccess="Read/Write">
 <Data Format="L5K">
@@ -389,6 +406,52 @@ func TestReadBackRefusesAChangedAlias(t *testing.T) {
 				t.Errorf("err %v, %d download(s); want %q", err, called(f, "/download"), tc.says)
 			}
 		})
+	}
+}
+
+// What Logix gives a new tag on import is taken as the plan's; anything else
+// it does to one is not. The next plan of the project, which states no id, has
+// nothing to send.
+func TestDownloadTakesWhatLogixGivesANewTag(t *testing.T) {
+	c := aliasCase{ctl: ctlAB, newCtl: aliasTag("n1", "A", "") + baseTag("n2", "DINT", "5"), body: "n2 := n1;"}
+	f, rep, _, _, err := c.run(t, nil)
+	if err != nil || !rep.Verified {
+		t.Fatal(err)
+	}
+	for _, w := range []string{`AliasFor="A" ExternalAccess="Read/Write" OpcUaAccess="None" DataExchangeId="{n1}"`, `<Tag Name="n2" TagType="Base" DataType="DINT" Constant="false" ExternalAccess="Read/Write" OpcUaAccess="None"`} {
+		if !strings.Contains(string(f.running), w) {
+			t.Fatalf("the controller holds no %s", w)
+		}
+	}
+	in := ontoIn(c.doc(true), ontoBase(t, string(f.running), c.doc(true)))
+	in.Upload, in.Online = f.running, true
+	p, err := PlanOnto(in)
+	if err != nil || !p.Empty() || len(p.Refusals)+len(p.Differing)+len(p.NotSent) != 0 {
+		t.Errorf("the next plan: %v, refusals %q, differing %v, not sent %v", err, p.Refusals, p.Differing, p.NotSent)
+	}
+	for name, tc := range map[string]struct{ old, new, says string }{
+		"access for OPC UA": {`OpcUaAccess="None"`, `OpcUaAccess="Read Only"`, "tag n2: it has a OpcUaAccess (Read Only) it did not have"},
+		"another attribute": {` DataExchangeId="{n1}"`, ` DataExchangeId="{n1}" CanForce="true"`, "tag n1: it has a CanForce (true) it did not have"},
+		"an id on no alias": {`ExternalAccess="Read/Write" OpcUaAccess="None">` + "\n<Data", `ExternalAccess="Read/Write" OpcUaAccess="None" DataExchangeId="{x}">` + "\n<Data", "tag n2: it has a DataExchangeId ({x}) it did not have"},
+		"its target":        {`AliasFor="A"`, `AliasFor="B"`, "tag n1: its AliasFor changed (A → B)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _, _, _, err := c.run(t, func(doc []byte) []byte {
+				out := strings.Replace(string(doc), tc.old, tc.new, 1)
+				if out == string(doc) {
+					t.Errorf("no %q to change", tc.old)
+				}
+				return []byte(out)
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.says) || called(f, "/download") != 0 {
+				t.Errorf("err %v; want %q", err, tc.says)
+			}
+		})
+	}
+	// An id the plan states is the project's to keep.
+	c.newCtl = strings.Replace(c.newCtl, `AliasFor="A"`, `AliasFor="A" DataExchangeId="{mine}"`, 1)
+	if f, _, _, _, err := c.run(t, func(doc []byte) []byte { return []byte(strings.Replace(string(doc), "{mine}", "{other}", 1)) }); err == nil || !strings.Contains(err.Error(), "its DataExchangeId changed ({mine} → {other})") || called(f, "/download") != 0 {
+		t.Errorf("another id than the plan's: %v", err)
 	}
 }
 

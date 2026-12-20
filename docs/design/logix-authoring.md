@@ -2928,7 +2928,10 @@ the online edit, the editor and the download are to use the same plan.
   and an `OpcUaInfo` for no port are what Studio v38 writes into every export.
   Measured on a 5580 (38.11, 2026-12-16): a project imported without them comes
   back with exactly these values. The diff calls an item that differs in their
-  presence alone EQUIVALENT-TEXT and says so; the plan does not list it.
+  presence alone EQUIVALENT-TEXT and says so; the plan does not list it. An alias
+  tag's `DataExchangeId` that only the upload has is judged the same way: Logix
+  gives an alias one when it imports it without (the same controller,
+  2026-12-20). Two different ones, and one only the project has, are a change.
 - **`<Dependencies>` is derived.** An export lists in each type and Add-On
   Instruction the ones it uses. Measured on the same controller: a project
   imported without the lists comes back with them. The diff leaves a list out
@@ -3057,6 +3060,9 @@ refuses it).
   the upload's, so the upload may be at most 15 minutes old, checked when the
   plan is confirmed and again right before the send; connections drop; the
   prescan runs.
+- A new tag is compared with what Logix makes of it: `OpcUaAccess="None"` and an
+  alias's `DataExchangeId`, which the import gives it, are taken from the built
+  copy as the plan's, and the verify then holds the controller to them.
 - A block setting on a tag that no changed routine names rides with an
   unchanged routine that names it, sent as the controller has it, and the plan
   says which.

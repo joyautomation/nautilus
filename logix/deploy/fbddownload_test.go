@@ -80,7 +80,7 @@ func fbdOverwriteDoc(t *testing.T, doc, partial []byte) []byte {
 			if one.MatchString(inner) {
 				inner = one.ReplaceAllLiteralString(inner, tg)
 			} else {
-				inner += tg + "\n"
+				inner += logixOwn(tg, name) + "\n"
 			}
 		}
 		return region[:loc[2]] + inner + region[loc[3]:]

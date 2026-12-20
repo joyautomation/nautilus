@@ -312,6 +312,9 @@ func RunProjectDownload(ctx context.Context, o Options, e ProjectDownload) (*Rep
 		return done(err)
 	}
 	keep(rep.Controller+".built.L5X", builtRaw)
+	if expected, err = p.withLogixOwn(expected, builtRaw); err != nil {
+		return done(err)
+	}
 	notes, err := projectReadBack(expected, builtRaw, p)
 	if err != nil {
 		var rb *ReadBackError
@@ -774,6 +777,54 @@ func routinePartial(ef *l5x.File, program string, body []byte, ctlKeys, progKeys
 	w(`</Controller>`)
 	w(`</RSLogix5000Content>`)
 	return b.Bytes(), nil
+}
+
+// withLogixOwn is the plan's document with what Logix itself gives a new tag
+// when it imports one, as the built copy has it: OpcUaAccess="None", and an
+// alias's DataExchangeId (measured on an emulated 5580, 38.11, 2026-12-20).
+// The plan states neither, and the controller is to hold them from then on.
+// Any other value, and any other attribute, stays a difference.
+func (p *OntoPlan) withLogixOwn(expected, built []byte) ([]byte, error) {
+	if len(p.tags) == 0 {
+		return expected, nil
+	}
+	es, err := tagSpans(expected)
+	if err != nil {
+		return nil, err
+	}
+	bs, err := tagSpans(built)
+	if err != nil {
+		return nil, fmt.Errorf("the built project's export: %w", err)
+	}
+	made := map[string]xml.StartElement{}
+	for _, s := range bs {
+		if _, isNew := p.tags[s.key]; isNew {
+			if made[s.key], _, err = openTag(built[s.start:s.end]); err != nil {
+				return nil, err
+			}
+		}
+	}
+	elems := map[string][]byte{}
+	for _, s := range es {
+		got, ok := made[s.key]
+		if !ok {
+			continue
+		}
+		el := expected[s.start:s.end]
+		want, rest, err := openTag(el)
+		if err != nil {
+			return nil, err
+		}
+		var own []byte
+		if attrOf(want, "OpcUaAccess") == "" && attrOf(got, "OpcUaAccess") == "None" {
+			own = append(own, ` OpcUaAccess="None"`...)
+		}
+		if id := attrOf(got, "DataExchangeId"); id != "" && attrOf(want, "DataExchangeId") == "" && attrOf(want, "TagType") == "Alias" {
+			own = append(append(append(own, ` DataExchangeId="`...), id...), '"')
+		}
+		elems[s.key] = slices.Concat(el[:len(el)-len(rest)], own, rest)
+	}
+	return spliceTags(expected, es, elems), nil
 }
 
 // projectReadBack compares the built copy with the plan's document: every
