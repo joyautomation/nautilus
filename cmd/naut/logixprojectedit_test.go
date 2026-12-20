@@ -334,6 +334,22 @@ func TestLogixOnlineProjectTable(t *testing.T) {
 		editProject(t, proj, "Line_Calc.st", "Extra : DINT;", "Extra : ARRAY[0..1] OF DINT;")
 		editProject(t, proj, "Line_Calc.st", "> Extra", "> Extra[0]")
 	}
+	// inBase rewrites the project's base as JSON, by key.
+	inBase := func(change func(map[string]any)) func(*testing.T, string) {
+		return func(t *testing.T, proj string) {
+			editFile(t, filepath.Join(proj, deploy.BaseName), func(s string) string {
+				var b map[string]any
+				if err := json.Unmarshal([]byte(s), &b); err != nil {
+					t.Fatal(err)
+				}
+				change(b)
+				out, _ := json.Marshal(b)
+				return string(out)
+			})
+		}
+	}
+	sentBefore := inBase(func(b map[string]any) { b["sentTags"] = []string{"Line.Extra"} })
+	noTagRecord := inBase(func(b map[string]any) { delete(b, "controllerTags"); delete(b, "controllerRoutines") })
 	// measured opens the online allowlist for a DINT of an ST routine.
 	measured := func(t *testing.T, _ string) {
 		old := onlineNewTags
@@ -386,6 +402,8 @@ func TestLogixOnlineProjectTable(t *testing.T) {
 		{name: "a new tag, measured", setup: edits{newTag, newInit, measured}, upload: up, more: []string{"--routine", "Line/Calc"}, sent: "Calc", made: `<Tag Name="Extra" TagType="Base" DataType="DINT"`, says: []string{"tags to add:\n  Line.Extra\n      DINT\n      made by this edit, := 500\n", "done and verified"}},
 		{name: "a new tag, measured, not named", setup: edits{newTag, measured}, upload: up, sent: "Calc", made: `<Tag Name="Extra" TagType="Base" DataType="DINT"`, says: []string{"made by this edit, := 0"}},
 		{name: "a new array, measured", setup: edits{newTag, newArray, measured}, upload: up, more: []string{"--routine", "Line/Calc"}, code: 1, says: []string{"tag Line.Extra\n      not on the controller, and an online edit does not make it (it is an array)", "a download is needed"}},
+		{name: "a new tag sent before, measured", setup: edits{newTag, measured, sentBefore}, upload: up, more: []string{"--routine", "Line/Calc"}, code: 1, says: []string{"tag Line.Extra\n      not on the controller\n      the last write held it too: if that was loaded, it was deleted on the controller since\n", "a download is needed"}},
+		{name: "a new tag, measured, no record of the tags", setup: edits{newTag, measured, noTagRecord}, upload: up, more: []string{"--routine", "Line/Calc"}, code: 1, says: []string{"tag Line.Extra\n      not on the controller\n      this project has no record of the controller's tags at the import", "a download is needed"}},
 		{name: "a new tag of another routine, measured", setup: edits{newTag, ladder, measured}, upload: up, more: []string{"--routine", "Line/Ladder"}, sent: "Ladder", says: []string{"tag Line.Extra\n      not on the controller\n"}},
 		{name: "a new tag of another routine", setup: edits{newTag, ladder}, upload: up, more: []string{"--routine", "Line/Ladder"}, sent: "Ladder", says: []string{"tag Line.Extra\n      not on the controller"}},
 		{name: "the main routine", setup: edits{dispatcher}, upload: up, code: 1, says: []string{"Line/MainRoutine is the main routine nautilus writes", "a download is needed"}},
