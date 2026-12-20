@@ -41,10 +41,10 @@ func TestSpliceMade(t *testing.T) {
 `+madeExtra+"\n<Tag Name=\"Old\"") || strings.Count(string(got), "<Data ") != 1 {
 		t.Errorf("the program's Extra is not the plan's element:\n%s", got)
 	}
-	if _, err := spliceMade([]byte(madePartial), map[string][]byte{"line/other": []byte(madeExtra)}); err == nil || !strings.Contains(err.Error(), "the plan makes tag line.other, and the online edit does not name it") {
+	if _, err := spliceMade([]byte(madePartial), map[string][]byte{"line/other": []byte(madeExtra)}); err == nil || !strings.Contains(err.Error(), "the plan makes tag line.other, and the online edit does not name it: not sent, a download is needed") {
 		t.Errorf("a made tag the partial lacks: %v", err)
 	}
-	if _, err := spliceMade([]byte(madePartial), map[string][]byte{"line/extra": []byte(strings.Split(madeExtra, "\n")[0] + "\n</Tag>")}); err == nil || !strings.Contains(err.Error(), "tag line.extra would be made without its data, so at 0: not sent") {
+	if _, err := spliceMade([]byte(madePartial), map[string][]byte{"line/extra": []byte(strings.Split(madeExtra, "\n")[0] + "\n</Tag>")}); err == nil || !strings.Contains(err.Error(), "tag line.extra would be made without its data, so at 0: not sent, a download is needed") {
 		t.Errorf("a made tag without data: %v", err)
 	}
 	// A rung of the partial that gives the timer another preset.
@@ -178,8 +178,8 @@ func TestPresetsAgree(t *testing.T) {
 	for name, c := range map[string]struct{ el, rung, err string }{
 		"from the data":     {madeTimer("NewT", "60000", "0"), "TON(NewT,?,?);", ""},
 		"the same in both":  {madeTimer("NewT", "60000", "0"), "XIC(B)TON(NewT,60000,0);", ""},
-		"another in text":   {madeTimer("NewT", "60000", "0"), "XIC(B)TON(newt, 600000, 0);", "tag P.NewT is made with PRE 60000, and a rung gives it 600000 in its text: not sent"},
-		"a counter":         {strings.ReplaceAll(madeTimer("NewC", "100", "0"), "TIMER", "COUNTER"), "CTU(NewC,5,0);", "tag P.NewC is made with PRE 100, and a rung gives it 5 in its text: not sent"},
+		"another in text":   {madeTimer("NewT", "60000", "0"), "XIC(B)TON(newt, 600000, 0);", "tag P.NewT is made with PRE 60000, and a rung gives it 600000 in its text: not sent; give the rung the same preset, or download"},
+		"a counter":         {strings.ReplaceAll(madeTimer("NewC", "100", "0"), "TIMER", "COUNTER"), "CTU(NewC,5,0);", "tag P.NewC is made with PRE 100, and a rung gives it 5 in its text: not sent; give the rung the same preset, or download"},
 		"a tag there, bare": {`<Tag Name="NewT" TagType="Base" DataType="TIMER" Constant="false" ExternalAccess="Read/Write"/>`, "TON(NewT,600000,0);", ""},
 	} {
 		err := presetsAgree(madeDoc(c.el, c.rung, ""))

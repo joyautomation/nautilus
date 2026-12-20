@@ -1351,11 +1351,14 @@ another routine. Those stay listed as not sent, with the reason. A new program t
 with the name of a controller tag is refused when something else in the program
 means the controller's (an alias, another routine, a MESSAGE's configuration, a
 routine naut cannot read), and when the routine you send read the controller's
-tag until now: give the new tag another name, or download.
+tag until now: give the new tag another name, or download. A routine you do not
+send counts by its text on the controller, even if its file now declares the
+program's tag: an online edit does not bind it again.
 
 After the import, the new tag must hold what was sent. If a routine writes it, the
 value read is printed and not compared, except a preset (`PRE`) that no logic
-writes. A preset that logic changes otherwise than by a move or an assignment into
+writes and a function block's input that no wire drives (a math block's
+`SourceB`, say). An input a wire drives is printed and not compared. A preset that logic changes otherwise than by a move or an assignment into
 `.PRE` (an ADD into it, say) reads as not written, so the result is unknown. The
 type must be the one sent in every case: a tag that was there already keeps its
 own type and value without a word from Logix. Any other difference makes the result
@@ -1427,7 +1430,9 @@ and build it, and then:
 - with `--online` (for a project with several Logix routines, see
   [above](#online-edit-of-one-routine)), replaces the routine's rungs in the running program and
   finalizes them, leaving the controller in its mode. It is refused when
-  the tag set changed, because an online edit cannot create tags; an
+  the tag set changed, because this edit of one routine creates no tags
+  (an online edit of a recorded project can make a new program tag, see
+  above); an
   alias moved to another target (`alias:` in `nautilus.yaml`) counts, as
   Studio cannot change an alias online either. It never
   writes a value: what it sends names the tags without their initial

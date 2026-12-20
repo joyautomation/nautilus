@@ -136,9 +136,9 @@ func spliceMade(partial []byte, made map[string][]byte) ([]byte, error) {
 		name := strings.Replace(strings.TrimPrefix(k, "/"), "/", ".", 1)
 		switch {
 		case !found[k]:
-			return nil, fmt.Errorf("the plan makes tag %s, and the online edit does not name it: not sent", name)
+			return nil, fmt.Errorf("the plan makes tag %s, and the online edit does not name it: not sent, a download is needed", name)
 		case !bytes.Contains(made[k], []byte("<Data")): // Echo, 2026-12-20
-			return nil, fmt.Errorf("tag %s would be made without its data, so at 0: not sent", name)
+			return nil, fmt.Errorf("tag %s would be made without its data, so at 0: not sent, a download is needed", name)
 		}
 	}
 	if err := presetsAgree(out); err != nil {
@@ -186,7 +186,8 @@ func (p *OntoPlan) hidingOnline(uf *l5x.File, l *layout, made, prog, tag, ctl st
 }
 
 // madeValues reads each tag the plan made after the edit: its type as sent,
-// and its value unless a routine writes it, but for a preset no logic writes.
+// and its value unless a routine writes it, but for a preset no logic writes
+// and a block's input no wire drives.
 // said is what verify prints, bad what puts the edit in doubt.
 func (p *OntoPlan) madeValues(expected, after []byte) (said, bad []string, err error) {
 	if len(p.Tags) == 0 {
@@ -329,7 +330,7 @@ func presetsAgree(partial []byte) error {
 				for _, g := range r.Rungs {
 					for _, m := range re.FindAllStringSubmatch(g.Text, -1) {
 						if ok && m[1] != "?" && m[1] != pre {
-							return fmt.Errorf("tag %s.%s is made with PRE %s, and a rung gives it %s in its text: not sent", pg.Name, t.Name, pre, m[1])
+							return fmt.Errorf("tag %s.%s is made with PRE %s, and a rung gives it %s in its text: not sent; give the rung the same preset, or download", pg.Name, t.Name, pre, m[1])
 						}
 					}
 				}

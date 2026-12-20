@@ -624,7 +624,28 @@ Before its tag:
 
 After that release, remove this paragraph.
 
-logix-online-new-program-tag: an online edit of a recorded project (`naut logix deploy --online`, the editor's online plan) can make a new program tag of the sent routine's own program, one the routine names, with its initial value, but only for a type and routine language measured on a controller (`onlineNewTags` in cmd/naut: in this release a DINT, TIMER or COUNTER of a ladder routine and an FBD_TIMER or FBD_MATH block's tag; every other new tag still needs a download, as before). Verify then compares the new tag's type and value. The plan's text and its refusals changed: a new tag the edit does not make is listed under NOT sent with why, and the refusal reads "not on the controller, and this online edit does not make it". A new program tag named like a controller tag is now also refused when a routine of the program naut cannot read, a MESSAGE's configuration, or the sent routine itself read the controller's tag. Controller tags, arrays, aliases, constants, data-type and Add-On Instruction instances are never made online; a tag the edit made stays on the controller when the edit is taken back in Studio, and nothing deletes one online. Remove this line after that release.
+logix-online-new-program-tag: an online edit of a recorded project (`naut logix
+deploy --online`, the editor's online plan) can make a new program tag. It must be
+a tag of the sent routine's own program, and the routine must name it. It goes
+with its initial value. Only a type and routine language measured on a
+controller qualifies (`onlineNewTags` in cmd/naut). In this release that is a
+DINT, TIMER or COUNTER of a ladder routine, and an FBD_TIMER or FBD_MATH block's
+tag. Every other new tag still needs a download, as before.
+
+Verify then compares the new tag's type. It compares the value too, unless a
+routine writes the tag. A preset no logic writes, and a block's input no wire
+drives, are compared all the same.
+
+The plan's text and its refusals changed. A new tag the edit does not make is
+listed under NOT sent with why. The refusal reads "not on the controller, and
+this online edit does not make it". A new program tag named like a controller
+tag is refused when something else of the program reads the controller's tag.
+That is a routine not sent (by its text on the controller, whatever its file
+declares), a routine naut cannot read, a MESSAGE's configuration, or the sent
+routine itself. Controller tags, arrays, aliases, constants, data-type and
+Add-On Instruction instances are never made online. A tag the edit made stays
+on the controller when the edit is taken back in Studio. Nothing deletes one
+online. Remove this paragraph after that release.
 
 ## Guard rails
 
