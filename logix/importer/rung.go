@@ -960,7 +960,7 @@ func (rt *routine) writtenAhead(i, j int, inst, operand string) bool {
 			ins = append(ins, in)
 		}
 	}
-	return l5x.NamesTag(ins, operand, rt.aliasNames, rt.stores) != nil
+	return l5x.NamesTag(ins, operand, rt.aliasOf, rt.stores) != nil
 }
 
 // edgeWrittenAhead reports that the rungs after edge helper rung i, up to
@@ -973,7 +973,7 @@ func (rt *routine) edgeWrittenAhead(i int, q, x string) bool {
 	for k := i + 1; k < len(rt.rungs) && k <= i+8; k++ {
 		for _, in := range l5x.Instrs(rt.rungs[k].terms) {
 			if len(in.Args) > 0 && strings.EqualFold(in.Args[0], q) {
-				return l5x.NamesTag(ins, x, rt.aliasNames, rt.stores) != nil
+				return l5x.NamesTag(ins, x, rt.aliasOf, rt.stores) != nil
 			}
 			ins = append(ins, in)
 		}
@@ -1534,7 +1534,7 @@ func (rt *routine) outputCopy(from int, terms []l5x.Term, body []string, copy []
 		}
 		held := aoiEnableOut(a) && rt.im.stopsPower(terms[:k])
 		out, target, ok := l5x.ReadOutputCopy(a, in.Args[0], copy, held)
-		if !ok || rt.copiedLate(terms[k+1:], in, target) || rt.readAhead(terms[k+1:], ahead, target) {
+		if !ok || rt.copiedLate(terms[k+1:], in, out, target) || rt.readAhead(terms[k+1:], ahead, target) {
 			continue
 		}
 		ref, err := rt.ref(target, "")
@@ -1563,10 +1563,10 @@ func (rt *routine) readAhead(after []l5x.Term, ahead map[string][]*l5x.Instr, ta
 		if len(in.Args) == 0 {
 			continue
 		}
-		if blockInstr[strings.ToUpper(in.Mnemonic)] && l5x.NamesTag(ahead[instKey(in.Args[0])], target, rt.aliasNames, nil) != nil {
+		if blockInstr[strings.ToUpper(in.Mnemonic)] && l5x.NamesTag(ahead[instKey(in.Args[0])], target, rt.aliasOf, nil) != nil {
 			return true
 		}
-		if e := rt.edges[strings.ToLower(in.Args[0])]; e != "" && l5x.NamesTag([]*l5x.Instr{{Mnemonic: "XIC", Args: []string{e[1:]}}}, target, rt.aliasNames, nil) != nil {
+		if e := rt.edges[strings.ToLower(in.Args[0])]; e != "" && l5x.NamesTag([]*l5x.Instr{{Mnemonic: "XIC", Args: []string{e[1:]}}}, target, rt.aliasOf, nil) != nil {
 			return true
 		}
 	}
@@ -1575,10 +1575,11 @@ func (rt *routine) readAhead(after []l5x.Term, ahead map[string][]*l5x.Instr, ta
 
 // copiedLate reports that a copy made after the rung is not one made at the
 // call: what follows the call on the rung names the target by any road
-// (l5x.NamesTag), or calls the same instance again.
-func (rt *routine) copiedLate(after []l5x.Term, call *l5x.Instr, target string) bool {
+// (l5x.NamesTag), stores into the output it copies, or calls the same
+// instance again.
+func (rt *routine) copiedLate(after []l5x.Term, call *l5x.Instr, out, target string) bool {
 	ins := l5x.Instrs(after)
-	return l5x.NamesTag(ins, target, rt.aliasNames, nil) != nil ||
+	return l5x.NamesTag(ins, target, rt.aliasOf, nil) != nil || l5x.NamesTag(ins, call.Args[0]+"."+out, rt.aliasOf, rt.stores) != nil ||
 		slices.ContainsFunc(ins, func(in *l5x.Instr) bool {
 			return strings.EqualFold(in.Mnemonic, call.Mnemonic) && len(in.Args) > 0 && strings.EqualFold(in.Args[0], call.Args[0])
 		})

@@ -11,13 +11,13 @@ import (
 func lateRung(t *testing.T, rung, next string, aliases map[string]string) []Diag {
 	t.Helper()
 	vars := "q : Tally; q2 : Tally; p : Plain; g : Gate; t : TOF; t2 : TON; k : CTU; t3 : TONR;"
-	src := "PROGRAM P\nVAR_EXTERNAL A, B, F, Y : BOOL; C, D, R, i : DINT; Arr : ARRAY [0..3] OF DINT; CA : DINT; END_VAR\n" +
+	src := "PROGRAM P\nVAR_EXTERNAL A, B, F, Y : BOOL; C, D, R, i, Wd : DINT; Arr : ARRAY [0..3] OF DINT; CA, SA : DINT; S, S2 : St; Sa : ARRAY [0..3] OF St; END_VAR\n" +
 		"VAR " + vars + " END_VAR\nLD\n  RUNG r\n    " + rung + "\n"
 	if next != "" {
 		src += "  RUNG r2\n    " + next + "\n"
 	}
 	src += "END_LD\nEND_PROGRAM\n"
-	opts := Options{Controller: "T", Libs: []string{heldLib}, Aliases: aliases, ExportDate: "(pinned)"}
+	opts := Options{Controller: "T", Libs: []string{heldLib, "TYPE St : STRUCT a : DINT; b : DINT; END_STRUCT; END_TYPE\n"}, Aliases: aliases, ExportDate: "(pinned)"}
 	_, whole, err := Write(src, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -49,10 +49,17 @@ func TestRungOrderRefused(t *testing.T) {
 		{"a second call's input", "A " + q + "N => C) q2:Tally(Req => R, Limit := C)", "and Tally(q2,C,R), later on this rung"},
 		{"past a coil", "A " + q + "N => C) ( Y ) GT(C, 1) ( F )", "and GT(C,1), later on this rung"},
 		{"a branch after the call", "A " + q + "N => C, Pass => B) [ B | GT(C, 1) ] ( Y )", "later on this rung"},
-		{"an element of the target's array", "A " + q + "N => Arr[1]) GT(Arr[2], 1) ( Y )", "and GT(Arr[2],1), later on this rung, names Arr[1]"},
+		{"an element of the target's array at an index a tag gives", "A " + q + "N => Arr[1]) GT(Arr[i], 1) ( Y )", "and GT(Arr[i],1), later on this rung, names Arr[1]"},
+		{"the structure the target sits in", "A " + q + "N => S.a) { S2 := S }", "later on this rung, names S.a"},
+		{"the element the target sits in", "A " + q + "N => Sa[1].a) { S2 := Sa[1] }", "later on this rung, names Sa[1].a"},
+		{"the word a copied bit sits in", "A " + q + "Pass => Wd.0) GT(Wd, 1) ( Y )", "and GT(Wd,1), later on this rung, names Wd.0"},
+		{"the member an alias stands for", "A " + q + "N => SA) GT(S.a, 1) ( Y )", "and GT(S.a,1), later on this rung, names SA (an alias of S.a)"},
+		{"the copied member stored into", "A " + q + "N => C) { q.N := 0 } ( Y )", "q copies its N to C on a rung after this one, and MOVE(0,q.N), later on this rung, writes q.N: the controller copies that write to C, nautilus the call's value; write q.N on a rung after this one"},
+		{"the copied member a second call's output", "A " + q + "N => C) q2:Tally(Req => q.N) ( Y )", "and Tally(q2,q2.Limit,q.N), later on this rung, writes q.N"},
+		{"a counter's count stored into", "A k:CTU(PV := 1, CV => C) { k.CV := 0 } ( Y )", "and MOVE(0,k.ACC), later on this rung, writes k.ACC"},
 		{"an array the target indexes", "A " + q + "N => i) GT(Arr[i], 1) ( Y )", "and GT(Arr[i],1), later on this rung, names i"},
 		{"an alias of the target", "A " + q + "N => C) GT(CA, 1) ( Y )", "and GT(CA,1), later on this rung, names C"},
-		{"the alias copied, the tag read", "A " + q + "N => CA) GT(C, 1) ( Y )", "and GT(C,1), later on this rung, names CA"},
+		{"the alias copied, the tag read", "A " + q + "N => CA) GT(C, 1) ( Y )", "and GT(C,1), later on this rung, names CA (an alias of C)"},
 		{"a timer's elapsed time", "A t2:TON(PT := T#5s, ET => C) GT(C, 1000) ( Y )", "t2 copies its ET to C"},
 		{"a timer's done bit", "A t2:TON(PT := T#5s, Q => B) B ( Y )", "t2 copies its Q to B"},
 		{"a counter's count on its continuation", "A k:CTU(PV := 3, CV => C) GT(C, 1) ( Y )", "k copies its CV to C"},
@@ -68,7 +75,7 @@ func TestRungOrderRefused(t *testing.T) {
 		{"the block's member read ahead of the write", "k.Q { D := 5 } k:CTU(PV := D) ( Y )", "the rung MOVE(D,k.PRE) runs ahead of this one and reads D, which MOVE(5,D) writes earlier on this rung"},
 		{"a required output written ahead of a preset", "A q:Tally(Req => D, Limit := 2) k:CTU(PV := D) ( Y )", "the rung MOVE(D,k.PRE) runs ahead of this one and reads D, which Tally(q,2,D) writes earlier on this rung"},
 	} {
-		got := fmt.Sprint(lateRung(t, c.rung, "", map[string]string{"CA": "C"}))
+		got := fmt.Sprint(lateRung(t, c.rung, "", map[string]string{"CA": "C", "SA": "S.a"}))
 		if !strings.Contains(got, c.want) || !strings.Contains(got, "[logix/rung-order]") {
 			t.Errorf("%s: want %q, got %s", c.name, c.want, got)
 		}
@@ -77,13 +84,19 @@ func TestRungOrderRefused(t *testing.T) {
 	if !strings.Contains(got, "the controller runs it with C as it was before the call, nautilus with the call's new value; read q.N there, or C on a rung after this one") {
 		t.Errorf("want the way out, got %s", got)
 	}
+	got = fmt.Sprint(lateRung(t, "A "+q+"N => C) { C := 0 }", "", nil))
+	if !strings.Contains(got, "nautilus with the call's new value; write C on a rung after this one") {
+		t.Errorf("want the way out of a write, got %s", got)
+	}
 }
 
 // Ahead of the call both see the target before the copy; the block's own
 // member is the call's value on both; a later rung runs after the copy on
 // both, reading or writing; the call's own inputs and its own reset are read
 // at the call in nautilus, before the copy, as on the controller; a preset
-// read ahead, or written after its block, runs in the same order on both.
+// read ahead, or written after its block, runs in the same order on both;
+// another member, bit or literal element than the target is other storage,
+// and the reset of a block called ahead of the call reads at that call.
 func TestRungOrderPasses(t *testing.T) {
 	const q = "q:Tally(Req => R, "
 	for _, c := range []struct{ name, rung, next string }{
@@ -99,8 +112,15 @@ func TestRungOrderPasses(t *testing.T) {
 		{"a preset written after its block", "A k:CTU(PV := D) { D := 5 }", ""},
 		{"an element the preset's source indexes, written ahead", "A { Arr[D] := 5 } k:CTU(PV := D) ( Y )", ""},
 		{"an input of a call ahead of a preset", "A " + q + "Limit := D) k:CTU(PV := D) ( Y )", ""},
+		{"a preset copied after its block", "A k:CTU(PV := D) " + q + "N => D) ( Y )", ""},
+		{"another member of the structure", "A " + q + "N => S.a) GT(S.b, 1) ( Y )", ""},
+		{"another bit of the word", "A " + q + "Pass => Wd.0) Wd.1 ( Y )", ""},
+		{"another literal element", "A " + q + "N => Arr[1]) GT(Arr[2], 1) ( Y )", ""},
+		{"another member than the one an alias stands for", "A " + q + "N => SA) GT(S.b, 1) ( Y )", ""},
+		{"the reset of a block called ahead", "A k:CTU(PV := 3, R := B) " + q + "Pass => B) ( Y )", ""},
+		{"another member of the instance stored into", "A " + q + "N => C) { q.Limit := 0 } ( Y )", ""},
 	} {
-		if d := lateRung(t, c.rung, c.next, map[string]string{"CA": "C"}); len(d) > 0 {
+		if d := lateRung(t, c.rung, c.next, map[string]string{"CA": "C", "SA": "S.a"}); len(d) > 0 {
 			t.Errorf("%s: %v", c.name, d)
 		}
 	}

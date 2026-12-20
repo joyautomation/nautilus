@@ -1,6 +1,7 @@
 package writer
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/ir"
@@ -14,7 +15,9 @@ import (
 //   - an output copy (`Out => t`, copyAfter) runs after the whole rung, so
 //     what runs after the call and names t (a contact or a compare on it, a
 //     box, another call, a coil or the rungs a TOF or CTU continues on) sees
-//     t as it was before the call, where nautilus has copied at the call;
+//     t as it was before the call, where nautilus has copied at the call,
+//     and what stores into the output copied there, after the call, is
+//     what the controller copies;
 //   - a rung set ahead of the rung (a preset MOVE, a TONR's reset, an edge's
 //     one-shot: rungOut.ahead) runs before the whole rung, so a write
 //     earlier on the rung of what it reads, or a copy of it by a call
@@ -53,22 +56,24 @@ func (c *rungCtx) checkLate() bool {
 		}
 	}
 	nMain := len(c.pre) + len(c.segments)
-	// callAt is where the call of inst runs: its instruction ahead of the
-	// copies, not a reset of it
+	// callAt is where the call of inst runs: its last instruction ahead of
+	// the copies, not a reset of it (a call after the one that copies is
+	// refused, calledAgain)
 	callAt := func(inst string) int {
+		at := -1
 		for k, in := range seq {
 			if rungOf[k] < nMain && len(in.Args) > 0 && strings.EqualFold(in.Args[0], inst) && !strings.EqualFold(in.Mnemonic, "RES") {
-				return k
+				at = k
 			}
 		}
-		return -1
+		return at
 	}
-	// ownReset: the post rungs that reset a block (cond RES(inst)), by
-	// the instance, lower case
-	ownReset := map[int]map[string]bool{}
+	// resetOf: the post rungs that reset a block (cond RES(inst)), by
+	// the rung
+	resetOf := map[int]string{}
 	for k, in := range seq {
 		if rungOf[k] >= nMain && strings.EqualFold(in.Mnemonic, "RES") && len(in.Args) == 1 && (k+1 == len(seq) || rungOf[k+1] != rungOf[k]) {
-			ownReset[rungOf[k]] = map[string]bool{strings.ToLower(in.Args[0]): true}
+			resetOf[rungOf[k]] = in.Args[0]
 		}
 	}
 	copyRung := map[int]bool{}
@@ -82,19 +87,47 @@ func (c *rungCtx) checkLate() bool {
 		}
 		// what runs between the call and its copy; the other copy rungs
 		// keep the calls' order, so a second copy to t still lands last,
-		// and the block's own reset is an input of the call, which reads
-		// t before the copy in nautilus too
-		var between []*l5x.Instr
-		for j := k + 1; j < len(seq) && rungOf[j] != nMain+cp.at; j++ {
-			if !copyRung[rungOf[j]] && !ownReset[rungOf[j]][strings.ToLower(cp.inst)] {
+		// and the reset of this block or of one called ahead of it is an
+		// input of that call, which reads t before the copy in nautilus too
+		var between, copied []*l5x.Instr
+		for j := k + 1; j < len(seq); j++ {
+			r := resetOf[rungOf[j]]
+			switch {
+			case rungOf[j] == nMain+cp.at:
+				copied = append(copied, seq[j])
+			case copyRung[rungOf[j]] || r != "" && callAt(r) >= 0 && callAt(r) <= k:
+			default:
 				between = append(between, seq[j])
 			}
 		}
-		if in := l5x.NamesTag(between, cp.target, c.lw.sameTag, nil); in != nil {
-			c.lw.diag(ruleRungOrder, c.r.Line, c.r.Name, "%s copies its %s to %s on a rung after this one, and %s, later on this rung, names %s: "+
-				"the controller runs it with %s as it was before the call, nautilus with the call's new value; read %s.%s there, or %s on a rung after this one",
-				cp.inst, cp.out, cp.target, in, cp.target, cp.target, cp.inst, cp.out, cp.target)
+		if in := l5x.NamesTag(between, cp.target, c.lw.aliasOf, nil); in != nil {
+			by := ""
+			if a := c.lw.aliasOf(cp.target); a != "" {
+				by = " (an alias of " + a + ")"
+			}
+			way := fmt.Sprintf("read %s.%s there, or %s on a rung after this one", cp.inst, cp.out, cp.target)
+			if l5x.NamesTag([]*l5x.Instr{in}, cp.target, c.lw.aliasOf, c.lw.stores) != nil {
+				way = fmt.Sprintf("write %s on a rung after this one", cp.target)
+			}
+			c.lw.diag(ruleRungOrder, c.r.Line, c.r.Name, "%s copies its %s to %s on a rung after this one, and %s, later on this rung, names %s%s: "+
+				"the controller runs it with %s as it was before the call, nautilus with the call's new value; %s",
+				cp.inst, cp.out, cp.target, in, cp.target, by, cp.target, way)
 			return false
+		}
+		// what the copy reads of the block, stored into before the copy:
+		// the controller copies that store, nautilus the call's value
+		for _, in := range copied {
+			for _, a := range in.Args {
+				if b := l5x.OperandTags(a); len(b) == 0 || b[0] != strings.ToLower(cp.inst) {
+					continue
+				}
+				if w := l5x.NamesTag(between, a, c.lw.aliasOf, c.lw.stores); w != nil {
+					c.lw.diag(ruleRungOrder, c.r.Line, c.r.Name, "%s copies its %s to %s on a rung after this one, and %s, later on this rung, writes %s: "+
+						"the controller copies that write to %s, nautilus the call's value; write %s on a rung after this one",
+						cp.inst, cp.out, cp.target, w, a, cp.target, a)
+					return false
+				}
+			}
 		}
 	}
 	for h, pre := range c.pre {
@@ -118,27 +151,25 @@ func (c *rungCtx) checkLate() bool {
 		if at < 0 {
 			continue
 		}
-		own := map[string]bool{}
-		for _, t := range l5x.OperandTags(pre.ahead) {
-			own[t] = true
+		own := ""
+		if b := l5x.OperandTags(pre.ahead); len(b) > 0 {
+			own = b[0]
 		}
 		for _, in := range ins {
 			for _, a := range in.Args {
-				for _, v := range l5x.OperandTags(a) {
-					if own[v] {
-						continue
-					}
-					if w := l5x.NamesTag(seq[end:at], v, c.lw.sameTag, c.lw.stores); w != nil {
-						c.lw.diag(ruleRungOrder, c.r.Line, c.r.Name, "the rung %s runs ahead of this one and reads %s, which %s writes earlier on this rung: "+
-							"the controller reads %s before that write, nautilus after it; set %s on a rung before this one",
-							pre.Text, a, w, a, a)
-						return false
-					}
+				if b := l5x.OperandTags(a); len(b) == 0 || b[0] == own {
+					continue
+				}
+				if w := l5x.NamesTag(seq[end:at], a, c.lw.aliasOf, c.lw.stores); w != nil {
+					c.lw.diag(ruleRungOrder, c.r.Line, c.r.Name, "the rung %s runs ahead of this one and reads %s, which %s writes earlier on this rung: "+
+						"the controller reads %s before that write, nautilus after it; set %s on a rung before this one",
+						pre.Text, a, w, a, a)
+					return false
 				}
 			}
 		}
 		for _, cp := range c.copies {
-			if k := callAt(cp.inst); k >= 0 && k < at && l5x.NamesTag(ins, cp.target, c.lw.sameTag, nil) != nil {
+			if k := callAt(cp.inst); k >= 0 && k < at && l5x.NamesTag(ins, cp.target, c.lw.aliasOf, nil) != nil {
 				c.lw.diag(ruleRungOrder, c.r.Line, c.r.Name, "the rung %s runs ahead of this one and reads %s, which %s copies from its %s earlier on this rung: "+
 					"the controller reads %s before the call, nautilus after it; set %s on a rung before this one",
 					pre.Text, cp.target, cp.inst, cp.out, cp.target, cp.target)
@@ -164,28 +195,9 @@ func (lw *lowered) stores(in *l5x.Instr) []string {
 	return l5x.Written(in)
 }
 
-// sameTag gives the names one controller tag has, lower case: b, the tag
-// an alias of that name stands for (an alias of an alias followed), and
-// every alias of the same tag (the manifest's alias bindings).
-func (lw *lowered) sameTag(b string) []string {
-	resolve := func(n string) string {
-		for range 8 {
-			a, _, ok := ir.Lookup(lw.opts.Aliases, n)
-			if !ok {
-				break
-			}
-			if tags := l5x.OperandTags(a); len(tags) > 0 {
-				n = tags[0]
-			}
-		}
-		return strings.ToLower(n)
-	}
-	root := resolve(b)
-	out := []string{strings.ToLower(b), root}
-	for name := range lw.opts.Aliases {
-		if resolve(name) == root {
-			out = append(out, strings.ToLower(name))
-		}
-	}
-	return out
+// aliasOf is what the manifest binds alias b to, "" for a tag that is no
+// alias.
+func (lw *lowered) aliasOf(b string) string {
+	a, _, _ := ir.Lookup(lw.opts.Aliases, b)
+	return a
 }

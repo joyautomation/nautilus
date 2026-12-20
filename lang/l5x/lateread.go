@@ -2,6 +2,7 @@ package l5x
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -106,37 +107,98 @@ func CallStores(in *Instr, usages []string) []string {
 	return out
 }
 
-// NamesTag is the first of ins that names tag t, nil for none: by any road,
-// a member, bit or element of it, the whole of it, an index into it at any
-// element (in doubt it is the same element), or a tag in t's own index
-// (a write there moves the copy). same gives the names one tag has in the
-// scope, aliases either way, lower case, the name itself among them (nil:
-// a tag has one name). With stores set, only what an instruction may store
-// into counts (Written, CallStores): there an index is read, so only the
-// operand's base tag counts.
-func NamesTag(ins []*Instr, t string, same func(string) []string, stores func(*Instr) []string) *Instr {
-	names := map[string]bool{}
-	for _, b := range OperandTags(t) {
-		names[b] = true
-		if same != nil {
-			for _, n := range same(b) {
-				names[strings.ToLower(n)] = true
-			}
+// Canon is operand with every alias at its head replaced by what it stands
+// for (an alias of an alias followed), lower case. alias gives what a tag
+// is an alias for, "" for a tag that is none (nil: no aliases).
+func Canon(operand string, alias func(string) string) string {
+	op := strings.ToLower(strings.TrimSpace(operand))
+	for range 8 {
+		b := operandIdentRe.FindStringIndex(op)
+		if alias == nil || b == nil || b[0] != 0 {
+			break
+		}
+		a := alias(op[:b[1]])
+		if a == "" {
+			break
+		}
+		op = strings.ToLower(strings.TrimSpace(a)) + op[b[1]:]
+	}
+	return op
+}
+
+var pathPartRe = regexp.MustCompile(`^\.([A-Za-z0-9_]+)|^\[([^\]]*)\]`)
+
+// overlaps reports that two operands, Canon'd, may be the same storage:
+// one tag, and the path of one a prefix of the other's. Two members or
+// bits of other names, or two elements at other literal indexes, are not;
+// an element at an index a tag gives is, in doubt, any element.
+func overlaps(x, y string) bool {
+	bx, by := operandIdentRe.FindStringIndex(x), operandIdentRe.FindStringIndex(y)
+	if bx == nil || by == nil || bx[0] != 0 || by[0] != 0 || x[:bx[1]] != y[:by[1]] {
+		return false
+	}
+	x, y = x[bx[1]:], y[by[1]:]
+	for x != "" && y != "" {
+		px, py := pathPartRe.FindStringSubmatch(x), pathPartRe.FindStringSubmatch(y)
+		if px == nil || py == nil {
+			return true
+		}
+		x, y = x[len(px[0]):], y[len(py[0]):]
+		switch {
+		case px[1] != "" && py[1] != "" && px[1] != py[1]:
+			return false
+		case px[1] == "" && py[1] == "" && literal(px[2]) && literal(py[2]) && strings.ReplaceAll(px[2], " ", "") != strings.ReplaceAll(py[2], " ", ""):
+			return false
 		}
 	}
-	for _, in := range ins {
-		if stores == nil {
-			for _, a := range in.Args {
-				for _, b := range OperandTags(a) {
-					if names[b] {
-						return in
-					}
-				}
+	return true
+}
+
+func literal(index string) bool {
+	return strings.Trim(index, "0123456789, ") == ""
+}
+
+// NamesTag is the first of ins that names operand t, nil for none: by any
+// road, a member, bit or element of it, the structure it sits in, an
+// alias either way (alias, as for Canon), an index that names t's tag, or
+// t's own index's tag (a write there moves the copy). Another member, bit
+// or literal element of one structure is other storage; an element at an
+// index a tag gives may be any. With stores set, only what an instruction
+// may store into counts (Written, CallStores): there an index is read.
+func NamesTag(ins []*Instr, t string, alias func(string) string, stores func(*Instr) []string) *Instr {
+	// tags are an operand's tag and its indexes' tags, aliases followed
+	tags := func(c string) []string {
+		out := OperandTags(c)
+		for k := 1; k < len(out); k++ {
+			if b := OperandTags(Canon(out[k], alias)); len(b) > 0 {
+				out[k] = b[0]
 			}
-			continue
 		}
-		for _, a := range stores(in) {
-			if b := OperandTags(a); len(b) > 0 && names[b[0]] {
+		return out
+	}
+	tc := Canon(t, alias)
+	tt := tags(tc)
+	if len(tt) == 0 {
+		return nil
+	}
+	names := func(a string, indexes bool) bool {
+		ac := Canon(a, alias)
+		at := tags(ac)
+		if len(at) == 0 {
+			return false
+		}
+		if overlaps(tc, ac) || slices.Contains(tt[1:], at[0]) {
+			return true
+		}
+		return indexes && slices.Contains(at[1:], tt[0])
+	}
+	for _, in := range ins {
+		args, indexes := in.Args, true
+		if stores != nil {
+			args, indexes = stores(in), false
+		}
+		for _, a := range args {
+			if names(a, indexes) {
 				return in
 			}
 		}
