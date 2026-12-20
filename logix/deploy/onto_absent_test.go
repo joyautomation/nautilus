@@ -60,3 +60,35 @@ func TestPlanOntoKeepsAModuleOnlyTheProjectHadAtTheImport(t *testing.T) {
 		}
 	}
 }
+
+// Only a module is recorded so. A type only the project holds at the import
+// is not: a write onto the export keeps none of it, and a later write may
+// send a tag or a routine that needs it, so it is refused, as before.
+func TestPlanOntoRefusesATypeOnlyTheProjectHadAtTheImport(t *testing.T) {
+	const udt = `<DataTypes>
+<DataType Name="T" Family="NoFamily" Class="User">
+<Members>
+<Member Name="A" DataType="DINT" Dimension="0" Radix="Decimal" Hidden="false" ExternalAccess="Read/Write"/>
+</Members>
+</DataType>
+</DataTypes>
+`
+	project := strings.Replace(ontoUp, "<Tags/>\n<Programs>", udt+"<Tags/>\n<Programs>", 1)
+	if project == ontoUp {
+		t.Fatal("ontoUp does not have what the fixture edits")
+	}
+	b := ontoBase(t, ontoUp, ontoUp)
+	if err := b.SetDiffering([]byte(ontoUp), []diff.Piece{{XML: []byte(project)}}, diff.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Differing) != 0 {
+		t.Errorf("the import recorded %v, want nothing", b.Differing)
+	}
+	p, err := PlanOnto(OntoInput{Upload: []byte(ontoUp), Pieces: []diff.Piece{{XML: []byte(project)}}, Base: b})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all := strings.Join(p.Refusals, "\n"); !strings.Contains(all, "udt T: ") {
+		t.Errorf("want a refusal of udt T: refusals %q, kept %q", p.Refusals, p.Differing)
+	}
+}

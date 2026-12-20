@@ -77,7 +77,7 @@ type Item struct {
 	// UploadSum and ProjectSum are the fingerprints of the item's two sides,
 	// set by a comparison without values (Options.IgnoreValues) for an item
 	// both sides hold that is no program routine (Fingerprints has those).
-	// For an item only the project holds, UploadSum is AbsentSum. "" when
+	// For a module only the project holds, UploadSum is AbsentSum. "" when
 	// nothing can be claimed about a side.
 	UploadSum, ProjectSum string
 	// OlderProjectSum is ProjectSum of an ST Add-On Instruction body as an
