@@ -198,7 +198,7 @@ func (im *importer) lowerRoutine(sc *scope, r *l5x.Routine, p *pou) {
 		im.proj.note(rt.sc.owner, -1, "reset-res", "counters "+strings.Join(rt.sc.resetRES, ", ")+": reset with RES, which clears the count-up bit too, so on the controller an input still on at the reset counts once more, and in nautilus it does not; @logix reset: RES keeps RES on the way back")
 	}
 	if len(rt.sc.resetAfter) > 0 {
-		im.proj.note(rt.sc.owner, -1, "reset-after", "timers "+strings.Join(rt.sc.resetAfter, ", ")+": reset by their own done bit right after the TON; the done bit is on for one scan in nautilus, which a rung or tool outside this routine reads where the controller never shows it (expected, not measured); @logix reset: after keeps the RES right after the TON on the way back")
+		im.proj.note(rt.sc.owner, -1, "reset-after", "timers "+strings.Join(rt.sc.resetAfter, ", ")+": reset by their own done bit right after the TON; the done bit is on for one scan in nautilus, which a tool outside this routine (an HMI, another task, a message sending the timer) reads where the controller never shows it (expected, not measured); @logix reset: after keeps the RES right after the TON on the way back")
 	}
 	rt.scanPresetWrites()
 	for i, pr := range rt.rungs {
