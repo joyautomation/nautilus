@@ -113,8 +113,10 @@ func TestPlanOntoOnlineRefusesATagThatHides(t *testing.T) {
 		`<Data Format="Message"><MessageParameters MessageType="CIP Data Table Read" RemoteElement="Src" LocalElement="flowalm[0]"/></Data>` + "\n</Tag>\n"
 	for name, c := range map[string]struct {
 		ptags, upMain, extra string // the controller's program
+		side                 string // routine Side, alike on both sides, its file declaring FlowAlm
 		want                 string
 	}{
+		"one not sent, declares it": {upMain: "B := 1;", side: "B := FlowAlm;", want: says + "routine P/Side"},
 		"nobody else names it":     {upMain: "B := 1;"},
 		"the routine read it":      {upMain: "B := FlowAlm;", want: sent},
 		"the routine read it, ci":  {upMain: "B := FLOWALM;", want: sent},
@@ -125,15 +127,22 @@ func TestPlanOntoOnlineRefusesATagThatHides(t *testing.T) {
 		"a MESSAGE of another tag": {ptags: strings.Replace(msg, "flowalm[0]", "B", 1), upMain: "B := 1;"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			up := strings.Replace(hidingDoc(c.ptags, c.upMain, ""), "</Routines>", c.extra+"</Routines>", 1)
+			up := strings.Replace(hidingDoc(c.ptags, c.upMain, c.side), "</Routines>", c.extra+"</Routines>", 1)
 			in := OntoInput{Upload: []byte(up), Base: NewBase(), Only: "P/Main", Online: true, OnlineNew: map[string]bool{"DINT/ST": true}}
 			in.Pieces = []diff.Piece{{XML: []byte(hidingDoc(c.ptags+flow, "FlowAlm := 5;", ""))}}
+			if c.side != "" {
+				in.Pieces = append(in.Pieces, diff.Piece{XML: []byte(hidingDoc(flow, "", c.side))})
+			}
 			sums, err := diff.Fingerprints([]byte(up))
 			if err != nil {
 				t.Fatal(err)
 			}
 			in.Base.Had = &BaseNames{}
-			in.Base.Routines["P/Main"] = BaseRoutine{Controller: sums["p/main"].Sum, Project: sums["p/main"].Sum}
+			for _, r := range []string{"P/Main", "P/Side"} {
+				if s := sums[strings.ToLower(r)].Sum; s != "" {
+					in.Base.Routines[r] = BaseRoutine{Controller: s, Project: s}
+				}
+			}
 			p, err := PlanOnto(in)
 			if err != nil {
 				t.Fatal(err)
@@ -145,7 +154,7 @@ func TestPlanOntoOnlineRefusesATagThatHides(t *testing.T) {
 			if c.want == sent {
 				want = []string{sent}
 			} else if c.want != "" {
-				want = []string{c.want + ". Logix looks in the program first, so they could come to mean the new tag; give the new tag another name"}
+				want = []string{c.want + ". Logix looks in the program first, so they could come to mean the new tag; give the new tag another name, or download"}
 			}
 			if !slices.Equal(p.Refusals, want) {
 				t.Errorf("refusals\n%q\nwant\n%q", p.Refusals, want)

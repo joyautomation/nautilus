@@ -378,6 +378,16 @@ func TestLogixOnlineProjectTable(t *testing.T) {
 			return s + "- { name: Extra, role: state, type: DINT }\n"
 		})
 	}
+	// hides: Line/Ladder names a new program tag Count, of the controller's
+	// tag's name; Line/Calc, not sent, renders the same text, its file now
+	// meaning the program's tag.
+	hides := func(t *testing.T, proj string) {
+		editProject(t, proj, "tags/logix.yaml", "- { name: Run,", "- { name: Line_Count, role: input, type: DINT, init: 1, logix: { program: \"Line\" } }\n- { name: Run,")
+		editProject(t, proj, "Line_Ladder.ld", "    Run         : BOOL;\n", "    Run         : BOOL;\n    Line_Count : DINT;\n")
+		editProject(t, proj, "Line_Ladder.ld", "END_LD", "\n  RUNG r2\n    Run GT(Line_Count, 3) ( Lamp )\nEND_LD")
+		editProject(t, proj, "Line_Calc.st", "    Count : DINT;\nEND_VAR", "    Line_Count : DINT;\nEND_VAR")
+		editProject(t, proj, "Line_Calc.st", "\nCount := Line_Shared;", "\nLine_Count := Line_Shared;")
+	}
 	noL5K := editUpload(t, up, "<Data Format=\"L5K\">\n<![CDATA[[0,5000,0]]]>\n</Data>\n", "")
 	noValue := editUpload(t, up, `<DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="5000"/>`+"\n", "")
 	type edits []func(*testing.T, string)
@@ -411,6 +421,7 @@ func TestLogixOnlineProjectTable(t *testing.T) {
 		{name: "a new tag, measured, no record of the tags", setup: edits{newTag, measured, noTagRecord}, upload: up, more: []string{"--routine", "Line/Calc"}, code: 1, says: []string{"tag Line.Extra\n      not on the controller\n      this project has no record of the controller's tags at the import", "a download is needed"}},
 		{name: "a new tag of another routine, measured", setup: edits{newTag, ladder, measured}, upload: up, more: []string{"--routine", "Line/Ladder"}, sent: "Ladder", says: []string{"tag Line.Extra\n      not on the controller\n"}},
 		{name: "a new tag of another routine", setup: edits{newTag, ladder}, upload: up, more: []string{"--routine", "Line/Ladder"}, sent: "Ladder", says: []string{"tag Line.Extra\n      not on the controller"}},
+		{name: "a new tag another routine reads the controller's of", setup: edits{hides}, upload: up, more: []string{"--routine", "Line/Ladder"}, code: 1, says: []string{"new tag Line.Count has the name of the controller's tag Count, and in program Line these mean the controller's: routine Line/Calc.", "give the new tag another name, or download"}},
 		{name: "the main routine", setup: edits{dispatcher}, upload: up, code: 1, says: []string{"Line/MainRoutine is the main routine nautilus writes", "a download is needed"}},
 		{name: "a preset alone", setup: edits{preset}, upload: up, code: 1, says: []string{"Line.T1.PRE: 5000 → 7000", "a download is needed"}},
 		{name: "a preset with its routine", setup: edits{preset, ladder}, upload: up, code: 1, says: []string{"Line.T1.PRE: 5000 → 7000", "a download is needed"}},
