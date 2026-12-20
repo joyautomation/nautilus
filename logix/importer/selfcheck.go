@@ -167,13 +167,18 @@ func (im *importer) judgeWritten(p *pou, w writer.BlockWrite, bad map[rungAt]*re
 		case blockOwn(d, p.name):
 			return // the block's own trouble, as with a library that does not parse (net.go)
 		case d.Rung == "" && len(w.Rungs) > 0:
-			// a declaration's refusal, the writer's at every write: noted,
-			// and the rungs it made are judged as ever
-			found[p.src] = &finding{why: fmt.Sprintf("the writer refuses this routine's declarations at every write: %s [%s]; its rungs are checked", d.Message, d.Rule), quiet: true}
+			// a declaration's refusal, the writer's at every write: noted
+			// (for a routine the import left incomplete, the header says
+			// more), and the rungs it made are judged as ever
+			if p.complete {
+				found[p.src] = &finding{why: fmt.Sprintf("the writer refuses this routine's declarations at every write: %s [%s]; its rungs are checked", d.Message, d.Rule), quiet: true}
+			}
 		case d.Rung == "":
 			// so, where the writer makes no rung until the declaration is
 			// rewritten: nothing to judge, and the note says so
-			found[p.src] = &finding{why: fmt.Sprintf("the writer refuses this routine's declarations at every write: %s [%s]; it makes no rungs of it until then, so its rungs are not checked", d.Message, d.Rule), final: true, quiet: true}
+			if p.complete {
+				found[p.src] = &finding{why: fmt.Sprintf("the writer refuses this routine's declarations at every write: %s [%s]; it makes no rungs of it until then, so its rungs are not checked", d.Message, d.Rule), final: true, quiet: true}
+			}
 			return
 		default:
 			why = fmt.Sprintf("the writer refuses this routine: %s [%s]", d.Message, d.Rule)
