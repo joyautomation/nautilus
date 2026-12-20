@@ -286,3 +286,17 @@ func TestScanNotCarried(t *testing.T) {
 		}
 	}
 }
+
+// not-carried on a STRUCT type names the members the import left out; no
+// other key is read there, and a member's keys are not read on the type.
+func TestPragmaNotCarriedOnAStructType(t *testing.T) {
+	src := "TYPE\n  (* @logix not-carried: \"Hm : Hidden1\" *)\n  Holder : STRUCT\n    Id : DINT;\n  END_STRUCT;\nEND_TYPE\n"
+	fs, errs := Scan(src)
+	if len(errs) != 0 || len(fs) != 1 || fs[0].Kind != "type" || fs[0].NotCarried != "Hm : Hidden1" || fs[0].Bind != 3 {
+		t.Fatalf("%+v %v", fs, errs)
+	}
+	_, errs = Scan(strings.Replace(src, "not-carried: \"Hm : Hidden1\"", "radix: Hex", 1))
+	if len(errs) != 1 || !strings.Contains(errs[0].Msg, "does not apply to a STRUCT type") {
+		t.Errorf("radix on a type: %v", errs)
+	}
+}

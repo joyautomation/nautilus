@@ -465,6 +465,8 @@ After that release, remove this paragraph.
 
 #1999: `naut logix write` gives a tag to every name in a ladder or diagram program's variable list (`VAR A, B : BOOL; END_VAR`, also over several lines, in a program, a block's parameters and locals); it used to write only the last one's tag and say nothing. Deleting one name of such a list in the editor removes only that name and keeps the declaration's type and initial value. Remove this line after that release.
 
+A user-defined type with a member of a type nautilus cannot declare (an Add-On Instruction's, a source-protected one), and an Add-On Instruction with a local tag it left out (a CONTROL no rung names), now says so in the project (`@logix not-carried`), and every write that would send the type or block (`naut logix write`, a deploy, a download) is refused naming it, the member and its type; it used to be written one member short with exit 0. A write of routines only (`--onto`, an online edit) is not affected. Re-import to get the note on an existing project. Remove this line after that release.
+
 #1894: the first release where a tag-value write to a running Logix
 controller needs `target.logix.writes`. Before its tag:
 

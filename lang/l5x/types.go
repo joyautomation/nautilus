@@ -180,6 +180,7 @@ func Types(f *File, opts TypesOptions) (src string, unresolved []string, err err
 			t, ref := memberType(m)
 			if t == nil {
 				missing[m.DataType] = true
+				b.lost = append(b.lost, memberText(m))
 				continue
 			}
 			if ref != "" {
@@ -192,6 +193,7 @@ func Types(f *File, opts TypesOptions) (src string, unresolved []string, err err
 			f.Pragma = memberPragma(m, bits[strings.ToLower(m.Name)])
 			b.fields = append(b.fields, f)
 			b.refs = append(b.refs, ref)
+			b.texts = append(b.texts, memberText(m))
 		}
 	}
 	for _, r := range roots {
@@ -210,16 +212,21 @@ func Types(f *File, opts TypesOptions) (src string, unresolved []string, err err
 			}
 			kept := b.fields[:0]
 			keptRefs := b.refs[:0]
+			var lostNow []string
+			keptTexts := b.texts[:0]
 			for i, f := range b.fields {
 				if ref := b.refs[i]; ref != "" && (missing[ref] || dropped[ref]) {
 					missing[ref] = true
 					changed = true
+					lostNow = append(lostNow, b.textAt(i))
 					continue
 				}
 				kept = append(kept, f)
 				keptRefs = append(keptRefs, b.refs[i])
+				keptTexts = append(keptTexts, b.textAt(i))
 			}
-			b.fields, b.refs = kept, keptRefs
+			b.fields, b.refs, b.texts = kept, keptRefs, keptTexts
+			b.lost = append(b.lost, lostNow...)
 			if len(b.fields) == 0 {
 				dropped[name] = true
 				missing[name] = true
@@ -238,6 +245,9 @@ func Types(f *File, opts TypesOptions) (src string, unresolved []string, err err
 		}
 		sd := stgen.Struct(b.name, b.fields...)
 		sd.Comment = b.comment
+		if len(b.lost) > 0 {
+			sd.Pragma = "@logix not-carried: " + quoteLost(strings.Join(b.lost, ", "))
+		}
 		structs = append(structs, sd)
 	}
 	sort.Slice(structs, func(i, j int) bool { return structs[i].Name < structs[j].Name })
@@ -287,6 +297,10 @@ type builtType struct {
 	comment string // the type's description
 	fields  []stgen.FieldDef
 	refs    []string
+	// lost are the members left out, "Name : Type" as Logix has them: the
+	// ones whose type nautilus cannot declare, or that is made of one.
+	lost  []string
+	texts []string // each field's "Name : Type" as Logix has it, beside fields
 }
 
 // memberType maps a UDT member to its IEC type, resolving BIT to BOOL and
@@ -428,4 +442,27 @@ func memberPragma(m Member, bit string) string {
 		return ""
 	}
 	return "@logix " + strings.Join(parts, ", ")
+}
+
+// memberText is a member as Logix has it, "Name : Type", an array's size
+// in brackets.
+func memberText(m Member) string {
+	t := m.DataType
+	if m.Dimension > 0 {
+		t += fmt.Sprintf("[%d]", m.Dimension)
+	}
+	return m.Name + " : " + t
+}
+
+// quoteLost is the value of a not-carried key.
+func quoteLost(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
+// textAt is field i's text as Logix has it ("" for a predefined type's).
+func (b *builtType) textAt(i int) string {
+	if i < len(b.texts) {
+		return b.texts[i]
+	}
+	return ""
 }
