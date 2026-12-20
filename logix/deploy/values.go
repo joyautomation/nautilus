@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -194,7 +195,7 @@ func PlanValues(project *l5x.File, running []byte) (*ValuePlan, error) {
 		switch isAOI := aoiOf(project, t.DataType) != nil; {
 		case reason != "":
 		case isAOI:
-			changed := localPresetChanges(have, project, t.DataType, nil)
+			changed := localPresetChanges(have, project, t.DataType)
 			if len(moved) > 0 {
 				changed = append(changed, "in its locals "+packedOtherwise(moved))
 			}
@@ -221,14 +222,14 @@ func PlanValues(project *l5x.File, running []byte) (*ValuePlan, error) {
 			// the locals it is not sent at the definition, as it does for a
 			// block in the clear.
 			why := "in what the protected block " + t.DataType + " uses, " + packedOtherwise(moved)
-			data, ok := protectedParams(encodedOf(project, t.DataType), rawData[pt.key])
-			lost := "the controller's export does not show every parameter of it"
-			if ok {
-				if l := unreadable(data); l != "" {
-					ok, lost = false, l
-				}
+			data, lost := protectedParams(encodedOf(project, t.DataType), rawData[pt.key])
+			switch {
+			case dims(t.Dimensions) != "":
+				lost = "it is an array, whose parameters are not sent apart from its locals"
+			case lost == "":
+				lost = unreadable(data)
 			}
-			if ok && dims(t.Dimensions) == "" {
+			if lost == "" {
 				p.data[pt.key] = data
 				p.Fresh = append(p.Fresh, label+": parameters kept, locals not sent, so they should start at the definition, which is not measured for a protected block ("+why+")")
 				continue
@@ -449,21 +450,29 @@ func aoiLocals(f *l5x.File, name string) []*l5x.Tag {
 
 // localPresetChanges lists the presets of an Add-On Instruction's local
 // timers and counters that differ, as numbers, between the controller's
-// definition (have) and the project's, looking into locals that are Add-On
-// Instructions themselves: "Delay's local t1.PRE 5000 → 2000". Only the
+// definition (have) and the project's, those of the Add-On Instructions
+// stored inside it too: "Delay's local t1.PRE 5000 → 2000". Such a one is
+// compared with the one in its place, whatever its name there. Only the
 // presets count: a literal preset is code (as a top-level timer's is),
 // while a local's other initial values are data a download leaves alone.
 // typ is not an Add-On Instruction, or not one on both sides: nil.
-func localPresetChanges(have, project *l5x.File, typ string, seen map[string]bool) []string {
-	pa, ha := aoiOf(project, typ), aoiOf(have, typ)
-	if pa == nil || ha == nil || seen[strings.ToLower(pa.Name)] {
-		return nil
-	}
-	if seen == nil {
-		seen = map[string]bool{}
-	}
-	seen[strings.ToLower(pa.Name)] = true
-	defer delete(seen, strings.ToLower(pa.Name))
+func localPresetChanges(have, project *l5x.File, typ string) []string {
+	var out []string
+	storedPairs(have, project, typ, func(ht, pt string) {
+		if ha, pa := aoiOf(have, ht), aoiOf(project, pt); ha != nil && pa != nil {
+			for _, c := range ownPresetChanges(ha, pa) {
+				if !slices.Contains(out, c) { // one block in the place of two
+					out = append(out, c)
+				}
+			}
+		}
+	})
+	return out
+}
+
+// ownPresetChanges is localPresetChanges of one Add-On Instruction's own
+// local timers and counters: ha the controller's, pa the project's.
+func ownPresetChanges(ha, pa *l5x.AddOnInstruction) []string {
 	hl := map[string]*l5x.Tag{}
 	for _, t := range ha.LocalTags {
 		hl[strings.ToLower(t.Name)] = t
@@ -495,8 +504,6 @@ func localPresetChanges(have, project *l5x.File, typ string, seen map[string]boo
 				}
 				out = append(out, fmt.Sprintf("%s's local %s%s.PRE %d → %d", pa.Name, t.Name, el, got[i], want[i]))
 			}
-		default:
-			out = append(out, localPresetChanges(have, project, t.DataType, seen)...)
 		}
 	}
 	return out
@@ -516,12 +523,12 @@ func paramsOnly(data []dataElem, locals []*l5x.Tag) ([]byte, bool) {
 		if d.format != "Decorated" {
 			continue
 		}
-		names, err := topMembers(d.raw)
+		members, err := topMembers(d.raw)
 		if err != nil {
 			return nil, false
 		}
-		for _, n := range names {
-			if local[strings.ToLower(n)] {
+		for _, m := range members {
+			if local[strings.ToLower(m.name)] {
 				return nil, false
 			}
 		}
@@ -533,16 +540,18 @@ func paramsOnly(data []dataElem, locals []*l5x.Tag) ([]byte, bool) {
 	return joinData(out), true
 }
 
-// topMembers is the names of the members directly inside a Decorated
-// <Data> element's <Structure>.
-func topMembers(raw []byte) ([]string, error) {
+// topMember is a member directly inside a Decorated <Data> element's
+// <Structure>.
+type topMember struct{ name, typ string }
+
+func topMembers(raw []byte) ([]topMember, error) {
 	dec := xml.NewDecoder(bytes.NewReader(raw))
-	var names []string
+	var out []topMember
 	depth := 0
 	for {
 		tok, err := dec.Token()
 		if err == io.EOF {
-			return names, nil
+			return out, nil
 		}
 		if err != nil {
 			return nil, err
@@ -552,7 +561,7 @@ func topMembers(raw []byte) ([]string, error) {
 			depth++
 			// <Data> is 1, its <Structure> 2, the members 3.
 			if depth == 3 {
-				names = append(names, attrOf(se, "Name"))
+				out = append(out, topMember{attrOf(se, "Name"), attrOf(se, "DataType")})
 			}
 		case xml.EndElement:
 			depth--

@@ -141,10 +141,15 @@ func encodedOf(f *l5x.File, name string) *l5x.EncodedAOI {
 
 // protectedParams is an instance of a source-protected block by name: its
 // parameters, which its definition states in the clear, without the packed
-// form that holds its locals. ok is false when the definition states none or
-// the data has not every one.
-func protectedParams(e *l5x.EncodedAOI, data []dataElem) (out []byte, ok bool) {
-	var want []string
+// form that holds its locals. lost is why it cannot go that way: the
+// definition states none, or the data has others than it states, or one of
+// another type. The block may be another revision on the controller, which
+// nothing else shows, and Studio takes no data by name that does not match the
+// type member for member. EnableIn and EnableOut, which every block has, say
+// nothing of its revision, stated or not.
+func protectedParams(e *l5x.EncodedAOI, data []dataElem) (out []byte, lost string) {
+	const short = "the controller's export does not show every parameter of it"
+	var want []topMember
 	dec := xml.NewDecoder(strings.NewReader(e.XML))
 	for {
 		tok, err := dec.Token()
@@ -152,11 +157,14 @@ func protectedParams(e *l5x.EncodedAOI, data []dataElem) (out []byte, ok bool) {
 			break
 		}
 		if err != nil {
-			return nil, false
+			return nil, short
 		}
 		if se, isStart := tok.(xml.StartElement); isStart && se.Name.Local == "Parameter" && !strings.EqualFold(attrOf(se, "Usage"), "InOut") {
-			want = append(want, strings.ToLower(attrOf(se, "Name")))
+			want = append(want, topMember{attrOf(se, "Name"), attrOf(se, "DataType")})
 		}
+	}
+	if len(want) == 0 {
+		return nil, short
 	}
 	var named []dataElem
 	for _, d := range data {
@@ -165,24 +173,38 @@ func protectedParams(e *l5x.EncodedAOI, data []dataElem) (out []byte, ok bool) {
 		}
 		has, err := topMembers(d.raw)
 		if err != nil {
-			return nil, false
+			return nil, short
+		}
+		in := func(l []topMember, name string) int {
+			return slices.IndexFunc(l, func(m topMember) bool { return strings.EqualFold(m.name, name) })
 		}
 		for _, n := range want {
-			if !slices.ContainsFunc(has, func(h string) bool { return strings.EqualFold(h, n) }) {
-				return nil, false
+			switch i := in(has, n.name); {
+			case i < 0:
+				return nil, short
+			case n.typ != "" && has[i].typ != "" && !strings.EqualFold(n.typ, has[i].typ):
+				return nil, fmt.Sprintf("the controller's export has %s in it as %s, which is %s in the project's block", has[i].name, has[i].typ, n.typ)
+			}
+		}
+		for _, h := range has {
+			if !strings.EqualFold(h.name, "EnableIn") && !strings.EqualFold(h.name, "EnableOut") && in(want, h.name) < 0 {
+				return nil, "the controller's export has " + h.name + " in it, which is no parameter of the project's block"
 			}
 		}
 		named = append(named, d)
 	}
-	return joinData(named), len(want) > 0 && len(named) > 0
+	if len(named) == 0 {
+		return nil, short
+	}
+	return joinData(named), ""
 }
 
-// repacked names the data types stored in a tag of type typ that the
-// controller and the project pack otherwise: "Panel". The two sides have the
-// same members (typeSig), which is why they are walked together: a member's
-// or a local's type can have another name on each.
-func repacked(have, project *l5x.File, typ string) []string {
-	var out []string
+// storedPairs calls visit for typ and every type stored inside it, with its
+// name on the controller and in the project, once each pair, a type before
+// what it holds. The two sides have the same members (typeSig), which is why
+// they are walked together: a member's or a local's type can have another name
+// on each.
+func storedPairs(have, project *l5x.File, typ string, visit func(ht, pt string)) {
 	seen := map[[2]string]bool{}
 	var walk func(ht, pt string)
 	walk = func(ht, pt string) {
@@ -191,17 +213,26 @@ func repacked(have, project *l5x.File, typ string) []string {
 			return
 		}
 		seen[pair] = true
+		visit(ht, pt)
 		h, p := storedIn(have, ht), storedIn(project, pt)
-		if hd, pd := dataTypeOf(have, ht), dataTypeOf(project, pt); hd != nil && pd != nil && packing(hd) != packing(pd) && !slices.Contains(out, pd.Name) {
-			out = append(out, pd.Name)
-		}
-		for name, typ := range p {
+		for _, name := range sortedNames(p) {
 			if t, ok := h[name]; ok {
-				walk(t, typ)
+				walk(t, p[name])
 			}
 		}
 	}
 	walk(typ, typ)
+}
+
+// repacked names the data types stored in a tag of type typ that the
+// controller and the project pack otherwise: "Panel".
+func repacked(have, project *l5x.File, typ string) []string {
+	var out []string
+	storedPairs(have, project, typ, func(ht, pt string) {
+		if hd, pd := dataTypeOf(have, ht), dataTypeOf(project, pt); hd != nil && pd != nil && packing(hd) != packing(pd) && !slices.Contains(out, pd.Name) {
+			out = append(out, pd.Name)
+		}
+	})
 	slices.Sort(out)
 	return out
 }

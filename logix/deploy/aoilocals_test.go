@@ -165,6 +165,74 @@ func TestKeepValuesStartsAnAOIInstanceLocalsAtANewPreset(t *testing.T) {
 	}
 }
 
+// The nested block has another name in the project. Its presets are compared
+// with those of the block that stands there on the controller: a changed one
+// starts o's locals at the definition, and the rename alone keeps o whole.
+func TestKeepValuesOfARenamedNestedBlock(t *testing.T) {
+	renamed := func(pt string) string { return strings.ReplaceAll(aoiLocalsSource(pt, "1000"), "Delay", "Slow") }
+	p, merged := planAOI(t, renamed("T#2S"), aoiLocalsRunning(t))
+	if want := "MainProgram.o: parameters kept, locals start at the new definition (Slow's local t1.PRE 5000 → 2000)"; strings.Join(p.Fresh, "|") != want {
+		t.Errorf("fresh = %q, want %q; the plan: %s", p.Fresh, want, p.Summary())
+	}
+	if d := tagData(t, merged, "MainProgram", "o"); strings.Contains(d, `Format="L5K"`) || !strings.Contains(d, `DataType="Outer"`) {
+		t.Errorf("o data:\n%s", d)
+	}
+	p, merged = planAOI(t, renamed("T#5S"), aoiLocalsRunning(t))
+	if len(p.Fresh) > 0 || !has(p.Kept, "MainProgram.o") {
+		t.Errorf("the rename alone: %s", p.Summary())
+	}
+	if d := tagData(t, merged, "MainProgram", "o"); !strings.Contains(d, "3600000,43200]") {
+		t.Errorf("the rename alone: o not kept whole:\n%s", d)
+	}
+}
+
+// A nested block is compared with the one in its place, not with the one of
+// its name; a block in two places is said once, and one that holds itself
+// through another ends.
+func TestLocalPresetChangesOfNestedBlocks(t *testing.T) {
+	block := func(name string, locals ...*l5x.Tag) *l5x.AddOnInstruction {
+		return &l5x.AddOnInstruction{Name: name, LocalTags: locals}
+	}
+	tmr := func(pre int64) *l5x.Tag {
+		return &l5x.Tag{Name: "t1", DataType: "TIMER", Value: map[string]any{"PRE": pre}}
+	}
+	in := func(name, typ string) *l5x.Tag { return &l5x.Tag{Name: name, DataType: typ} }
+	file := func(a ...*l5x.AddOnInstruction) *l5x.File { return &l5x.File{Controller: &l5x.Controller{AOIs: a}} }
+	for name, c := range map[string]struct {
+		have, project *l5x.File
+		want          string
+	}{
+		"another block, the controller has both": {
+			file(block("Top", in("i", "A")), block("A", tmr(5000)), block("B", tmr(2000))),
+			file(block("Top", in("i", "B")), block("B", tmr(2000))), "B's local t1.PRE 5000 → 2000"},
+		"another block with the preset that ran": {
+			file(block("Top", in("i", "A")), block("A", tmr(5000)), block("B", tmr(2000))),
+			file(block("Top", in("i", "B")), block("B", tmr(5000))), ""},
+		"two levels down": {
+			file(block("Top", in("m", "Mid")), block("Mid", in("i", "A")), block("A", tmr(5000))),
+			file(block("Top", in("m", "Mid2")), block("Mid2", in("i", "B")), block("B", tmr(2000))), "B's local t1.PRE 5000 → 2000"},
+		"its own preset, then the nested one's": {
+			file(block("Top", in("a", "A"), tmr(10)), block("A", tmr(5000))),
+			file(block("Top", in("a", "A"), tmr(20)), block("A", tmr(2000))), "Top's local t1.PRE 10 → 20|A's local t1.PRE 5000 → 2000"},
+		"twice the same block": {
+			file(block("Top", in("i", "A"), in("j", "A")), block("A", tmr(5000))),
+			file(block("Top", in("i", "B"), in("j", "B")), block("B", tmr(2000))), "B's local t1.PRE 5000 → 2000"},
+		"one block where two stood": {
+			file(block("Top", in("i", "B"), in("j", "A")), block("A", tmr(5000)), block("B", tmr(2000))),
+			file(block("Top", in("i", "B"), in("j", "B")), block("B", tmr(2000))), "B's local t1.PRE 5000 → 2000"},
+		"one changed block where two stood": {
+			file(block("Top", in("i", "B"), in("j", "A")), block("A", tmr(5000)), block("B", tmr(5000))),
+			file(block("Top", in("i", "B"), in("j", "B")), block("B", tmr(2000))), "B's local t1.PRE 5000 → 2000"},
+		"in a circle": {
+			file(block("Top", in("i", "A")), block("A", in("k", "Top"), tmr(5000))),
+			file(block("Top", in("i", "A")), block("A", in("k", "Top"), tmr(2000))), "A's local t1.PRE 5000 → 2000"},
+	} {
+		if got := strings.Join(localPresetChanges(c.have, c.project, "Top"), "|"); got != c.want {
+			t.Errorf("%s: got %q, want %q", name, got, c.want)
+		}
+	}
+}
+
 // Without a Decorated form, or with one that lists a local, the locals
 // cannot be left out: the instance is reset whole, and says why.
 func TestKeepValuesResetsAnAOIInstanceItCannotSplit(t *testing.T) {
@@ -201,13 +269,13 @@ func TestLocalPresetChangesIgnoresOtherLocalInits(t *testing.T) {
 			},
 		}}}}
 	}
-	if got := localPresetChanges(file(5000, 1), file(5000, 2), "Delay", nil); len(got) > 0 {
+	if got := localPresetChanges(file(5000, 1), file(5000, 2), "Delay"); len(got) > 0 {
 		t.Errorf("a DINT local's init counted: %q", got)
 	}
-	if got := localPresetChanges(file(5000, 1), file(2000, 1), "Delay", nil); strings.Join(got, "|") != "Delay's local t1.PRE 5000 → 2000" {
+	if got := localPresetChanges(file(5000, 1), file(2000, 1), "Delay"); strings.Join(got, "|") != "Delay's local t1.PRE 5000 → 2000" {
 		t.Errorf("got %q", got)
 	}
-	if got := localPresetChanges(file(5000, 1), file(5000, 1), "TIMER", nil); got != nil {
+	if got := localPresetChanges(file(5000, 1), file(5000, 1), "TIMER"); got != nil {
 		t.Errorf("not an AOI: %q", got)
 	}
 }
