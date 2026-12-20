@@ -525,6 +525,11 @@ func (im *importer) finish() (*Project, error) {
 		if im.written[strings.ToLower(n)] {
 			role = "output"
 		}
+		if im.ioClaimed[strings.ToLower(n)] {
+			// the export's own alias tag of this point (naut's write adds
+			// one): it is the alias, already in the list
+			continue
+		}
 		tags = append(tags, tagfile.Tag{Name: n, Role: role, Alias: im.ioAliases[n], Desc: "I/O point " + im.ioAliases[n] + ", aliased by the import"})
 		if role == "input" {
 			unstarted = append(unstarted, n)
@@ -1017,10 +1022,15 @@ type importer struct {
 	// ioAliases are the alias tags the import made for rack points the
 	// logic named directly: tag name → Logix operand.
 	ioAliases map[string]string
-	// ioNames is the alias name chosen for each rack point (ioAlias); taken
-	// the names the export's tags have (nameTaken).
-	ioNames map[string]string
-	taken   map[string]bool
+	// The names of the rack points' aliases are chosen once for the export
+	// (planIO): ioNames by the lower-cased operand, ioPoints that operand's
+	// spelling, ioProgs the programs whose routines name it, ioGiven the
+	// names given out, ioClaimed those that are an alias tag of the export.
+	ioNames   map[string]string
+	ioPoints  map[string]string
+	ioProgs   map[string]map[string]bool
+	ioGiven   map[string]bool
+	ioClaimed map[string]bool
 	// hardware is the project's hardware configuration file, "" for none.
 	hardware string
 	// definitions is target.logix.definitions, nil when a program uses

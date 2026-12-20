@@ -6,6 +6,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -3388,65 +3389,208 @@ func (rt *routine) timerRunBy(inst string) string {
 }
 
 // ioAlias gives a rack point a tag: Local:1:I.Data.3 → Local_1_I_Data_3,
-// recorded for the tag file with its alias. When the export has a tag of
-// that name (the controller's, any program's, a block's local or parameter),
-// the alias takes the first free Local_1_I_Data_3_2, _3 ... instead: the
-// controller's tag keeps its own name, and the alias, a binding of the
-// manifest, is the import's to name. The name depends on the export alone,
-// not on the order the rungs are read in.
+// recorded for the tag file with its alias. The names are chosen once for
+// the whole export (planIO), so a point has the same name in any order of
+// the rungs and in a one-routine import of the same export.
 func (rt *routine) ioAlias(operand string) (string, *refusal) {
 	im := rt.im
 	if im.ioAliases == nil {
 		im.ioAliases = map[string]string{}
-		im.ioNames = map[string]string{}
 	}
-	name, ok := im.ioNames[operand]
+	im.planIO()
+	key := strings.ToLower(strings.TrimSpace(operand))
+	name, ok := im.ioNames[key]
 	if !ok {
-		name = l5x.Ident(strings.NewReplacer(":", "_", ".", "_", "[", "_", "]", "").Replace(operand))
-		if prev, ok := im.ioAliases[name]; ok && prev != operand {
-			return "", refuse("io", "two rack points name the tag %s (%s, %s)", name, prev, operand)
-		}
-		plain := name
-		for n := 2; im.nameTaken(name) || im.ioAliases[name] != ""; n++ {
-			name = fmt.Sprintf("%s_%d", plain, n)
-		}
-		if name != plain {
-			im.proj.note("", -1, "io-alias-renamed", fmt.Sprintf("rack point %s would be the tag %s, which the export already has as a tag, so the alias is %s; the tag keeps its name", operand, plain, name))
-		}
-		im.ioNames[operand] = name
+		// an operand the plan did not read (not a term of a ladder rung):
+		// the first name free of everything the plan holds
+		im.ioPoints[key] = operand
+		im.assignIO([]string{key})
+		name = im.ioNames[key]
 	}
-	im.ioAliases[name] = operand
+	im.ioAliases[name] = im.ioPoints[key]
 	rt.p.declare(decl{Name: name, Type: ioType(operand), Section: "VAR_EXTERNAL"})
 	return name, nil
 }
 
-// nameTaken says a name is one the export's tags already have, in any scope
-// (case is not a difference).
-func (im *importer) nameTaken(name string) bool {
-	if im.taken == nil {
-		im.taken = map[string]bool{}
-		add := func(n string) { im.taken[strings.ToLower(l5x.Ident(n))] = true }
-		for n := range im.ctrl {
-			add(n)
+// ioPlainName is the name a rack point would have with nothing in its way.
+func ioPlainName(operand string) string {
+	return l5x.Ident(strings.NewReplacer(":", "_", ".", "_", "[", "_", "]", "").Replace(operand))
+}
+
+// programLogic is the routines of a program that become logic: the ones
+// importProgram lowers, a main routine that only calls the others left out.
+func programLogic(prog *l5x.Program) []*l5x.Routine {
+	var logic []*l5x.Routine
+	for _, r := range prog.Routines {
+		if r.Type == "FBD" && strings.EqualFold(r.Name, prog.MainRoutineName) {
+			if body, err := l5x.ParseFBD(r); err == nil && isDispatcher(body, prog.Routines) {
+				continue
+			}
 		}
-		if im.file != nil && im.file.Controller != nil {
-			for _, prog := range im.file.Controller.Programs {
-				for _, t := range prog.Tags {
-					add(t.Name)
-					add(l5x.Ident(prog.Name) + "_" + l5x.Ident(t.Name))
+		if r.Type == "RLL" || r.Type == "ST" || r.Type == "FBD" {
+			logic = append(logic, r)
+		}
+	}
+	return logic
+}
+
+// planIO reads every rung of the whole export once: the rack points the
+// ladders name (compared without case, the first spelling in sorted order
+// is the point's operand) and the programs whose routines name each, then
+// chooses every point's alias name before any is given out (assignIO).
+// Only a ladder routine of a program names a rack point; an Add-On
+// Instruction's routine cannot (its operands are its parameters and
+// locals), so a block's locals and parameters never meet an alias.
+func (im *importer) planIO() {
+	if im.ioNames != nil {
+		return
+	}
+	im.ioNames = map[string]string{}
+	im.ioPoints = map[string]string{}
+	im.ioGiven = map[string]bool{}
+	im.ioProgs = map[string]map[string]bool{}
+	if im.file == nil || im.file.Controller == nil {
+		return
+	}
+	for _, prog := range im.file.Controller.Programs {
+		for _, r := range programLogic(prog) {
+			if r.Type != "RLL" {
+				continue
+			}
+			for _, rg := range r.Rungs {
+				terms, err := l5x.ParseRung(rg.Text)
+				if err != nil {
+					continue
 				}
-			}
-		}
-		for _, a := range im.aois {
-			for _, t := range a.LocalTags {
-				add(t.Name)
-			}
-			for _, pr := range a.Parameters {
-				add(pr.Name)
+				walkTerms(terms, func(in *l5x.Instr) {
+					for _, a := range in.Args {
+						a = strings.TrimSpace(a)
+						if !strings.Contains(a, ":") || strings.HasPrefix(strings.ToUpper(a), "S:") {
+							continue
+						}
+						k := strings.ToLower(a)
+						if prev, ok := im.ioPoints[k]; !ok || a < prev {
+							im.ioPoints[k] = a
+						}
+						if im.ioProgs[k] == nil {
+							im.ioProgs[k] = map[string]bool{}
+						}
+						im.ioProgs[k][prog.Name] = true
+					}
+				})
 			}
 		}
 	}
-	return im.taken[strings.ToLower(name)]
+	keys := make([]string, 0, len(im.ioPoints))
+	for k := range im.ioPoints {
+		keys = append(keys, k)
+	}
+	im.assignIO(keys)
+}
+
+// assignIO names the points, in sorted order of their operands. A tag of
+// the export that is an alias of the point under its plain name or the
+// plain name and _n is the alias (the lowest such one): naut's own write
+// adds exactly that, so the next import takes it back. Then a point whose
+// plain name is free keeps it, and the others take the first _2, _3 ...
+// free of every tag, every point's plain name and every name given. A
+// name's use is limited to what can see it: a controller tag, a promoted
+// program tag (<Program>_<Tag>), and a tag of a program of one routine
+// only where that routine names the point.
+func (im *importer) assignIO(keys []string) {
+	sort.Strings(keys)
+	for _, k := range keys {
+		if im.ioNames[k] != "" {
+			continue
+		}
+		plain := strings.ToLower(ioPlainName(im.ioPoints[k]))
+		best, bestN := "", 0
+		for _, t := range im.ctrl {
+			if strings.ToLower(strings.TrimSpace(t.AliasFor)) != k {
+				continue
+			}
+			n := 1
+			low := strings.ToLower(l5x.Ident(t.Name))
+			if low != plain {
+				rest, ok := strings.CutPrefix(low, plain+"_")
+				var err error
+				if n, err = strconv.Atoi(rest); !ok || err != nil || n < 2 || strconv.Itoa(n) != rest {
+					continue
+				}
+			}
+			if im.ioGiven[low] {
+				continue
+			}
+			if best == "" || n < bestN {
+				best, bestN = l5x.Ident(t.Name), n
+			}
+		}
+		if best != "" {
+			im.ioNames[k] = best
+			im.ioGiven[strings.ToLower(best)] = true
+			if im.ioClaimed == nil {
+				im.ioClaimed = map[string]bool{}
+			}
+			im.ioClaimed[strings.ToLower(best)] = true
+		}
+	}
+	plains := map[string]bool{}
+	for k := range im.ioPoints {
+		plains[strings.ToLower(ioPlainName(im.ioPoints[k]))] = true
+	}
+	// a plain name goes to one point: the first of those that share it
+	var later []string
+	for _, k := range keys {
+		if im.ioNames[k] != "" {
+			continue
+		}
+		plain := ioPlainName(im.ioPoints[k])
+		if im.ioTaken(plain, k) || im.ioGiven[strings.ToLower(plain)] {
+			later = append(later, k)
+			continue
+		}
+		im.ioNames[k] = plain
+		im.ioGiven[strings.ToLower(plain)] = true
+	}
+	for _, k := range later {
+		plain := ioPlainName(im.ioPoints[k])
+		name := plain
+		for n := 2; im.ioTaken(name, k) || im.ioGiven[strings.ToLower(name)] || plains[strings.ToLower(name)]; n++ {
+			name = fmt.Sprintf("%s_%d", plain, n)
+		}
+		im.ioNames[k] = name
+		im.ioGiven[strings.ToLower(name)] = true
+		im.proj.note("", -1, "io-alias-renamed", fmt.Sprintf("rack point %s would be the tag %s, which is another tag's name in the export or another rack point's, so the alias is %s; the tag keeps its name", im.ioPoints[k], plain, name))
+	}
+}
+
+// ioTaken says a name is one the point (by key) cannot have: a controller
+// tag, a name a program of several routines gives its tags (promoted), or a
+// tag of a program of one routine whose routine names the point.
+func (im *importer) ioTaken(name, key string) bool {
+	low := strings.ToLower(l5x.Ident(name))
+	if _, ok := im.ctrl[low]; ok {
+		return true
+	}
+	if im.file == nil || im.file.Controller == nil {
+		return false
+	}
+	for _, prog := range im.file.Controller.Programs {
+		multi := len(programLogic(prog)) > 1
+		for _, t := range prog.Tags {
+			switch {
+			case multi:
+				if strings.ToLower(l5x.Ident(prog.Name)+"_"+l5x.Ident(t.Name)) == low {
+					return true
+				}
+			case im.ioProgs[key][prog.Name]:
+				if strings.ToLower(l5x.Ident(t.Name)) == low {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // ioType guesses a rack point's type from its address: a trailing bit
