@@ -1,6 +1,10 @@
 package st
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/joyautomation/nautilus/lang/ir"
+)
 
 // A builtin's integer output has no width of its own (LOCAL_TIME's YEAR, a
 // counter's CV). `out => v` stores it as `v := fb.out` does: at v's width,
@@ -34,5 +38,33 @@ END_PROGRAM`
 	compileAndRun(t, src, host)
 	if a, b := host.vals["a"].I, host.vals["b"].I; a != 44 || b != 44 || host.vals["c"].I != 300 {
 		t.Errorf("CTU CV after 300 counts: SINT assignment %d, binding %d, INT %d; want 44, 44, 300", a, b, host.vals["c"].I)
+	}
+}
+
+// A builtin's integer output bound into a REAL or LREAL is stored as the
+// assignment stores it: a REAL. It was stored as an integer, so the divide
+// after it was an integer divide (300 / 7 is 42, not 42.857).
+func TestOutputBindingOfAnIntegerOutputIntoARealIsAReal(t *testing.T) {
+	for _, typ := range []string{"REAL", "LREAL"} {
+		host := newFakeHost()
+		src := `PROGRAM p
+VAR_GLOBAL r : ` + typ + `; x : ` + typ + `; qr : ` + typ + `; qx : ` + typ + `; END_VAR
+VAR cu : CTU; i : INT; END_VAR
+FOR i := 1 TO 300 DO
+  cu(CU := FALSE, PV := 1000);
+  cu(CU := TRUE, PV := 1000, CV => r);
+END_FOR;
+x := cu.CV;
+qr := r / 7;
+qx := x / 7;
+END_PROGRAM`
+		compileAndRun(t, src, host)
+		r, x, qr, qx := host.vals["r"], host.vals["x"], host.vals["qr"], host.vals["qx"]
+		if x.Kind != ir.TypeReal || r.Kind != x.Kind || r.F != 300 || x.F != 300 {
+			t.Errorf("%s: binding stored %+v, assignment %+v; want a REAL 300 both", typ, r, x)
+		}
+		if qr.Kind != qx.Kind || qr.F != qx.F || qx.F < 42.8 || qx.F > 42.9 {
+			t.Errorf("%s: r / 7 = %+v, x / 7 = %+v", typ, qr, qx)
+		}
 	}
 }

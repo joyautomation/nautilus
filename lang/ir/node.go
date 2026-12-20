@@ -26,6 +26,10 @@ type Assign struct {
 	// type is. Inline in the VM, so a wrapped store costs a mask, not a
 	// call.
 	Wrap *Wrap
+	// Real, when set, stores an integer output into the REAL or LREAL target
+	// as the REAL an assignment of it stores (CV => r, r a REAL), not as the
+	// integer the slot holds.
+	Real bool
 }
 
 // Wrap is a declared integer width a store keeps: Bits (8, 16, 32) and
@@ -335,6 +339,10 @@ type FBOutput struct {
 	// width of its own (LOCAL_TIME's YEAR, a counter's CV), so `YEAR => s`
 	// into a SINT stores what `s := lt.YEAR` does, not 2026.
 	Wrap *Wrap
+	// Real, when set, stores an integer output into a REAL or LREAL target
+	// as the REAL an assignment of it stores (`CV => r`), not as the integer
+	// the slot holds.
+	Real bool
 }
 
 // Exit and Continue — loop control.
