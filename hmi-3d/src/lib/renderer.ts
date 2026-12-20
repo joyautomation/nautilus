@@ -2,17 +2,14 @@
 //
 // A software GL (SwiftShader in a headless Chrome, llvmpipe on a panel PC
 // with no GPU driver) paints on the CPU, and a lit scene with a few hundred
-// thousand triangles takes seconds a frame there: the page answers nothing
-// else meanwhile (naut check saw a scene take 100 s to look at). Edges
-// smoothed by multisampling and a pixel for every pixel of the window are
-// the two costs a viewer can do without, so on a software GL the view
-// draws without the first and at half size for the second (the browser
-// stretches the canvas). A real graphics card is untouched.
+// thousand triangles takes seconds a frame there. Multisampling is the
+// costliest thing a viewer can do without: on a software GL the view draws
+// without it (measured on the epic-bench page, one CPU: the slowest look
+// 33 s with it, 28 s without). A real graphics card is untouched, and an app
+// that wants smooth edges anyway (a capture, a picture for the docs) says so
+// with SceneView's antialias.
 
 import { WebGLRenderer } from 'three';
-
-/** Pixel ratio of the canvas on a software GL: a quarter of the pixels. */
-export const SOFTWARE_DPR = 0.5;
 
 /** Whether a WebGL renderer string (UNMASKED_RENDERER_WEBGL) is a CPU painter. */
 export function isSoftwareRenderer(name: string | null | undefined): boolean {
@@ -37,12 +34,17 @@ export function softwareGL(): boolean {
 	return (software ??= isSoftwareRenderer(glRendererName()));
 }
 
-/** The renderer the view's <Canvas> makes: Threlte's own, minus multisampling on a software GL. */
-export function createRenderer(canvas: HTMLCanvasElement): WebGLRenderer {
-	return new WebGLRenderer({ canvas, powerPreference: 'high-performance', antialias: !softwareGL(), alpha: true });
+/**
+ * What the view hands WebGLRenderer. On a graphics card these are Threlte's
+ * own defaults, exactly (core 8.6.1, context/fragments/renderer.svelte.js:
+ * powerPreference 'high-performance', antialias true, alpha true); on a
+ * software GL, multisampling is off unless the app chose.
+ */
+export function rendererOptions(software: boolean, antialias?: boolean): { powerPreference: 'high-performance'; antialias: boolean; alpha: boolean } {
+	return { powerPreference: 'high-performance', antialias: antialias ?? !software, alpha: true };
 }
 
-/** The canvas's pixel ratio: the window's, or half a pixel per pixel on a software GL. */
-export function canvasDpr(): number | undefined {
-	return softwareGL() ? SOFTWARE_DPR : undefined;
+/** The renderer the view's <Canvas> makes (the pixel ratio is Threlte's own: the window's). */
+export function createRenderer(canvas: HTMLCanvasElement, antialias?: boolean): WebGLRenderer {
+	return new WebGLRenderer({ canvas, ...rendererOptions(softwareGL(), antialias) });
 }

@@ -2,7 +2,7 @@
 //
 //	npm test
 import { describe, expect, it } from './harness.js';
-import { isSoftwareRenderer } from '../src/lib/renderer.js';
+import { isSoftwareRenderer, rendererOptions } from '../src/lib/renderer.js';
 
 describe('isSoftwareRenderer', () => {
 	it('knows the software GLs a headless browser and a GPU-less PC use', () => {
@@ -15,5 +15,21 @@ describe('isSoftwareRenderer', () => {
 		expect(isSoftwareRenderer('Mesa Intel(R) UHD Graphics 620 (KBL GT2)')).toBe(false);
 		expect(isSoftwareRenderer('')).toBe(false);
 		expect(isSoftwareRenderer(undefined)).toBe(false);
+	});
+});
+
+describe('what the view asks of the GL', () => {
+	it("on a graphics card, is Threlte's own renderer", () => {
+		// threlte core 8.6.1, context/fragments/renderer.svelte.js: the
+		// default renderer. No dpr is passed, so Threlte's own applies: the
+		// window's ratio, followed as the window changes screen.
+		expect(rendererOptions(false)).toEqual({ powerPreference: 'high-performance', antialias: true, alpha: true });
+	});
+	it('on a software GL, drops multisampling and nothing else', () => {
+		expect(rendererOptions(true)).toEqual({ powerPreference: 'high-performance', antialias: false, alpha: true });
+	});
+	it('lets the app choose, on either', () => {
+		expect(rendererOptions(true, true).antialias).toBe(true);
+		expect(rendererOptions(false, false).antialias).toBe(false);
 	});
 });

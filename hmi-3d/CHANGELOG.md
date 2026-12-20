@@ -4,9 +4,9 @@
 
 **Changed.** On a browser that paints WebGL on the CPU (SwiftShader, llvmpipe:
 a headless check, a panel PC with no graphics driver), `SceneView` draws
-without multisampling and at half the pixels, which the browser stretches. A
-scene of a few hundred thousand triangles took seconds a frame there and the
-page answered nothing else meanwhile. A real graphics card is untouched.
+without multisampling: a scene of a few hundred thousand triangles took
+seconds a frame there. A real graphics card is untouched. **Added.**
+`SceneView`'s `antialias` prop, true to keep smooth edges anyway (a capture).
 
 ## 0.4.1 — 2026-11-27 (patch)
 
