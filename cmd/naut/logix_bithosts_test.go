@@ -195,13 +195,20 @@ func TestLogixDownloadValuesOfATypeWithBitHosts(t *testing.T) {
 	for _, c := range []struct {
 		name, want string
 		args       []string
+		late       string // the bit the project puts Late on
 	}{
-		{"keeping the controller's", "[1.50000000e+000,0,7,0,13,2.50000000e+000]", nil},
-		{"--reset-values", panelL5K, []string{"--reset-values"}},
+		{"keeping the controller's", "[1.50000000e+000,0,7,0,13,2.50000000e+000]", nil, "3"},
+		{"--reset-values", panelL5K, []string{"--reset-values"}, "3"},
+		// Ready, Held and Late are set; the controller's packed 13 has Late
+		// on bit 3, where the project now has nothing.
+		{"keeping them with a bit moved by hand", "[1.50000000e+000,0,7,0,21,2.50000000e+000]", nil, "4"},
 	} {
 		f, url, stop := newFakeLogixd(t)
 		f.controllerL5X, f.mode = running, "Program"
 		proj := importOf(t, up)
+		if c.late != "3" {
+			editOnce(t, filepath.Join(proj, "lib", "logix_types.st"), "ZZZZZZZZZZPanel6.3", "ZZZZZZZZZZPanel6."+c.late)
+		}
 		editOnce(t, filepath.Join(proj, "nautilus.yaml"), "    controller: Mini\n", "    controller: Mini\n    agent: "+url+"\n    comm-path: "+flagPath+"\n    downloads: allowed\n    writes: allowed\n")
 		editFile(t, filepath.Join(proj, "nautilus.yaml"), func(s string) string { return s + "\naudit:\n  path: " + t.TempDir() + "\n" })
 		run := func(args ...string) string {
@@ -221,6 +228,10 @@ func TestLogixDownloadValuesOfATypeWithBitHosts(t *testing.T) {
 		if m == nil {
 			t.Fatalf("%s: no plan:\n%s", c.name, said)
 		}
+		const byName = "kept by name: Panel is packed otherwise than on the controller (p1)"
+		if strings.Contains(said, byName) != (c.late != "3") {
+			t.Errorf("%s: the plan says %q when it should not, or does not when it should:\n%s", c.name, byName, said)
+		}
 		f.files, f.seen = map[string][]byte{}, nil
 		said = run("--yes", "--program-mode", "--confirm", m[1], "--plan", m[2])
 		// The stand-in's controller does not take the project, so the end is
@@ -232,7 +243,11 @@ func TestLogixDownloadValuesOfATypeWithBitHosts(t *testing.T) {
 		for name, raw := range f.files {
 			if strings.HasSuffix(name, "/Mini.skeleton.L5X") {
 				got = pack(t, string(raw), "p1")
-				if element(t, string(raw), "Panel") != panelType {
+				tag := regexp.MustCompile(`(?s)<Tag Name="p1".*?</Tag>`).FindString(string(raw))
+				if strings.Contains(tag, `Format="L5K"`) && c.late != "3" {
+					t.Errorf("%s: the controller's packed data is sent under another packing:\n%s", c.name, tag)
+				}
+				if element(t, string(raw), "Panel") != strings.Replace(panelType, `BitNumber="3"`, `BitNumber="`+c.late+`"`, 1) {
 					t.Errorf("%s: Panel is sent as\n%s", c.name, element(t, string(raw), "Panel"))
 				}
 			}

@@ -2045,8 +2045,31 @@ The rule:
   download has nothing to tell the value by and keeps it. Not looked at: an
   instance that is another block's local (its data is in the packed form
   alone), which keeps its value with no line.
+- **by name, when the type is packed otherwise** (`packing.go`): two sides
+  can have the same visible members at other places of the packed L5K form,
+  when a `@logix bit` number was edited, the type was packed anew in
+  Studio after the import, or the project states no bits. The SDK applies
+  the packed form first and the Decorated form over it, member by member
+  (v38). Under another packing the first is wrong: it fails the import
+  when the hosts differ in number, and leaves a value on another bit where
+  nothing names it. So such a tag is sent with the Decorated form alone,
+  and the plan says "2 kept by name: Panel is packed otherwise than on the
+  controller (p1, p2)". That text is exact for what it names: 10,000 REALs
+  and LREALs (NaN and infinity included) and 800 LINTs went through it
+  bit for bit, as did 308 of 310 random strings, every radix, a PID, and
+  members with ExternalAccess None. Left out, and said on the line: the
+  status bits of a TIMER, COUNTER or CONTROL that have no name, and a
+  string's characters past its length. An Add-On Instruction instance
+  with such a type in a local keeps its parameters, and its locals start
+  at the definition, as for a changed preset above.
 - **reset, with the reason reported:** type, dimensions or definition
-  changed; constant in the project; no data in the upload.
+  changed; constant in the project; no data in the upload. Also a type
+  packed otherwise whose Decorated form does not hold the whole value: a
+  hidden member that holds no bits, a visible one that does, an Add-On
+  Instruction inside the structure, a type of Logix's own that was not
+  measured, or a text the SDK writes and does not read back (a date out of
+  range, a string with `]]>` in it). The line ends "so its running value is
+  lost".
 - **new:** only in the project, at its initial value. **Dropped:** only on
   the controller; reported, removed by the download.
 

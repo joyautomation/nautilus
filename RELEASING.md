@@ -757,3 +757,26 @@ skipped (task logix-copy-rung-false). Before its tag:
     transfer can leave a changed `logix-base.json` to commit.
 
 After that release, remove this paragraph.
+
+The first release that keeps a structure's values by name where its bits moved
+(task logix-kept-values-bit-layout). Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries this line:**
+  - **A Logix download says when a type's bits sit in other places than on the
+    controller**, after you edited a `@logix bit` number, or somebody changed
+    the type in Studio since the import. It used to say "kept" and send the
+    controller's packed data under the new layout, so the download failed, or a
+    block's local could start with a value on the wrong bit. Now the plan says
+    "kept by name", and each value goes to the member of that name. A block with
+    such a type in a local keeps its parameters, and its locals start at the
+    definition. A value that cannot go by name starts at the project's value,
+    and the plan names the tag and says its running value is lost.
+  - **Import a Logix project again before its next download if it was imported
+    before `@logix bit` existed** and its controller's types were made in
+    Studio. Such a project does not say where a type's BOOLs sit, so its first
+    download sends every structure with one "by name", and starts the locals of
+    every block that has such a type in a local at the definition. A new import
+    states the controller's layout and keeps both. Without it this happens
+    once: after that download the controller has the project's layout.
+
+After that release, remove this paragraph.

@@ -273,6 +273,9 @@ func (p *DownloadPlan) Lines() []string {
 		add("  tag values: every tag starts at the project's value (nothing to keep)")
 	case p.Values != nil:
 		add("  tag values: %d kept from the controller", len(p.Values.Kept))
+		for _, r := range p.Values.ByName {
+			add("    %s", r)
+		}
 		for _, r := range p.Values.Reset {
 			add("    reset to the project's value: %s", r)
 		}
