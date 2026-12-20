@@ -77,6 +77,7 @@ const (
 	ruleOperand        = "logix/operand"         // a compare operand that is an expression
 	ruleCoilEdge       = "logix/coil-edge"       // ( P X ) / ( N X ) beside ( RETURN ) or a second write of its tag
 	ruleCoilPosition   = "logix/coil-position"   // a mid-rung coil the writer cannot place
+	ruleRungOrder      = "logix/rung-order"      // a rung read or written out of order by a copy or a preset the writer moves off it
 	ruleONSStorage     = "logix/ons-storage"     // an @logix ONS marker that fits no edge, or a storage bit something else names
 	ruleRail           = "logix/rail"            // a rung, or a leg at the right rail, that ends in an input instruction
 	ruleVerbatimRung   = "logix/verbatim-rung"   // a rung kept as Logix text (@logix verbatim); ld.VerbatimRule
@@ -125,6 +126,7 @@ var Rules = []struct{ ID, Description string }{
 	{ruleOperand, "a compare operand must be a reference, a literal, or an expression Logix can spell (CMP)"},
 	{ruleCoilEdge, "an edge coil ( P X ) / ( N X ) at the rung's right end may share it with other coils (plain, set, reset, edge) behind a condition (written as OSR/OSF in a leg of the output branch); not with ( RETURN ), not with a second coil there on its own tag (however spelled), and a rung with no condition ahead of it is refused"},
 	{ruleONSStorage, "a rung header's @logix ONS x=st (an import's one-shot) names the storage bit of an edge the writer writes as an ONS: +x or -x at the head of the rung or of a branch leg the rail feeds, or a lone ( P x ) at the rung's end; or, with x an instance, of the rung's whole condition: a x:R_TRIG() on the rung itself with no pin bound, behind a condition and ahead of an output, the rung's only one-shot, no user block called behind it, x named nowhere else; st is a BOOL (or a bit) that nothing else in the program or block names, nor (a project tag) any other program file or an alias, not even a contact or an index, and no other one-shot uses; in a block it is a VAR of the block, never a parameter; and every edge on a tag a marker names is of one kind (+x, -x or ( P x )), marker or not, as their order alone matches the markers to them"},
+	{ruleRungOrder, "nothing later on a rung names the target of an output copy (`Out => t`), which the controller copies on a rung after the rung, and nothing earlier on it writes what a preset or reset the writer sets ahead of the rung reads: read the block's own member there, or move the read or the write to a rung of its own"},
 	{ruleCoilPosition, "a coil mid-rung or in a branch leg is written in place (OTE, OTL, OTU, OSR, OSF), but not ahead of an Add-On Instruction call, nor on a tag a helper rung the writer adds (an edge contact's one-shot, a reset, an output copy) names"},
 	{ruleRail, "a rung, and every leg of a branch at its right end, ends in an output instruction (a coil, a block, an assignment): Logix does not build a rung with a contact or a compare at the right rail"},
 	{ruleProgramTag, "a routine of one Logix program names only that program's tags and the controller's (a tag's logix: { program: P }); a program's tag is not declared twice"},

@@ -675,6 +675,10 @@ type rungOut struct {
 	Text    string // neutral text without the trailing ';'
 	Source  string // the nautilus rung it came from
 	Line    int
+	// ahead is what a rung the writer sets ahead of its rung serves: the
+	// block a preset MOVE or a reset is for, the bit an edge's one-shot
+	// gives the rung (checkLate). "" for any other rung.
+	ahead string
 }
 
 func lowerSrc(m *ld.Model, src string, opts Options) *lowered {

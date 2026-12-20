@@ -935,7 +935,7 @@ func (c *rungCtx) copyAfter(e ld.Element, out, target, text string) bool {
 		c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:%s: the rung that copies %s to %s runs after this one, and this one ends in ( RETURN ), so the controller would not copy it on the scan that returns; put the ( RETURN ) on a rung of its own", e.Inst, e.Type, out, target)
 		return false
 	}
-	c.copies = append(c.copies, outCopy{e.Inst, out, target})
+	c.copies = append(c.copies, outCopy{e.Inst, out, target, len(c.post)})
 	c.post = append(c.post, rungOut{Text: text, Source: c.r.Name, Line: c.r.Line})
 	return true
 }
