@@ -42,8 +42,8 @@ END_PROGRAM`
 }
 
 // A builtin's integer output bound into a REAL or LREAL is stored as the
-// assignment stores it: a REAL. It was stored as an integer, so the divide
-// after it was an integer divide (300 / 7 is 42, not 42.857).
+// assignment stores it: a REAL. It was stored as an integer; the divide after
+// it is here to pin that both read the same.
 func TestOutputBindingOfAnIntegerOutputIntoARealIsAReal(t *testing.T) {
 	for _, typ := range []string{"REAL", "LREAL"} {
 		host := newFakeHost()
