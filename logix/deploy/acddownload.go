@@ -56,6 +56,9 @@ type ACDPlan struct {
 	// TextOnly counts what differs in a comment or in spacing alone, and
 	// ValuesOnly the tags that differ in their value alone.
 	TextOnly, ValuesOnly int
+	// Protected counts the source-protected items both have with nothing
+	// readable between them: whether their code is the same can't be told.
+	Protected int
 	// Edits are the routines with online edits pending on the controller;
 	// Forces the tags the controller's upload holds forced, and FileForces,
 	// FileEdits the ACD's own.
@@ -192,20 +195,24 @@ func (a *ACDPlan) compare(beforeRaw, genRaw []byte) (covered []string, err error
 	if err != nil {
 		return nil, err
 	}
-	up := protectedSums(onCtl)
-	inFile, seen := protectedSums(file), map[string]bool{}
+	up := protectedClear(onCtl)
+	inFile, seen := protectedClear(file), map[string]bool{}
 	for _, it := range r.Items {
 		name := it.Kind + " " + it.Name
 		key := strings.ToLower(name)
 		seen[key] = true
+		alike := false // both protected, with the same clear part
 		if sum := inFile[key]; sum != "" {
-			if it.InProject = true; sum == up[key] {
-				it.Verdict = diff.Same
+			it.InProject = true
+			if alike = sum == up[key]; !alike && up[key] != "" {
+				it.Details = []string{"source-protected: what can be read of it differs (its header, parameters or texts)"}
 			}
 		}
 		it.UploadSum += up[key]
 		covered = append(covered, name+"\x02"+it.Verdict.String()+"\x02"+it.UploadSum+"\x02"+strings.Join(it.Details, "\x02"))
 		switch {
+		case alike:
+			a.Protected++
 		case it.Verdict == diff.Same:
 		case it.Verdict == diff.EquivalentText:
 			a.TextOnly++
@@ -225,11 +232,12 @@ func (a *ACDPlan) compare(beforeRaw, genRaw []byte) (covered []string, err error
 	return covered, nil
 }
 
-// protectedSums are source-protected items' sums by folded "kind name".
-func protectedSums(items []diff.ProtectedItem) map[string]string {
+// protectedClear are the hashes of source-protected items' clear parts, by
+// folded "kind name".
+func protectedClear(items []diff.ProtectedItem) map[string]string {
 	out := map[string]string{}
 	for _, p := range items {
-		out[strings.ToLower(p.Kind+" "+p.Name)] = p.Sum
+		out[strings.ToLower(p.Kind+" "+p.Name)] = p.Clear
 	}
 	return out
 }
@@ -391,7 +399,18 @@ func (a *ACDPlan) Lines() []string {
 			add("  replaced in a comment or in spacing only: %d", a.TextOnly)
 		}
 		if len(a.Lost)+len(a.Differing)+len(a.New)+a.TextOnly == 0 {
-			add("  logic, I/O and tags: the file has what the controller has")
+			but := ""
+			if a.Protected > 0 {
+				but = ", as far as it can be read"
+			}
+			add("  logic, I/O and tags: the file has what the controller has%s", but)
+		}
+		if a.Protected > 0 {
+			seen := "a change to it after this plan's upload that leaves its header as it is shows in the change counters only"
+			if a.Unchecked != "" {
+				seen += ", which are not checked"
+			}
+			add("  source-protected: %d on both sides, whether their code is the same can't be told; %s", a.Protected, seen)
 		}
 		cut = -1 // no more than these lists below
 		list("LOST, online edits pending on the controller", a.Edits)

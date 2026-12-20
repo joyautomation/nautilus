@@ -306,48 +306,71 @@ func TestACDPlanOfAnEmptyController(t *testing.T) {
 	}
 }
 
-// A source-protected item the file has too is not lost, one that differs is
-// replaced, one only the file has is new, and another one is another plan.
+// A source-protected item the file has too is not lost, and whether its code
+// is the same is not said: Logix encodes the same code otherwise in another
+// export, so the encoded text is in no verdict and not in the token. One
+// whose header differs is replaced and another plan, one only the file has
+// is new.
 func TestACDPlanProtectedItems(t *testing.T) {
 	was := downloadClock
 	t.Cleanup(func() { downloadClock = was })
 	downloadClock = func() time.Time { return time.Unix(1_800_000_000, 0) }
-	block := func(code string) []string {
-		return []string{"</DataTypes>", `</DataTypes><AddOnInstructionDefinitions><EncodedData EncodedType="AddOnInstructionDefinition" Name="Prot" Revision="1.0">` + code + `</EncodedData></AddOnInstructionDefinitions>`}
+	block := func(edited, param, code string) []string {
+		return []string{"</DataTypes>", `</DataTypes><AddOnInstructionDefinitions><EncodedData EncodedType="AddOnInstructionDefinition" Name="Prot" Revision="1.0" EditedDate="` + edited + `"><Parameters><Parameter Name="` + param + `" TagType="Base" DataType="DINT" Usage="Input" Radix="Decimal" Required="false" Visible="true" ExternalAccess="Read/Write"/></Parameters>` + code + `</EncodedData></AddOnInstructionDefinitions>`}
 	}
-	routine := func(code string) []string {
-		return []string{"</Routines>", `<EncodedData EncodedType="Routine" Name="Sec" Type="RLL">` + code + `</EncodedData></Routines>`}
+	routine := func(typ, code string) []string {
+		return []string{"</Routines>", `<EncodedData EncodedType="Routine" Name="Sec" Type="` + typ + `">` + code + `</EncodedData></Routines>`}
 	}
-	const same = "the file has what the controller has"
+	program := func(config, code string) []string {
+		return []string{"</Programs>", `<EncodedData EncodedType="Program" Name="Hid" EncryptionConfig="` + config + `">` + code + `</EncodedData></Programs>`}
+	}
+	const (
+		same     = "the file has what the controller has, as far as it can be read\n  source-protected: 1 on both sides, whether their code is the same can't be told; a change to it after this plan's upload that leaves its header as it is shows in the change counters only\n"
+		replaced = "REPLACED, the file has it otherwise (upload: the controller, project: the file): 1\n    "
+	)
 	for name, c := range map[string]struct {
 		up, file []string
 		want     string
+		recoded  []string // the controller's, encoded otherwise
+		changed  []string // the controller's, with another header
 	}{
-		"block on both":            {block("QUJD"), block("QUJD"), same},
-		"block differs":            {block("QUJD"), block("WFla"), "REPLACED, the file has it otherwise (upload: the controller, project: the file): 1\n    aoi Prot: source-protected"},
-		"block only here":          {block("QUJD"), nil, "LOST, only on the controller: 1\n    aoi Prot\n"},
-		"block only in the file":   {nil, block("QUJD"), "new, only in the file: 1\n    aoi Prot (source-protected)\n"},
-		"routine on both":          {routine("QUJD"), routine("QUJD"), same},
-		"routine differs":          {routine("QUJD"), routine("WFla"), "REPLACED, the file has it otherwise (upload: the controller, project: the file): 1\n    routine P/Sec: source-protected"},
-		"routine only here":        {routine("QUJD"), nil, "LOST, only on the controller: 1\n    routine P/Sec\n"},
-		"routine only in the file": {nil, routine("QUJD"), "new, only in the file: 1\n    routine P/Sec (source-protected)\n"},
+		"block on both":             {block("D1", "In", "QUJD"), block("D1", "In", "QUJD"), same, block("D1", "In", "R0hJ"), block("D2", "In", "QUJD")},
+		"block encoded otherwise":   {block("D1", "In", "QUJD"), block("D1", "In", "WFla"), same, block("D1", "In", "R0hJ"), block("D1", "Other", "QUJD")},
+		"block's date differs":      {block("D1", "In", "QUJD"), block("D2", "In", "QUJD"), replaced + "aoi Prot: source-protected: what can be read", block("D1", "In", "R0hJ"), block("D3", "In", "QUJD")},
+		"block's pin differs":       {block("D1", "In", "QUJD"), block("D1", "Other", "QUJD"), replaced + "aoi Prot: source-protected: what can be read", block("D1", "In", "R0hJ"), block("D1", "Third", "QUJD")},
+		"block only here":           {block("D1", "In", "QUJD"), nil, "LOST, only on the controller: 1\n    aoi Prot\n", block("D1", "In", "R0hJ"), block("D2", "In", "QUJD")},
+		"block only in the file":    {nil, block("D1", "In", "QUJD"), "new, only in the file: 1\n    aoi Prot (source-protected)\n", nil, nil},
+		"routine encoded otherwise": {routine("RLL", "QUJD"), routine("RLL", "WFla"), same, routine("RLL", "R0hJ"), routine("ST", "QUJD")},
+		"routine differs":           {routine("RLL", "QUJD"), routine("ST", "QUJD"), replaced + "routine P/Sec: source-protected: what can be read", routine("RLL", "R0hJ"), routine("FBD", "QUJD")},
+		"routine only here":         {routine("RLL", "QUJD"), nil, "LOST, only on the controller: 1\n    routine P/Sec\n", routine("RLL", "R0hJ"), routine("ST", "QUJD")},
+		"routine only in the file":  {nil, routine("RLL", "QUJD"), "new, only in the file: 1\n    routine P/Sec (source-protected)\n", nil, nil},
+		"program encoded otherwise": {program("9", "QUJD"), program("9", "WFla"), same, program("9", "R0hJ"), program("8", "QUJD")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, o := acdAgent(t, swapped(t, acdUp, c.up...))
 			d := ACDDownload{File: "backup.ACD", Raw: []byte(swapped(t, acdUp, c.file...))}
 			o, p := acdConfirmed(t, f, o, d)
 			got := strings.Join(p.Lines(), "\n")
-			if !strings.Contains(got, c.want) || c.want != same && strings.Contains(got, same) {
+			if !strings.Contains(got, c.want) || c.want != same && (strings.Contains(got, "the file has what") || strings.Contains(got, "on both sides")) {
 				t.Errorf("want %q:\n%s", c.want, got)
 			}
 			if c.up == nil {
 				return
 			}
-			f.running = []byte(strings.Replace(string(f.running), "QUJD", "R0hJ", 1))
+			f.running = []byte(swapped(t, acdUp, c.recoded...))
+			if p, err := PlanACD(context.Background(), o, d); err != nil || p.Confirm() != nil {
+				t.Errorf("the same code encoded otherwise: %v, confirm: %v", err, p.Confirm())
+			}
+			f.running = []byte(swapped(t, acdUp, c.changed...))
 			if p, err := PlanACD(context.Background(), o, d); err != nil || p.Confirm() == nil {
-				t.Errorf("the controller's protected code changed: %v, confirmed", err)
+				t.Errorf("another header on the controller: %v, confirmed", err)
 			}
 		})
+	}
+	// Without the change counters nothing would show it, and the plan says so.
+	a := &ACDPlan{DownloadPlan: &DownloadPlan{Unchecked: "no host"}, SHA256: strings.Repeat("0", 64), Protected: 1}
+	if got := strings.Join(a.Lines(), "\n"); !strings.Contains(got, "in the change counters only, which are not checked\n") {
+		t.Errorf("counters not read:\n%s", got)
 	}
 }
 

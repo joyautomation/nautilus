@@ -503,9 +503,14 @@ type rawItems struct {
 }
 
 // ProtectedItem is an item of an export that is source-protected
-// (EncodedData). Sum is a hash of the element as it stands: the same one
-// twice is the same code, and another one is all that can be said.
-type ProtectedItem struct{ Kind, Name, Sum string }
+// (EncodedData). Clear is a hash of what stands in the clear of it: the
+// header (an Add-On Instruction's revision and edit date), a block's
+// parameters, its texts. Another one is another item; the same one does not
+// say the code is the same. The encoded text is left out, since it says
+// nothing: in two projects' exports (v36), 230 of 230 blocks with the same
+// clear part had another one. Whether one project exported twice has the
+// same is not measured.
+type ProtectedItem struct{ Kind, Name, Clear string }
 
 // Protected are an export's source-protected items. A comparison speaks for
 // the upload's side of them only (a project nautilus writes has none).
@@ -521,9 +526,11 @@ func Protected(doc []byte) ([]ProtectedItem, error) {
 func (r *rawItems) protect(kind, name string, n *xnode) {
 	r.refuse = append(r.refuse, Item{Kind: kind, Name: name, Verdict: Refused,
 		Details: []string{"source-protected (EncodedData): its code cannot be read, so nothing is claimed about it"}})
-	full, _, cos, _ := canon(n, nil)
+	open := *n
+	open.text = "" // the encoded text
+	full, _, cos, _ := canon(&open, nil)
 	sum := sha256.Sum256([]byte(full + "\x00" + cos))
-	r.protected = append(r.protected, ProtectedItem{Kind: kind, Name: name, Sum: hex.EncodeToString(sum[:16])})
+	r.protected = append(r.protected, ProtectedItem{Kind: kind, Name: name, Clear: hex.EncodeToString(sum[:16])})
 }
 
 // only keeps the items one part of a split render speaks for.

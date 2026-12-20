@@ -1805,8 +1805,14 @@ the file, and then what the download does: what only the controller has and
 otherwise, the online edits pending on the controller, the tags that are
 forced, and how many tags differ in their value alone. Every tag starts at
 the file's value. An export does not say whether forces are enabled, and the
-plan says so. Source-protected code can't be read: the plan says whether the
-file has the same one, another one, or none. It ends with the second command.
+plan says so. It ends with the second command.
+
+Source-protected code can't be read, and Logix can encode the same code
+differently in another export. So the plan compares what stands in the clear (the
+header with a block's revision and edit date, its parameters, its texts) and
+counts the rest: `source-protected: 3 on both sides, whether their code is the same
+can't be told`. A change to such code after the plan shows in the token only when the
+header changes with it, and otherwise in the change counters (`target.logix.host`).
 
 The plan also keeps what is on the controller now, as an ACD with its values,
 and prints where: `$XDG_STATE_HOME/nautilus/<project>/logix-before/`
