@@ -560,6 +560,9 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile
 			if d.Section == "VAR" {
 				rec.Vars[strings.ToLower(d.Name)] = true
 			}
+			if strings.EqualFold(d.Name, "True_") || strings.EqualFold(d.Name, "False_") {
+				im.proj.note(sc.owner, -1, "true-false-tag-name", fmt.Sprintf("tag %s comes in as %s: TRUE and FALSE are literals in nautilus, so `naut logix write` refuses that name until the tag is renamed (in Logix, then export again)", strings.TrimSuffix(d.Name, "_"), d.Name))
+			}
 		}
 		pf := progFile{File: file, Program: prog.Name, Routine: r.Name, At: at[strings.ToLower(r.Name)]}
 		if order != nil && !calls(order, r.Name) {
@@ -1004,11 +1007,44 @@ var identRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_]*)`)
 // a fixed table, never a guess): Logix ST and nautilus ST share the IEC
 // core, and the other dialect differences (TONR, the BOOL spellings) are
 // `naut check`'s to report line by line.
+// literalTagsNamed lists the tags named TRUE or FALSE (any case) that ST text
+// names by a bare name, once each, as the text spells them first: a name
+// after a dot is a member, and a string or a comment names nothing.
+func literalTagsNamed(sc *scope, text string) []string {
+	var out []string
+	seen := map[string]bool{}
+	toks, _ := tokens(text)
+	for i, t := range toks {
+		if (t.Type != st.TokenTrue && t.Type != st.TokenFalse) || i > 0 && toks[i-1].Type == st.TokenDot {
+			continue
+		}
+		k := strings.ToLower(t.Literal)
+		if !seen[k] && sc.lookup(t.Literal) != nil {
+			seen[k] = true
+			out = append(out, t.Literal)
+		}
+	}
+	return out
+}
+
+// literalTagWhy is why a routine, or an FBD sheet, that names a tag called TRUE
+// or FALSE is not carried.
+func literalTagWhy(name, where, what string) string {
+	return fmt.Sprintf("%s is a tag, and %s names it: Logix reads the tag there, and nautilus's TRUE and FALSE are the literals, so the %s is not carried; rename the tag in Logix and export again", name, where, what)
+}
+
 func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 	seen := map[string]bool{}
 	renames := map[string]string{} // by lower-cased name: Logix names ignore case
 	spelled := map[string]string{} // the first spelling of each
 	refused := false
+	// A tag called TRUE or FALSE: Logix's ST reads the tag where nautilus's
+	// reads the literal, so the text cannot be carried (measured: with a tag
+	// True at 0, `y := True` gave 0).
+	for _, n := range literalTagsNamed(sc, r.Text) {
+		refused = true
+		im.proj.note(sc.owner, -1, "true-false-tag", literalTagWhy(n, "the ST text", "routine"))
+	}
 	rewritten, rw := im.rewriteST(sc, r.Text)
 	for _, m := range identRe.FindAllStringSubmatch(rewritten, -1) {
 		name := m[1]

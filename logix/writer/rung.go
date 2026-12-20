@@ -813,6 +813,12 @@ func (c *rungCtx) compare(e ld.Element) (string, bool) {
 			// An expression operand: the whole compare is a CMP.
 			return c.cmpExpr(fn, args, e)
 		}
+		if strings.EqualFold(a, "TRUE") || strings.EqualFold(a, "FALSE") {
+			// Sent as the word, Logix would read a tag of that name (an
+			// import's True) where nautilus means the literal.
+			c.lw.diag(ruleOperand, c.r.Line, c.r.Name, "%s(%s): the literal %s has no form in a Logix compare; use a contact on the tag instead (a contact on b for TRUE, negated for FALSE)", e.Fn, e.Args, strings.ToUpper(a))
+			return "", false
+		}
 		op, ok := c.operand(a, e)
 		if !ok {
 			return "", false

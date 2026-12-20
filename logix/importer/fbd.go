@@ -305,6 +305,12 @@ func (fl *fbdLowering) sheet(si int, sh l5x.FBDSheet) (net fbdNet, why string) {
 		}
 		byID[el.ID] = el
 	}
+	for i := range sh.Elements {
+		el := &sh.Elements[i]
+		if n := baseOf(el.Operand); (strings.EqualFold(n, "TRUE") || strings.EqualFold(n, "FALSE")) && fl.rt.sc.lookup(n) != nil {
+			panic(fbdRefusal{reason: literalTagWhy(n, "this sheet", "sheet"), kind: "true-false-tag"})
+		}
+	}
 	into := map[string][]l5x.FBDWire{} // element ID → the wires that end on it
 	deps := map[string]map[string]bool{}
 	for _, w := range sh.Wires {

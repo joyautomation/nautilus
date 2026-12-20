@@ -666,6 +666,18 @@ Which of the other words Logix takes as a name has not been tried on a
 controller one by one. If it refuses one, the project build fails with
 Logix's own message, which names it, before anything is downloaded.
 
+A Logix tag called `True` or `False` (any case) is a name Logix takes, and in
+its structured text and FBD the name is the tag: with a tag `True` at 0,
+`y := True;` stores 0. In nautilus it is the literal. So `naut logix import`
+does not carry an ST routine, an FBD sheet, or an Add-On Instruction's ST or
+FBD body that names such a tag by a bare name (a member `x.True`, a string and
+a comment name nothing); it is incomplete, and the note names the tag: rename
+it in Logix and export again. A ladder rung that names the tag comes in, the
+tag as `True_`, and `naut logix write` refuses that name until it is renamed.
+A compare that takes the literal (`EQ(b, TRUE)`) is refused by the write too,
+since the controller would read the tag: use a contact on `b`, negated for
+`FALSE`. Every other BOOL literal is sent as 1 or 0.
+
 ### The instruction a box was
 
 `{ d := a + b }` is what both `ADD(a,b,d)` and `CPT(d,a + b)` compute. Where

@@ -756,4 +756,7 @@ skipped (task logix-copy-rung-false). Before its tag:
     any other failed transfer leaves it cleared and says so, so a failed
     transfer can leave a changed `logix-base.json` to commit.
 
+
+A Logix tag called `TRUE` or `FALSE` (any case) is read by Logix's structured text and FBD as the tag, where nautilus reads the literal. `naut logix import` now does not carry an ST routine, an FBD sheet, or an Add-On Instruction's ST or FBD body that names one by a bare name (a member `x.True`, a string and a comment name nothing): it is incomplete, with a note naming the tag and saying to rename it in Logix and export again. A ladder rung that names the tag comes in as before, the tag as `True_`, with a note that `naut logix write` refuses that name until it is renamed. `naut logix write` no longer sends `EQ(b, TRUE)` or `NE(b, FALSE)` (either side, any case) as the word, which Logix would read as a tag of that name: it is refused by line, and says to use a contact on `b`. Every other BOOL literal already went as 1 or 0.
+
 After that release, remove this paragraph.
