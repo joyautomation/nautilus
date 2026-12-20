@@ -9,6 +9,7 @@ import (
 	"github.com/joyautomation/nautilus/lang/fbcatalog"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/lang/ld"
 	"github.com/joyautomation/nautilus/lang/st"
 )
 
@@ -701,4 +702,17 @@ func closeBlock(s string) string {
 		}
 	}
 	return s[2:]
+}
+
+// declDescription is the description a program variable's declaration gives
+// its tag: its trailing comment, the same rule as a UDT member's, less what
+// `naut logix import` says there by itself (l5x.DescriptionOf). A line that
+// declares several variables has one comment for none of them.
+func (lw *lowered) declDescription(cs *commentSrc, vars []ld.VarDecl, v ld.VarDecl) string {
+	for _, o := range vars {
+		if o.POU == "" && o.Line == v.Line && !strings.EqualFold(o.Name, v.Name) {
+			return ""
+		}
+	}
+	return l5x.DescriptionOf(cs.trailingComment(v.Line))
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -173,9 +174,15 @@ func lowerST(src string, opts Options) (*lowered, error) {
 	for _, fn := range prog.FuncDecls {
 		lw.diag(ruleFunctionBlock, fn.Pos.Line, "", "FUNCTION %s: user functions are not in the Logix v1 subset; inline it", fn.Name)
 	}
+	cs := newCommentSrc(src)
 	for _, v := range append(m.Vars, implicit...) {
+		lw.declName, lw.declDesc = "", ""
+		if v.Line > 0 && v.Line <= len(cs.starts) && !slices.Contains(implicit, v) {
+			lw.declName, lw.declDesc = strings.ToLower(v.Name), lw.declDescription(cs, m.Vars, v)
+		}
 		lw.declare(v)
 	}
+	lw.declName, lw.declDesc = "", ""
 	lw.declareUnnamed()
 	lw.declareCarriedMessages()
 	lw.checkControllerScoped()

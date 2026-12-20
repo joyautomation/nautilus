@@ -68,3 +68,12 @@ func TestGraphCompactVars(t *testing.T) {
 		t.Fatalf("vars = %s", got)
 	}
 }
+
+// A multi-line description goes with its declaration, whole.
+func TestOpDeleteVarTakesAMultiLineDescription(t *testing.T) {
+	src := strings.Replace(baseline, "  X : BOOL;\n", "  X : BOOL; (* the X\n     two lines *)\n", 1)
+	out, m := applyOp(t, src, EditOp{Type: "deleteVar", Name: "X"})
+	if got := varNames(m); got != "VAR:Lamp:BOOL" || strings.Contains(out, "two lines") {
+		t.Fatalf("vars = %s\n%s", got, out)
+	}
+}

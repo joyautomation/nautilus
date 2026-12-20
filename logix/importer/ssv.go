@@ -63,6 +63,6 @@ func (rt *routine) setClockInstance() string {
 	for n := 2; rt.sc.lookup(name) != nil; n++ {
 		name = fmt.Sprintf("setClock%d", n)
 	}
-	rt.p.declare(decl{Name: name, Type: "SET_CLOCK", Section: "VAR", Comment: "sets the controller's calendar (Logix SSV WallClockTime LocalDateTime)"})
+	rt.p.declare(decl{Name: name, Type: "SET_CLOCK", Section: "VAR", Comment: l5x.NoteSetClock})
 	return name
 }
