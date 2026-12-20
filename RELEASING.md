@@ -888,6 +888,8 @@ The first release that keeps a structure's values by name where its bits moved
     MOVE stays a rung that writes the preset variable, which starts at the
     PRE); it used to come back as 0. A MOVE or a continuation rung with a
     comment keeps it on its own rung. A RES with a comment that folds into its
-    call still loses the comment, and the import now says so in a note.
+    call still loses the comment, and the import now says so in a note, with the
+    rung's number, the instance and the comment's text, so you can put it back by
+    hand.
 
 After that release, remove this paragraph.

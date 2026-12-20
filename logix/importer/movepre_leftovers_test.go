@@ -121,23 +121,31 @@ func TestFoldedRungsKeepTheirComments(t *testing.T) {
 		name     string
 		rungs    []string
 		comments map[int]string
-		note     bool
+		note     string // the instance of a RES whose comment is lost
 	}{
-		{"a MOVE onto a preset", []string{"MOVE(n,t.PRE);", "XIC(a)TON(t,?,?);"}, map[int]string{0: "move comment", 1: "timer comment"}, false},
-		{"a literal MOVE onto a preset", []string{"MOVE(500,t.PRE);", "XIC(a)TON(t,?,?);"}, map[int]string{0: "move comment"}, false},
-		{"a continuation", []string{"XIC(a)TOF(t2,?,?);", "XIC(t2.DN)CTU(k,?,?);", "XIC(k.DN)OTE(x);"}, map[int]string{0: "tof", 1: "continuation comment"}, false},
-		{"a RES", []string{"XIC(a)CTU(k,?,?);", "XIC(b)RES(k);"}, map[int]string{0: "count", 1: "reset comment"}, true},
+		{"a MOVE onto a preset", []string{"MOVE(n,t.PRE);", "XIC(a)TON(t,?,?);"}, map[int]string{0: "move comment", 1: "timer comment"}, ""},
+		{"a literal MOVE onto a preset", []string{"MOVE(500,t.PRE);", "XIC(a)TON(t,?,?);"}, map[int]string{0: "move comment"}, ""},
+		{"a continuation", []string{"XIC(a)TOF(t2,?,?);", "XIC(t2.DN)CTU(k,?,?);", "XIC(k.DN)OTE(x);"}, map[int]string{0: "tof", 1: "continuation comment"}, ""},
+		{"a RES", []string{"XIC(a)CTU(k,?,?);", "XIC(b)RES(k);"}, map[int]string{0: "count", 1: "reset comment"}, "k"},
+		{"a RES ahead of its TON", []string{"XIC(b)RES(t);", "XIC(a)TON(t,?,?);"}, map[int]string{0: "reset comment"}, "t"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := mustImport(t, withComments(miniL5X(tags, c.rungs...), c.comments))
 			noted := false
 			for _, n := range p.Notes {
-				noted = noted || n.Reason == "reset-comment"
+				if n.Reason == "reset-comment" {
+					noted = true
+					for _, want := range []string{"rung ", "RES of " + c.note + ",", `"reset comment"`} {
+						if !strings.Contains(n.Text, want) {
+							t.Errorf("the note lacks %q: %s", want, n.Text)
+						}
+					}
+				}
 			}
-			if noted != c.note {
-				t.Errorf("reset-comment note = %v, want %v\n%s", noted, c.note, p.Files["Main.ld"])
+			if noted != (c.note != "") {
+				t.Errorf("reset-comment note = %v, want %v\n%s", noted, c.note != "", p.Files["Main.ld"])
 			}
-			if c.note {
+			if c.note != "" {
 				return
 			}
 			f := writeMiniBack(t, p)

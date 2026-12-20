@@ -570,7 +570,7 @@ func (rt *routine) prepass() {
 						}
 						rt.resetCond[siteKey(j, c)] = cond
 						rt.resetRung[siteKey(j, c)] = i
-						rt.resetNote(pr)
+						rt.resetNote(pr, res.Args[0])
 						rt.foldInto(j, pr)
 						pr.drop = true
 						rt.p.imported++
@@ -603,7 +603,7 @@ func (rt *routine) prepass() {
 							continue
 						}
 						rt.timerReset[strings.ToLower(res.Args[0])] = cond
-						rt.resetNote(pr)
+						rt.resetNote(pr, res.Args[0])
 						rt.foldInto(rt.blockRung(res.Args[0]), pr)
 						pr.drop = true
 						rt.p.imported++
@@ -694,9 +694,9 @@ func (rt *routine) prepass() {
 
 // resetNote says a RES rung that folds into its call has a comment the
 // call's rung does not carry.
-func (rt *routine) resetNote(pr *parsed) {
-	if strings.TrimSpace(pr.rg.Comment) != "" {
-		rt.im.proj.note(rt.sc.owner, -1, "reset-comment", fmt.Sprintf("rung %d: the comment of a RES that folds into its call is not carried (nautilus has no rung of its own for the reset)", pr.rg.Number))
+func (rt *routine) resetNote(pr *parsed, inst string) {
+	if c := strings.TrimSpace(pr.rg.Comment); c != "" {
+		rt.im.proj.note(rt.sc.owner, -1, "reset-comment", fmt.Sprintf("rung %d: the comment of the RES of %s, which folds into its call, is not carried (nautilus has no rung of its own for the reset); it read %q", pr.rg.Number, inst, c))
 	}
 }
 
