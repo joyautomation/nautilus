@@ -2069,21 +2069,29 @@ The rule:
   download has nothing to tell the value by and keeps it. An instance that
   is another block's local got the literal from that block's body, and its
   data is in the holder's packed form alone, which naut does not read (a
-  nested instance's layout is not measured): where the download keeps the
-  holder whole, the controller's body of the holding block passes a literal
-  for the input, the project's leaves it at its own value and no rung of it
-  writes it otherwise (an instruction's destination, a block call's Output or
-  InOut; an instruction naut does not know counts as no write, so the line
-  stays), and the literal is not what the input starts at inside the
-  holder (the holder's own value for its local, else the block's default),
-  the plan names it, once for all the tags that hold it ("Outer's local
-  inner.N may hold 0, …: check it in Studio and set it on the instance, or
-  give the instance a new name so that it starts at the project's values").
-  Its value stays. A holder whose locals start at the new definition, or
+  nested instance's layout is not measured). Where the download keeps whole
+  a tag of a type that stores the holder (the holding block, a protected
+  block that uses it, a structure), the controller's body of the holding
+  block passes a literal for the input, the project's leaves it at its own
+  value and does not write it on every scan, and a literal is not what the
+  input starts at inside the holder (the holder's own value for its local,
+  else the block's default; a literal that is that value is left out), the
+  plan names it, once for all the tags that hold it ("Outer's local inner.N
+  may hold 0, …: set it in Studio, on the instance, or give the tag a new
+  name, so that the whole instance starts at the project's values and the
+  download removes the old tag"). Its value stays. Only the first download
+  over the old body can tell: the next plan reads the new body on both sides
+  and is silent while the value is still held, which the line says. So a
+  write drops the line only where it runs on every scan of the body: an OTE,
+  or the instruction at the head of a rung, writing the input or the whole
+  instance (a destination in `rllWrites`, a block call's Output or InOut),
+  in the Logic routine with no JMP, TND, MCR, RET or AFI in it. A write
+  behind a contact, an instruction naut does not know, another routine:
+  the line stays. A holder whose locals start at the new definition, or
   that is reset, gets the project's value and no line. A local that is an
-  array of blocks is not looked at: a naut project cannot state one. A block's local has
-  no external access unless its pragma gives it one, so `naut logix serve`
-  is not offered as the way out.
+  array of blocks is not looked at: a naut project cannot state one. A
+  block's local has no external access unless its pragma gives it one, so
+  `naut logix serve` is not offered as the way out.
 - **by name, when the type is packed otherwise** (`packing.go`): two sides
   can have the same visible members at other places of the packed L5K form,
   when a `@logix bit` number was edited, the type was packed anew in

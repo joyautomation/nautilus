@@ -484,29 +484,29 @@ func nestedHeld(have, project *l5x.File, typ string) []string {
 					writesMember(project, pa.Routines, l.Name, p.Name) {
 					continue
 				}
-				lits := slices.Compact(slices.Sorted(slices.Values(slices.DeleteFunc(slices.Clone(was.by[k]), func(v string) bool { return !literalRe.MatchString(v) }))))
-				if len(lits) == 0 {
-					continue
-				}
 				// What the input starts at inside the holder: the holder's
 				// own value for its local, where it states one, else the
-				// block's default.
+				// block's default. A literal that is that value left nothing.
 				want, ok := inputValue(l.Value, p.Name)
 				if !ok {
 					want, ok = number(p.Default)
 				}
-				isReal := strings.EqualFold(p.DataType, "REAL")
-				if ok && allOf(lits, func(v string) bool {
+				lits := slices.Compact(slices.Sorted(slices.Values(slices.DeleteFunc(slices.Clone(was.by[k]), func(v string) bool {
 					lit, err := strconv.ParseFloat(v, 64)
-					return err == nil && same(lit, want, isReal)
-				}) {
-					continue // the literal is the project's value
+					return !literalRe.MatchString(v) || ok && err == nil && same(lit, want, strings.EqualFold(p.DataType, "REAL"))
+				}))))
+				if len(lits) == 0 {
+					continue
 				}
 				w := "the project's value"
 				if ok {
 					w = "the project's " + spell(want, p.DataType)
 				}
-				out = append(out, fmt.Sprintf("%s's local %s.%s may hold %s, the literal the controller's %s passes there, not %s: the project's %s leaves the input at its own value", pa.Name, l.Name, p.Name, strings.Join(lits, " or "), ha.Name, w, pa.Name))
+				what := "the literal"
+				if len(lits) > 1 {
+					what = "one of the literals"
+				}
+				out = append(out, fmt.Sprintf("%s's local %s.%s may hold %s, %s the controller's %s passes there, not %s: the project's %s leaves the input at its own value", pa.Name, l.Name, p.Name, strings.Join(lits, " or "), what, ha.Name, w, pa.Name))
 			}
 		}
 	})
@@ -514,12 +514,14 @@ func nestedHeld(have, project *l5x.File, typ string) []string {
 }
 
 // writesMember says whether routines, a block's body in f, write member
-// param of its local instance local in a ladder rung: an operand that names
-// it, or the instance whole, where the instruction writes (rllWrites, or an
-// Output or InOut of a block's call). Then the input is the new body's,
-// whatever the old one left in it. An instruction or a body it does not
-// read counts as no write: the line says "may hold" either way, and a write
-// it missed costs a line, where one it made up would cost the line.
+// param of its local instance local on every scan of the body, so that the
+// old value cannot outlast the first scan: in a ladder rung of its Logic
+// routine, which holds no instruction that can skip a rung (skipsRe), an
+// operand that names it, or the instance whole, where an OTE writes, or
+// where the instruction at the head of the rung writes (rllWrites, or an
+// Output or InOut of a block's call). The line comes once, so anything less
+// sure counts as no write: an instruction naut does not know, a write
+// behind a contact, a body it does not read.
 func writesMember(f *l5x.File, routines []*l5x.Routine, local, param string) bool {
 	member := strings.ToLower(local + "." + param)
 	names := func(a string) bool {
@@ -535,24 +537,26 @@ func writesMember(f *l5x.File, routines []*l5x.Routine, local, param string) boo
 		return slices.Contains(rllWrites[strings.ToUpper(in.Mnemonic)], i)
 	}
 	found := false
-	var walk func([]l5x.Term)
-	walk = func(ts []l5x.Term) {
+	var walk func(ts []l5x.Term, head *l5x.Instr)
+	walk = func(ts []l5x.Term, head *l5x.Instr) {
 		for _, t := range ts {
 			for _, leg := range t.Legs {
-				walk(leg)
+				walk(leg, head)
 			}
-			if t.Instr == nil {
-				continue
-			}
-			for i, a := range t.Instr.Args {
-				found = found || names(a) && writes(t.Instr, i)
+			if in := t.Instr; in != nil && (in == head || strings.EqualFold(in.Mnemonic, "OTE")) {
+				for i, a := range in.Args {
+					found = found || names(a) && writes(in, i)
+				}
 			}
 		}
 	}
 	for _, r := range routines {
+		if r.Type != "RLL" || !strings.EqualFold(r.Name, "Logic") || slices.ContainsFunc(r.Rungs, func(g l5x.Rung) bool { return skipsRe.MatchString(g.Text) }) {
+			continue
+		}
 		for _, g := range r.Rungs {
-			if ts, err := l5x.ParseRung(g.Text); err == nil && r.Type == "RLL" {
-				walk(ts)
+			if ts, err := l5x.ParseRung(g.Text); err == nil && len(ts) > 0 {
+				walk(ts, ts[0].Instr)
 			}
 		}
 	}
@@ -562,5 +566,5 @@ func writesMember(f *l5x.File, routines []*l5x.Routine, local, param string) boo
 // nestedLine is the plan's line of one nestedHeld sentence, for the tags
 // the download keeps whole that hold it.
 func nestedLine(what string, labels []string) string {
-	return fmt.Sprintf("%s, and the download keeps the locals of %s as the controller has them, where naut cannot read them: check it in Studio and set it on the instance, or give the instance a new name so that it starts at the project's values", what, strings.Join(labels, ", "))
+	return fmt.Sprintf("%s, and the download keeps %s as the controller has it, where naut cannot read the input, and no later plan shows this: set it in Studio, on the instance, or give the tag a new name, so that the whole instance starts at the project's values and the download removes the old tag", what, strings.Join(labels, ", "))
 }

@@ -68,7 +68,7 @@ const (
 // there, so the plan names each input, once for every tag that holds it,
 // and keeps the data as the controller has it.
 func TestDownloadNamesAnOldLiteralInANestedInstance(t *testing.T) {
-	const tail = ", and the download keeps the locals of Main.o, Main.o2 as the controller has them, where naut cannot read them: check it in Studio and set it on the instance, or give the instance a new name so that it starts at the project's values"
+	const tail = ", and the download keeps Main.o, Main.o2 as the controller has it, where naut cannot read the input, and no later plan shows this: set it in Studio, on the instance, or give the tag a new name, so that the whole instance starts at the project's values and the download removes the old tag"
 	src := outerSource("  o2 : Outer;\n")
 	gen, err := l5x.Parse(outerDoc(t, src))
 	if err != nil {
@@ -110,8 +110,17 @@ func TestANestedInstanceThatIsFineIsNotNamed(t *testing.T) {
 		{"one of them another", []string{newInner, "Hold(inner,en_r_inner,1,4,2.5,9)"}, nil, "Main.o", "", "inner.T may hold 9", ""},
 		{"the project passes the same literal", []string{newInner, oldInner}, []string{newInner, oldInner}, "Main.o", "", "", ""},
 		{"the project passes another literal", []string{newInner, oldInner}, []string{newInner, "Hold(inner,en_r_inner,1,4,2.5,7)"}, "Main.o", "", "", ""},
-		{"the new body writes it elsewhere", []string{newInner, oldInner}, []string{"XIC(inner.Q)OTE(Out);", "XIC(inner.Q)OTE(Out)MOV(5,inner.N)XIC(inner.B)OTE(Out);"}, "Main.o", "", "inner.B may hold 0", "inner.N"},
-		{"the new body writes the instance whole", []string{newInner, oldInner}, []string{"XIC(inner.Q)OTE(Out);", "XIC(inner.Q)OTE(Out)COP(spare,inner,1);"}, "Main.o", "", "", ""},
+		{"the new body writes it at the head of a rung", []string{newInner, oldInner}, []string{"XIC(In)OTE(en_r_inner);", "MOV(5,inner.N)XIC(In)OTE(en_r_inner);"}, "Main.o", "", "inner.B may hold 0", "inner.N"},
+		{"an OTE writes it behind a contact", []string{newInner, oldInner}, []string{"XIC(inner.Q)OTE(Out);", "XIC(inner.Q)OTE(inner.B);"}, "Main.o", "", "inner.N may hold 0", "inner.B"},
+		{"the new body writes the instance whole", []string{newInner, oldInner}, []string{"XIC(In)OTE(en_r_inner);", "COP(spare,inner,1)XIC(In)OTE(en_r_inner);"}, "Main.o", "", "", ""},
+		// The line comes once: a write that may not run leaves it.
+		{"a write behind a contact", []string{newInner, oldInner}, []string{"XIC(inner.Q)OTE(Out);", "XIC(inner.Q)OTE(Out)MOV(5,inner.N)XIC(inner.B)OTE(Out);"}, "Main.o", "", "inner.N may hold 0", ""},
+		{"a write in a body that can skip a rung", []string{newInner, oldInner}, []string{"XIC(In)OTE(en_r_inner);", "MOV(5,inner.N)XIC(In)OTE(en_r_inner);", "XIC(inner.Q)OTE(Out);", "XIC(inner.Q)OTE(Out)JMP(L1);"}, "Main.o", "", "inner.N may hold 0", ""},
+		{"a write of a member whose name starts the same", []string{newInner, oldInner}, []string{"XIC(In)OTE(en_r_inner);", "MOV(5,inner.NX)XIC(In)OTE(en_r_inner);"}, "Main.o", "", "inner.N may hold 0", ""},
+		{"a local that is an array of blocks", []string{newInner, oldInner, `<LocalTag Name="inner" DataType="Hold"`, `<LocalTag Name="inner" DataType="Hold" Dimensions="2"`}, []string{`<LocalTag Name="inner" DataType="Hold"`, `<LocalTag Name="inner" DataType="Hold" Dimensions="2"`}, "Main.o", "", "", ""},
+		// Two old calls: the literal that is the value is left out.
+		{"two literals, one the value", []string{newInner, "Hold(inner,en_r_inner,1,4,2.5,1500)Hold(inner,en_r_inner,1,9,2.5,1500)"}, nil, "Main.o", "", "inner.N may hold 9, the literal the controller's Outer passes there, not the project's 4", ""},
+		{"two literals, neither the value", []string{newInner, "Hold(inner,en_r_inner,1,0,2.5,1500)Hold(inner,en_r_inner,1,9,2.5,1500)"}, nil, "Main.o", "", "inner.N may hold 0 or 9, one of the literals the controller's Outer passes there, not the project's 4", ""},
 		{"the holder's locals start at the new definition", []string{newInner, oldInner, "<![CDATA[[0,5000,0]]]>", "<![CDATA[[0,3000,0]]]>", `Name="PRE" DataType="DINT" Radix="Decimal" Value="5000"`, `Name="PRE" DataType="DINT" Radix="Decimal" Value="3000"`}, nil, "", "", "", ""},
 		{"the holder is reset", []string{newInner, oldInner, `<LocalTag Name="inner"`, `<LocalTag Name="spare" DataType="DINT" Radix="Decimal" ExternalAccess="None"/><LocalTag Name="inner"`}, nil, "", "Main.o", "", ""},
 	} {
@@ -153,7 +162,7 @@ func TestDownloadNamesAnOldLiteralTwoBlocksDown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "Outer's local inner.T may hold 0, the literal the controller's Outer passes there, not the project's 1500: the project's Outer leaves the input at its own value, and the download keeps the locals of Main.top as the controller has them"
+	want := "Outer's local inner.T may hold 0, the literal the controller's Outer passes there, not the project's 1500: the project's Outer leaves the input at its own value, and the download keeps Main.top as the controller has it"
 	if len(p.InputsKept) != 1 || !strings.HasPrefix(p.InputsKept[0], want) {
 		t.Errorf("InputsKept = %q", p.InputsKept)
 	}
@@ -232,7 +241,7 @@ func TestDownloadNamesAnOldLiteralInAnArrayOfHolders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "Outer's local inner.T may hold 0, the literal the controller's Outer passes there, not the project's 1500: the project's Outer leaves the input at its own value, and the download keeps the locals of Main.o as the controller has them"
+	want := "Outer's local inner.T may hold 0, the literal the controller's Outer passes there, not the project's 1500: the project's Outer leaves the input at its own value, and the download keeps Main.o as the controller has it"
 	if len(p.InputsKept) != 1 || !strings.HasPrefix(p.InputsKept[0], want) || !slices.Contains(p.Kept, "Main.o") {
 		t.Errorf("InputsKept = %q\nKept = %q\nReset = %q", p.InputsKept, p.Kept, p.Reset)
 	}
@@ -255,7 +264,7 @@ func TestANestedInputAnotherCallMayWrite(t *testing.T) {
 		{"an InOut of another call", "Bump(b2,inner.N)", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			gen, err := l5x.Parse(heldEdit(t, write(), "XIC(inner.Q)OTE(Out);", "XIC(inner.Q)OTE(Out)"+tc.rung+";"))
+			gen, err := l5x.Parse(heldEdit(t, write(), "XIC(In)OTE(en_r_inner);", tc.rung+"XIC(In)OTE(en_r_inner);"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -268,5 +277,70 @@ func TestANestedInputAnotherCallMayWrite(t *testing.T) {
 				t.Errorf("InputsKept = %q", p.InputsKept)
 			}
 		})
+	}
+}
+
+// The controller's body is read with the controller's block: here the
+// project renamed Hold to Hold2.
+func TestDownloadNamesAnOldLiteralInARenamedNestedBlock(t *testing.T) {
+	src := outerSource("")
+	raw, diags, err := writer.Write(src, writer.Options{Controller: "DemoLine", Libs: []string{
+		strings.ReplaceAll(heldLib, "Hold", "Hold2"), strings.ReplaceAll(outerLib, "Hold", "Hold2")}})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("write: %v %v", err, diags)
+	}
+	gen, err := l5x.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := PlanValues(gen, heldEdit(t, outerDoc(t, src), newInner, "Hold(inner,en_r_inner,1,4,2.5,0)"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Outer's local inner.T may hold 0, the literal the controller's Outer passes there, not the project's 1500"
+	if len(p.InputsKept) != 1 || !strings.HasPrefix(p.InputsKept[0], want) || !slices.Contains(p.Kept, "Main.o") {
+		t.Errorf("InputsKept = %q\nKept = %q", p.InputsKept, p.Kept)
+	}
+}
+
+// A tag of any type that stores the holder is named with it: a
+// source-protected block that uses Outer, a structure with an Outer in it
+// (neither of which a naut project states). Each is kept whole, as before.
+func TestDownloadNamesEveryTagThatStoresTheHolder(t *testing.T) {
+	const (
+		prot = `<EncodedData EncodedType="AddOnInstructionDefinition" Name="Prot" Revision="1.0" EncryptionConfig="8">` +
+			`<Parameters><Parameter Name="Lvl" TagType="Base" DataType="DINT" Usage="Input"/></Parameters>` +
+			`<Dependencies><Dependency Type="AddOnInstructionDefinition" Name="Outer"/></Dependencies>QUJD</EncodedData>`
+		box  = `<DataType Name="Box" Family="NoFamily" Class="User"><Members><Member Name="b" DataType="Outer" Dimension="0" Radix="NullType" Hidden="false" ExternalAccess="Read/Write"/></Members></DataType>`
+		tags = `<Tag Name="p" TagType="Base" DataType="Prot"><Data Format="L5K"><![CDATA[[1,5,[1,0]]]]></Data>` +
+			`<Data Format="Decorated"><Structure DataType="Prot"><DataValueMember Name="Lvl" DataType="DINT" Value="5"/></Structure></Data></Tag>` +
+			`<Tag Name="x" TagType="Base" DataType="Box"><Data Format="L5K"><![CDATA[[[1,[3,0]]]]]></Data>` +
+			`<Data Format="Decorated"><Structure DataType="Box"><StructureMember Name="b" DataType="Outer"><DataValueMember Name="In" DataType="BOOL" Value="0"/></StructureMember></Structure></Data></Tag>`
+	)
+	add := func(doc []byte) []byte {
+		return heldEdit(t, doc, "<DataTypes/>", "<DataTypes>"+box+"</DataTypes>", "</AddOnInstructionDefinitions>", prot+"</AddOnInstructionDefinitions>", `<Tag Name="o"`, tags+`<Tag Name="o"`)
+	}
+	src := outerSource("")
+	project := add(outerDoc(t, src))
+	gen, err := l5x.Parse(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := PlanValues(gen, add(heldEdit(t, outerDoc(t, src), newInner, "Hold(inner,en_r_inner,1,4,2.5,0)")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.InputsKept) != 1 || !strings.Contains(p.InputsKept[0], "the download keeps Main.o, Main.p, Main.x as the controller has it") {
+		t.Errorf("InputsKept = %q", p.InputsKept)
+	}
+	if !slices.Contains(p.Kept, "Main.p") || !slices.Contains(p.Kept, "Main.x") || len(p.Reset)+len(p.Fresh) != 0 {
+		t.Errorf("Kept = %q\nReset = %q\nFresh = %q", p.Kept, p.Reset, p.Fresh)
+	}
+	merged, err := p.Apply(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := tagData(t, merged, "Main", "p") + tagData(t, merged, "Main", "x"); !strings.Contains(d, "[1,5,[1,0]]") || !strings.Contains(d, "[[1,[3,0]]]") {
+		t.Errorf("p and x are not the controller's:\n%s", d)
 	}
 }

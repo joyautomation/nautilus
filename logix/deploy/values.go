@@ -278,14 +278,14 @@ func PlanValues(project *l5x.File, running []byte) (*ValuePlan, error) {
 							", and naut cannot tell which preset the instance runs with, which the protected definition decides: check it in Studio")
 					}
 				}
-				if aoiOf(project, t.DataType) != nil {
-					k := strings.ToLower(t.DataType)
-					if _, ok := nestedOf[k]; !ok {
-						nestedOf[k] = nestedHeld(have, project, t.DataType)
-					}
-					for _, l := range nestedOf[k] {
-						nested[l] = append(nested[l], label)
-					}
+				// Any type that stores a block: a block's, a protected
+				// one's, a structure's.
+				k := strings.ToLower(t.DataType)
+				if _, ok := nestedOf[k]; !ok {
+					nestedOf[k] = nestedHeld(have, project, t.DataType)
+				}
+				for _, l := range nestedOf[k] {
+					nested[l] = append(nested[l], label)
 				}
 				continue
 			}
