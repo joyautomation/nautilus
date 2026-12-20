@@ -1,5 +1,13 @@
 # Changelog — @joyautomation/nautilus-hmi-3d
 
+## Unreleased
+
+**Changed.** On a browser that paints WebGL on the CPU (SwiftShader, llvmpipe:
+a headless check, a panel PC with no graphics driver), `SceneView` draws
+without multisampling and at half the pixels, which the browser stretches. A
+scene of a few hundred thousand triangles took seconds a frame there and the
+page answered nothing else meanwhile. A real graphics card is untouched.
+
 ## 0.4.1 — 2026-11-27 (patch)
 
 **Changed.** A part whose reading an operator has substituted (#707) is drawn

@@ -15,6 +15,7 @@
 	import { worstAlarmByAsset, alarmAsset } from '../alarms.js';
 	import { DEFAULT_PALETTE, paletteFromTheme, paperPalette, type Palette } from '../palette.js';
 	import { PerfSampler } from '../perf.svelte.js';
+	import { canvasDpr, createRenderer } from '../renderer.js';
 	import type { PlacedNode } from '../context.js';
 	import type { ViewState } from './view.js';
 	import Scene3D from './Scene3D.svelte';
@@ -172,7 +173,7 @@
 			</ul>
 		</div>
 	{:else}
-		<Canvas>
+		<Canvas {createRenderer} dpr={canvasDpr()}>
 			<Scene3D
 				doc={shown}
 				registry={withComponents.registry}
