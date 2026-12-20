@@ -2038,6 +2038,7 @@ claims:
       - go ./cmd/naut TestLogixDownloadProjectInDoubtLeavesTheBase
       - go ./cmd/naut TestLogixDownloadProjectUnreadableBase
       - go ./logix/deploy TestProjectDownloadSaysWhatItCannotCheck
+      - go ./logix/deploy TestProjectDownloadBesideProtectedCode
       - go ./logix/deploy TestDownloadTokenCoversWhatGoes
       - go ./logix/deploy TestDownloadRefusals
       - go ./logix/deploy TestPlanFreshRefusesAnOldUpload
