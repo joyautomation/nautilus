@@ -404,3 +404,45 @@ func TestLogixImportNamesBitsItCannotState(t *testing.T) {
 		t.Errorf("a note for a type whose bits are stated:\n%s", said)
 	}
 }
+
+// A type's member may be called any word of the language, and and, or, not,
+// xor and mod are Logix's for no other name: an upload with members Mod and
+// And imports and writes back the same, the rung that names them too.
+func TestLogixMembersCalledLikeOperatorsGoBack(t *testing.T) {
+	up := panelUpload(t, panelMembers)
+	doc := readText(t, up)
+	// Panel's Count and Level, and p1's data of them; no other tag or type.
+	for _, re := range []*regexp.Regexp{regexp.MustCompile(`(?s)<DataType Name="Panel".*?</DataType>`), regexp.MustCompile(`(?s)<Tag Name="p1".*?</Tag>`)} {
+		part := re.FindString(doc)
+		if part == "" {
+			t.Fatal("the fixture has no Panel or p1")
+		}
+		doc = strings.Replace(doc, part, strings.NewReplacer(`Name="Count"`, `Name="Mod"`, `Name="Level"`, `Name="And"`).Replace(part), 1)
+	}
+	if !strings.Contains(doc, "XIC(p1.Fault)") {
+		t.Fatal("the fixture has no rung on p1")
+	}
+	doc = strings.Replace(doc, "XIC(p1.Fault)", "XIC(p1.Fault)GT(p1.And,1.0)GT(p1.Mod,1)", 1)
+	if err := os.WriteFile(up, []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	proj := importOf(t, up)
+	out, said, code := writeLine(t, proj)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, said)
+	}
+	for _, want := range []string{`<Member Name="Mod" `, `<Member Name="And" `, `GT(p1.And,1.0)GT(p1.Mod,1)`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("what is written lacks %s", want)
+		}
+	}
+	diff, _ := diffAll(t, proj, up)
+	for _, want := range []string{`udt-member Panel\.Mod`, `udt-member Panel\.And`, `tag p1`} {
+		if !regexp.MustCompile(`SAME\s+` + want + `\n`).MatchString(diff) {
+			t.Errorf("the diff does not have %s SAME:\n%s", want, diff)
+		}
+	}
+	if !regexp.MustCompile(`\d+ items: \d+ SAME, 0 EQUIVALENT-TEXT, 0 CHANGED, 0 REFUSED, 0 NOT-CARRIED`).MatchString(diff) {
+		t.Errorf("the diff finds a difference:\n%s", diff)
+	}
+}

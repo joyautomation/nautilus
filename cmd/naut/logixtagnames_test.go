@@ -236,8 +236,8 @@ func TestLogixControllerTagNamedLikeAKeywordImportsLikeAnyOther(t *testing.T) {
 	}
 	alike := func(tags, rung string) {
 		t.Helper()
-		_, _, got := importAs(tags, rung, "Repeat", "Type", "Constant")
-		_, _, want := importAs(tags, rung, "Repeas", "Typf", "Constanu")
+		_, _, got := importAs(tags, rung, "Program", "Type", "Constant")
+		_, _, want := importAs(tags, rung, "Progral", "Typf", "Constanu")
 		for k := range want {
 			if got[k] != want[k] {
 				t.Errorf("%s:\n%s\nwith other names:\n%s", k, got[k], want[k])
@@ -248,21 +248,21 @@ func TestLogixControllerTagNamedLikeAKeywordImportsLikeAnyOther(t *testing.T) {
 	alike(timer, timed)
 	alike(others, "XIC(@alias)XIC(@text.On)OTU(Lamp);")
 
-	proj, up, _ := importAs(timer, timed, "Repeat", "", "")
+	proj, up, _ := importAs(timer, timed, "Program", "", "")
 	if d := keptManifest(t, proj); d.Tags["Spare"] == "" || d.Tags["Line.s1"] == "" {
 		t.Errorf("the import keeps no tag data: %v", d.Tags)
 	}
-	if said, code := checkLogix(t, proj); code != 0 || strings.Contains(said, "Repeat") {
+	if said, code := checkLogix(t, proj); code != 0 || strings.Contains(said, "Program") {
 		t.Errorf("naut check: exit %d:\n%s", code, said)
 	}
 	out, code := diffAll(t, proj, up)
-	for _, want := range []string{"SAME            routine Line/Aux", "SAME            tag Spare", "SAME            tag Line.s1", "SAME            tag Repeat"} {
+	for _, want := range []string{"SAME            routine Line/Aux", "SAME            tag Spare", "SAME            tag Line.s1", "SAME            tag Program"} {
 		if code != 0 || !strings.Contains(out, want) {
 			t.Errorf("exit %d, want %q:\n%s", code, want, out)
 		}
 	}
 	editProject(t, proj, "Line_Aux.ld", "( R Line_Lamp )", "( S Line_Lamp )")
-	if doc, said, code := ontoRun(t, proj, up); code != 0 || !strings.Contains(string(doc), "XIC(Repeat.DN)OTL(Lamp);") {
+	if doc, said, code := ontoRun(t, proj, up); code != 0 || !strings.Contains(string(doc), "XIC(Program.DN)OTL(Lamp);") {
 		t.Errorf("the write: exit %d:\n%s", code, said)
 	}
 }

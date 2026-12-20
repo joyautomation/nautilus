@@ -25,6 +25,46 @@ func LogixName(name string) string {
 	return name
 }
 
+// LogixMemberName is the controller's name for a type's member: LogixName,
+// but for every word. A member takes any name on Logix, the operators
+// (And, Or, Not, Xor, Mod) included, so and_ goes out as And. TRUE and FALSE
+// stay refused as they are for every other name.
+func LogixMemberName(name string) string {
+	if word, ok := strings.CutSuffix(name, "_"); ok && st.IsKeyword(word) && !literalNames[strings.ToUpper(word)] {
+		return word
+	}
+	return name
+}
+
+// literalNames are the words no name may be made of, a member's included.
+var literalNames = map[string]bool{"TRUE": true, "FALSE": true}
+
+// MemberOperatorName is OperatorName for a type's member, which takes every
+// word but the literals.
+func MemberOperatorName(name string) (word string, ok bool) {
+	word, ok = OperatorName(name)
+	if ok && !literalNames[word] {
+		return "", false
+	}
+	return word, ok
+}
+
+// reservedWords are the 25 words Logix refuses as the name of a tag, a type,
+// a block, a block's parameter or local (measured on a controller, v38):
+// the control words of its structured text, RETURN and the operators. Every
+// other word of IEC 61131-3 is a name there.
+var reservedWords = map[string]bool{
+	"IF": true, "THEN": true, "ELSIF": true, "ELSE": true, "END_IF": true,
+	"FOR": true, "TO": true, "BY": true, "DO": true, "END_FOR": true,
+	"WHILE": true, "END_WHILE": true, "REPEAT": true, "UNTIL": true, "END_REPEAT": true,
+	"CASE": true, "OF": true, "END_CASE": true, "RETURN": true, "EXIT": true,
+	"AND": true, "OR": true, "NOT": true, "XOR": true, "MOD": true,
+}
+
+// ReservedWord says whether a name as the controller has it (LogixName's
+// result) is one of the words Logix refuses for every name but a member's.
+func ReservedWord(logixName string) bool { return reservedWords[strings.ToUpper(logixName)] }
+
 // OperatorName says whether a nautilus name (mod_) can only stand for a word
 // Logix has as an operator or a literal, and which: LogixName leaves it, and
 // no Logix name is made of it.
@@ -67,7 +107,12 @@ func LogixNames(text string, st bool) string {
 	if !strings.Contains(text, "_") {
 		return text
 	}
-	return mapIdents(text, st, true, func(word string, _ bool) string { return LogixName(word) })
+	return mapIdents(text, st, true, func(word string, member bool) string {
+		if member {
+			return LogixMemberName(word)
+		}
+		return LogixName(word)
+	})
 }
 
 // EachIdent calls f with each identifier of Logix rung or ST text that is
