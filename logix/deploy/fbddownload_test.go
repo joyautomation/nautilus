@@ -317,6 +317,7 @@ func TestFBDDownloadRefusalsByName(t *testing.T) {
 		{"no comm path", fbdSrc, nil, func(o *Options) { o.Target.CommPath = "" }, "needs target.logix.comm-path"},
 		{"empty controller", fbdSrc, []byte{}, nil, "holds no project"},
 		{"unmeasured new tag", strings.Replace(fbdSrc, "Dly : TON := (PT := T#2S);", "Dly : TON := (PT := T#2S);\n    Cnt : DINT := 5;", 1) + "", nil, nil, "new tag Line.Cnt (DINT)"},
+		{"an alias on the controller", fbdSrc, regexp.MustCompile(`(?s)<Tag Name="Start".*?</Tag>`).ReplaceAll(fbdLive(t, fbdSrc), []byte(`<Tag Name="Start" TagType="Alias" Radix="Decimal" AliasFor="Stop" ExternalAccess="Read/Write"/>`)), nil, "tag Start is an alias (alias of Stop) on the controller; an FBD routine names only base tags"},
 		{"a bit setting", strings.Replace(fbdSrc, "Line_Run := Dly.Q", "Line_Run := AND(Dly.Q, TRUE)", 1), fbdLive(t, strings.Replace(fbdSrc, "Line_Run := Dly.Q", "Line_Run := AND(Dly.Q, FALSE)", 1)), nil, "where FBD_BOOLEAN_AND's In2 sits"},
 	}
 	for _, tc := range cases {
