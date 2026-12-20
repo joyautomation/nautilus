@@ -2301,4 +2301,9 @@ claims:
     partial: true
     note: >-
       In CI against a fake agent, and logixd's own comparing in
-      tools/logixd.Tests (CI job logixd-guard).
+      tools/logixd.Tests (CI job logixd-guard). On an Echo
+      controller (v38, 2026-12-20) each wrong fact alone was refused with the
+      controller unchanged, a deploy and an ACD download went with all of
+      them compared, and one refused after the stop was put back in Run by
+      the printed command. Not on real hardware, nor with an empty or a
+      faulted controller.
