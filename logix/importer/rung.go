@@ -3476,8 +3476,9 @@ func (rt *routine) storageShared(self *l5x.Instr) string {
 	return rt.namedElsewhere(self, 0, contactsRead, contactsRead)
 }
 
-// endsRoutine reports whether rung k ends in a TND, a nautilus ( RETURN ).
+// endsRoutine reports whether rung k has a TND, a nautilus ( RETURN ), at
+// any depth: as its last term, or in a branch's leg (the writer writes
+// `( Y ) ( RETURN )` after a counter's done bit as XIC(c.DN)[OTE(Y) ,TND() ]).
 func (rt *routine) endsRoutine(k int) bool {
-	t := rt.rungs[k].terms
-	return len(t) > 0 && instrIs(t[len(t)-1], "TND") != nil
+	return slices.ContainsFunc(termInstrs(rt.rungs[k].terms), func(in *l5x.Instr) bool { return strings.EqualFold(in.Mnemonic, "TND") })
 }
