@@ -446,8 +446,6 @@ After that release, remove this paragraph.
 
 #1997: A Logix import counts a MOVE that a block rung took as its preset once, as carried: with two timers on one preset, the second kept as Logix text, it is no longer also listed as not imported and the count no longer reads one too low. Remove this line after that release.
 
-#1999: `naut logix write` gives a tag to every name in a ladder or diagram program's variable list (`VAR A, B : BOOL; END_VAR`, also over several lines, in a program, a block's parameters and locals), and deleting one name of such a list in the editor removes only that name, with the declaration's type and initial value; it used to write neither and say nothing. Remove this line after that release.
-
 #1986: the first release where a one-file Logix download confirmed by
 flags needs its plan. Before its tag:
 
@@ -462,6 +460,8 @@ flags needs its plan. Before its tag:
     is the reviewed way. VS Code's Download Project is unchanged.
 
 After that release, remove this paragraph.
+
+#1999: `naut logix write` gives a tag to every name in a ladder or diagram program's variable list (`VAR A, B : BOOL; END_VAR`, also over several lines, in a program, a block's parameters and locals); it used to write only the last one's tag and say nothing. Deleting one name of such a list in the editor removes only that name and keeps the declaration's type and initial value. Remove this line after that release.
 
 #1894: the first release where a tag-value write to a running Logix
 controller needs `target.logix.writes`. Before its tag:
