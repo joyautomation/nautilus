@@ -683,13 +683,19 @@ A Logix tag called `True` or `False` (any case) is a name Logix takes, and in
 its structured text and FBD the name is the tag: with a tag `True` at 0,
 `y := True;` stores 0. In nautilus it is the literal. So `naut logix import`
 does not carry an ST routine, an FBD sheet, or an Add-On Instruction's ST or
-FBD body that names such a tag by a bare name (a member `x.True`, a string and
-a comment name nothing); it is incomplete, and the note names the tag: rename
-it in Logix and export again. A ladder rung that names the tag comes in, the
-tag as `True_`, and `naut logix write` refuses that name until it is renamed.
-A compare that takes the literal (`EQ(b, TRUE)`) is refused by the write too,
-since the controller would read the tag: use a contact on `b`, negated for
-`FALSE`. Every other BOOL literal is sent as 1 or 0.
+FBD body that names such a tag by a bare name, an element or a bit of it
+(`True[0]`, `True.3`) or as a program's (`\Prog.True`); a member `x.True`, a
+string and a comment name nothing. It is incomplete, and the note names the
+tag: rename it in Logix and export again. A rung's `CPT` or `CMP` text that
+names a BOOL tag so called stays as its Logix text. A ladder rung that names
+the tag as an operand comes in, the tag (a block's local or parameter too) as
+`True_`, and `naut logix write` refuses that name until it is renamed.
+
+`naut logix write` refuses, by line, what Logix would read as that tag: a
+compare against a BOOL literal (`EQ(b, TRUE)`: use a contact on `b`, negated
+for `FALSE`; `NE` the other way) and a contact or a coil on the literal itself
+(leave out a contact that is always true). A BOOL literal anywhere else (a
+`MOVE`, an ST assignment, a block's argument) is sent as 1 or 0.
 
 ### The instruction a box was
 

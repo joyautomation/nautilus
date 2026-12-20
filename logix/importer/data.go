@@ -606,6 +606,13 @@ func (rt *routine) logixExpr(src string) (string, *refusal) {
 func (rt *routine) iecExpr(e ld.Expr) (ld.Expr, *refusal) {
 	switch x := e.(type) {
 	case *ld.Lit:
+		if strings.EqualFold(x.Text, "TRUE") || strings.EqualFold(x.Text, "FALSE") {
+			if rt.sc.lookup(x.Text) != nil {
+				// Logix reads the tag; nautilus's text would read the literal:
+				// the rung stays as its Logix text.
+				return nil, refuse("expr", "%s is a tag, and the nautilus text would read the literal: it stays as Logix wrote it", x.Text)
+			}
+		}
 		if !strings.HasPrefix(x.Text, "-") {
 			return x, nil
 		}

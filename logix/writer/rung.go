@@ -400,7 +400,7 @@ func (c *rungCtx) midCoil(e ld.Element) (string, bool) {
 		c.lw.diag(ruleCoilPosition, c.r.Line, c.r.Name, "( RETURN ) must be the rung's last element")
 		return "", false
 	}
-	ref, ok := c.ref(e.Ref)
+	ref, ok := c.bitRef(e.Ref)
 	if !ok {
 		return "", false
 	}
@@ -501,7 +501,7 @@ func (c *rungCtx) coils(coils []ld.Element) string {
 			ends = true
 			continue
 		}
-		ref, ok := c.ref(e.Ref)
+		ref, ok := c.bitRef(e.Ref)
 		if !ok {
 			continue
 		}
@@ -595,8 +595,21 @@ func edgeBesideRefusal(coils []ld.Element, edge ld.Element, conditioned bool) st
 	return ""
 }
 
+// bitRef is ref for a contact, a coil or a block's condition: the literal
+// TRUE or FALSE, negated or not, is refused. Sent as the word, Logix would
+// read a tag of that name (an import's True) where nautilus means the
+// literal. An argument of a block call is not one of these (an Add-On
+// Instruction's BOOL argument goes as 1 or 0), so ref does not look.
+func (c *rungCtx) bitRef(ref string) (string, bool) {
+	if t := strings.TrimSpace(ref); strings.EqualFold(t, "TRUE") || strings.EqualFold(t, "FALSE") {
+		c.lw.diag(ruleOperand, c.r.Line, c.r.Name, "%s: the literal %s has no form as a contact or a coil in a Logix rung; leave a contact that is always true out, and a rung that never runs has no form here", ref, strings.ToUpper(t))
+		return "", false
+	}
+	return c.ref(ref)
+}
+
 func (c *rungCtx) contact(ref string, neg bool) string {
-	r, ok := c.ref(ref)
+	r, ok := c.bitRef(ref)
 	if !ok {
 		return ""
 	}
@@ -760,6 +773,21 @@ func splitRef(ref string) (string, string) {
 // a writer one.
 var compareComplement = map[string]string{"GT": "LE", "GE": "LT", "LT": "GE", "LE": "GT", "EQ": "NE", "NE": "EQ"}
 
+// literalCompareAdvice says what to write for a compare (fn, with a negated
+// element already turned round) that takes the BOOL literal lit beside the
+// operand other. Only EQ and NE are a test of a BOOL, and the contact is the
+// operand's own, negated when the compare asks for the other state.
+func literalCompareAdvice(fn string, lit bool, other string) string {
+	why := "a BOOL literal has no form in a Logix compare"
+	if (fn != "EQ" && fn != "NE") || !isRef(other) || strings.EqualFold(other, "TRUE") || strings.EqualFold(other, "FALSE") {
+		return why
+	}
+	if (fn == "EQ") == lit {
+		return why + "; use a contact on " + other + " instead"
+	}
+	return why + "; use a negated contact on " + other + " instead"
+}
+
 func (c *rungCtx) compare(e ld.Element) (string, bool) {
 	fn := strings.ToUpper(e.Fn)
 	if _, ok := compareComplement[fn]; !ok {
@@ -816,7 +844,7 @@ func (c *rungCtx) compare(e ld.Element) (string, bool) {
 		if strings.EqualFold(a, "TRUE") || strings.EqualFold(a, "FALSE") {
 			// Sent as the word, Logix would read a tag of that name (an
 			// import's True) where nautilus means the literal.
-			c.lw.diag(ruleOperand, c.r.Line, c.r.Name, "%s(%s): the literal %s has no form in a Logix compare; use a contact on the tag instead (a contact on b for TRUE, negated for FALSE)", e.Fn, e.Args, strings.ToUpper(a))
+			c.lw.diag(ruleOperand, c.r.Line, c.r.Name, "%s(%s): %s", e.Fn, e.Args, literalCompareAdvice(fn, strings.EqualFold(a, "TRUE"), strings.TrimSpace(args[1-i])))
 			return "", false
 		}
 		op, ok := c.operand(a, e)
@@ -945,7 +973,7 @@ func edgeRung(r ld.Rung) string {
 // bit holds the previous rung-in, initially 0, so a falling edge does not
 // fire on the first scan, exactly as nautilus's F_TRIG does not.
 func (c *rungCtx) edge(e ld.Element, head, top bool) string {
-	ref, ok := c.ref(e.Ref)
+	ref, ok := c.bitRef(e.Ref)
 	if !ok {
 		return ""
 	}
@@ -1141,7 +1169,7 @@ func (c *rungCtx) boolCond(expr string, e ld.Element) (string, bool) {
 		inner := strings.TrimSpace(expr[3:])
 		inner = strings.TrimSuffix(strings.TrimPrefix(inner, "("), ")")
 		if isRef(inner) {
-			ref, ok := c.ref(inner)
+			ref, ok := c.bitRef(inner)
 			if !ok {
 				return "", false
 			}
@@ -1163,7 +1191,7 @@ func (c *rungCtx) boolCond(expr string, e ld.Element) (string, bool) {
 		}
 		return "[" + strings.Join(parts, " ,") + " ]", true
 	case isRef(expr):
-		ref, ok := c.ref(expr)
+		ref, ok := c.bitRef(expr)
 		if !ok {
 			return "", false
 		}
