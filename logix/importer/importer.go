@@ -185,9 +185,17 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 			maps.Copy(bad, found)
 			if checks == selfCheckPasses { // the last: what it found stays so
 				for r, why := range found {
-					if routines[r.routine] == nil {
+					if f := routines[r.routine]; f == nil || f.quiet {
 						routines[r.routine] = &finding{why: fmt.Sprintf("still after %d checks: %s", checks, why.text), final: true}
 					}
+				}
+			}
+			// a marking stays; a note is the last check's, but for one the
+			// checks no longer look at (final)
+			for r, f := range forced {
+				if f.quiet && !f.final && (routines[r] == nil || *routines[r] != *f) {
+					delete(forced, r)
+					marked = true
 				}
 			}
 			for r, why := range routines {

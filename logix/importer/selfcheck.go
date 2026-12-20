@@ -186,7 +186,7 @@ func (im *importer) judgeWritten(p *pou, w writer.BlockWrite, bad map[rungAt]*re
 	}
 	if why != "" {
 		switch {
-		case p.kind == "FUNCTION_BLOCK" && im.unusedBlocks[strings.ToLower(p.name)]:
+		case p.complete && p.kind == "FUNCTION_BLOCK" && im.unusedBlocks[strings.ToLower(p.name)]:
 			// nothing uses the block: a write sends its definition as the
 			// controller has it, and refuses this source if it comes into use
 			found[p.src] = &finding{why: why + "; nothing uses the block, so a write sends it as the controller has it, and its rungs are not checked", text: text, final: true, quiet: true}
@@ -646,6 +646,9 @@ func (im *importer) nameUses() map[string]int {
 				count(rg.Text)
 			}
 			count(r.Text)
+			if r.Type != "RLL" && r.Type != "ST" { // FBD, SFC: their XML names them
+				count(string(r.Raw))
+			}
 		}
 	}
 	tags := func(ts []*l5x.Tag) {

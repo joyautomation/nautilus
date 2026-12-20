@@ -149,6 +149,98 @@ func TestSelfCheckChangedRungIsKept(t *testing.T) {
 
 var verbatimRungRe = regexp.MustCompile(`RUNG (\S+) \(\* @logix verbatim`)
 
+// A refusal of declarations the writer gives at every write is a note,
+// and never stands in for what the checks find: a rung still changed
+// after the last check, or a kept rung that comes back changed, marks the
+// routine; and the note is the last check's, so one a later lowering
+// clears goes with it.
+func TestSelfCheckNoteNeverHidesAFinding(t *testing.T) {
+	decl := writer.Diag{Rule: "logix/name", Message: "X_: give it another name"}
+	declNote := func(p *Project) bool {
+		for _, n := range p.Notes {
+			if n.Reason == "self-check" && strings.Contains(n.Why, "declarations at every write") {
+				return true
+			}
+		}
+		return false
+	}
+	rungs := []string{"XIC(a)OTE(x);", "XIC(b)OTE(y);", "XIC(a)OTE(z);", "XIC(b)OTE(x);", "XIC(a)OTE(y);"}
+	write := func(change func(calls int, kept map[string]bool, rungs []writer.WrittenRung), declared func(calls int) bool) func(string, string, string, map[string]writer.ProgramTag, ...string) ([]writer.WrittenRung, []writer.Diag, error) {
+		calls := 0
+		return func(src, block, program string, own map[string]writer.ProgramTag, libs ...string) ([]writer.WrittenRung, []writer.Diag, error) {
+			calls++
+			kept := map[string]bool{}
+			for _, m := range verbatimRungRe.FindAllStringSubmatch(src, -1) {
+				kept[m[1]] = true
+			}
+			rungs, diags, err := writer.WrittenRungs(src, block, program, own, libs...)
+			change(calls, kept, rungs)
+			if declared(calls) {
+				diags = append(diags, decl)
+			}
+			return rungs, diags, err
+		}
+	}
+	always := func(int) bool { return true }
+	t.Run("still changed after the last check", func(t *testing.T) {
+		withSeam(t, write(func(_ int, kept map[string]bool, rungs []writer.WrittenRung) {
+			for i := range rungs {
+				if !kept[rungs[i].Source] {
+					rungs[i].Text = strings.Replace(rungs[i].Text, "OTE(", "OTL(", 1)
+					break
+				}
+			}
+		}, always), nil)
+		p := importMini(t, selfTags, rungs...)
+		if r := mainResult(t, p); r.Complete {
+			t.Fatalf("want not complete: %+v", r)
+		}
+		if writer.IncompleteImport(string(p.Files["Main.ld"])) == nil {
+			t.Errorf("a write of the routine is not refused:\n%s", p.Files["Main.ld"])
+		}
+	})
+	t.Run("a kept rung comes back changed", func(t *testing.T) {
+		withSeam(t, write(func(_ int, _ map[string]bool, rungs []writer.WrittenRung) {
+			for i := range rungs {
+				if rungs[i].Source == "r0" {
+					rungs[i].Text = strings.Replace(rungs[i].Text, "OTE(", "OTL(", 1)
+				}
+			}
+		}, always), nil)
+		p := importMini(t, selfTags, rungs...)
+		if r := mainResult(t, p); r.Complete {
+			t.Fatalf("want not complete: %+v", r)
+		}
+		if writer.IncompleteImport(string(p.Files["Main.ld"])) == nil {
+			t.Errorf("a write of the routine is not refused:\n%s", p.Files["Main.ld"])
+		}
+	})
+	t.Run("a note the next lowering clears", func(t *testing.T) {
+		withSeam(t, write(func(calls int, _ map[string]bool, rungs []writer.WrittenRung) {
+			if calls == 1 && len(rungs) > 0 {
+				rungs[0].Text = strings.Replace(rungs[0].Text, "OTE(", "OTL(", 1)
+			}
+		}, func(calls int) bool { return calls == 1 }), nil)
+		p := importMini(t, selfTags, rungs...)
+		if r := mainResult(t, p); !r.Complete {
+			t.Fatalf("want complete: %+v", r)
+		}
+		if declNote(p) {
+			t.Errorf("a note from the first check stays: %v", p.Notes)
+		}
+	})
+	t.Run("a note every check repeats", func(t *testing.T) {
+		withSeam(t, write(func(int, map[string]bool, []writer.WrittenRung) {}, always), nil)
+		p := importMini(t, selfTags, rungs...)
+		if r := mainResult(t, p); !r.Complete {
+			t.Fatalf("want complete: %+v", r)
+		}
+		if !declNote(p) {
+			t.Errorf("no declaration note: %v", p.Notes)
+		}
+	})
+}
+
 // The check runs at most three times. A writer that changes one more rung
 // each time leaves the routine not complete after the third: the rungs it
 // changed are kept as Logix text (not ladder a write could send changed),
@@ -237,7 +329,8 @@ func TestSelfCheckBlockPanicMarksItsOwn(t *testing.T) {
 
 // The writer refuses a block. One a program uses was complete and is not,
 // with the writer's reason. One nothing uses goes back as the controller
-// has it (definitions.L5X): noted, and as complete as it was. A refusal
+// has it (definitions.L5X): noted, and as complete as it was; one the
+// import left incomplete has no note, its header saying more. A refusal
 // of declarations alone, which every write repeats, is noted, and the
 // rungs the writer made are checked as ever; where it made none, the note
 // says they are not checked.
@@ -252,9 +345,13 @@ func TestSelfCheckWriterRefusesABlock(t *testing.T) {
 	if def == "" {
 		t.Fatal("fixture changed: no MotorStarter definition")
 	}
-	doc = []byte(strings.Replace(string(doc), def, def+"\n"+strings.Replace(def, `Name="MotorStarter"`, `Name="Spare"`, 1), 1))
+	// and one the import leaves incomplete: a rung of an instruction it has no form for
+	broken := strings.Replace(def, `Name="MotorStarter"`, `Name="Broken"`, 1)
+	end := strings.LastIndex(broken, "</RLLContent>")
+	broken = broken[:end] + `<Rung Number="9" Type="N"><Text><![CDATA[NOFORM(NoSuchTag);]]></Text></Rung>` + broken[end:]
+	doc = []byte(strings.Replace(string(doc), def, def+"\n"+strings.Replace(def, `Name="MotorStarter"`, `Name="Spare"`, 1)+"\n"+broken, 1))
 	base := mustImport(t, doc)
-	if base.Complete != base.Routines || base.Files["lib/Spare.ld"] == nil {
+	if base.Complete != base.Routines-1 || base.Files["lib/Spare.ld"] == nil || writer.IncompleteImport(string(base.Files["lib/Broken.ld"])) == nil {
 		t.Fatalf("fixture changed: %d of %d complete, files %v", base.Complete, base.Routines, slices.Collect(maps.Keys(base.Files)))
 	}
 	refusing := func(d writer.Diag) func([]string, ...string) map[string]writer.BlockWrite {
@@ -288,14 +385,17 @@ func TestSelfCheckWriterRefusesABlock(t *testing.T) {
 		t.Errorf("the block nothing uses is marked:\n%s", lib)
 	}
 	n := notes(p)
+	if _, ok := n["AOI:Broken"]; ok { // its header says more
+		t.Errorf("a note for a block the import left incomplete: %q", n["AOI:Broken"])
+	}
 	if !strings.Contains(n["AOI:MotorStarter"], "the writer refuses this routine: rung r1: no Logix form [logix/some-rule]") ||
 		!strings.Contains(n["AOI:Spare"], "nothing uses the block, so a write sends it as the controller has it, and its rungs are not checked") {
 		t.Errorf("self-check notes: %q", n)
 	}
 	withSeam(t, nil, refusing(writer.Diag{Rule: "logix/init", Message: "Buf: a string starts empty on this target"}))
 	p = mustImport(t, doc)
-	if p.Complete != p.Routines {
-		t.Errorf("a refusal of declarations marks: %d of %d complete", p.Complete, p.Routines)
+	if p.Complete != base.Complete {
+		t.Errorf("a refusal of declarations marks: %d complete, %d before", p.Complete, base.Complete)
 	}
 	if n := notes(p); !strings.Contains(n["AOI:MotorStarter"], "the writer refuses this routine's declarations at every write: Buf: a string starts empty on this target [logix/init]; its rungs are checked") {
 		t.Errorf("self-check notes: %q", n)
@@ -309,8 +409,8 @@ func TestSelfCheckWriterRefusesABlock(t *testing.T) {
 		return out
 	})
 	p = mustImport(t, doc)
-	if p.Complete != p.Routines {
-		t.Errorf("a refusal of declarations marks: %d of %d complete", p.Complete, p.Routines)
+	if p.Complete != base.Complete {
+		t.Errorf("a refusal of declarations marks: %d complete, %d before", p.Complete, base.Complete)
 	}
 	if n := notes(p); !strings.Contains(n["AOI:MotorStarter"], "it makes no rungs of it until then, so its rungs are not checked") {
 		t.Errorf("self-check notes: %q", n)
@@ -509,6 +609,7 @@ func TestSelfCheckGuards(t *testing.T) {
 		t.Fatalf("the writer's helper rung is not %s:\n%s", helper, doc)
 	}
 	end := strings.LastIndex(string(doc), "</RLLContent>")
+	const fbdReads = `<Routine Name="Sheet" Type="FBD"><FBDContent SheetSize="Letter - 8.5 x 11 in" SheetOrientation="Landscape"><Sheet Number="1"><IRef ID="1" X="60" Y="100" Operand="en_r_g" HideDesc="false"/><OCon ID="2" X="200" Y="100" Name="c"/><Wire FromID="1" ToID="2"/></Sheet></FBDContent></Routine>`
 	for _, c := range []struct {
 		name, more string
 		kept       bool
@@ -516,9 +617,16 @@ func TestSelfCheckGuards(t *testing.T) {
 		{"an en_ helper only its call reads", "", false},
 		{"an en_ helper another rung reads", `<Rung Number="2" Type="N"><Text><![CDATA[XIC(en_r_g)OTE(Z);]]></Text></Rung>`, true},
 		{"an en_ helper in a routine that jumps", `<Rung Number="2" Type="N"><Text><![CDATA[XIC(Z)JMP(skip);]]></Text></Rung><Rung Number="3" Type="N"><Text><![CDATA[LBL(skip)NOP();]]></Text></Rung>`, true},
+		{"an en_ helper a function block diagram reads", fbdReads, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			f, err := l5x.Parse([]byte(string(doc[:end]) + c.more + string(doc[end:])))
+			text := string(doc[:end]) + c.more + string(doc[end:])
+			if c.more == fbdReads { // a routine of its own
+				text = string(doc)
+				at := strings.Index(text, "</Routines>")
+				text = text[:at] + c.more + text[at:]
+			}
+			f, err := l5x.Parse([]byte(text))
 			if err != nil {
 				t.Fatal(err)
 			}
