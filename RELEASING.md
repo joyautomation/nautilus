@@ -558,6 +558,8 @@ and checks the right rail. Before its tag:
 
 After that release, remove this paragraph.
 
+An Add-On Instruction written in structured text goes to the controller as its own text, as a program's does since #1968: its comments, its layout and the parentheses its author wrote, where `naut logix write` gave it back as the tree's text (every operation in parentheses, no comments). `naut logix diff` of an untouched import now says SAME for the block's routine, where it said CHANGED (`ST has 6 tokens in the upload, 8 in the project`) or EQUIVALENT-TEXT (comments). The `ENO := TRUE;` an import puts ahead of a block that has an EnableOut is never sent. A controller that already holds the text an older naut wrote for a block (parentheses round every operation) reads EQUIVALENT-TEXT for it, and nothing is asked of you. Remove this line after that release.
+
 ## Guard rails
 
 The extension's channel logic lives in two scripts that every workflow

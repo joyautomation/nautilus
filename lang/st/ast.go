@@ -78,6 +78,10 @@ type FunctionBlockDecl struct {
 	VarBlocks  []VarBlock
 	Statements []Statement
 	Pos        Pos
+	// BodyStart and BodyEnd are the byte range of the block's body text,
+	// as a PROGRAM's are: from after its last declaration (its name, when
+	// it declares nothing) to the START of END_FUNCTION_BLOCK.
+	BodyStart, BodyEnd int
 }
 
 func (f *FunctionBlockDecl) nodeType() string { return "FunctionBlockDecl" }

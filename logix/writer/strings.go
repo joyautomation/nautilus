@@ -395,7 +395,7 @@ func (lw *lowered) warnSTSource(name string, line int, hadComments bool, src str
 	if !hadComments || lw.opts.Quiet[STSourceRule] || allowed(lw.allows, STSourceRule, line) {
 		return
 	}
-	if lw.opts.Program != "" && lw.opts.Routine != "" {
+	if lw.opts.Program != "" && lw.opts.Routine != "" && !lw.inAOI {
 		name = lw.opts.Program + "/" + lw.opts.Routine
 	}
 	msg := fmt.Sprintf("routine %s: its own text, once the program tags in it are renamed, no longer reads as the statements the tree says (a member written with spaces round the dot, as in `s . Name`, is read as another name), so it is written from the tree, without its comments and layout; write the member without spaces or switch the warning off", name)

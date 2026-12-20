@@ -25,3 +25,34 @@ func TestEnableOutPragmaOnlyOnTheBoolENO(t *testing.T) {
 		})
 	}
 }
+
+// A block written by hand with an ENO: its body goes out as written, with
+// ENO spelled EnableOut where it is the block's own, and not in a comment,
+// a string or a member of that name.
+func TestHandWrittenSTBlockKeepsItsTextAndRenamesENO(t *testing.T) {
+	lib := "FUNCTION_BLOCK Blk\nVAR_INPUT  K : DINT; END_VAR\nVAR_OUTPUT\n  N : DINT;\n  (* @logix enable-out: true *)\n  ENO : BOOL;\nEND_VAR\n" +
+		"// ENO says the count is under K\nN := N + 1; (* ENO again *)\nIF N > K THEN\n  ENO := FALSE;\nEND_IF;\nEND_FUNCTION_BLOCK\n"
+	src := "PROGRAM P\nVAR b : Blk; END_VAR\nVAR_EXTERNAL X : BOOL; END_VAR\nLD\n  RUNG r b:Blk(K := 3) ( X )\nEND_LD\nEND_PROGRAM\n"
+	f := mustWrite(t, src, Options{Libs: []string{lib}})
+	if len(f.Controller.AOIs) != 1 {
+		t.Fatalf("AOIs: %+v", f.Controller.AOIs)
+	}
+	want := "// ENO says the count is under K\nN := N + 1; (* ENO again *)\nIF N > K THEN\n  EnableOut := 0;\nEND_IF;"
+	if got := strings.TrimSpace(f.Controller.AOIs[0].Routines[0].Text); got != want {
+		t.Errorf("block body\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestRenameENOIsByToken(t *testing.T) {
+	for in, want := range map[string]string{
+		"ENO := TRUE;":               "EnableOut := TRUE;",
+		"x := eno;":                  "x := EnableOut;",
+		"// ENO\nENO := 0;":          "// ENO\nEnableOut := 0;",
+		"(* ENO *) y := 'ENO';":      "(* ENO *) y := 'ENO';",
+		"y := s.ENO + ENO_2 + XENO;": "y := s.ENO + ENO_2 + XENO;",
+	} {
+		if got := renameENO(in); got != want {
+			t.Errorf("renameENO(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

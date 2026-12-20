@@ -165,6 +165,9 @@ type Options struct {
 	Extra []Item
 
 	disagree map[string]bool // "kind name" (folded): pieces that carry it differently
+	// older is each ST Add-On Instruction routine's text as the tree writes
+	// it (Piece.Older), by "AOI:Block/Routine" folded.
+	older map[string]string
 	// stubs are the controller tags a PartProgram piece names only as
 	// context (folded): one no piece declares reads REFUSED with
 	// UnrenderedTypes, the piece's cause, never CHANGED.
