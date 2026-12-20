@@ -670,18 +670,16 @@ func (rt *routine) prepass() {
 // writersEn says h, the coil of rung i, is the enable helper the Logix
 // writer makes for the call that starts rung i+1, and nothing else names
 // it: its name has the writer's shape for the call's instance as the
-// import names it (pragma.EnRungOf), the export names it nowhere
-// but in the coil and the call's operand, in all of its scope (usesFor:
-// the program's routines of every language, pending test edits, alias
-// targets, and for a controller tag every program), and nothing in the
-// routine jumps or turns a zone of rungs off, so the helper is written
-// each scan right before the call reads it. Its tag is declared as the
-// writer declares one (writersDecl) and its rung has no comment, which the
-// writer never writes there: a fold would drop either. When in doubt it
-// is not. A
-// contact on it, even the one the writer continues a call with no BOOL
-// output from, makes it a tag of the program's: the rung then comes back
-// as it is, the contact a contact.
+// import names it (pragma.EnRungOf), the export names it nowhere but in
+// the coil and the call's operand, in all of its scope (usesFor: the
+// program's routines of every language, pending test edits, alias
+// targets), and nothing in the routine jumps or turns a zone of rungs off,
+// so the helper is written each scan right before the call reads it. Its
+// tag is declared as the writer declares one (writersDecl) and its rung
+// has no comment, which the writer never writes there: a fold would drop
+// either. When in doubt it is not. A contact on it, even the one the
+// writer continues a call with no BOOL output from, makes it a tag of the
+// program's: the rung then comes back as it is, the contact a contact.
 func (rt *routine) writersEn(i int, h string) bool {
 	next := rt.rungs[i+1]
 	if rt.src == nil || len(next.terms) == 0 || next.terms[0].Instr == nil {
@@ -718,7 +716,8 @@ func (rt *routine) writersEn(i int, h string) bool {
 }
 
 // writersDecl says t is declared as the Logix writer declares a tag it
-// makes (genTagMarked): a base BOOL of the program, read and written from
+// makes (genTagMarked, which names the program always): a base BOOL of
+// the program, read and written from
 // outside, or a local of the block (inBlock), hidden from outside; not
 // constant, with no description, no operand comment and no initial value
 // but 0. A tag declared otherwise says something the project would not

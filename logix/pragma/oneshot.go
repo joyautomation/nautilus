@@ -163,29 +163,6 @@ func EnRung(comment string) string {
 	return ""
 }
 
-// rungMarkerRe finds every edge-rung and en-rung marker of a header, a
-// rung name after it or not.
-var rungMarkerRe = regexp.MustCompile(`(?i)@logix\s+(edge-rung|en-rung)\b(\s+[A-Za-z_][A-Za-z0-9_]*)?`)
-
-// RungMarkerFault says what keeps the writer from reading the edge-rung and
-// en-rung markers of a header as written, "" for nothing: a marker with no
-// rung name it can read, or two of one kind, of which it would take the
-// first.
-func RungMarkerFault(comment string) string {
-	seen := map[string]bool{}
-	for _, m := range rungMarkerRe.FindAllStringSubmatch(comment, -1) {
-		kind := strings.ToLower(m[1])
-		if m[2] == "" {
-			return "its @logix " + kind + " marker names no rung (a name starts with a letter or _); name one or remove the marker"
-		}
-		if seen[kind] {
-			return "it has two @logix " + kind + " markers; keep one"
-		}
-		seen[kind] = true
-	}
-	return ""
-}
-
 // EnRungOf is the rung part of h, an enable helper of the writer's shape
 // for a call on instance inst, en_<rung>_<inst>, the instance as
 // SanitizeIdent spells it, spelled as h spells it. ok is false for a name

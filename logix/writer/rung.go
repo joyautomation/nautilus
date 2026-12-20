@@ -72,10 +72,6 @@ func (lw *lowered) rung(r ld.Rung, notes string) {
 		lw.rungs = append(lw.rungs, rungOut{Text: "NOP()", Comment: rungComment(notes, r.Comment), Source: r.Name, Line: r.Line})
 		return
 	}
-	if why := pragma.RungMarkerFault(r.Comment); why != "" {
-		lw.diag(rulePragma, r.Line, r.Name, "rung %s's header: %s", r.Name, why)
-		return
-	}
 	c := &rungCtx{lw: lw, r: r, seen: map[string]int{}, rail: len(r.Coils) == 0, ons: onsMarks(r.Comment)}
 	text := c.series(r.Elements, true)
 	coils := c.coils(r.Coils)

@@ -54,29 +54,6 @@ func TestEnRungMarkerNamesTheHelper(t *testing.T) {
 	}
 }
 
-// A marker the writer cannot read as written is refused by name, in a
-// whole write and an online edit alike, not taken in part or sent to the
-// controller as the rung's comment.
-func TestRungMarkerFaultRefused(t *testing.T) {
-	for _, c := range []struct{ comment, want string }{
-		{"@logix en-rung start @logix en-rung r7", "rung r1's header: it has two @logix en-rung markers; keep one"},
-		{"@logix edge-rung e1 @logix edge-rung e2", "rung r1's header: it has two @logix edge-rung markers"},
-		{"Fill @logix en-rung", "rung r1's header: its @logix en-rung marker names no rung"},
-		{"@logix en-rung 7", "rung r1's header: its @logix en-rung marker names no rung"},
-	} {
-		for _, online := range []bool{false, true} {
-			write := Write
-			if online {
-				write = WriteRungs
-			}
-			_, diags, err := write(enProg("  RUNG r1 (* "+c.comment+" *)\n    A +X g:Gate(Level := L) ( Y )\n"), Options{Controller: "C", Libs: []string{enGateLib}})
-			if got := fmt.Sprint(diags); err != nil || !strings.Contains(got, c.want) || !strings.Contains(got, "logix/pragma") {
-				t.Errorf("%q (online %v): want %q, got %v %v", c.comment, online, c.want, diags, err)
-			}
-		}
-	}
-}
-
 // A copied rung keeps its en-rung marker, so two calls of one instance
 // would take one helper: refused by name, the diagnostic naming the marker
 // to change. Calls of two instances under one marker take two names.

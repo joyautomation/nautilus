@@ -2,7 +2,6 @@ package pragma
 
 import (
 	"reflect"
-	"strings"
 	"testing"
 )
 
@@ -185,19 +184,6 @@ func TestEnRung(t *testing.T) {
 	}
 	if got := EnRung("RUNG start, no marker"); got != "" {
 		t.Errorf("EnRung without a marker = %q", got)
-	}
-	// a marker the writer cannot read as written
-	for comment, want := range map[string]string{
-		"fill " + EnRungMarker("s1") + " " + EdgeRungMarker("e1"): "",
-		"see @logix en-rungs":                     "",
-		"@logix en-rung":                          "en-rung marker names no rung",
-		"@logix edge-rung 7up":                    "edge-rung marker names no rung",
-		"@logix en-rung a @LOGIX EN-RUNG b":       "two @logix en-rung markers",
-		"@logix edge-rung a x @logix edge-rung a": "two @logix edge-rung markers",
-	} {
-		if got := RungMarkerFault(comment); want == "" && got != "" || !strings.Contains(got, want) {
-			t.Errorf("RungMarkerFault(%q) = %q, want %q", comment, got, want)
-		}
 	}
 	// it is one of the importer's markers, not an attribute pragma
 	if _, errs := Scan("PROGRAM p\nLD\n  RUNG r1 (* @logix en-rung start *)\n    a ( b )\nEND_LD\nEND_PROGRAM\n"); len(errs) > 0 {

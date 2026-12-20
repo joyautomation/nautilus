@@ -1173,9 +1173,7 @@ tag is the program's, its coil rung kept and the call binding it by name),
 and when the export's helper names another rung
 the call's header says which, `@logix en-rung start`, written only where
 the name would otherwise change. The two markers can name different rungs
-in one header; a copied rung's clash names its en-rung marker, and the
-writer refuses by name a header with two markers of one kind or one that
-names no rung.)
+in one header; a copied rung's clash names its en-rung marker.)
 
 **Measured on Echo:** the `data` conformance project (an ADD per edge, a
 CPT scaling and an ABS, MUL/SUB, a CMP, boxes in parallel legs, a
