@@ -4,7 +4,7 @@
 	import { T, useThrelte } from '@threlte/core';
 	import { onDestroy, untrack } from 'svelte';
 	import { CanvasTexture, SRGBColorSpace } from 'three';
-	import { drawPrint, type Ink, type Paint, type Plate } from './print';
+	import { drawPrint, printKey, type Ink, type Paint, type Plate } from './print';
 
 	let {
 		w,
@@ -37,7 +37,7 @@
 	// and drawing the scene again for that is the page's whole idle cost. A
 	// string compares by value, so the effect runs only when the print does.
 	// (`paint` is a fixed function.)
-	const print = $derived(JSON.stringify([w, h, items, res, plate]));
+	const print = $derived(printKey(w, h, items, res, plate));
 	$effect(() => {
 		print;
 		untrack(() => drawPrint(canvas, w, h, items, res, plate, paint));

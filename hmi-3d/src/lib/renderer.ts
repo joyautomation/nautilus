@@ -48,3 +48,15 @@ export function rendererOptions(software: boolean, antialias?: boolean): { power
 export function createRenderer(canvas: HTMLCanvasElement, antialias?: boolean): WebGLRenderer {
 	return new WebGLRenderer({ canvas, ...rendererOptions(softwareGL(), antialias) });
 }
+
+/**
+ * Draw again when the browser gives the GL back after losing it (a driver
+ * reset, a GPU switch, a tab starved of memory). three sets the context up
+ * again on its own and draws nothing; Threlte draws only when something
+ * changed, so a screen with nothing changing would stay blank. Returns the
+ * teardown.
+ */
+export function redrawOnRestore(canvas: Pick<EventTarget, 'addEventListener' | 'removeEventListener'>, invalidate: () => void): () => void {
+	canvas.addEventListener('webglcontextrestored', invalidate);
+	return () => canvas.removeEventListener('webglcontextrestored', invalidate);
+}

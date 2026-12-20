@@ -7,6 +7,10 @@ a headless check, a panel PC with no graphics driver), `SceneView` draws
 without multisampling: a scene of a few hundred thousand triangles took
 seconds a frame there. A real graphics card is untouched. **Added.**
 `SceneView`'s `antialias` prop, true to keep smooth edges anyway (a capture).
+**Fixed.** A view whose WebGL context was lost and restored (a driver reset, a
+GPU switch) stayed blank, or lit wrong, until something on it changed: it now
+draws again, with its generated environment and HDRI made again, when the
+browser restores the context.
 
 ## 0.4.1 — 2026-11-27 (patch)
 

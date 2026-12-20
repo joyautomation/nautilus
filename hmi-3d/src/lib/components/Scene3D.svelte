@@ -21,6 +21,7 @@
 	import type { AssetAlarm } from '../alarms.js';
 	import { SCENE, type PlacedNode, type SceneContext } from '../context.js';
 	import { DEFAULT_PALETTE, type Palette } from '../palette.js';
+	import { redrawOnRestore } from '../renderer.js';
 	import type { ViewState } from './view.js';
 	import PaperOutlines from './PaperOutlines.svelte';
 	import Node from './Node.svelte';
@@ -97,6 +98,16 @@
 	// the canvas), so its zoom is pixels per metre: the canvas's width over
 	// the metres the document wants across it.
 	const { canvas, size, scene, renderer, invalidate } = useThrelte();
+	// A lost and restored GL comes back blank until something is drawn, and
+	// without what was rendered into it (the generated environment below, the
+	// HDRI's): `restored` makes those again, then draws.
+	let restored = $state(0);
+	$effect(() =>
+		redrawOnRestore(renderer.domElement, () => {
+			restored++;
+			invalidate();
+		})
+	);
 	let ortho = $derived(cam.projection === 'orthographic');
 	let zoom = $derived($size.width / (cam.width ?? 6));
 
@@ -107,6 +118,7 @@
 	// a reason lit is so dark?").
 	$effect(() => {
 		if (!lit || env) return;
+		restored; // made again on a restored GL
 		const pmrem = new PMREMGenerator(renderer);
 		const tex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 		scene.environment = tex;
@@ -234,9 +246,11 @@
 {/if}
 
 {#if env}
-	{#await import('./Surroundings.svelte') then m}
-		<m.default {env} />
-	{/await}
+	{#key restored}
+		{#await import('./Surroundings.svelte') then m}
+			<m.default {env} />
+		{/await}
+	{/key}
 {:else if paper}
 	<!-- Nearly flat: the lines carry the form, the light only tells one
 	     face from the next. (Physical units: an ambient of π lights a

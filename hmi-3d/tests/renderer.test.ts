@@ -2,7 +2,7 @@
 //
 //	npm test
 import { describe, expect, it } from './harness.js';
-import { isSoftwareRenderer, rendererOptions } from '../src/lib/renderer.js';
+import { isSoftwareRenderer, redrawOnRestore, rendererOptions } from '../src/lib/renderer.js';
 
 describe('isSoftwareRenderer', () => {
 	it('knows the software GLs a headless browser and a GPU-less PC use', () => {
@@ -31,5 +31,20 @@ describe('what the view asks of the GL', () => {
 	it('lets the app choose, on either', () => {
 		expect(rendererOptions(true, true).antialias).toBe(true);
 		expect(rendererOptions(false, false).antialias).toBe(false);
+	});
+});
+
+describe('redrawOnRestore', () => {
+	it('draws when the GL comes back, and stops when torn down', () => {
+		const target = new EventTarget();
+		let draws = 0;
+		const off = redrawOnRestore(target, () => draws++);
+		target.dispatchEvent(new Event('webglcontextlost'));
+		expect(draws).toBe(0);
+		target.dispatchEvent(new Event('webglcontextrestored'));
+		expect(draws).toBe(1);
+		off();
+		target.dispatchEvent(new Event('webglcontextrestored'));
+		expect(draws).toBe(1);
 	});
 });
