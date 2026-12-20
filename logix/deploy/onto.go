@@ -629,7 +629,7 @@ func names(el []byte) map[string]bool {
 			}
 			for _, a := range t.Attr {
 				switch a.Name.Local {
-				case "Operand", "Argument", "Routine", "AliasFor":
+				case "Operand", "Argument", "Routine", "AliasFor", "In", "Ret": // In, Ret: an FBD JSR's, SBR's, RET's parameters
 					add(a.Value)
 				}
 			}

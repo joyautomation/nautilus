@@ -400,12 +400,13 @@ func TestPlanOntoRefusesACallOfAGoneRoutine(t *testing.T) {
 	}
 }
 
-// What a routine names: its operands, not its comments, a member, a
-// number's digits or another program's tag.
+// What a routine names: its operands (an FBD JSR's, SBR's and RET's
+// parameters too), not its comments, a member, a number's digits or another
+// program's tag.
 func TestNamesOfARoutine(t *testing.T) {
 	got := names([]byte(`<Routine Name="R" Type="RLL"><Description>Desc</Description><Rung><Comment>Note</Comment><Text><![CDATA[XIC(Run.Done)EQU(Arr[Idx].X,16#beef)OTE(\Other.Lamp)MOV(Local:1:I.Data,Dst);]]></Text></Rung>` +
-		`<IRef Operand="Ref"/><X Argument="Arg"/><JSR Routine="Sub"/><TextBox><Text>Box</Text></TextBox></Routine>`))
-	for _, n := range []string{"run", "arr", "idx", "dst", "ref", "arg", "sub"} {
+		`<IRef Operand="Ref"/><X Argument="Arg"/><JSR Routine="Sub" In="InA" Ret="RetA"/><SBR Ret="RetB"/><RET In="InB"/><TextBox><Text>Box</Text></TextBox></Routine>`))
+	for _, n := range []string{"run", "arr", "idx", "dst", "ref", "arg", "sub", "ina", "reta", "retb", "inb"} {
 		if !got[n] {
 			t.Errorf("%s is not among %v", n, got)
 		}
