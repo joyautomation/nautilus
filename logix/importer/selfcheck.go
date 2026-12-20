@@ -281,11 +281,12 @@ func (rt *routine) writtenBack(p *pou, written []writer.WrittenRung) (int, strin
 		}
 		return at, fmt.Sprintf("the Logix writer writes %s after the last rung", out[w].text)
 	}
-	at := out[w].at
-	if at < 0 {
-		at = src[s].at
+	if at := out[w].at; at >= 0 && at != src[s].at {
+		// the writer writes another rung where this one stood: this one
+		// is written elsewhere, or not at all
+		return src[s].at, fmt.Sprintf("rung %d does not come back where it stood: the Logix writer writes rung %d there, as %s", number(src[s].at), number(at), out[w].text)
 	}
-	return at, fmt.Sprintf("rung %d comes back as %s", number(src[s].at), out[w].text)
+	return src[s].at, fmt.Sprintf("rung %d comes back as %s", number(src[s].at), out[w].text)
 }
 
 func newCheckRung(at int, terms []l5x.Term) checkRung {

@@ -326,6 +326,8 @@ func TestSelfCheckSplitRule(t *testing.T) {
 			[]string{"XIC(a)OTE(y)", "XIC(a)GT(n,5)"}, 0},
 		{"another condition", "XIC(a)[OTE(x),OTE(y)]",
 			[]string{"XIC(a)OTE(x)", "XIC(b)OTE(y)"}, 0},
+		{"legs of a branch after conditions", "XIC(a)XIC(q)[XIC(b)OTE(x),XIC(f)OTE(y)]",
+			[]string{"XIC(a)XIC(q)XIC(b)OTE(x)", "XIC(a)XIC(q)XIC(f)OTE(y)"}, 2},
 		{"a leg left out", "XIC(a)[OTE(x),OTE(y),OTE(z)]",
 			[]string{"XIC(a)OTE(x)", "XIC(a)OTE(y)"}, 0},
 	} {
