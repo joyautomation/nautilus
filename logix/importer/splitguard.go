@@ -46,10 +46,7 @@ type elemSrc map[*l5x.Instr]bool
 
 // pureRead reports an instruction that only reads: a contact, a compare
 // or a LIMIT test.
-func pureRead(in *l5x.Instr) bool {
-	m := strings.ToUpper(in.Mnemonic)
-	return m == "XIC" || m == "XIO" || compareFn[m] != "" || m == "LIMIT"
-}
+func pureRead(in *l5x.Instr) bool { return l5x.PureRead(in) }
 
 var splitIdentRe = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_:]*`)
 

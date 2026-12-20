@@ -95,9 +95,11 @@ func TestMidRungCoilSplitsWhereItMust(t *testing.T) {
 		{"coil then edge", []string{"XIC(a)OTE(x)OSR(s,y);"}, "RUNG r0\n    a ( x )\n\n  RUNG r0b (* @logix OSR s *)\n    a ( P y ) ( s )"},
 		// an edge contact on the coil's tag: folded, the writer's one-shot
 		// helper rung would read x after the coil, a scan apart from the
-		// export's helper rung. The self-check keeps the helper rung as
-		// its Logix text, and the rung reads its output bit.
-		{"edge contact on its tag", []string{"XIC(x)OSR(rt_r1_x,rt_r1_x_Q);", "XIC(a)OTE(x)XIC(rt_r1_x_Q)OTE(y);"}, "RUNG r0 (* @logix verbatim text: 'XIC(x)OSR(rt_r1_x,rt_r1_x_Q);', operands: 'x, rt_r1_x, rt_r1_x_Q', reason: 'self-check: rung 0 does not come back where it stood: the Logix writer writes rung 1 there, as XIC(a)OTE(x)' *)\n\n  RUNG r1\n    a ( x ) rt_r1_x_Q ( y )"},
+		// export's helper rung. The rung writes x ahead of the contact on
+		// the one-shot's bit, so the helper is no edge of the writer's
+		// (edgeWrittenAhead): a one-shot of the program's own, both bits
+		// kept, which nautilus runs where it stood.
+		{"edge contact on its tag", []string{"XIC(x)OSR(rt_r1_x,rt_r1_x_Q);", "XIC(a)OTE(x)XIC(rt_r1_x_Q)OTE(y);"}, "RUNG r0 (* @logix OSR rt_r1_x *)\n    x ( P rt_r1_x_Q ) ( rt_r1_x )\n\n  RUNG r1\n    a ( x ) rt_r1_x_Q ( y )"},
 		// so on a branch of output legs that ends the rung, where the
 		// first check, with the helper folded, keeps the rung too
 		{"edge contact, then legs on its tag", []string{"XIC(x)OSR(rt_r1_x,rt_r1_x_Q);", "XIC(a)XIC(rt_r1_x_Q)[XIC(b) OTE(x) ,XIC(f) OTE(y) ];"}, "RUNG r0 (* @logix verbatim text: 'XIC(x)OSR(rt_r1_x,rt_r1_x_Q);', operands: 'x, rt_r1_x, rt_r1_x_Q', reason: 'self-check: rung 0 does not come back where it stood: the Logix writer writes rung 1 there, as XIC(a)XIC(rt_r1_x_Q)[XIC(b) OTE(x) ,XIC(f) OTE(y) ]' *)\n\n  RUNG r1 (* @logix verbatim text: 'XIC(a)XIC(rt_r1_x_Q)[XIC(b) OTE(x) ,XIC(f) OTE(y) ];', operands: 'a, rt_r1_x_Q, b, x, f, y', reason: 'self-check: rung 1 comes back as XIC(a)XIC(rt_r1_x_Q)XIC(b)OTE(x)' *)"},
@@ -142,12 +144,12 @@ func TestMidRungCoilContinuationFold(t *testing.T) {
 		t.Errorf("want the block's rung whole and the continuation a rung of its own:\n%s", ldBody(src))
 	}
 	// Folded into an edge contact on x, the export's one-shot helper rung
-	// would be written after the coil on x, a scan apart: the self-check
-	// keeps the helper rung as its Logix text, and the continuation, which
-	// reads its output bit, folds.
+	// would be written after the coil on x, a scan apart: the helper stays
+	// a one-shot of the program's own (edgeWrittenAhead), and the
+	// continuation, which reads its output bit, folds.
 	p = mustImport(t, miniL5X(tags, "XIC(x)OSR(rt_r2_x,rt_r2_x_Q);", "XIC(a)OTE(x)TOF(t,?,?);", "XIC(t.DN)XIC(rt_r2_x_Q)OTE(y);"))
 	src = string(p.Files["Main.ld"])
-	if got := strings.TrimSpace(ldBody(src)); got != "RUNG r0 (* @logix verbatim text: 'XIC(x)OSR(rt_r2_x,rt_r2_x_Q);', operands: 'x, rt_r2_x, rt_r2_x_Q', reason: 'self-check: rung 0 does not come back where it stood: the Logix writer writes rung 1 there, as XIC(a)OTE(x)TOF(t,?,?)' *)\n\n  RUNG r1\n    a ( x ) t:TOF(PT := T#1500MS) rt_r2_x_Q ( y )" {
+	if got := strings.TrimSpace(ldBody(src)); got != "RUNG r0 (* @logix OSR rt_r2_x *)\n    x ( P rt_r2_x_Q ) ( rt_r2_x )\n\n  RUNG r1\n    a ( x ) t:TOF(PT := T#1500MS) rt_r2_x_Q ( y )" {
 		t.Errorf("want the continuation a rung of its own, got\n%s", got)
 	}
 	if _, diags, err := writer.Write(src, writer.Options{Controller: "Mini", Libs: libsOf(p)}); err != nil || len(diags) > 0 {
