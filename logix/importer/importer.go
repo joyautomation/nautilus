@@ -960,13 +960,13 @@ type importer struct {
 	// tofRun names every timer a TOF runs anywhere in the export, once
 	// the self-check asks (tofTimers).
 	tofRun map[string]bool
-	file     *l5x.File
-	opts     Options
-	proj     *Project
-	aois     map[string]*l5x.AddOnInstruction
-	snaps    map[*l5x.AddOnInstruction]map[string]bool // snapshotOutputs, by AOI
-	ctrl     map[string]*l5x.Tag
-	types    map[string]bool
+	file   *l5x.File
+	opts   Options
+	proj   *Project
+	aois   map[string]*l5x.AddOnInstruction
+	snaps  map[*l5x.AddOnInstruction]map[string]bool // snapshotOutputs, by AOI
+	ctrl   map[string]*l5x.Tag
+	types  map[string]bool
 	// written collects controller tags the imported logic drives, for
 	// the tag file's roles.
 	written map[string]bool
