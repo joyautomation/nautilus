@@ -20,9 +20,9 @@ import (
 // The plan (onto.go) says what the project changed; this sends one routine
 // of it. The project is compared with a fresh upload, the routine is chosen
 // (named, or the only one the project changed), and everything else that
-// differs is listed and left. What an online edit cannot carry (a new tag
-// or routine, the generated main routine, a block setting) needs a
-// download.
+// differs is listed and left. What an online edit cannot carry (a new
+// routine, the generated main routine, a block setting, any new tag but a
+// program tag of onlinetag.go) needs a download.
 //
 // The controller must be the one the plan was made on: its change counters
 // are read before the upload and again right before the import, and an edit

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -545,6 +546,34 @@ func TestLogixOnlineProjectMadeTagRefused(t *testing.T) {
 				t.Errorf("the base's sent tags %v, Calc %+v (was %+v)", now.SentTags, now.Routines["Line/Calc"], was.Routines["Line/Calc"])
 			}
 		})
+	}
+}
+
+// An edit that made a tag, taken back in Studio: the tag stays on the
+// controller, the next plan makes nothing and takes the tag in as the
+// controller's, so that a delete of it later reads as one.
+func TestLogixOnlineProjectMadeTagTakenBack(t *testing.T) {
+	up := splitUpload(t)
+	proj := lineProject(t, up)
+	editProject(t, proj, "Line_Calc.st", "END_VAR", "END_VAR\nVAR\n  Extra : DINT := 500;\nEND_VAR")
+	editProject(t, proj, "Line_Calc.st", "1000", "Extra")
+	old := onlineNewTags
+	onlineNewTags = map[string]bool{"DINT/ST": true}
+	t.Cleanup(func() { onlineNewTags = old })
+	f := newLineController(t, up)
+	if out, stderr, code := f.edit(proj); code != 0 {
+		t.Fatalf("exit %d:\n%s%s", code, out, stderr)
+	}
+	_, was := routineEl(t, []byte(readText(t, up)), "Calc")
+	_, now := routineEl(t, []byte(f.running), "Calc")
+	f.running, f.counter = strings.Replace(f.running, now, was, 1), f.counter+2
+	out, stderr, code := f.edit(proj)
+	if code != 0 || len(f.imports) != 1 || strings.Contains(out, "tags to add") || !strings.Contains(f.running, `<Tag Name="Extra"`) {
+		t.Fatalf("exit %d, %d import(s):\n%s%s", code, len(f.imports), out, stderr)
+	}
+	wantAll(t, out, "routine Line/Calc\n      changed on the controller since the import")
+	if b := baseOf(t, proj); len(b.SentTags) != 0 || b.Had == nil || !slices.Contains(b.Had.Tags, "Line.Extra") {
+		t.Errorf("the base: sent tags %v, had %+v", b.SentTags, b.Had)
 	}
 }
 

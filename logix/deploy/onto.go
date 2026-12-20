@@ -85,7 +85,8 @@ type OntoInput struct {
 	// Only, when set, is the one routine ("Program/Routine") the plan may
 	// send, as an online edit does. Every other difference that is a
 	// routine's, a tag's or a setting's is listed in NotSent with its
-	// reason, whoever made it, and refuses nothing. What differs beyond
+	// reason, whoever made it, and refuses nothing; but for a new program
+	// tag the routine names, which it may make (onlinetag.go). What differs beyond
 	// them (a type, an Add-On Instruction, a module, the task) and a
 	// routine that cannot be compared still refuse the plan.
 	Only string
