@@ -1162,7 +1162,18 @@ and the writer names them as the export does. A marker that would give a
 bit the name another rung's bit takes (the export's `rt_r3_x_2` on rung 3,
 its one edge, and `rt_r3_x` on rung 6) is left off the later rung, whose
 bits are then named after it; the writer refuses two edges on one bit by
-name, and names the marker when one is there.)
+name, and names the marker when one is there. The enable helper of an
+Add-On Instruction call behind a condition, `en_<rung>_<inst>`, is named
+after the nautilus rung too: the import folds the writer's helper rung into
+the call only when nothing in its scope names the helper but its coil and
+the call, its tag is declared as the writer declares one (a base BOOL of
+the program, Read/Write, or of the block, None; not constant, no
+description; its value is not looked at) and its rung has no comment (any other `en_`
+tag is the program's, its coil rung kept and the call binding it by name),
+and when the export's helper names another rung
+the call's header says which, `@logix en-rung start`, written only where
+the name would otherwise change. The two markers can name different rungs
+in one header; a copied rung's clash names its en-rung marker.)
 
 **Measured on Echo:** the `data` conformance project (an ADD per edge, a
 CPT scaling and an ABS, MUL/SUB, a CMP, boxes in parallel legs, a

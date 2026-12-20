@@ -101,14 +101,14 @@ func BadONSMarkers(comment string) []string {
 	return out
 }
 
-// StripOneShots is a header comment without its one-shot markers and its
-// edge-rung marker: they are notes to the writer, not rung documentation,
-// so they never reach the controller.
+// StripOneShots is a header comment without its one-shot markers, its
+// edge-rung marker and its en-rung marker: they are notes to the writer,
+// not rung documentation, so they never reach the controller.
 func StripOneShots(comment string) string {
-	if !oneShotRe.MatchString(comment) && !edgeRungRe.MatchString(comment) {
+	if !oneShotRe.MatchString(comment) && !edgeRungRe.MatchString(comment) && !enRungRe.MatchString(comment) {
 		return comment
 	}
-	comment = edgeRungRe.ReplaceAllString(oneShotRe.ReplaceAllString(comment, " "), " ")
+	comment = enRungRe.ReplaceAllString(edgeRungRe.ReplaceAllString(oneShotRe.ReplaceAllString(comment, " "), " "), " ")
 	return strings.Join(strings.Fields(comment), " ")
 }
 
@@ -134,6 +134,46 @@ func EdgeRung(comment string) string {
 		return m[1]
 	}
 	return ""
+}
+
+// The Logix writer names the enable helper of an Add-On Instruction call
+// behind a condition after the rung and the instance, en_<rung>_<inst>
+// (logix/writer aoi.go). An import names its rungs r<number>, so the
+// header of a call rung whose helper the export names after another rung
+// says which,
+//
+//	RUNG r1 (* @logix en-rung start *)
+//	  A B g:Gate(Level := L) g.Pass ( Y )
+//
+// and the writer names the helper en_start_g again. Its own marker, apart
+// from edge-rung: a rung's edges and its call can name two rungs, and an
+// edge-rung marker an older import wrote renames no helper.
+var enRungRe = regexp.MustCompile(`(?i)@logix\s+en-rung\s+([A-Za-z_][A-Za-z0-9_]*)`)
+
+// EnRungMarker is the header text naming rung as the rung part of the
+// rung's enable helpers.
+func EnRungMarker(rung string) string { return "@logix en-rung " + rung }
+
+// EnRung is the rung part a header comment names for its enable helpers
+// (EnRungMarker), "" for none.
+func EnRung(comment string) string {
+	if m := enRungRe.FindStringSubmatch(comment); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// EnRungOf is the rung part of h, an enable helper of the writer's shape
+// for a call on instance inst, en_<rung>_<inst>, the instance as
+// SanitizeIdent spells it, spelled as h spells it. ok is false for a name
+// of any other shape.
+func EnRungOf(h, inst string) (string, bool) {
+	suffix := "_" + strings.ToLower(SanitizeIdent(inst))
+	l := strings.ToLower(h)
+	if !identOnly.MatchString(h) || !strings.HasPrefix(l, "en_") || !strings.HasSuffix(l, suffix) || len(l) <= len("en_")+len(suffix) {
+		return "", false
+	}
+	return h[len("en_") : len(h)-len(suffix)], true
 }
 
 // EdgeRungOf is the rung part of st, a storage bit of the writer's shape

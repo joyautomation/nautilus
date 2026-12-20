@@ -736,6 +736,20 @@ func TestSelfCheckSplitRule(t *testing.T) {
 			[]string{"XIC(a)XIC(b)OTE(x)", "XIC(a)SSV(Program,P,Mode,m)"}, 0},
 		{"a path that reads a status flag an earlier leg sets", "XIC(a)[ADD(n,1,n),XIO(S:V)OTE(x)]",
 			[]string{"XIC(a)XIO(S:V)OTE(x)", "XIC(a)ADD(n,1,n)"}, 0},
+		{"a path that reads S:Z an earlier leg sets", "XIC(a)[ADD(n,1,n),XIC(S:Z)OTE(x)]",
+			[]string{"XIC(a)XIC(S:Z)OTE(x)", "XIC(a)ADD(n,1,n)"}, 0},
+		{"a path that reads s:n an earlier leg sets", "XIC(a)[ADD(n,1,n),XIC(s:n)OTE(x)]",
+			[]string{"XIC(a)XIC(s:n)OTE(x)", "XIC(a)ADD(n,1,n)"}, 0},
+		{"a path that reads S:c an earlier leg sets", "XIC(a)[ADD(n,1,n),XIO(S:c)OTE(x)]",
+			[]string{"XIC(a)XIO(S:c)OTE(x)", "XIC(a)ADD(n,1,n)"}, 0},
+		{"a path that reads S:Minor an earlier leg sets", "XIC(a)[ADD(n,1,n),XIC(S:Minor)OTE(x)]",
+			[]string{"XIC(a)XIC(S:Minor)OTE(x)", "XIC(a)ADD(n,1,n)"}, 0},
+		{"a status flag on the path, the run's leg later", "XIC(S:V)[OTE(x),XIC(b)TON(t,?,?)]",
+			[]string{"XIC(S:V)OTE(x)", "XIC(S:V)XIC(b)TON(t,?,?)"}, 0},
+		{"the first-scan flag on the path", "XIC(S:FS)[OTE(x),XIC(b)TON(t,?,?)]",
+			[]string{"XIC(S:FS)OTE(x)", "XIC(S:FS)XIC(b)TON(t,?,?)"}, 2},
+		{"the first-scan flag in any spelling", "XIO(s:fs)[OTE(x),XIC(b)TON(t,?,?)]",
+			[]string{"XIO(s:fs)OTE(x)", "XIO(s:fs)XIC(b)TON(t,?,?)"}, 2},
 		{"the coil after a TND in its own leg still goes", "XIC(a)[XIC(b)OTE(x),XIC(c)TND()]",
 			[]string{"XIC(a)XIC(b)OTE(x)", "XIC(a)XIC(c)TND()"}, 2},
 	} {
@@ -767,8 +781,6 @@ func TestSelfCheckSpellings(t *testing.T) {
 		typeOf:  func(a string) string { return types[nameRe.FindString(a)] }, // n + 1 is a DINT too
 		oneDim:  func(a string) bool { return a == "A" || a == "B" },
 		ioAlias: map[string]string{"Local:1:I.Data.4": "Local_1_I_Data_4"},
-		en:      map[string]bool{"en_r_g": true},
-		uses:    func(a string) int { return map[string]int{"en_r_g": 2, "en_x_y": 3}[strings.ToLower(a)] },
 	}
 	for _, c := range []struct {
 		class, src, written string
@@ -793,9 +805,6 @@ func TestSelfCheckSpellings(t *testing.T) {
 		{"3c COP", "XIC(a)COP(G,B,1)", "XIC(a)COP(G[0],B[0],1)", false},
 		{"3f rack point", "XIC(Local:1:I.Data.4)OTE(y)", "XIC(Local_1_I_Data_4)OTE(y)", true},
 		{"3f rack point", "XIC(Local:1:I.Data.5)OTE(y)", "XIC(Local_1_I_Data_5)OTE(y)", false},
-		{"2a en_ helper", "XIC(a)OTE(en_r_g)", "XIC(a)OTE(en_r2_g)", true},
-		{"2a en_ helper", "XIC(a)OTE(en_x_y)", "XIC(a)OTE(en_r2_y)", false},
-		{"2a en_ helper", "XIC(a)OTE(en_r_g)", "XIC(a)OTE(en_x_y)", false}, // a name of the export's
 		{"4c dead tail", "XIC(a)OTE(x)XIC(b)", "XIC(a)OTE(x)", true},
 		{"4c dead tail", "XIC(a)OTE(x)GT(n,m)AFI()NOP()", "XIC(a)OTE(x)", true},
 		{"4c dead tail", "XIC(a)OTE(x)ONS(s)", "XIC(a)OTE(x)", false},
@@ -818,9 +827,6 @@ func TestSelfCheckSpellings(t *testing.T) {
 		}
 	}
 }
-
-// The import's guards for TT and the en_ helper, both ways: a timer whose
-// bits something else writes, or that a TOF runs, keeps its XIC(t.TT); an
 
 // The TT guard sees a timer's status bits written through an alias (of a
 // bit, of the whole timer, an alias of an alias), and a timer a structured
@@ -869,7 +875,10 @@ func TestSelfCheckTTGuardThroughAliasesAndText(t *testing.T) {
 	}
 }
 
-// en_ helper anything else names keeps its name.
+// The import's guards for TT and the en_ helper, both ways: a timer whose
+// bits something else writes, or that a TOF runs, keeps its XIC(t.TT); an
+// en_ helper anything else names is a tag of the program's, its coil rung
+// and the call's operand kept as they are.
 func TestSelfCheckGuards(t *testing.T) {
 	tags := []string{"a:BOOL", "y:BOOL", "z:BOOL", "t:TIMER=1000", "u:TIMER=1000"}
 	for _, c := range []struct {
@@ -907,14 +916,17 @@ func TestSelfCheckGuards(t *testing.T) {
 	}
 	end := strings.LastIndex(string(doc), "</RLLContent>")
 	const fbdReads = `<Routine Name="Sheet" Type="FBD"><FBDContent SheetSize="Letter - 8.5 x 11 in" SheetOrientation="Landscape"><Sheet Number="1"><IRef ID="1" X="60" Y="100" Operand="en_r_g" HideDesc="false"/><OCon ID="2" X="200" Y="100" Name="c"/><Wire FromID="1" ToID="2"/></Sheet></FBDContent></Routine>`
+	// A helper anything else names is a tag of the program's: its coil
+	// rung stays, and the call binds it by name, so both come back as the
+	// export has them and the self-check finds nothing.
 	for _, c := range []struct {
 		name, more string
-		kept       bool
+		folded     bool
 	}{
-		{"an en_ helper only its call reads", "", false},
-		{"an en_ helper another rung reads", `<Rung Number="2" Type="N"><Text><![CDATA[XIC(en_r_g)OTE(Z);]]></Text></Rung>`, true},
-		{"an en_ helper in a routine that jumps", `<Rung Number="2" Type="N"><Text><![CDATA[XIC(Z)JMP(skip);]]></Text></Rung><Rung Number="3" Type="N"><Text><![CDATA[LBL(skip)NOP();]]></Text></Rung>`, true},
-		{"an en_ helper a function block diagram reads", fbdReads, true},
+		{"an en_ helper only its call reads", "", true},
+		{"an en_ helper another rung reads", `<Rung Number="2" Type="N"><Text><![CDATA[XIC(en_r_g)OTE(Z);]]></Text></Rung>`, false},
+		{"an en_ helper in a routine that jumps", `<Rung Number="2" Type="N"><Text><![CDATA[XIC(Z)JMP(skip);]]></Text></Rung><Rung Number="3" Type="N"><Text><![CDATA[LBL(skip)NOP();]]></Text></Rung>`, false},
+		{"an en_ helper a function block diagram reads", fbdReads, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			text := string(doc[:end]) + c.more + string(doc[end:])
@@ -938,8 +950,9 @@ func TestSelfCheckGuards(t *testing.T) {
 					src = string(f)
 				}
 			}
-			if got := regexp.MustCompile(`RUNG r0 \(\* @logix verbatim text: 'XIC\(A\)XIC\(B\)OTE\((P_)?en_r_g\);', operands: 'A, B, (P_)?en_r_g', reason: 'self-check: rung 0 [^']*en_r1_g\)'`).MatchString(src); got != c.kept {
-				t.Errorf("kept by the self-check: %v, want %v\n%s", got, c.kept, src)
+			kept := regexp.MustCompile(`(?s)RUNG r0\s+A B \( (P_)?en_r_g \)\s+RUNG r1\s+g:Gate\(Open := (P_)?en_r_g, Level := L\)`).MatchString(src)
+			if kept == c.folded || strings.Contains(src, "self-check") {
+				t.Errorf("the helper's rung and the call's operand kept: %v, want %v; and no self-check finding\n%s", kept, !c.folded, src)
 			}
 		})
 	}
@@ -960,6 +973,26 @@ func TestSelfCheckGuards(t *testing.T) {
 	for _, file := range []string{"P.ld", "P2.ld"} {
 		if src := string(p.Files[file]); src == "" || strings.Contains(src, "self-check") {
 			t.Errorf("%s: want the helper folded, no rung kept:\n%s", file, src)
+		}
+	}
+}
+
+// The first-scan flag is no arithmetic flag: no instruction sets it, so a
+// rung the writer splits on a path that reads it comes back as its two
+// rungs, and the routine is complete. An arithmetic flag there is not so.
+func TestSelfCheckFirstScanFlagSplits(t *testing.T) {
+	tags := []string{"b:BOOL", "x:BOOL", "t:TIMER=1000"}
+	for _, c := range []struct {
+		rung     string
+		complete bool
+	}{
+		{"XIC(S:FS)[OTE(x),XIC(b)TON(t,?,?)];", true},
+		{"XIO(s:fs)[OTE(x),XIC(b)TON(t,?,?)];", true},
+		{"XIC(S:V)[OTE(x),XIC(b)TON(t,?,?)];", false},
+	} {
+		p := importMini(t, tags, c.rung)
+		if r := mainResult(t, p); r.Complete != c.complete {
+			t.Errorf("%s: complete %v, want %v: %q\n%s", c.rung, r.Complete, c.complete, r.Reasons, p.Files["Main.ld"])
 		}
 	}
 }
