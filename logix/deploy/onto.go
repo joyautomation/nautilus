@@ -701,8 +701,9 @@ func (p *OntoPlan) checkGone(uf *l5x.File) {
 // something of that program means the controller's: Logix looks in the program
 // first. That is an alias of the program, and a routine of it as it will
 // stand, unless its file declares the name itself, so that its render has the
-// program's tag; online, a routine not sent keeps the controller's binding, so
-// its file does not count. (A file that names both is refused by the writer.) An alias
+// program's tag. Online, a routine not sent counts by its text on the
+// controller, which meant the controller's tag: which one Logix gives it after
+// the edit is not measured. (A file that names both is refused by the writer.) An alias
 // for the name is the same text before and after, so no read-back sees it.
 func (p *OntoPlan) checkHiding(uf *l5x.File, items []diff.Item) error {
 	ctl := map[string]string{} // folded → the controller tag's name
@@ -778,8 +779,8 @@ func (p *OntoPlan) checkHiding(uf *l5x.File, items []diff.Item) error {
 				if body := p.bodies[key]; body != nil {
 					means(name, body, own[key][h.tag])
 				} else if s, ok := l.routines[key]; ok {
-					// Online, the rest of the program is not bound again:
-					// its text on the controller reads the controller's tag.
+					// Online it is not sent: its text on the controller
+					// meant the controller's tag, whatever its file says.
 					means(name, p.in.Upload[s.start:s.end], same[key] && own[key][h.tag] && p.in.Only == "")
 				}
 			}

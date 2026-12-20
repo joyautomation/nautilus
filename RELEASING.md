@@ -645,7 +645,7 @@ declares), a routine naut cannot read, a MESSAGE's configuration, or the sent
 routine itself. Controller tags, arrays, aliases, constants, data-type and
 Add-On Instruction instances are never made online. A tag the edit made stays
 on the controller when the edit is taken back in Studio. Nothing deletes one
-online. Remove this paragraph after that release.
+online. Remove these three paragraphs after that release.
 
 ## Guard rails
 
