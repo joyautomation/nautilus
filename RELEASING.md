@@ -465,6 +465,8 @@ After that release, remove this paragraph.
 
 #1999: `naut logix write` gives a tag to every name in a ladder or diagram program's variable list (`VAR A, B : BOOL; END_VAR`, also over several lines, in a program, a block's parameters and locals); it used to write only the last one's tag and say nothing. Deleting one name of such a list in the editor removes only that name and keeps the declaration's type and initial value. Remove this line after that release.
 
+A ladder or ST `out => tag` of a builtin's integer output with no declared width (LOCAL_TIME's YEAR, a counter's CV) into a SINT, USINT or INT now stores what `tag := fb.out` does, the value cut to the tag's width; it used to store it whole, a value the tag cannot hold. What check accepts is unchanged. Remove this line after that release.
+
 #1894: the first release where a tag-value write to a running Logix
 controller needs `target.logix.writes`. Before its tag:
 
