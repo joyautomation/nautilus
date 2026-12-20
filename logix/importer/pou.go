@@ -124,6 +124,9 @@ type decl struct {
 	Name, Type, Init string
 	Section          string // VAR_EXTERNAL | VAR | VAR_INPUT | VAR_OUTPUT | VAR_IN_OUT
 	Comment          string
+	// Desc is the tag's Logix description, written after Comment as the
+	// declaration's trailing comment (describe).
+	Desc string
 	// Pragma is the (* @logix ... *) text written on the line above, "" for none.
 	Pragma string
 	// ranTON: a TON call has run this timer (or an element of this array)
@@ -290,9 +293,7 @@ func (p *pou) writeHeader(b *strings.Builder) {
 				fmt.Fprintf(b, " := %s", d.Init)
 			}
 			b.WriteString(";")
-			if d.Comment != "" {
-				fmt.Fprintf(b, " (* %s *)", safeComment(d.Comment))
-			}
+			b.WriteString(d.trailing())
 			b.WriteString("\n")
 		}
 		b.WriteString("END_VAR\n")
@@ -1106,7 +1107,7 @@ func (p *pou) stSource(text string) []byte {
 			if d.Init != "" {
 				fmt.Fprintf(&b, " := %s", d.Init)
 			}
-			b.WriteString(";\n")
+			b.WriteString(";" + d.trailing() + "\n")
 		}
 		b.WriteString("END_VAR\n")
 	}
@@ -1184,7 +1185,8 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 		if _, ok := p.declIdx[k]; ok {
 			return true
 		}
-		d := decl{Name: l5x.Ident(f.tag.Name), Type: m.block, Section: "VAR", Comment: firstLine(f.tag.Description)}
+		d := decl{Name: l5x.Ident(f.tag.Name), Type: m.block, Section: "VAR"}
+		im.describe(sc.owner, &d, f.tag.Description)
 		if im.promotedLocal(f) {
 			f.name = d.Name
 		} else if f.ext && sc.ctrl != nil {
@@ -1248,7 +1250,8 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 			}
 			typ = fmt.Sprintf("ARRAY [0..%d] OF %s", n-1, typ)
 		}
-		d := decl{Name: l5x.Ident(f.tag.Name), Type: typ, Section: "VAR", Comment: firstLine(f.tag.Description), ranTON: blockType == "TON"}
+		d := decl{Name: l5x.Ident(f.tag.Name), Type: typ, Section: "VAR", ranTON: blockType == "TON"}
+		im.describe(sc.owner, &d, f.tag.Description)
 		if f.ext && sc.ctrl != nil && !im.promotedLocal(f) {
 			d.Comment = strings.TrimSpace(movedComment + d.Comment)
 			im.movedInstance(f)
@@ -1261,7 +1264,8 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 	if !ok {
 		return false
 	}
-	d := decl{Name: f.name, Type: typ, Section: "VAR", Comment: firstLine(descOf(f))}
+	d := decl{Name: f.name, Type: typ, Section: "VAR"}
+	im.describe(sc.owner, &d, descOf(f))
 	if a := im.aois[strings.ToLower(f.dtype)]; a != nil {
 		// An Add-On Instruction instance is a block instance: program-local.
 		if f.dims != "" {
@@ -1297,7 +1301,7 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 			im.external[strings.ToLower(f.tag.Name)] = true
 		}
 		d.Section = "VAR_EXTERNAL"
-		d.Comment = ""
+		d.Comment, d.Desc = "", ""
 	} else if f.tag != nil {
 		d.Init = initText(f.tag.Value, up)
 		if why := im.stringRefused(f.dtype, f.tag.Value); why != "" {
@@ -1377,7 +1381,7 @@ func aoiCarried(a *l5x.AddOnInstruction, value any, im *importer, held map[strin
 // instance: a block instance is a program's in nautilus, and the
 // manifest's target.logix.controller-scoped puts it back at controller
 // scope when the program is written as Logix (#371).
-const movedComment = "controller-scoped in the export, and written back there (target.logix.controller-scoped in nautilus.yaml). "
+const movedComment = l5x.NoteMoved
 
 // movedInstance records a controller tag the import declared as a block
 // instance inside a program: it is program-scoped now, so the tag file
@@ -1626,4 +1630,63 @@ func respellST(text string, renames map[string]string) string {
 		}
 	}
 	return b.String()
+}
+
+// describe gives d a tag's Logix description: its declaration's trailing
+// comment, every line of it, which the writer reads back as the tag's
+// description (writer.declDescription). A description a comment cannot hold
+// exactly (a line with blanks at its ends, an unbalanced comment mark, a
+// start with @) stays as it was before: its first line, safe to read as a
+// comment, and one note naming the tag.
+func (im *importer) describe(owner string, d *decl, desc string) {
+	desc = strings.ReplaceAll(desc, "\r\n", "\n")
+	if strings.TrimSpace(desc) == "" {
+		return
+	}
+	if commentHolds(desc) {
+		d.Desc = desc
+		return
+	}
+	d.Comment = firstLine(desc)
+	im.proj.note(owner, -1, "desc", d.Name+": its description cannot be a declaration's comment (it has a line with blanks at its ends, a comment mark that does not pair, or starts with @ or like a note of the import's own): only its first line is carried")
+}
+
+// commentHolds: desc is what a (* … *) trailing comment gives back exactly
+// (the writer trims each line, so a line has no blank at its ends).
+func commentHolds(desc string) bool {
+	if desc != strings.TrimSpace(desc) || strings.HasPrefix(desc, "@") || l5x.StartsLikeNote(desc) {
+		return false
+	}
+	for _, l := range strings.Split(desc, "\n") {
+		if l != strings.TrimSpace(l) || strings.ContainsAny(l, "\r\x00") {
+			return false
+		}
+	}
+	depth := 0
+	for i := 0; i+1 < len(desc); i++ {
+		switch desc[i : i+2] {
+		case "(*":
+			depth++
+			i++
+		case "*)":
+			if depth--; depth < 0 {
+				return false
+			}
+			i++
+		}
+	}
+	return depth == 0
+}
+
+// trailing is the declaration's trailing comment, its note then its
+// description, "" for neither; a description's later lines are indented.
+func (d decl) trailing() string {
+	if d.Comment == "" && d.Desc == "" {
+		return ""
+	}
+	c := safeComment(d.Comment)
+	if d.Desc != "" {
+		c = strings.TrimSpace(c + " " + d.Desc)
+	}
+	return " (* " + strings.ReplaceAll(c, "\n", "\n        ") + " *)"
 }

@@ -131,7 +131,7 @@ func deleteDeclEdit(lines []string, line int, name string) ([]TextEdit, error) {
 		return nil, fmt.Errorf("fbd edit: can't locate the declaration of %q", name)
 	}
 	if whole {
-		return []TextEdit{{Line: line, Col: 1, EndLine: line + 1, EndCol: 1}}, nil
+		return []TextEdit{{Line: line, Col: 1, EndLine: hdrvars.CommentEndLine(lines, line) + 1, EndCol: 1}}, nil
 	}
 	return []TextEdit{{Line: line, Col: col, EndLine: line, EndCol: end}}, nil
 }

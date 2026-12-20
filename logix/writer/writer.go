@@ -58,6 +58,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/joyautomation/nautilus/lang/fbcatalog"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/lang/ld"
@@ -562,7 +563,10 @@ type lowered struct {
 	allDecls []st.TypeDecl
 	// typeSrc is the library source each raw type is declared in, for
 	// its descriptions (types.go).
-	typeSrc map[string]*commentSrc
+	typeSrc map[string]*fbcatalog.CommentSrc
+	// declName and declDesc are the declaration being lowered and the
+	// description its trailing comment gives (declDescription).
+	declName, declDesc string
 	// enums are the enumerations the libraries declare, by ir.NameKey
 	// (enum.go): DINT tags, their members integers.
 	enums map[string]*ir.EnumDef
@@ -696,11 +700,14 @@ func lowerSrc(m *ld.Model, src string, opts Options) *lowered {
 			lw.scanPresets(r.Elements)
 		}
 	}
+	cs := fbcatalog.NewCommentSrc(src)
 	for _, v := range m.Vars {
 		if v.POU == "" {
+			lw.declName, lw.declDesc = strings.ToLower(v.Name), lw.declDescription(cs, m.Vars, v)
 			lw.declare(v)
 		}
 	}
+	lw.declName, lw.declDesc = "", ""
 	for _, v := range implicit {
 		lw.declare(v)
 	}
@@ -1109,6 +1116,9 @@ func instanceInit(a *aoiDef, name, text string, external bool, inits map[string]
 func (lw *lowered) addTag(t tagDef) {
 	if t.Desc == "" {
 		t.Desc, _, _ = ir.Lookup(lw.opts.Descs, t.Name)
+	}
+	if t.Desc == "" && lw.declName != "" && strings.ToLower(t.Name) == lw.declName {
+		t.Desc = lw.declDesc
 	}
 	if lw.declAttrs != nil {
 		t.ext, t.radixOv = lw.declAttrs.ExternalAccess, lw.declAttrs.Radix

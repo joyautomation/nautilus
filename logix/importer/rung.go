@@ -1249,7 +1249,7 @@ func (rt *routine) markers(body []string) (marks string, pulses []decl) {
 		if sh.Instr == "ONS" && onsIn(body, sh.Edge) || sh.Instr != "ONS" && slices.Contains(body, "( "+sh.Storage+" )") {
 			shots = append(shots, sh)
 			if rt.pulses[sh.Edge] {
-				pulses = append(pulses, decl{Name: sh.Edge, Type: pulseType, Section: "VAR", Comment: "the Logix one-shot on " + sh.Storage + ": nautilus keeps its edge here, and the controller has no tag for it"})
+				pulses = append(pulses, decl{Name: sh.Edge, Type: pulseType, Section: "VAR", Comment: l5x.NoteOneShot + sh.Storage + ": nautilus keeps its edge here, and the controller has no tag for it"})
 			}
 		}
 	}
@@ -2908,7 +2908,7 @@ func (rt *routine) block(in *l5x.Instr) (string, *refusal) {
 			binds = append(binds, "PT := TO_TIME("+v.name+")")
 		} else if hasVar {
 			v := rt.sc.lookup(pv)
-			rt.p.declare(decl{Name: v.name, Type: "TIME", Section: rt.sectionOf(v), Comment: "DINT milliseconds in the export; feeds a timer preset"})
+			rt.p.declare(decl{Name: v.name, Type: "TIME", Section: rt.sectionOf(v), Comment: l5x.NotePresetTime})
 			binds = append(binds, "PT := "+v.name)
 		} else if lit, ok := rt.presetLit[site]; ok {
 			binds = append(binds, "PT := "+timeLit(lit))
@@ -3067,7 +3067,8 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound boo
 	if own {
 		f.name = l5x.Ident(f.tag.Name) // the file's own instance, as declareFound has it
 	}
-	d := decl{Name: f.name, Type: l5x.Ident(a.Name), Section: "VAR", Comment: firstLine(descOf(f))}
+	d := decl{Name: f.name, Type: l5x.Ident(a.Name), Section: "VAR"}
+	rt.im.describe(rt.sc.owner, &d, descOf(f))
 	if f.ext && f.tag != nil && !own {
 		rt.im.aoiDeclared[strings.ToLower(f.tag.Name)] = true
 	}
@@ -3446,7 +3447,7 @@ func (rt *routine) clockInstance() string {
 	for n := 2; rt.sc.lookup(name) != nil; n++ {
 		name = fmt.Sprintf("wallClock%d", n)
 	}
-	rt.p.declare(decl{Name: name, Type: "LOCAL_TIME", Section: "VAR", Comment: "the controller's calendar (Logix GSV WallClockTime LocalDateTime)"})
+	rt.p.declare(decl{Name: name, Type: "LOCAL_TIME", Section: "VAR", Comment: l5x.NoteWallClock})
 	return name
 }
 
