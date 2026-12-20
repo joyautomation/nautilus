@@ -1,0 +1,152 @@
+package deploy
+
+import (
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/joyautomation/nautilus/lang/l5x"
+)
+
+// A new program tag made by an online edit of a recorded project.
+//
+// The routine an online edit sends may name a tag of its own program that
+// the controller does not have. The import makes it, with the data the
+// partial gives it, before the new code runs; so its type and the language
+// of the routine must be measured on a controller first (OntoInput.
+// OnlineNew), and what it reads afterwards is compared with what was sent.
+// Anything else new (a controller tag, an array, an alias, a constant, a tag
+// of another routine) stays NOT sent, and the online edit then refuses it
+// for a download.
+
+// newOnline parks a new program tag of the sent routine's program, to be
+// decided once the routine is taken (takeOnline). False is a tag the edit
+// cannot make whatever the routine says, with why.
+func (p *OntoPlan) newOnline(name string) (string, bool) {
+	prog, _, scoped := strings.Cut(name, ".")
+	only, _, _ := strings.Cut(p.in.Only, "/")
+	_, known := p.in.Base.hadTag(name)
+	switch {
+	case !scoped:
+		return "an online edit makes no controller tag", false
+	case !strings.EqualFold(prog, only):
+		return "", false
+	case p.in.Base.sentTag(name):
+		return sentAndDeleted, false
+	case !known:
+		return "this project has no record of the controller's tags at the import: it may have been deleted on the controller", false
+	}
+	p.parked = append(p.parked, name)
+	return "", true
+}
+
+// takeOnline moves the parked tags the sent routine names into Tags. One it
+// does not name stays NOT sent, as any other routine's new tag.
+func (p *OntoPlan) takeOnline() {
+	used := names(p.bodies[strings.ToLower(p.in.Only)])
+	sent := len(p.Replace) == 1 && strings.EqualFold(p.Replace[0].Name, p.in.Only)
+	for _, name := range p.parked {
+		_, tag, _ := strings.Cut(name, ".")
+		if sent && used[strings.ToLower(tag)] {
+			p.Tags = append(p.Tags, OntoItem{Name: name})
+			continue
+		}
+		p.NotSent = append(p.NotSent, OntoItem{"tag " + name, []string{"not on the controller"}})
+	}
+}
+
+// onlineWhy is why an online edit does not make t, a new tag the routine
+// of language lang ("RLL", "ST", "FBD") names: "" when it does.
+func (p *OntoPlan) onlineWhy(t *l5x.Tag, lang string) string {
+	what := ""
+	switch {
+	case t == nil:
+		what = "naut reads no declaration of it"
+	case t.TagType != "Base":
+		what = "it is an alias, produced or consumed tag"
+	case strings.TrimSpace(t.Dimensions) != "":
+		what = "it is an array"
+	case t.Constant:
+		what = "it is a constant"
+	case !p.in.OnlineNew[strings.ToUpper(t.DataType)+"/"+lang]:
+		what = fmt.Sprintf("what the import makes of a new %s tag in an %s routine is not measured on a controller yet", t.DataType, lang)
+	default:
+		return ""
+	}
+	return "not on the controller, and an online edit does not make it (" + what + "), so a download is needed: naut logix deploy --download sends it"
+}
+
+// madeLine is a new tag's line in an online edit's plan: its value, and
+// what its first scan does.
+func madeLine(t *l5x.Tag, body []byte) []string {
+	out := []string{"made by this edit, := " + valueText(t.Value)}
+	edge := regexp.MustCompile(`(?i)\b(ONS|OSR|OSF)\(\s*` + regexp.QuoteMeta(t.Name) + `\s*[,)]`)
+	if t.DataType == "BOOL" && edge.Match(body) {
+		out = append(out, "starts at 0: if its condition holds on the first scan, the edge fires")
+	}
+	return out
+}
+
+// valueText is a value as a plan line says it: a structure by its members
+// that are not 0.
+func valueText(v any) string {
+	m, ok := v.(map[string]any)
+	if !ok {
+		if v == nil {
+			return "its type's default"
+		}
+		return scalarText(v)
+	}
+	var parts []string
+	for k, x := range m {
+		if s := scalarText(x); s != "0" && s != "false" {
+			parts = append(parts, k+" "+s)
+		}
+	}
+	if len(parts) == 0 {
+		return "every member 0"
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, ", ")
+}
+
+// spliceMade puts each tag the plan makes, its element whole, data and all,
+// in place of the data-less one the writer gave a partial. Every one of them
+// must stand in it, and no other tag may carry data.
+func spliceMade(partial []byte, made map[string][]byte) ([]byte, error) {
+	if len(made) == 0 {
+		return partial, nil
+	}
+	spans, err := tagSpans(partial)
+	if err != nil {
+		return nil, err
+	}
+	cut := func(doc []byte, spans []tagSpan, with func(string) []byte) ([]byte, map[string]bool) {
+		var out []byte
+		at, found := 0, map[string]bool{}
+		for _, s := range spans {
+			if made[s.key] != nil {
+				found[s.key] = true
+				out = append(append(out, doc[at:s.start]...), with(s.key)...)
+				at = s.end
+			}
+		}
+		return append(out, doc[at:]...), found
+	}
+	out, found := cut(partial, spans, func(k string) []byte { return withEnding(made[k], lineEnding(partial)) })
+	for _, k := range sortedNames(made) {
+		if !found[k] {
+			return nil, fmt.Errorf("the plan makes tag %s, and the online edit does not name it: not sent", strings.Replace(strings.TrimPrefix(k, "/"), "/", ".", 1))
+		}
+	}
+	// What is sent, those tags left out, carries no data at all.
+	if spans, err = tagSpans(out); err != nil {
+		return nil, err
+	}
+	rest, _ := cut(out, spans, func(string) []byte { return nil })
+	if err := checkOnlineData(rest); err != nil {
+		return nil, err
+	}
+	return out, nil
+}

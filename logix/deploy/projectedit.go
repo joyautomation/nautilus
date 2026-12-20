@@ -166,7 +166,7 @@ func (e ProjectEdit) prepare(rep *Report, before *l5x.File, raw []byte) (*prepar
 	if err != nil {
 		return nil, err
 	}
-	r, err := planRoutine(name, src, t, t.writerOptions(rep), before, raw, expected)
+	r, err := planRoutine(name, src, t, t.writerOptions(rep), before, raw, expected, p.tags)
 	if err != nil {
 		return nil, err
 	}
@@ -432,7 +432,8 @@ func (e ProjectEdit) choose(raw []byte, f *l5x.File) (*OntoPlan, error) {
 	if len(p.Refusals) > 0 {
 		return nil, &OntoRefusedError{Reasons: p.Refusals, Online: true}
 	}
-	if len(p.Add)+len(p.Settings)+len(p.Tags) > 0 {
+	// Tags holds only what this edit makes (onlinetag.go).
+	if len(p.Add)+len(p.Settings) > 0 {
 		return nil, needsDownload(p)
 	}
 	for _, it := range p.NotSent {
@@ -495,21 +496,22 @@ type routineEdit struct {
 // planRoutine writes the routine's partial and checks what it names against
 // the controller: only the tags and Add-On Instructions this routine uses,
 // since what the others use is theirs. expected is the upload with the plan
-// in it: the partial must say the same, of the routine planned.
-func planRoutine(planned, src string, t Target, wopts writer.Options, before *l5x.File, raw, expected []byte) (*routineEdit, error) {
+// in it: the partial must say the same, of the routine planned. made are the
+// new tags the plan makes, by tagKey: their elements go in the partial.
+func planRoutine(planned, src string, t Target, wopts writer.Options, before *l5x.File, raw, expected []byte, made map[string][]byte) (*routineEdit, error) {
 	var out *routineEdit
 	if t.Language == "fbd" {
 		// The project's marks say which tags are the program's
 		// (writer.Options.ProgramTags). What the settings say is the
 		// plan's to judge.
-		e, _, err := planFBDRoutine(src, wopts, before)
+		e, _, err := planFBDRoutine(src, wopts, before, made)
 		if err != nil {
 			return nil, err
 		}
 		out = &routineEdit{partial: e.partial, program: e.program, routine: e.routine, warnings: e.warnings, im: routineImport{replaced: uint32(e.sheets)}}
 	} else {
 		var err error
-		if out, err = planTextRoutine(src, t, wopts, before); err != nil {
+		if out, err = planTextRoutine(src, t, wopts, before, made); err != nil {
 			return nil, err
 		}
 	}
@@ -590,12 +592,15 @@ func routineNamed(f *l5x.File, name string) *l5x.RoutineLogic {
 }
 
 // planTextRoutine is planFBDRoutine for a ladder or ST routine.
-func planTextRoutine(src string, t Target, wopts writer.Options, before *l5x.File) (*routineEdit, error) {
+func planTextRoutine(src string, t Target, wopts writer.Options, before *l5x.File, made map[string][]byte) (*routineEdit, error) {
 	partial, err := onlinePartial(t.Language, src, wopts)
 	if err != nil {
 		return nil, err
 	}
 	if err := checkOnlineData(partial); err != nil {
+		return nil, err
+	}
+	if partial, err = spliceMade(partial, made); err != nil {
 		return nil, err
 	}
 	gen, err := l5x.Parse(partial)
@@ -607,7 +612,7 @@ func planTextRoutine(src string, t Target, wopts writer.Options, before *l5x.Fil
 	}
 	prog, rout := gen.Controller.Programs[0].Name, gen.Controller.Programs[0].Routines[0].Name
 	want, have := l5x.LogicOf(gen), l5x.LogicOf(before)
-	if d := contextDiffs(want, have, false); len(d) > 0 {
+	if d := contextDiffs(want, have, false, made); len(d) > 0 {
 		return nil, &NeedsDownloadError{Diffs: d}
 	}
 	if bad := shadowedTags(before, prog, rout, want); len(bad) > 0 {

@@ -588,7 +588,7 @@ func (e *NeedsDownloadError) message() string {
 		if len(named) > 0 {
 			what = ": " + strings.Join(named, "; ")
 		}
-		parts = append(parts, fmt.Sprintf("the tag set changed (%d difference(s)%s); an online edit cannot create or retype tags, so a download is needed", len(e.Diffs), what))
+		parts = append(parts, fmt.Sprintf("the tag set changed (%d difference(s)%s); an online edit cannot create or retype these tags, so a download is needed", len(e.Diffs), what))
 	}
 	if len(e.Values) > 0 {
 		parts = append(parts, fmt.Sprintf("%d value(s) the program decides differ from the controller's, and an online edit never changes a value, so a download is needed: %s", len(e.Values), strings.TrimSuffix(strings.Join(e.Values, " "), ".")))

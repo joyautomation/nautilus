@@ -193,8 +193,34 @@ func (f *lineController) take(partial string, body map[string]any) {
 		el = content.ReplaceAllLiteralString(old, lineUseRe.ReplaceAllString(content.FindString(m[0]), ""))
 	}
 	f.running = f.running[:from] + strings.Replace(f.running[from:], old, el, 1)
+	f.makeTags(partial, pm[1])
 	if f.onImport != nil {
 		f.running = f.onImport(f.running)
+	}
+}
+
+var (
+	lineProgTagsRe = regexp.MustCompile(`(?s)<Program [^>]*>\s*<Tags[^>]*>(.*?)</Tags>`)
+	lineTagRe      = regexp.MustCompile(`(?s)<Tag Name="([^"]+)"[^>]*?(?:/>|>.*?</Tag>)`)
+)
+
+// makeTags is what the import makes: each tag of the partial's program that
+// the controller's program lacks, as the partial gives it.
+func (f *lineController) makeTags(partial, prog string) {
+	m := lineProgTagsRe.FindStringSubmatch(partial)
+	if m == nil {
+		return
+	}
+	from := strings.Index(f.running, `<Program Name="`+prog+`"`)
+	end := from + strings.Index(f.running[from:], "</Program>")
+	tags := lineProgTagsRe.FindStringSubmatchIndex(f.running[from:end])
+	for _, t := range lineTagRe.FindAllStringSubmatch(m[1], -1) {
+		if tags == nil || strings.Contains(f.running[from+tags[2]:from+tags[3]], `<Tag Name="`+t[1]+`"`) {
+			continue
+		}
+		at := from + tags[3]
+		f.running = f.running[:at] + t[0] + "\n" + f.running[at:]
+		tags[3] += len(t[0]) + 1
 	}
 }
 
@@ -301,6 +327,19 @@ func TestLogixOnlineProjectTable(t *testing.T) {
 		editProject(t, proj, "Line_Calc.st", "END_VAR", "END_VAR\nVAR\n  Extra : DINT;\nEND_VAR")
 		editProject(t, proj, "Line_Calc.st", "1000", "Extra")
 	}
+	newInit := func(t *testing.T, proj string) {
+		editProject(t, proj, "Line_Calc.st", "Extra : DINT;", "Extra : DINT := 500;")
+	}
+	newArray := func(t *testing.T, proj string) {
+		editProject(t, proj, "Line_Calc.st", "Extra : DINT;", "Extra : ARRAY[0..1] OF DINT;")
+		editProject(t, proj, "Line_Calc.st", "> Extra", "> Extra[0]")
+	}
+	// measured opens the online allowlist for a DINT of an ST routine.
+	measured := func(t *testing.T, _ string) {
+		old := onlineNewTags
+		onlineNewTags = map[string]bool{"DINT/ST": true}
+		t.Cleanup(func() { onlineNewTags = old })
+	}
 	dispatcher := func(t *testing.T, proj string) {
 		a := "  - program: Line_Ladder.ld\n    scan: 10ms # continuous task MainTask in the export\n"
 		b := "  - program: Line_Calc.st\n    scan: 10ms # continuous task MainTask in the export\n"
@@ -328,6 +367,7 @@ func TestLogixOnlineProjectTable(t *testing.T) {
 		more   []string
 		code   int
 		sent   string // the routine sent, "" for none
+		made   string // the tag the edit made, with its value
 		says   []string
 	}{
 		{name: "two changed, none named", setup: edits{ladder, calc}, upload: up, code: 1, says: []string{"the project changed 2 routines", "Line/Ladder", "Line/Calc"}},
@@ -342,7 +382,11 @@ func TestLogixOnlineProjectTable(t *testing.T) {
 		{name: "no base, named for overwrite", setup: edits{calc, noBase}, upload: up, more: []string{"--overwrite", "Line/Calc"}, sent: "Calc", says: []string{"--overwrite Line/Calc: it replaces the controller's routine"}},
 		{name: "no base, the other listed", setup: edits{ladder, calc, noBase}, upload: up, more: []string{"--routine", "Line/Calc", "--overwrite", "Line/Calc"}, sent: "Calc", says: []string{"routine Line/Ladder\n      differs, and this project has no record of what the controller held at the import"}},
 		{name: "overwrite of another", setup: edits{ladder, calc}, upload: up, more: []string{"--routine", "Line/Calc", "--overwrite", "Line/Ladder"}, code: 1, says: []string{"overwrite Line/Ladder: this edit sends Line/Calc only"}},
-		{name: "a new tag", setup: edits{newTag}, upload: up, more: []string{"--routine", "Line/Calc"}, code: 1, says: []string{"an online edit never creates a tag", "a download is needed"}},
+		{name: "a new tag", setup: edits{newTag}, upload: up, more: []string{"--routine", "Line/Calc"}, code: 1, says: []string{"tag Line.Extra (DINT): not on the controller, and this online edit does not make it", "an online edit does not make it (what the import makes of a new DINT tag in an ST routine is not measured", "a download is needed"}},
+		{name: "a new tag, measured", setup: edits{newTag, newInit, measured}, upload: up, more: []string{"--routine", "Line/Calc"}, sent: "Calc", made: `<Tag Name="Extra" TagType="Base" DataType="DINT"`, says: []string{"tags to add:\n  Line.Extra\n      DINT\n      made by this edit, := 500\n", "done and verified"}},
+		{name: "a new tag, measured, not named", setup: edits{newTag, measured}, upload: up, sent: "Calc", made: `<Tag Name="Extra" TagType="Base" DataType="DINT"`, says: []string{"made by this edit, := 0"}},
+		{name: "a new array, measured", setup: edits{newTag, newArray, measured}, upload: up, more: []string{"--routine", "Line/Calc"}, code: 1, says: []string{"tag Line.Extra\n      not on the controller, and an online edit does not make it (it is an array)", "a download is needed"}},
+		{name: "a new tag of another routine, measured", setup: edits{newTag, ladder, measured}, upload: up, more: []string{"--routine", "Line/Ladder"}, sent: "Ladder", says: []string{"tag Line.Extra\n      not on the controller\n"}},
 		{name: "a new tag of another routine", setup: edits{newTag, ladder}, upload: up, more: []string{"--routine", "Line/Ladder"}, sent: "Ladder", says: []string{"tag Line.Extra\n      not on the controller"}},
 		{name: "the main routine", setup: edits{dispatcher}, upload: up, code: 1, says: []string{"Line/MainRoutine is the main routine nautilus writes", "a download is needed"}},
 		{name: "a preset alone", setup: edits{preset}, upload: up, code: 1, says: []string{"Line.T1.PRE: 5000 → 7000", "a download is needed"}},
@@ -379,7 +423,18 @@ func TestLogixOnlineProjectTable(t *testing.T) {
 				return
 			}
 			raw, _ := os.ReadFile(c.upload)
-			rest, _ := routineEl(t, []byte(f.running), c.sent)
+			running := f.running
+			if c.made != "" {
+				el := regexp.MustCompile(`(?s)` + regexp.QuoteMeta(c.made) + `.*?</Tag>\n`).FindString(running)
+				if el == "" || !strings.Contains(f.imports[0], el) || !strings.Contains(el, "<Data ") {
+					t.Errorf("want the controller to hold %s as the import gave it, data and all:\n%s", c.made, f.imports[0])
+				}
+				running = strings.Replace(running, el, "", 1)
+				if b := baseOf(t, proj); len(b.SentTags) != 1 {
+					t.Errorf("the base's sent tags: %v", b.SentTags)
+				}
+			}
+			rest, _ := routineEl(t, []byte(running), c.sent)
 			if was, _ := routineEl(t, raw, c.sent); rest != was || len(f.imports) != 1 {
 				t.Errorf("%d import(s); want routine %s changed and nothing else:\n%s", len(f.imports), c.sent, f.running)
 			}
@@ -397,6 +452,14 @@ func TestLogixOnlineProjectTable(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// No type goes in the online allowlist without a passed run on a controller,
+// and none has passed yet.
+func TestLogixOnlineNewTagsMeasuredOnly(t *testing.T) {
+	if len(onlineNewTags) != 0 {
+		t.Errorf("an online edit makes new tags of %v: each needs its Echo row first", onlineNewTags)
 	}
 }
 

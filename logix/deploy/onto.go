@@ -93,6 +93,10 @@ type OntoInput struct {
 	// between: what may have been taken back on the controller goes only
 	// when Overwrite names it.
 	Online bool
+	// OnlineNew are the types a plan for Only may make a new program tag
+	// of, by "TYPE/LANGUAGE" of the routine ("DINT/ST", "TIMER/RLL"): each
+	// measured on a controller (onlinetag.go).
+	OnlineNew map[string]bool
 }
 
 // OntoItem is one thing a plan names, and why.
@@ -132,6 +136,7 @@ type OntoPlan struct {
 	docs    struct{ up, pr map[string][]string }
 	gone    struct{ routines, tags []string } // of the project's, not on the controller and not sent
 	tags    map[string][]byte                 // tagKey → a new tag's element
+	parked  []string                          // new tags of Only's program, for takeOnline
 	aliases map[string]string                 // a new tag → what it is an alias for, "" for none
 	patches map[string][]byte                 // tagKey → an existing tag's element, its settings changed
 	want    []settingCheck
@@ -292,6 +297,7 @@ func PlanOnto(in OntoInput) (*OntoPlan, error) {
 	if err := p.takeRoutines(uf); err != nil {
 		return nil, err
 	}
+	p.takeOnline()
 	if err := p.takeTags(); err != nil {
 		return nil, err
 	}
@@ -809,7 +815,9 @@ func (p *OntoPlan) other(it diff.Item) {
 			return
 		}
 		if p.in.Only != "" {
-			p.NotSent = append(p.NotSent, OntoItem{"tag " + it.Name, []string{"not on the controller"}})
+			if why, parked := p.newOnline(it.Name); !parked {
+				p.NotSent = append(p.NotSent, OntoItem{"tag " + it.Name, slices.DeleteFunc([]string{"not on the controller", why}, func(s string) bool { return s == "" })})
+			}
 			return
 		}
 		t := OntoItem{Name: it.Name}
@@ -1235,7 +1243,14 @@ func (p *OntoPlan) takeTags() error {
 			}
 		}
 	}
-	for i, it := range p.Tags {
+	body := p.bodies[strings.ToLower(p.in.Only)]
+	lang := ""
+	if se, _, err := openTag(body); err == nil {
+		lang = strings.ToUpper(attrOf(se, "Type"))
+	}
+	all := p.Tags
+	p.Tags = nil
+	for _, it := range all {
 		scope, name := "", it.Name
 		if s, n, ok := strings.Cut(it.Name, "."); ok {
 			scope, name = s, n
@@ -1244,6 +1259,14 @@ func (p *OntoPlan) takeTags() error {
 		if !ok {
 			return fmt.Errorf("tag %s: no render of the project holds it", it.Name)
 		}
+		if p.in.Only != "" {
+			if why := p.onlineWhy(s.tag, lang); why != "" {
+				p.NotSent = append(p.NotSent, OntoItem{"tag " + it.Name, []string{why}})
+				continue
+			}
+			it.Details = append(it.Details, madeLine(s.tag, body)...)
+		}
+		p.Tags = append(p.Tags, it)
 		if !s.whole {
 			if why := newTagData(s.tag, s.data); why != "" {
 				p.refuse("%s", why)
@@ -1255,7 +1278,7 @@ func (p *OntoPlan) takeTags() error {
 			if s.tag.TagType == "Alias" {
 				what = "alias for " + s.tag.AliasFor
 			}
-			p.Tags[i].Details = append([]string{what}, it.Details...)
+			p.Tags[len(p.Tags)-1].Details = append([]string{what}, it.Details...)
 			p.aliases[it.Name] = s.tag.AliasFor
 		}
 		p.tags[tagKey(scope, name)] = s.el
