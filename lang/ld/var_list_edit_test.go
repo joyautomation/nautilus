@@ -81,3 +81,23 @@ func TestRenameOneNameOfAList(t *testing.T) {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
+
+// A declaration is read whole, up to its `;`: its colon, its type or a comma
+// may stand on another line. A panel deletes it only where that cuts no
+// sibling, else refuses with a reason; a rename always works.
+func TestCutDeclarationIsReadAndNeverMisEdited(t *testing.T) {
+	src := listProg("VAR_EXTERNAL\n  A :\n    DINT := 4;\n  B\n  , Out : BOOL;\nEND_VAR\n")
+	if got, want := varNames(t, src), "A:DINT:4,B:BOOL:,Out:BOOL:"; got != want {
+		t.Fatalf("vars %s, want %s", got, want)
+	}
+	for _, name := range []string{"A", "B", "Out"} {
+		_, err := ApplyEdit(src, EditOp{Type: "deleteVar", Name: name})
+		if err == nil || !strings.Contains(err.Error(), "more than one line") && !strings.Contains(err.Error(), "list") {
+			t.Errorf("delete %s: error %v, want a reason", name, err)
+		}
+	}
+	got := applyStep(t, src, EditOp{Type: "renameVar", Name: "A", NewName: "Z"})
+	if want := strings.Replace(src, "  A :", "  Z :", 1); !strings.Contains(got, "Z :\n    DINT := 4;") || strings.Contains(got, "A :") {
+		t.Errorf("rename: got\n%s\nwant %s", got, want)
+	}
+}
