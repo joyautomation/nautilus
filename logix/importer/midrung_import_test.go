@@ -298,12 +298,14 @@ func TestEdgeCoilBesideCoilsImportsAsOneRung(t *testing.T) {
 		want  string
 	}{
 		{"a person's storage bit", []string{"XIC(a)[OSR(s,x) ,OTE(y) ];"}, "RUNG r0 (* @logix OSR s *)\n    a ( P x ) ( s )\n\n  RUNG r0b\n    a ( y )"},
-		{"the output bit written again", []string{"XIC(a)[OSR(rt_r0_x,x) ,OTE(x) ];"}, "RUNG r0\n    a ( P x )\n\n  RUNG r0b\n    a ( x )"},
-		{"the output bit written ahead of it", []string{"XIC(a)[OTE(x) ,OSR(rt_r0_x,x) ];"}, "RUNG r0\n    a ( x )\n\n  RUNG r0b (* @logix edge-rung r0 *)\n    a ( P x )"},
-		{"the output bit written again in another case", []string{"XIC(a)[OSR(rt_r0_x,x) ,OTE(X) ];"}, "RUNG r0\n    a ( P x )\n\n  RUNG r0b\n    a ( x )"},
-		{"an element under a variable index beside its array", []string{"XIC(a)[OSR(rt_r0_words_i,words[i]) ,OTE(words[1]) ];"}, "RUNG r0\n    a ( P words[i] )\n\n  RUNG r0b\n    a ( words[1] )"},
+		// split here, the edge coil alone at its rung's end comes back
+		// as ONS(st)OTE(x): the self-check keeps the OSR as its Logix text
+		{"the output bit written again", []string{"XIC(a)[OSR(rt_r0_x,x) ,OTE(x) ];"}, "RUNG r0 (* @logix verbatim text: 'XIC(a)[OSR(rt_r0_x,x) ,OTE(x) ];'"},
+		{"the output bit written ahead of it", []string{"XIC(a)[OTE(x) ,OSR(rt_r0_x,x) ];"}, "RUNG r0 (* @logix verbatim text: 'XIC(a)[OTE(x) ,OSR(rt_r0_x,x) ];'"},
+		{"the output bit written again in another case", []string{"XIC(a)[OSR(rt_r0_x,x) ,OTE(X) ];"}, "RUNG r0 (* @logix verbatim text: 'XIC(a)[OSR(rt_r0_x,x) ,OTE(X) ];'"},
+		{"an element under a variable index beside its array", []string{"XIC(a)[OSR(rt_r0_words_i,words[i]) ,OTE(words[1]) ];"}, "RUNG r0 (* @logix verbatim text: 'XIC(a)[OSR(rt_r0_words_i,words[i]) ,OTE(words[1]) ];'"},
 		{"nothing ahead of the branch", []string{"[OSR(rt_r0_x,x) ,OTE(y) ];"}, "RUNG r0 (* @logix verbatim text: '[OSR(rt_r0_x,x) ,OTE(y) ];'"},
-		{"a leg with two coils", []string{"XIC(a)[OSR(rt_r0_x,x) ,OTE(y) OTE(z) ];"}, "RUNG r0\n    a ( P x )\n\n  RUNG r0b\n    a ( y ) ( z )"},
+		{"a leg with two coils", []string{"XIC(a)[OSR(rt_r0_x,x) ,OTE(y) OTE(z) ];"}, "RUNG r0 (* @logix verbatim text: 'XIC(a)[OSR(rt_r0_x,x) ,OTE(y) OTE(z) ];'"},
 		{"conditions after the branch", []string{"XIC(a)[OSR(rt_r0_x,x) ,OTE(y) ]XIC(b)OTE(z);"}, "RUNG r0 (* @logix verbatim text: 'XIC(a)[OSR(rt_r0_x,x) ,OTE(y) ]XIC(b)OTE(z);'"},
 		{"a contact reads the storage bit", []string{"XIC(a)[OSR(rt_r0_x,x) ,OTE(y) ];", "XIC(rt_r0_x)OTE(z);"}, "RUNG r0 (* @logix verbatim text: 'XIC(a)[OSR(rt_r0_x,x) ,OTE(y) ];'"},
 	} {
@@ -311,6 +313,13 @@ func TestEdgeCoilBesideCoilsImportsAsOneRung(t *testing.T) {
 			p := mustImport(t, miniL5X(tags, c.rungs...))
 			if got := strings.TrimSpace(ldBody(string(p.Files["Main.ld"]))); !strings.HasPrefix(got, c.want) {
 				t.Errorf("got\n%s\nwant prefix\n  %s", got, c.want)
+			}
+			if got := rungTexts(writeBackL5X(t, p), "Main", "MainRoutine"); strings.Contains(c.want, "@logix verbatim") && got[0] != c.rungs[0] {
+				t.Errorf("written back as %q", got)
+			}
+			selfCheck := strings.Contains(c.name, "output bit") || strings.Contains(c.name, "variable index") || strings.Contains(c.name, "two coils")
+			if got := strings.Contains(string(p.Files["Main.ld"]), "reason: 'self-check: "); got != selfCheck {
+				t.Errorf("kept by the self-check: %v, want %v", got, selfCheck)
 			}
 		})
 	}
