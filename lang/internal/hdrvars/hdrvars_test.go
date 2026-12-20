@@ -137,6 +137,8 @@ func TestDeleteSpanInRefusesACutDeclaration(t *testing.T) {
 		{"VAR\n  A\n  : DINT;\nEND_VAR", "A", ""},
 		{"VAR\n  A\n  , B : DINT;\nEND_VAR", "A", ""},
 		{"VAR\n  A\n  , B : DINT;\nEND_VAR", "B", ""},
+		{"VAR_EXTERNAL A, Out : BOOL; END_VAR", "A", "VAR_EXTERNAL Out : BOOL; END_VAR"},
+		{"VAR_EXTERNAL A, Out : BOOL; END_VAR", "Out", "VAR_EXTERNAL A : BOOL; END_VAR"},
 		{"VAR\n  A :\n  DINT; B : INT;\nEND_VAR", "B", "VAR\n  A :\n  DINT;\nEND_VAR"},
 	}
 	for _, c := range cases {
