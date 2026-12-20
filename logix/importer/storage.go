@@ -730,7 +730,7 @@ func (rt *routine) pulseName(st string) string {
 		if rt.sc.promoted != "" {
 			// the program's other tags, by the names the project gives them
 			for _, t := range rt.sc.local {
-				if strings.EqualFold(l5x.Ident(rt.sc.promoted)+"_"+l5x.Ident(t.Name), n) {
+				if rt.sc.promotes(t) && strings.EqualFold(l5x.Ident(rt.sc.promoted)+"_"+l5x.Ident(t.Name), n) {
 					return true
 				}
 			}

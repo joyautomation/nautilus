@@ -315,10 +315,13 @@ func (im *importer) finish() (*Project, error) {
 	// marked with the program they go back to (target.logix.programs).
 	// One a file declares itself (a block instance, VAR) is not declared
 	// again.
-	if im.record {
+	// A program of one routine does so for its structures that start at
+	// values only (promotedStructs).
+	{
 		for _, rt := range im.records {
 			prog := programNamed(c, rt.Name)
-			if prog == nil {
+			only := im.starts[rt.Name]
+			if prog == nil || !im.record && only == nil {
 				continue
 			}
 			ptags, err := l5x.Tags(f, l5x.TagsOptions{Scope: prog.Name, KnownTypes: im.types, Constants: true})
@@ -326,11 +329,14 @@ func (im *importer) finish() (*Project, error) {
 				return nil, err
 			}
 			for _, pt := range prog.Tags {
-				byIdent[l5x.Ident(prog.Name)+"_"+l5x.Ident(pt.Name)] = pt
+				// Not a controller tag's own name: that tag keeps its type.
+				if n := l5x.Ident(prog.Name) + "_" + l5x.Ident(pt.Name); im.ctrl[strings.ToLower(n)] == nil {
+					byIdent[n] = pt
+				}
 			}
 			for _, t := range ptags {
 				own, _ := strings.CutPrefix(t.Name, l5x.Ident(prog.Name)+"_")
-				if rt.Vars[strings.ToLower(own)] {
+				if rt.Vars[strings.ToLower(own)] || !im.record && !only[strings.ToLower(own)] {
 					continue
 				}
 				if c := im.ctrl[strings.ToLower(t.Name)]; c != nil {
@@ -908,6 +914,9 @@ type importer struct {
 	// (decideRecord).
 	records []recordTask
 	record  bool
+	// starts are, by program (the project's only one, of one routine), the
+	// structure tags that become tags of the project (promotedStructs).
+	starts map[string]map[string]bool
 	// unstarted: the alias inputs the logic reads, for the manifest's driver stub (#1754).
 	unstarted []string
 	// pulses are the instances of one-shots declared in each Logix
@@ -1142,7 +1151,7 @@ func (im *importer) manifest(tasks []manifestTask) []byte {
 		// One program: tell the writer its Logix names, so a deploy (or
 		// `naut logix write`) puts it back where it was.
 		t := tasks[0]
-		if t.Program != "" && t.Program != l5x.Ident(t.Program) {
+		if t.Program != "" && (t.Program != l5x.Ident(t.Program) || len(im.starts[t.Program]) > 0) {
 			fmt.Fprintf(&b, "    program: %s\n", t.Program)
 		}
 		if t.Routine != "" && t.Routine != "MainRoutine" {

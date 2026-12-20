@@ -283,6 +283,9 @@ func (t *LogixTarget) programTagProblems(tags []TagConfig) []string {
 			for _, q := range t.Programs {
 				found = found || strings.EqualFold(q.Name, p)
 			}
+			// A project of one program, which has no record of programs,
+			// says its Logix name (program:).
+			found = found || len(t.Programs) == 0 && strings.EqualFold(t.Program, p)
 		}
 		if !found {
 			out = append(out, fmt.Sprintf("tag %s: logix.program %s is not a program of target.logix.programs", tg.Name, p))

@@ -983,7 +983,7 @@ func runLogixWrite(args []string) int {
 				opts.PeriodMs = t.PeriodMs
 			}
 			opts.Inits, opts.Descs, opts.Aliases, opts.Side = t.Inits, t.Descs, t.Aliases, t.Side
-			opts.LogixAttrs = t.LogixAttrs
+			opts.LogixAttrs, opts.ProgramTags = t.LogixAttrs, t.ProgramTags
 			opts.AllTags, opts.ControllerScoped, opts.Hardware = t.AllTags, t.ControllerScoped, t.Hardware
 			opts.Definitions = p.definitions.send()
 		} else if he, pe, de := (*hardwareError)(nil), (*projectError)(nil), (*definitionsError)(nil); errors.As(err, &he) || errors.As(err, &pe) || errors.As(err, &de) {

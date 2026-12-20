@@ -28,6 +28,10 @@ type scope struct {
 	// promoted renames program tags to <Program>_<Tag> controller tags,
 	// for a program with more than one routine.
 	promoted string
+	// only, when set, limits promoted to these program tags (lower-cased):
+	// a program of one routine promotes the structures that start at values
+	// (promotedStructs).
+	only map[string]bool
 	// im types a controller alias tag through its target (alias.go); nil
 	// in an Add-On Instruction, which has no alias tags.
 	im *importer
@@ -81,7 +85,7 @@ func (s *scope) lookup(base string) *found {
 		}
 		s.named[k] = true
 		f := &found{tag: t, name: l5x.Ident(t.Name), dtype: t.DataType, dims: t.Dimensions}
-		if s.promoted != "" {
+		if s.promotes(t) {
 			f.name = l5x.Ident(s.promoted) + "_" + f.name
 			f.ext = true
 			// The promoted name must be the program tag's alone: a
@@ -445,6 +449,23 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile
 		logic = byDispatch(logic, order)
 	}
 	multi := len(logic) > 1
+	var starts map[string]bool
+	if !multi {
+		starts = im.promotedStructs(prog)
+		if len(starts) > 0 && im.soleProgram() {
+			if im.starts == nil {
+				im.starts = map[string]map[string]bool{}
+			}
+			im.starts[prog.Name] = starts
+		} else {
+			for _, t := range prog.Tags {
+				if starts[strings.ToLower(t.Name)] {
+					im.proj.note(prog.Name, -1, "init", t.Name+" ("+logixTypeOf(t)+"): the export's start values are not carried, as the project has more than one program; the tag starts at zero")
+				}
+			}
+			starts = nil
+		}
+	}
 	owners := map[string]string{}
 	for _, r := range logic {
 		if r.Type != "RLL" {
@@ -475,6 +496,8 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile
 		if multi {
 			sc.promoted = prog.Name
 			name = l5x.Ident(prog.Name) + "_" + l5x.Ident(r.Name)
+		} else if len(starts) > 0 {
+			sc.promoted, sc.only = prog.Name, starts
 		}
 		scopes = append(scopes, sc)
 		p := &pou{kind: "PROGRAM", name: name}
