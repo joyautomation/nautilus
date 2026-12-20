@@ -98,6 +98,13 @@ func TestLogixImportNotesTheTimerPresetsNothingCarries(t *testing.T) {
 		rungs string
 		want  []string // the note's text; none: no such note
 	}
+	// The oracle: a note is printed exactly where `naut logix diff` of the
+	// untouched import says the tag's value differs. These rows are the known
+	// exceptions, by name.
+	exceptions := map[string]string{
+		"TON ACC non-zero, all run (recomputed)": "a TON's ACC is recomputed, so no note though the diff differs",
+		"computed index (refused, loudly)":       "the routine is refused, so the diff compares nothing",
+	}
 	for _, scope := range []string{"prog", "ctrl"} {
 		for _, typ := range []string{"TIMER", "COUNTER"} {
 			call := map[string]string{"TIMER": "TON(%s,?,?)", "COUNTER": "CTU(%s,?,?)"}[typ]
@@ -111,6 +118,8 @@ func TestLogixImportNotesTheTimerPresetsNothingCarries(t *testing.T) {
 				{"nothing runs, element's PRE read", []int{2000, 500}, 0, "XIC(Go)MOV(Ts[1].PRE,Ix);", []string{"PRE[0]=2000, [1]=500"}},
 				{"element not run, its PRE zero", []int{2000, 0}, 0, run("Ts[0]"), nil},
 				{"computed index (refused, loudly)", []int{2000, 500}, 0, run("Ts[Ix]"), nil},
+				{"plain only read (.DN)", []int{2000}, 0, "XIC(Ts.DN)OTE(Out);", []string{"Ts (" + typ + "): the export's PRE=2000 (no TON, TOF or CTU runs it)"}},
+				{"plain only read (.PRE)", []int{2000}, 0, "XIC(Go)MOV(Ts.PRE,Ix);", []string{"Ts (" + typ + "): the export's PRE=2000 (no TON, TOF or CTU runs it)"}},
 				{"plain run", []int{2000}, 0, run("Ts"), nil},
 			}
 			if typ == "COUNTER" {
@@ -146,7 +155,21 @@ func TestLogixImportNotesTheTimerPresetsNothingCarries(t *testing.T) {
 					if err := os.WriteFile(up, []byte(lostL5X(scope == "prog", tag, r.rungs)), 0o644); err != nil {
 						t.Fatal(err)
 					}
-					said, _ := capture(t, func() int { return runLogix([]string{"import", "--project", filepath.Join(dir, "mini"), up}) })
+					proj := filepath.Join(dir, "mini")
+					said, _ := capture(t, func() int { return runLogix([]string{"import", "--project", proj, up}) })
+					if _, excepted := exceptions[r.name+""]; !excepted {
+						out, _, _ := diffRun(t, proj, up)
+						lines := strings.Split(out, "\n")
+						differs := false
+						for i, l := range lines {
+							if f := strings.Fields(l); len(f) == 3 && f[0] == "CHANGED" && f[1] == "tag" && (f[2] == "Ts" || f[2] == "Main.Ts") && i+1 < len(lines) && strings.Contains(lines[i+1], "initial value differs") {
+								differs = true
+							}
+						}
+						if noted := strings.Contains(said, lostNote); noted != differs {
+							t.Errorf("the note is %v and the diff's value difference is %v:\n%s\n%s", noted, differs, said, out)
+						}
+					}
 					if len(r.want) == 0 {
 						if strings.Contains(said, lostNote) {
 							t.Errorf("a note where nothing is lost:\n%s", said)
@@ -178,5 +201,22 @@ func TestLogixImportNeverRunControllerTimerArrayIsNotedAsNotCreated(t *testing.T
 	said, _ := capture(t, func() int { return runLogix([]string{"import", "--project", filepath.Join(dir, "mini"), up}) })
 	if !strings.Contains(said, "Ts (TIMER[2]): no nautilus type") || strings.Contains(said, lostNote) {
 		t.Errorf("want the not-created note alone:\n%s", said)
+	}
+}
+
+// A long array's note lists the first eight elements, then how many more.
+func TestLogixImportNotesALongTimerArrayBriefly(t *testing.T) {
+	pres := make([]int, 12)
+	for i := range pres {
+		pres[i] = 100 * (i + 1)
+	}
+	dir := t.TempDir()
+	up := filepath.Join(dir, "Mini.L5X")
+	if err := os.WriteFile(up, []byte(lostL5X(true, lostArrTag("Ts", "TIMER", 12, pres, 0), "XIC(Go)OTE(Out);")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	said, _ := capture(t, func() int { return runLogix([]string{"import", "--project", filepath.Join(dir, "mini"), up}) })
+	if want := "PRE[0]=100, [1]=200, [2]=300, [3]=400, [4]=500, [5]=600, [6]=700, [7]=800 and 4 more"; !strings.Contains(said, want) || strings.Contains(said, "[8]=900") {
+		t.Errorf("want %q and no ninth element:\n%s", want, said)
 	}
 }
