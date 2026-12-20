@@ -426,7 +426,9 @@ type dispatchText struct {
 func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile, *progRecord) {
 	rec := &progRecord{Name: prog.Name, Main: prog.MainRoutineName, Vars: map[string]bool{}}
 	for _, e := range prog.EncodedRoutines {
-		rec.Protected = append(rec.Protected, e.Name)
+		if e.Name != "" { // one with no name cannot be listed: the note says it
+			rec.Protected = append(rec.Protected, e.Name)
+		}
 	}
 	local := map[string]*l5x.Tag{}
 	for _, t := range prog.Tags {

@@ -792,6 +792,19 @@ func parseProgram(dec *xml.Decoder, se xml.StartElement, lines *lineIndex, src [
 			p.Routines = append(p.Routines, rs...)
 			p.EncodedRoutines = append(p.EncodedRoutines, enc...)
 			return err
+		case "EncodedData":
+			// Protected code anywhere else below a program is counted too.
+			e := &EncodedRoutine{Name: attr(se, "Name"), Type: attr(se, "Type"), After: len(p.Routines)}
+			start := -1
+			if src != nil {
+				start = bytes.LastIndex(src[:dec.InputOffset()], []byte("<EncodedData"))
+			}
+			err := skip(dec)
+			if start >= 0 {
+				e.XML = string(src[start:dec.InputOffset()])
+			}
+			p.EncodedRoutines = append(p.EncodedRoutines, e)
+			return err
 		default:
 			return skip(dec)
 		}
@@ -904,11 +917,24 @@ func parseRoutines(dec *xml.Decoder, owner string, lines *lineIndex, src []byte,
 			Owner: owner,
 			Line:  lines.at(dec.InputOffset()),
 		}
+		first, hid := -1, false
+		if src != nil {
+			first = bytes.LastIndex(src[:dec.InputOffset()], []byte("<Routine"))
+		}
 		err := walk(dec, func(se xml.StartElement) error {
 			switch se.Name.Local {
 			case "Description":
 				txt, err := text(dec, se)
 				r.Description = txt
+				return err
+			case "EncodedData":
+				// A <Routine> that holds its code encoded is a protected one.
+				if src != nil {
+					hid = true
+					return skip(dec)
+				}
+				raw, err := rawElement(dec, se)
+				r.Raw = raw
 				return err
 			case "RLLContent":
 				r.RLLBodies++
@@ -972,6 +998,14 @@ func parseRoutines(dec *xml.Decoder, owner string, lines *lineIndex, src []byte,
 				return err
 			}
 		})
+		if hid && err == nil {
+			e := &EncodedRoutine{Name: r.Name, Type: r.Type, After: before + len(out)}
+			if first >= 0 {
+				e.XML = string(src[first:dec.InputOffset()])
+			}
+			enc = append(enc, e)
+			return nil
+		}
 		out = append(out, r)
 		return err
 	})

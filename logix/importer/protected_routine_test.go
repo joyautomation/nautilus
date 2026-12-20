@@ -98,7 +98,7 @@ func TestProtectedRoutineHedgesALostPreset(t *testing.T) {
 	if s := say(miniL5X(tags, "XIC(idle.DN)OTE(a);")); !strings.Contains(s, "no TON, TOF or CTU runs it") || strings.Contains(s, "protected") {
 		t.Fatalf("with none: %q", s)
 	}
-	if s := say(withProtected(miniL5X(tags, "XIC(idle.DN)OTE(a);"))); !strings.Contains(s, "no readable TON, TOF or CTU runs it, but a source-protected routine may") {
+	if s := say(withProtected(miniL5X(tags, "XIC(idle.DN)OTE(a);"))); !strings.Contains(s, "no readable TON, TOF or CTU runs it, but a source-protected routine may") || strings.Contains(s, "so a write gives the controller 0") || !strings.Contains(s, "a write onto an upload keeps the tag as the controller has it") {
 		t.Errorf("with one: %q", s)
 	}
 	// the program's own timer: its own program's protected routine may run it
@@ -117,5 +117,39 @@ func TestProtectedRoutineHedgesALostPreset(t *testing.T) {
 	}
 	if s := say(plain(encRoutine)); !strings.Contains(s, "no readable TON, TOF or CTU runs it, but a source-protected routine may") {
 		t.Errorf("its own, a protected routine: %q", s)
+	}
+}
+
+// Protected code the parser does not take as a routine is still counted and
+// said: a <Routine> that holds its code as <EncodedData> is a protected
+// routine (no file, no empty routine), and one with no name is counted and
+// noted but not listed in the manifest.
+func TestProtectedCodeInOtherShapesIsNeverSilent(t *testing.T) {
+	doc := miniL5X([]string{"a:BOOL", "x:BOOL"}, "XIC(a)OTE(x);")
+	for name, el := range map[string]string{
+		"inside a routine":  `<Routine Name="Hid" Type="ST"><EncodedData EncodedType="Routine" EncryptionConfig="1">QUJDRA==</EncodedData></Routine>`,
+		"no name":           `<EncodedData EncodedType="Routine" Type="RLL" EncryptionConfig="1">QUJDRA==</EncodedData>`,
+		"below the program": `<EncodedData EncodedType="Routine" Name="Hid" EncryptionConfig="1">QUJDRA==</EncodedData>`,
+	} {
+		d := strings.Replace(string(doc), "</Routines>", el+"\n</Routines>", 1)
+		if name == "below the program" {
+			d = strings.Replace(string(doc), "</Routines>", "</Routines>\n"+el, 1)
+		}
+		p := mustImport(t, []byte(d))
+		if p.ProtectedRoutines != 1 || p.Routines != 1 {
+			t.Errorf("%s: %d read + %d protected, want 1 + 1", name, p.Routines, p.ProtectedRoutines)
+		}
+		yml := string(p.Files["nautilus.yaml"])
+		if name == "no name" == strings.Contains(yml, "protected:") {
+			t.Errorf("%s: the manifest:\n%s", name, yml)
+		}
+		if strings.Contains(yml, `""`) {
+			t.Errorf("%s: an empty name in the manifest:\n%s", name, yml)
+		}
+		for f := range p.Files {
+			if strings.Contains(f, "Hid") {
+				t.Errorf("%s: a file %s for a protected routine", name, f)
+			}
+		}
 	}
 }

@@ -253,5 +253,10 @@ func (im *importer) noteLostIn(scope string, t *l5x.Tag, s *lostSeen, aoi bool) 
 	if aoi {
 		then = "so each new instance starts with 0"
 	}
-	im.proj.note(scope, -1, "init", t.Name+" ("+logixTypeOf(t)+"): the export's "+strings.Join(parts, "; ")+" is not carried, "+then)
+	carried := " is not carried, "
+	if s.blind && !aoi {
+		// the tags file has the value, and a write onto an upload leaves the tag alone
+		carried, then = " is in the tags file, no call of nautilus runs it, ", "and a write onto an upload keeps the tag as the controller has it"
+	}
+	im.proj.note(scope, -1, "init", t.Name+" ("+logixTypeOf(t)+"): the export's "+strings.Join(parts, "; ")+carried+then)
 }

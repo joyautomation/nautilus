@@ -96,3 +96,26 @@ func TestLogixProtectedRoutineImportsAndEveryWriteSaysSo(t *testing.T) {
 		}
 	})
 }
+
+// A protected program a task schedules is not the project's: a download
+// would take it out of the task, so it is refused, and the text names the
+// program and says to leave the task as it is.
+func TestLogixDownloadRefusesATaskWithAProtectedProgram(t *testing.T) {
+	raw := readText(t, splitUpload(t))
+	raw = strings.Replace(raw, "</Programs>", `<EncodedData EncodedType="Program" Name="Hidden" EncryptionConfig="1">QUJDRA==</EncodedData></Programs>`, 1)
+	raw = regexp.MustCompile(`(?s)(<ScheduledPrograms>.*?)(</ScheduledPrograms>)`).ReplaceAllString(raw, `$1<ScheduledProgram Name="Hidden"/>$2`)
+	up := filepath.Join(t.TempDir(), "hidden.L5X")
+	if err := os.WriteFile(up, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	proj := downloadProject(t, up)
+	d := newLineDownloader(t, up)
+	out, stderr, code := d.deploy(proj, "--download")
+	said := out + stderr
+	if code == 0 || !strings.Contains(said, "source-protected program Hidden, which naut cannot carry") || !strings.Contains(said, "Leave the task as it is") {
+		t.Errorf("exit %d:\n%s", code, said)
+	}
+	if strings.Contains(said, "make the two the same") {
+		t.Errorf("it tells the user to make them the same:\n%s", said)
+	}
+}

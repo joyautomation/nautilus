@@ -398,12 +398,32 @@ var (
 	safetyRe   = regexp.MustCompile(`\bClass="Safety"|\bSafetySignature\w*="[^"]+"|\bSafetyLocked="true"`)
 )
 
+// protectedIn is the source-protected program of uf that a differing task
+// names, "" when it is no task or none is named.
+func protectedIn(uf *l5x.File, it OntoItem) string {
+	if uf == nil || uf.Controller == nil || !strings.HasPrefix(strings.ToLower(it.Name), "task ") {
+		return ""
+	}
+	for _, e := range uf.Controller.EncodedPrograms {
+		for _, d := range it.Details {
+			if e.Name != "" && strings.Contains(strings.ToLower(d), strings.ToLower(e.Name)) {
+				return e.Name
+			}
+		}
+	}
+	return ""
+}
+
 // downloadRefusals is what refuses a recorded project's download beyond what
 // the plan refuses for a write: a difference it keeps by name, and what a
 // download cannot be sure to leave as it is.
 func downloadRefusals(p *OntoPlan, uf *l5x.File, raw []byte) []string {
 	out := append([]string{}, p.Refusals...)
 	for _, it := range p.Differing {
+		if hid := protectedIn(uf, it); hid != "" {
+			out = append(out, fmt.Sprintf("%s differs from the project because of the source-protected program %s, which naut cannot carry: a download would take it out of the task. Leave the task as it is: edit online, or download from Studio", it.Name, hid))
+			continue
+		}
 		out = append(out, fmt.Sprintf("%s differs from the project as it did at the import (%s): a download replaces it, so make the two the same, here or in Studio", it.Name, strings.Join(it.Details, "; ")))
 	}
 	edited, err := editedRoutines(uf, raw)
