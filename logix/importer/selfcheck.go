@@ -974,8 +974,18 @@ func (rt *routine) peelInto(s []l5x.Term, written []checkRung) int {
 	return got
 }
 
+// edgeIns are the one-shots: each writes only its storage bit and output,
+// which instrWrites names.
+var edgeIns = map[string]bool{"ONS": true, "OSR": true, "OSF": true}
+
+// statusRe is an operand that names an arithmetic status flag (S:V, S:Z,
+// S:N, S:C, S:MINOR), which an instruction sets without naming it.
+var statusRe = regexp.MustCompile(`(?i)(^|[^\w:])S:[A-Z]`)
+
 // peelSafe: the path only reads, and the run and what is ahead of it touch
-// nothing of each other's (peelBack).
+// nothing of each other's (peelBack); nothing ahead of it in an earlier leg
+// is a flow instruction or one the rule does not know, and neither the
+// path nor the run names a status flag.
 func (rt *routine) peelSafe(p peel) bool {
 	pathIns := termInstrs(p.path)
 	for _, in := range pathIns {
@@ -984,6 +994,13 @@ func (rt *routine) peelSafe(p peel) bool {
 		}
 	}
 	runIns := termInstrs(p.run)
+	for _, in := range append(slices.Clone(pathIns), runIns...) {
+		for _, a := range in.Args {
+			if statusRe.MatchString(a) {
+				return false // a status flag (S:V) another instruction sets without naming it
+			}
+		}
+	}
 	writes, touches := map[string]bool{}, map[string]bool{}
 	for _, in := range runIns {
 		for _, b := range rt.instrWrites(in) {
@@ -1006,6 +1023,9 @@ func (rt *routine) peelSafe(p peel) bool {
 		}
 	}
 	for _, a := range p.ahead {
+		if m := strings.ToUpper(a.Mnemonic); !onPath[a] && !pureRead(a) && !passOn[m] && !edgeIns[m] {
+			return false // ahead of it in an earlier leg: one the rule does not know (a flow instruction among them)
+		}
 		for _, b := range rt.instrWrites(a) {
 			// what is ahead of the run but not on its path runs after the
 			// path's first read, too

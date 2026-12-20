@@ -640,6 +640,19 @@ func TestSelfCheckSplitRule(t *testing.T) {
 			[]string{"XIC(a)XIC(q)XIC(b)OTE(x)", "XIC(a)XIC(q)XIC(f)OTE(y)"}, 2},
 		{"a leg left out", "XIC(a)[OTE(x),OTE(y),OTE(z)]",
 			[]string{"XIC(a)OTE(x)", "XIC(a)OTE(y)"}, 0},
+		// past what may end the scan or that the rule does not know, in an earlier leg
+		{"past a TND in an earlier leg", "XIC(a)[XIC(c)TND(),XIC(b)TON(t,?,?)]",
+			[]string{"XIC(a)XIC(b)TON(t,?,?)", "XIC(a)XIC(c)TND()"}, 0},
+		{"past a JSR in an earlier leg", "XIC(a)[JSR(Sub,0),XIC(b)TON(t,?,?)]",
+			[]string{"XIC(a)XIC(b)TON(t,?,?)", "XIC(a)JSR(Sub,0)"}, 0},
+		{"past a JMP in an earlier leg", "XIC(a)[XIC(c)JMP(l),XIC(b)OTE(x)]",
+			[]string{"XIC(a)XIC(b)OTE(x)", "XIC(a)XIC(c)JMP(l)"}, 0},
+		{"past an SSV in an earlier leg", "XIC(a)[SSV(Program,P,Mode,m),XIC(b)OTE(x)]",
+			[]string{"XIC(a)XIC(b)OTE(x)", "XIC(a)SSV(Program,P,Mode,m)"}, 0},
+		{"a path that reads a status flag an earlier leg sets", "XIC(a)[ADD(n,1,n),XIO(S:V)OTE(x)]",
+			[]string{"XIC(a)XIO(S:V)OTE(x)", "XIC(a)ADD(n,1,n)"}, 0},
+		{"the coil after a TND in its own leg still goes", "XIC(a)[XIC(b)OTE(x),XIC(c)TND()]",
+			[]string{"XIC(a)XIC(b)OTE(x)", "XIC(a)XIC(c)TND()"}, 2},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var written []checkRung
