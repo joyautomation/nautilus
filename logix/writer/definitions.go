@@ -273,9 +273,19 @@ func (lw *lowered) refuseUnsendable() {
 	}
 	for _, a := range lw.aoiOrder {
 		if a.header.NotCarried != "" {
-			lw.diag(ruleDefinitions, 0, "", "%s is here without its local tag(s) %s: the type is source-protected, so the import has no declaration for it, and sending the block would take them out of the controller's. A project that records its Logix programs (target.logix.programs) still sends its routines, online, with `naut logix write --onto` or by a download, and leaves the controller's %s as it is; for any other, make the change in Studio", a.Name, a.header.NotCarried, a.Name)
+			lw.diag(ruleDefinitions, 0, "", "%s is here without its local tag(s) %s: nautilus has no declaration for their type (it is source-protected, or one nautilus cannot declare), so the import left them out, and sending the block would take them out of the controller's. If you have declared them yourself, delete the `@logix not-carried` line. %s", a.Name, a.header.NotCarried, onlyRoutines(a.Name))
 		}
 	}
+	for _, u := range lw.writtenTypes() {
+		if u.NotCarried != "" {
+			lw.diag(ruleDefinitions, u.Line, "", "type %s is here without its member(s) %s: nautilus has no declaration for their type (an Add-On Instruction, or one that is source-protected), so the import left them out, and sending the type would take them out of the controller's. If you have declared them yourself, delete the `@logix not-carried` line. %s", u.Name, u.NotCarried, onlyRoutines(u.Name))
+		}
+	}
+}
+
+// onlyRoutines is what still goes where a block or a type cannot be sent.
+func onlyRoutines(name string) string {
+	return "A project that records its Logix programs (target.logix.programs) still sends its routines, online, with `naut logix write --onto` or by a download, and leaves the controller's " + name + " as it is; for any other, make the change in Studio"
 }
 
 // refuseCarried is the project's refusals (Carried.Refused) as

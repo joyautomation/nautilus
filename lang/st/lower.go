@@ -2137,7 +2137,19 @@ func (l *lowerer) lowerCallStmt(n *CallStmt) (ir.Stmt, error) {
 				return nil, errName(ob.Pos, ob.Name, fmt.Errorf("FB %s output %s => %s: %w", def.Name, ob.Name, exprShort(ob.Target), err))
 			}
 		}
-		outputs = append(outputs, ir.FBOutput{SlotIdx: idx, Target: target})
+		fo := ir.FBOutput{SlotIdx: idx, Target: target}
+		// A builtin's integer output with no declared width (LOCAL_TIME's
+		// YEAR, a counter's CV) is stored at the target's width, as the
+		// assignment of it is (storeRule: a value of no width is cut).
+		if ot := def.OutputType(idx); ot != nil && ot.IsInteger() && ot.Name == "" {
+			fo.Wrap = ir.NewWrap(target.ExprType())
+		}
+		// An integer output into a REAL or LREAL is stored as a REAL, as
+		// the assignment does (coerce).
+		if ot := def.OutputType(idx); ot != nil && ot.IsInteger() && target.ExprType().Kind == ir.TypeReal {
+			fo.Real = true
+		}
+		outputs = append(outputs, fo)
 	}
 	call := &ir.FBCall{InstanceSlot: instanceSlot, Instance: instance, Def: def, Inputs: bindings, Outputs: outputs, Refs: refs}
 	if exec.any() {
