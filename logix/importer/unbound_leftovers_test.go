@@ -48,7 +48,7 @@ func TestStLeftOutPinRoundTrips(t *testing.T) {
 	if strings.Contains(string(doc), ".TimerEnable := 0;") {
 		t.Fatalf("a left-out IN is written as 0")
 	}
-	for name, text := range map[string]string{"new": string(doc), "old": strings.Replace(string(doc), "TONR(t);", "t.TimerEnable := 0;\n    TONR(t);", 1)} {
+	for name, text := range map[string]string{"new": string(doc), "old": strings.Replace(string(doc), "TONR(t);", "t.TimerEnable := 0;\n    TONR(t);", -1)} {
 		p := mustImport(t, []byte(text))
 		for _, f := range p.Files {
 			if strings.Contains(string(f), "t.TimerEnable := 0") && name == "new" {
