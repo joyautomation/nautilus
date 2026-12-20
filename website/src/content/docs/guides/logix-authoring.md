@@ -1333,11 +1333,49 @@ else is not sent under any flag.
 Let one `naut` at a time work in a project directory: two that write
 `logix-base.json` in the same moment can lose one of the two notes.
 
-Some changes need a download, and the edit then sends nothing: a new tag or
-routine, a block setting your file changed, and the generated main routine (which
-routines run, and in what order). Download it from the command line, as
+Some changes need a download, and the edit then sends nothing: a new routine, a
+block setting your file changed, the generated main routine (which routines run,
+and in what order), and every new tag but the one kind below. Download it from the
+command line, as
 [Download a program of several routines](#download-a-program-of-several-routines)
 says.
+
+**A new program tag.** The edit makes a new tag of the routine's own program, one
+the routine names, with its initial value, only if Logix's import of that type, in a
+routine of that language, has been measured on a controller: so far a BOOL,
+SINT, INT, DINT, REAL, LREAL, timer (TIMER) or counter (COUNTER) in a ladder
+routine; a BOOL, DINT or REAL in structured text; and a BOOL, a REAL and the tag
+of a timer, math, compare, select, one-shot, boolean (AND, OR, XOR, NOT), set or
+reset block in a function block diagram. Not a timer instance in structured
+text: its preset comes from the call, not from its data, so it would start at 0.
+Any other new tag still needs a download. The plan lists each one it
+makes under *tags to add* (`made by this edit, := 500`), and a new one-shot bit
+with a warning: it starts at 0, so if its condition holds on the first scan, the
+edge fires. Never made online: a controller tag, an array, an alias, a constant, a
+produced or consumed tag, a tag of a data type or Add-On Instruction, and a tag of
+another routine. Those stay listed as not sent, with the reason. A new program tag
+with the name of a controller tag is refused when something else in the program
+means the controller's (an alias, another routine, a MESSAGE's configuration, a
+routine naut cannot read), and when the routine you send read the controller's
+tag until now: give the new tag another name, or download. A routine you do not
+send counts by its text on the controller, even if its file now declares the
+program's tag: that text meant the controller's tag, and which one Logix gives
+it after the edit has not been measured. Logix itself refuses such an import
+online, and nothing changes: it will not re-scope a reference online.
+
+After the import, the new tag must hold what was sent. If a routine writes it, the
+value read is printed and not compared, except a preset (`PRE`) that no logic
+writes and a function block's input that no wire drives (a math block's
+`SourceB`, say). An input a wire drives is printed and not compared. A preset that logic changes otherwise than by a move or an assignment into
+`.PRE` (an ADD into it, say) reads as not written, so the result is unknown. The
+type must be the one sent in every case: a tag that was there already keeps its
+own type and value without a word from Logix. Any other difference makes the result
+unknown, naming the tag and both values. If Logix refuses the import and the tag was made all the same, it stays
+on the controller, unused until the edit goes, and the edit says so. If you take
+the edit back in Studio, the tag stays: the next plan lists the routine as changed
+on the controller, makes nothing, and from then on counts the tag as the
+controller's, so that deleting it in Studio later reads as a delete. Nothing deletes a tag online: one your project no longer
+names stays on the controller, listed as kept.
 
 `target.logix.writes: allowed` is needed, and so is `target.logix.host`. nautilus
 reads the controller's change counters before the upload and again just before
@@ -1410,7 +1448,9 @@ and build it, and then:
 - with `--online` (for a project with several Logix routines, see
   [above](#online-edit-of-one-routine)), replaces the routine's rungs in the running program and
   finalizes them, leaving the controller in its mode. It is refused when
-  the tag set changed, because an online edit cannot create tags; an
+  the tag set changed, because the one-file form creates no tags (an
+  online edit of a recorded project can make a new program tag, see
+  above); an
   alias moved to another target (`alias:` in `nautilus.yaml`) counts, as
   Studio cannot change an alias online either. It never
   writes a value: what it sends names the tags without their initial

@@ -85,7 +85,8 @@ type OntoInput struct {
 	// Only, when set, is the one routine ("Program/Routine") the plan may
 	// send, as an online edit does. Every other difference that is a
 	// routine's, a tag's or a setting's is listed in NotSent with its
-	// reason, whoever made it, and refuses nothing. What differs beyond
+	// reason, whoever made it, and refuses nothing; but for a new program
+	// tag the routine names, which it may make (onlinetag.go). What differs beyond
 	// them (a type, an Add-On Instruction, a module, the task) and a
 	// routine that cannot be compared still refuse the plan.
 	Only string
@@ -93,6 +94,10 @@ type OntoInput struct {
 	// between: what may have been taken back on the controller goes only
 	// when Overwrite names it.
 	Online bool
+	// OnlineNew are the types a plan for Only may make a new program tag
+	// of, by "TYPE/LANGUAGE" of the routine ("DINT/ST", "TIMER/RLL"): each
+	// measured on a controller (onlinetag.go).
+	OnlineNew map[string]bool
 }
 
 // OntoItem is one thing a plan names, and why.
@@ -132,6 +137,8 @@ type OntoPlan struct {
 	docs    struct{ up, pr map[string][]string }
 	gone    struct{ routines, tags []string } // of the project's, not on the controller and not sent
 	tags    map[string][]byte                 // tagKey → a new tag's element
+	parked  []string                          // new tags of Only's program, for takeOnline
+	made    map[string]bool                   // folded tags a refused online import made all the same
 	aliases map[string]string                 // a new tag → what it is an alias for, "" for none
 	patches map[string][]byte                 // tagKey → an existing tag's element, its settings changed
 	want    []settingCheck
@@ -222,7 +229,7 @@ func PlanOnto(in OntoInput) (*OntoPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &OntoPlan{in: in, mine: pr, bodies: map[string][]byte{}, sums: map[string]string{}, ours: map[string]string{}, tags: map[string][]byte{}, aliases: map[string]string{}, patches: map[string][]byte{}}
+	p := &OntoPlan{in: in, mine: pr, bodies: map[string][]byte{}, sums: map[string]string{}, ours: map[string]string{}, tags: map[string][]byte{}, aliases: map[string]string{}, patches: map[string][]byte{}, made: map[string]bool{}}
 	p.uf = uf
 	p.theirs.routines, p.theirs.tags, p.theirs.settings = up, map[string]bool{}, map[string]string{}
 	for _, t := range scopedTags(uf) {
@@ -292,6 +299,7 @@ func PlanOnto(in OntoInput) (*OntoPlan, error) {
 	if err := p.takeRoutines(uf); err != nil {
 		return nil, err
 	}
+	p.takeOnline()
 	if err := p.takeTags(); err != nil {
 		return nil, err
 	}
@@ -621,7 +629,7 @@ func names(el []byte) map[string]bool {
 			}
 			for _, a := range t.Attr {
 				switch a.Name.Local {
-				case "Operand", "Argument", "Routine", "AliasFor":
+				case "Operand", "Argument", "Routine", "AliasFor", "In", "Ret": // In, Ret: an FBD JSR's, SBR's, RET's parameters
 					add(a.Value)
 				}
 			}
@@ -693,7 +701,9 @@ func (p *OntoPlan) checkGone(uf *l5x.File) {
 // something of that program means the controller's: Logix looks in the program
 // first. That is an alias of the program, and a routine of it as it will
 // stand, unless its file declares the name itself, so that its render has the
-// program's tag. (A file that names both is refused by the writer.) An alias
+// program's tag. Online, a routine not sent counts by its text on the
+// controller, which meant the controller's tag: which one Logix gives it after
+// the edit is not measured. (A file that names both is refused by the writer.) An alias
 // for the name is the same text before and after, so no read-back sees it.
 func (p *OntoPlan) checkHiding(uf *l5x.File, items []diff.Item) error {
 	ctl := map[string]string{} // folded → the controller tag's name
@@ -769,7 +779,9 @@ func (p *OntoPlan) checkHiding(uf *l5x.File, items []diff.Item) error {
 				if body := p.bodies[key]; body != nil {
 					means(name, body, own[key][h.tag])
 				} else if s, ok := l.routines[key]; ok {
-					means(name, p.in.Upload[s.start:s.end], same[key] && own[key][h.tag])
+					// Online it is not sent: its text on the controller
+					// meant the controller's tag, whatever its file says.
+					means(name, p.in.Upload[s.start:s.end], same[key] && own[key][h.tag] && p.in.Only == "")
 				}
 			}
 		}
@@ -779,8 +791,15 @@ func (p *OntoPlan) checkHiding(uf *l5x.File, items []diff.Item) error {
 				means(it.Name, p.bodies[key], own[key][h.tag])
 			}
 		}
+		if p.in.Only != "" {
+			who = append(who, p.hidingOnline(uf, l, h.it, h.prog, h.tag, ctl[h.tag])...)
+		}
 		if len(who) > 0 {
-			p.refuse("new tag %s has the name of the controller's tag %s, and in program %s these mean the controller's: %s. Logix looks in the program first, so they could come to mean the new tag; give the new tag another name", h.it, ctl[h.tag], h.prog, strings.Join(who, ", "))
+			way := ""
+			if p.in.Only != "" {
+				way = ", or download"
+			}
+			p.refuse("new tag %s has the name of the controller's tag %s, and in program %s these mean the controller's: %s. Logix looks in the program first, so they could come to mean the new tag; give the new tag another name%s", h.it, ctl[h.tag], h.prog, strings.Join(who, ", "), way)
 		}
 	}
 	return nil
@@ -809,7 +828,9 @@ func (p *OntoPlan) other(it diff.Item) {
 			return
 		}
 		if p.in.Only != "" {
-			p.NotSent = append(p.NotSent, OntoItem{"tag " + it.Name, []string{"not on the controller"}})
+			if why, parked := p.newOnline(it.Name); !parked {
+				p.NotSent = append(p.NotSent, OntoItem{"tag " + it.Name, slices.DeleteFunc([]string{"not on the controller", why}, func(s string) bool { return s == "" })})
+			}
 			return
 		}
 		t := OntoItem{Name: it.Name}
@@ -1235,7 +1256,14 @@ func (p *OntoPlan) takeTags() error {
 			}
 		}
 	}
-	for i, it := range p.Tags {
+	body := p.bodies[strings.ToLower(p.in.Only)]
+	lang := ""
+	if se, _, err := openTag(body); err == nil {
+		lang = strings.ToUpper(attrOf(se, "Type"))
+	}
+	all := p.Tags
+	p.Tags = nil
+	for _, it := range all {
 		scope, name := "", it.Name
 		if s, n, ok := strings.Cut(it.Name, "."); ok {
 			scope, name = s, n
@@ -1244,6 +1272,14 @@ func (p *OntoPlan) takeTags() error {
 		if !ok {
 			return fmt.Errorf("tag %s: no render of the project holds it", it.Name)
 		}
+		if p.in.Only != "" {
+			if why := p.onlineWhy(s.tag, lang); why != "" {
+				p.NotSent = append(p.NotSent, OntoItem{"tag " + it.Name, []string{why}})
+				continue
+			}
+			it.Details = append(it.Details, madeLine(s.tag, body)...)
+		}
+		p.Tags = append(p.Tags, it)
 		if !s.whole {
 			if why := newTagData(s.tag, s.data); why != "" {
 				p.refuse("%s", why)
@@ -1255,7 +1291,7 @@ func (p *OntoPlan) takeTags() error {
 			if s.tag.TagType == "Alias" {
 				what = "alias for " + s.tag.AliasFor
 			}
-			p.Tags[i].Details = append([]string{what}, it.Details...)
+			p.Tags[len(p.Tags)-1].Details = append([]string{what}, it.Details...)
 			p.aliases[it.Name] = s.tag.AliasFor
 		}
 		p.tags[tagKey(scope, name)] = s.el
@@ -1686,8 +1722,21 @@ func (p *OntoPlan) NoteSent(b *Base) (undo func(*Base)) {
 		_, e, ok := b.routine(it.Name)
 		notes = append(notes, entry{it.Name, e, ok, SentRoutine{Controller: p.sums[k], Project: p.ours[k]}})
 	}
+	var tags []string // new to the note
+	for _, it := range p.Tags {
+		if !b.sentTag(it.Name) {
+			tags = append(tags, it.Name)
+		}
+	}
 	p.RecordSent(b)
 	return func(b *Base) {
+		// A tag the controller holds stays noted, so that the next plan
+		// takes it in (TakeLoaded) and a delete of it reads as one.
+		for _, name := range tags {
+			if !p.made[strings.ToLower(name)] {
+				b.SentTags = dropName(b.SentTags, name)
+			}
+		}
 		for _, n := range notes {
 			key, e, ok := b.routine(n.name)
 			switch {

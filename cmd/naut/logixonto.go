@@ -71,6 +71,15 @@ func readBase(who, dir string, strict bool) (*deploy.Base, error) {
 // baseWayOut is what a base of another controller can be put right with.
 const baseWayOut = "if the controller was renamed, `naut logix base --controller CONTROLLER --from UPLOAD.L5X` takes this one as the base's own, only if it is the same controller under a new name: everything else in the file is still believed; if it is another controller, `naut logix import` again from its export, which writes the project's source files again"
 
+// onlineNewTags are the types, by "TYPE/LANGUAGE" of the routine, an online
+// edit makes a new program tag of: each had its value on the first scan of
+// the new code on Echo (2026-12-20). No other goes in without such a run.
+var onlineNewTags = map[string]bool{"DINT/RLL": true, "TIMER/RLL": true, "COUNTER/RLL": true, "BOOL/RLL": true, "SINT/RLL": true, "INT/RLL": true, "REAL/RLL": true, "LREAL/RLL": true,
+	"DINT/ST": true, "BOOL/ST": true, "REAL/ST": true,
+	"BOOL/FBD": true, "REAL/FBD": true, "FBD_TIMER/FBD": true, "FBD_MATH/FBD": true, "FBD_COMPARE/FBD": true, "SELECT/FBD": true, "FBD_ONESHOT/FBD": true,
+	"FBD_BOOLEAN_AND/FBD": true, "FBD_BOOLEAN_OR/FBD": true, "FBD_BOOLEAN_XOR/FBD": true, "FBD_BOOLEAN_NOT/FBD": true,
+	"DOMINANT_SET/FBD": true, "DOMINANT_RESET/FBD": true}
+
 // planLogixOnto compares a recorded project with an upload of its
 // controller: what would go, what stays and why.
 // online says it is an online edit's plan, and only then names the one
@@ -121,7 +130,7 @@ func planLogixProject(who, dir string, upload []byte, uf *l5x.File, overwrite []
 	}
 	p, err := deploy.PlanOnto(deploy.OntoInput{
 		Upload: upload, Pieces: r.pieces, Options: r.opts, Unrendered: r.unrendered, Incomplete: r.incomplete,
-		Settings: r.settings, Base: base, Overwrite: overwrite, Online: online, Only: only,
+		Settings: r.settings, Base: base, Overwrite: overwrite, Online: online, Only: only, OnlineNew: onlineNewTags,
 	})
 	if err != nil || defs == nil {
 		return p, err
@@ -295,7 +304,7 @@ func printOntoPlan(w io.Writer, p *deploy.OntoPlan) {
 	list("NOT sent, the controller's stays:", p.NotSent)
 	list("kept as the controller has them (they differed at the import, and neither side has changed them since):", p.Differing)
 	list("kept, not compared (only on the controller, or not comparable):", groupSameReason(p.Kept))
-	fmt.Fprintln(w, "tag values are not compared: the controller's stay, and a changed init: is not written")
+	fmt.Fprintln(w, "the values of tags the controller has are not compared: the controller's stay, and a changed init: is not written")
 	for _, r := range p.Refusals {
 		fmt.Fprintln(w, "refused:", r)
 	}

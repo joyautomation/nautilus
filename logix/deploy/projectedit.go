@@ -20,9 +20,9 @@ import (
 // The plan (onto.go) says what the project changed; this sends one routine
 // of it. The project is compared with a fresh upload, the routine is chosen
 // (named, or the only one the project changed), and everything else that
-// differs is listed and left. What an online edit cannot carry (a new tag
-// or routine, the generated main routine, a block setting) needs a
-// download.
+// differs is listed and left. What an online edit cannot carry (a new
+// routine, the generated main routine, a block setting, any new tag but a
+// program tag of onlinetag.go) needs a download.
 //
 // The controller must be the one the plan was made on: its change counters
 // are read before the upload and again right before the import, and an edit
@@ -166,7 +166,7 @@ func (e ProjectEdit) prepare(rep *Report, before *l5x.File, raw []byte) (*prepar
 	if err != nil {
 		return nil, err
 	}
-	r, err := planRoutine(name, src, t, t.writerOptions(rep), before, raw, expected)
+	r, err := planRoutine(name, src, t, t.writerOptions(rep), before, raw, expected, p.tags)
 	if err != nil {
 		return nil, err
 	}
@@ -297,6 +297,9 @@ func (up *PreparedEdit) send(ctx context.Context, o Options, e ProjectEdit, rep 
 	}
 	if ou := (*OutcomeUnknownError)(nil); errors.As(err, &ou) {
 		ou.Check = checkRoutine(name)
+		if len(p.Tags) > 0 {
+			ou.Check += ". A tag this edit makes that the controller does not hold then is not made online again: that needs a download"
+		}
 		return err
 	}
 	if err != nil {
@@ -326,11 +329,12 @@ func (pe *preparedEdit) refused(after []byte, cause error) error {
 	if err != nil {
 		return doubtRefused(pe.name, fmt.Errorf("%w. The upload after it does not read: %v", cause, err))
 	}
+	made := pe.plan.madeIn(after)
 	switch now := sums[k].Sum; {
 	case now != "" && now == pe.plan.sums[k]:
 		return nil
 	case now != "" && now == pe.plan.theirs.routines[k].Sum:
-		return &ImportRefusedError{Err: cause, Routine: pe.name}
+		return &ImportRefusedError{Err: cause, Routine: pe.name, Made: made}
 	}
 	return doubtRefused(pe.name, fmt.Errorf("%w. The controller now holds the routine neither as it was nor as it was sent", cause))
 }
@@ -345,11 +349,16 @@ func doubtRefused(name string, err error) error {
 // and the controller, uploaded again, holds the routine it held.
 type ImportRefusedError struct {
 	Err     error
-	Routine string // "Program/Routine"
+	Routine string   // "Program/Routine"
+	Made    []string // the new tags it made all the same
 }
 
 func (e *ImportRefusedError) Error() string {
-	return fmt.Sprintf("%v\nThe import did not take: an upload made after it shows routine %s on the controller as it was before", e.Err, e.Routine)
+	s := fmt.Sprintf("%v\nThe import did not take: an upload made after it shows routine %s on the controller as it was before", e.Err, e.Routine)
+	if len(e.Made) > 0 {
+		s += fmt.Sprintf(". It made tag %s all the same, which stays on the controller: nothing uses it until the edit goes", strings.Join(e.Made, ", "))
+	}
+	return s
 }
 
 func (e *ImportRefusedError) Unwrap() error { return e.Err }
@@ -363,7 +372,12 @@ func (pe *preparedEdit) verify(ctx context.Context, o Options, e ProjectEdit, re
 	if err != nil {
 		return doubt(err)
 	}
-	v, err := differsFrom(pe.expected, after)
+	// A made tag holds what Logix gives every new one (Echo, 2026-12-20).
+	want, err := p.withLogixOwn(pe.expected, after)
+	if err != nil {
+		return doubt(err)
+	}
+	v, err := differsFrom(want, after)
 	if err != nil {
 		return doubt(err)
 	}
@@ -379,6 +393,13 @@ func (pe *preparedEdit) verify(ctx context.Context, o Options, e ProjectEdit, re
 	if len(v.diffs) > 0 {
 		return doubt(&VerifyError{Diffs: v.diffs})
 	}
+	made, bad, err := p.madeValues(pe.expected, after)
+	if err == nil && len(bad) > 0 {
+		err = &VerifyError{Diffs: bad}
+	}
+	if err != nil {
+		return doubt(err)
+	}
 	rep.Verified = true
 	rep.Warnings = append(rep.Warnings, v.otherLength()...)
 	but := ""
@@ -389,6 +410,9 @@ func (pe *preparedEdit) verify(ctx context.Context, o Options, e ProjectEdit, re
 		but += "; " + s
 	}
 	logf("verified: the controller at %s holds what it held before, with %s replaced%s", commPath, name, but)
+	for _, m := range made {
+		logf("%s", m)
+	}
 	for _, it := range v.alarms {
 		logf("alarm state moved during the edit, and is not compared: %s", it)
 	}
@@ -445,7 +469,8 @@ func (e ProjectEdit) choose(raw []byte, f *l5x.File) (*OntoPlan, error) {
 	if len(p.Refusals) > 0 {
 		return nil, &OntoRefusedError{Reasons: p.Refusals, Online: true}
 	}
-	if len(p.Add)+len(p.Settings)+len(p.Tags) > 0 {
+	// Tags holds only what this edit makes (onlinetag.go).
+	if len(p.Add)+len(p.Settings) > 0 {
 		return nil, needsDownload(p)
 	}
 	for _, it := range p.NotSent {
@@ -508,21 +533,22 @@ type routineEdit struct {
 // planRoutine writes the routine's partial and checks what it names against
 // the controller: only the tags and Add-On Instructions this routine uses,
 // since what the others use is theirs. expected is the upload with the plan
-// in it: the partial must say the same, of the routine planned.
-func planRoutine(planned, src string, t Target, wopts writer.Options, before *l5x.File, raw, expected []byte) (*routineEdit, error) {
+// in it: the partial must say the same, of the routine planned. made are the
+// new tags the plan makes, by tagKey: their elements go in the partial.
+func planRoutine(planned, src string, t Target, wopts writer.Options, before *l5x.File, raw, expected []byte, made map[string][]byte) (*routineEdit, error) {
 	var out *routineEdit
 	if t.Language == "fbd" {
 		// The project's marks say which tags are the program's
 		// (writer.Options.ProgramTags). What the settings say is the
 		// plan's to judge.
-		e, _, err := planFBDRoutine(src, wopts, before)
+		e, _, err := planFBDRoutine(src, wopts, before, made)
 		if err != nil {
 			return nil, err
 		}
 		out = &routineEdit{partial: e.partial, program: e.program, routine: e.routine, warnings: e.warnings, im: routineImport{replaced: uint32(e.sheets)}}
 	} else {
 		var err error
-		if out, err = planTextRoutine(src, t, wopts, before); err != nil {
+		if out, err = planTextRoutine(src, t, wopts, before, made); err != nil {
 			return nil, err
 		}
 	}
@@ -603,12 +629,15 @@ func routineNamed(f *l5x.File, name string) *l5x.RoutineLogic {
 }
 
 // planTextRoutine is planFBDRoutine for a ladder or ST routine.
-func planTextRoutine(src string, t Target, wopts writer.Options, before *l5x.File) (*routineEdit, error) {
+func planTextRoutine(src string, t Target, wopts writer.Options, before *l5x.File, made map[string][]byte) (*routineEdit, error) {
 	partial, err := onlinePartial(t.Language, src, wopts)
 	if err != nil {
 		return nil, err
 	}
 	if err := checkOnlineData(partial); err != nil {
+		return nil, err
+	}
+	if partial, err = spliceMade(partial, made); err != nil {
 		return nil, err
 	}
 	gen, err := l5x.Parse(partial)
@@ -620,7 +649,7 @@ func planTextRoutine(src string, t Target, wopts writer.Options, before *l5x.Fil
 	}
 	prog, rout := gen.Controller.Programs[0].Name, gen.Controller.Programs[0].Routines[0].Name
 	want, have := l5x.LogicOf(gen), l5x.LogicOf(before)
-	if d := contextDiffs(want, have, false); len(d) > 0 {
+	if d := contextDiffs(want, have, false, made); len(d) > 0 {
 		return nil, &NeedsDownloadError{Diffs: d}
 	}
 	if bad := shadowedTags(before, prog, rout, want); len(bad) > 0 {

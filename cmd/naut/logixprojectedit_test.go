@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -46,6 +47,7 @@ type lineController struct {
 	// failImport answers the import with this error, nothing imported.
 	failImport  string
 	applyAnyway bool // and it goes in all the same
+	tagsAnyway  bool // and its new tags are made all the same
 	// uploads counts; failUpload fails the one of that number.
 	uploads, failUpload int
 	// onUpload runs when an upload is asked for, before it is made.
@@ -140,6 +142,9 @@ func (f *lineController) serve(w http.ResponseWriter, r *http.Request) {
 			if f.applyAnyway {
 				f.take(string(f.files[body["file"].(string)]), body)
 			}
+			if pm := lineProgramRe.FindStringSubmatch(body["xpath"].(string)); f.tagsAnyway && pm != nil {
+				f.makeTags(string(f.files[body["file"].(string)]), pm[1])
+			}
 			_, _ = w.Write([]byte(f.failImport))
 			return
 		}
@@ -193,8 +198,34 @@ func (f *lineController) take(partial string, body map[string]any) {
 		el = content.ReplaceAllLiteralString(old, lineUseRe.ReplaceAllString(content.FindString(m[0]), ""))
 	}
 	f.running = f.running[:from] + strings.Replace(f.running[from:], old, el, 1)
+	f.makeTags(partial, pm[1])
 	if f.onImport != nil {
 		f.running = f.onImport(f.running)
+	}
+}
+
+var (
+	lineProgTagsRe = regexp.MustCompile(`(?s)<Program [^>]*>\s*<Tags[^>]*>(.*?)</Tags>`)
+	lineTagRe      = regexp.MustCompile(`(?s)<Tag Name="([^"]+)"[^>]*?(?:/>|>.*?</Tag>)`)
+)
+
+// makeTags is what the import makes: each tag of the partial's program that
+// the controller's program lacks, as the partial gives it.
+func (f *lineController) makeTags(partial, prog string) {
+	m := lineProgTagsRe.FindStringSubmatch(partial)
+	if m == nil {
+		return
+	}
+	from := strings.Index(f.running, `<Program Name="`+prog+`"`)
+	end := from + strings.Index(f.running[from:], "</Program>")
+	tags := lineProgTagsRe.FindStringSubmatchIndex(f.running[from:end])
+	for _, t := range lineTagRe.FindAllStringSubmatch(m[1], -1) {
+		if tags == nil || strings.Contains(f.running[from+tags[2]:from+tags[3]], `<Tag Name="`+t[1]+`"`) {
+			continue
+		}
+		at := from + tags[3]
+		f.running = f.running[:at] + t[0] + "\n" + f.running[at:]
+		tags[3] += len(t[0]) + 1
 	}
 }
 
@@ -301,6 +332,39 @@ func TestLogixOnlineProjectTable(t *testing.T) {
 		editProject(t, proj, "Line_Calc.st", "END_VAR", "END_VAR\nVAR\n  Extra : DINT;\nEND_VAR")
 		editProject(t, proj, "Line_Calc.st", "1000", "Extra")
 	}
+	// asInt makes the new tag a type the online allowlist still leaves out.
+	asInt := func(t *testing.T, proj string) {
+		editProject(t, proj, "Line_Calc.st", "Extra : DINT;", "Extra : INT;")
+	}
+	newInit := func(t *testing.T, proj string) {
+		editProject(t, proj, "Line_Calc.st", "Extra : DINT;", "Extra : DINT := 500;")
+	}
+	newArray := func(t *testing.T, proj string) {
+		editProject(t, proj, "Line_Calc.st", "Extra : DINT;", "Extra : ARRAY[0..1] OF DINT;")
+		editProject(t, proj, "Line_Calc.st", "> Extra", "> Extra[0]")
+	}
+	// inBase rewrites the project's base as JSON, by key.
+	inBase := func(change func(map[string]any)) func(*testing.T, string) {
+		return func(t *testing.T, proj string) {
+			editFile(t, filepath.Join(proj, deploy.BaseName), func(s string) string {
+				var b map[string]any
+				if err := json.Unmarshal([]byte(s), &b); err != nil {
+					t.Fatal(err)
+				}
+				change(b)
+				out, _ := json.Marshal(b)
+				return string(out)
+			})
+		}
+	}
+	sentBefore := inBase(func(b map[string]any) { b["sentTags"] = []string{"Line.Extra"} })
+	noTagRecord := inBase(func(b map[string]any) { delete(b, "controllerTags"); delete(b, "controllerRoutines") })
+	// measured opens the online allowlist for a DINT of an ST routine.
+	measured := func(t *testing.T, _ string) {
+		old := onlineNewTags
+		onlineNewTags = map[string]bool{"DINT/ST": true}
+		t.Cleanup(func() { onlineNewTags = old })
+	}
 	dispatcher := func(t *testing.T, proj string) {
 		a := "  - program: Line_Ladder.ld\n    scan: 10ms # continuous task MainTask in the export\n"
 		b := "  - program: Line_Calc.st\n    scan: 10ms # continuous task MainTask in the export\n"
@@ -318,6 +382,16 @@ func TestLogixOnlineProjectTable(t *testing.T) {
 			return s + "- { name: Extra, role: state, type: DINT }\n"
 		})
 	}
+	// hides: Line/Ladder names a new program tag Count, of the controller's
+	// tag's name; Line/Calc, not sent, renders the same text, its file now
+	// meaning the program's tag.
+	hides := func(t *testing.T, proj string) {
+		editProject(t, proj, "tags/logix.yaml", "- { name: Run,", "- { name: Line_Count, role: input, type: DINT, init: 1, logix: { program: \"Line\" } }\n- { name: Run,")
+		editProject(t, proj, "Line_Ladder.ld", "    Run         : BOOL;\n", "    Run         : BOOL;\n    Line_Count : DINT;\n")
+		editProject(t, proj, "Line_Ladder.ld", "END_LD", "\n  RUNG r2\n    Run GT(Line_Count, 3) ( Lamp )\nEND_LD")
+		editProject(t, proj, "Line_Calc.st", "    Count : DINT;\nEND_VAR", "    Line_Count : DINT;\nEND_VAR")
+		editProject(t, proj, "Line_Calc.st", "\nCount := Line_Shared;", "\nLine_Count := Line_Shared;")
+	}
 	noL5K := editUpload(t, up, "<Data Format=\"L5K\">\n<![CDATA[[0,5000,0]]]>\n</Data>\n", "")
 	noValue := editUpload(t, up, `<DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="5000"/>`+"\n", "")
 	type edits []func(*testing.T, string)
@@ -328,6 +402,7 @@ func TestLogixOnlineProjectTable(t *testing.T) {
 		more   []string
 		code   int
 		sent   string // the routine sent, "" for none
+		made   string // the tag the edit made, with its value
 		says   []string
 	}{
 		{name: "two changed, none named", setup: edits{ladder, calc}, upload: up, code: 1, says: []string{"the project changed 2 routines", "Line/Ladder", "Line/Calc"}},
@@ -342,8 +417,15 @@ func TestLogixOnlineProjectTable(t *testing.T) {
 		{name: "no base, named for overwrite", setup: edits{calc, noBase}, upload: up, more: []string{"--overwrite", "Line/Calc"}, sent: "Calc", says: []string{"--overwrite Line/Calc: it replaces the controller's routine"}},
 		{name: "no base, the other listed", setup: edits{ladder, calc, noBase}, upload: up, more: []string{"--routine", "Line/Calc", "--overwrite", "Line/Calc"}, sent: "Calc", says: []string{"routine Line/Ladder\n      differs, and this project has no record of what the controller held at the import"}},
 		{name: "overwrite of another", setup: edits{ladder, calc}, upload: up, more: []string{"--routine", "Line/Calc", "--overwrite", "Line/Ladder"}, code: 1, says: []string{"overwrite Line/Ladder: this edit sends Line/Calc only"}},
-		{name: "a new tag", setup: edits{newTag}, upload: up, more: []string{"--routine", "Line/Calc"}, code: 1, says: []string{"an online edit never creates a tag", "a download is needed"}},
+		{name: "a new tag", setup: edits{newTag, asInt}, upload: up, more: []string{"--routine", "Line/Calc"}, code: 1, says: []string{"tag Line.Extra (INT): not on the controller, and this online edit does not make it", "an online edit does not make it (what the import makes of a new INT tag in an ST routine is not measured", "a download is needed"}},
+		{name: "a new tag, measured", setup: edits{newTag, newInit, measured}, upload: up, more: []string{"--routine", "Line/Calc"}, sent: "Calc", made: `<Tag Name="Extra" TagType="Base" DataType="DINT"`, says: []string{"tags to add:\n  Line.Extra\n      DINT\n      made by this edit, := 500\n", "tag Line.Extra, made by this edit, holds 500, as sent\n", "done and verified"}},
+		{name: "a new tag, measured, not named", setup: edits{newTag, measured}, upload: up, sent: "Calc", made: `<Tag Name="Extra" TagType="Base" DataType="DINT"`, says: []string{"made by this edit, := 0"}},
+		{name: "a new array, measured", setup: edits{newTag, newArray, measured}, upload: up, more: []string{"--routine", "Line/Calc"}, code: 1, says: []string{"tag Line.Extra\n      not on the controller, and an online edit does not make it (it is an array)", "a download is needed"}},
+		{name: "a new tag sent before, measured", setup: edits{newTag, measured, sentBefore}, upload: up, more: []string{"--routine", "Line/Calc"}, code: 1, says: []string{"tag Line.Extra\n      not on the controller\n      the last write held it too: if that was loaded, it was deleted on the controller since\n", "a download is needed"}},
+		{name: "a new tag, measured, no record of the tags", setup: edits{newTag, measured, noTagRecord}, upload: up, more: []string{"--routine", "Line/Calc"}, code: 1, says: []string{"tag Line.Extra\n      not on the controller\n      this project has no record of the controller's tags at the import", "a download is needed"}},
+		{name: "a new tag of another routine, measured", setup: edits{newTag, ladder, measured}, upload: up, more: []string{"--routine", "Line/Ladder"}, sent: "Ladder", says: []string{"tag Line.Extra\n      not on the controller\n"}},
 		{name: "a new tag of another routine", setup: edits{newTag, ladder}, upload: up, more: []string{"--routine", "Line/Ladder"}, sent: "Ladder", says: []string{"tag Line.Extra\n      not on the controller"}},
+		{name: "a new tag another routine reads the controller's of", setup: edits{hides}, upload: up, more: []string{"--routine", "Line/Ladder"}, code: 1, says: []string{"new tag Line.Count has the name of the controller's tag Count, and in program Line these mean the controller's: routine Line/Calc.", "give the new tag another name, or download"}},
 		{name: "the main routine", setup: edits{dispatcher}, upload: up, code: 1, says: []string{"Line/MainRoutine is the main routine nautilus writes", "a download is needed"}},
 		{name: "a preset alone", setup: edits{preset}, upload: up, code: 1, says: []string{"Line.T1.PRE: 5000 → 7000", "a download is needed"}},
 		{name: "a preset with its routine", setup: edits{preset, ladder}, upload: up, code: 1, says: []string{"Line.T1.PRE: 5000 → 7000", "a download is needed"}},
@@ -379,7 +461,18 @@ func TestLogixOnlineProjectTable(t *testing.T) {
 				return
 			}
 			raw, _ := os.ReadFile(c.upload)
-			rest, _ := routineEl(t, []byte(f.running), c.sent)
+			running := f.running
+			if c.made != "" {
+				el := regexp.MustCompile(`(?s)` + regexp.QuoteMeta(c.made) + `.*?</Tag>\n`).FindString(running)
+				if el == "" || !strings.Contains(f.imports[0], el) || !strings.Contains(el, "<Data ") {
+					t.Errorf("want the controller to hold %s as the import gave it, data and all:\n%s", c.made, f.imports[0])
+				}
+				running = strings.Replace(running, el, "", 1)
+				if b := baseOf(t, proj); len(b.SentTags) != 1 {
+					t.Errorf("the base's sent tags: %v", b.SentTags)
+				}
+			}
+			rest, _ := routineEl(t, []byte(running), c.sent)
 			if was, _ := routineEl(t, raw, c.sent); rest != was || len(f.imports) != 1 {
 				t.Errorf("%d import(s); want routine %s changed and nothing else:\n%s", len(f.imports), c.sent, f.running)
 			}
@@ -395,6 +488,259 @@ func TestLogixOnlineProjectTable(t *testing.T) {
 				if k != "Line/"+c.sent && (old == nil || old.Routines[k] != v) {
 					t.Errorf("the base settles %s too", k)
 				}
+			}
+		})
+	}
+}
+
+// A made FBD block's input no wire drives is compared after the import, as the
+// writer sends it (a math block's literal SourceB); one a wire drives is not.
+func TestLogixOnlineProjectMadeBlockSettings(t *testing.T) {
+	up := splitUpload(t)
+	for _, c := range []struct {
+		name, network string
+		zero          bool // the import keeps SourceB at 0
+		code          int
+		says          string
+	}{
+		{"a literal input, dropped", "Count := REAL_TO_DINT(ADD(DINT_TO_REAL(Line_Shared), 5.0))", true, 1, "tag Line.ADD_01, made by this edit: SourceB 5 → 0 (sent → read), and no wire drives it"},
+		{"a literal input, held", "Count := REAL_TO_DINT(ADD(DINT_TO_REAL(Line_Shared), 5.0))", false, 0, "tag Line.ADD_01, made by this edit: SourceA not compared, a wire drives it"},
+		{"a wired preset", "NewF(IN := Run, PT := Line_Shared)", false, 0, "tag Line.NewF, made by this edit: PRE not compared, a wire drives it"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			proj := lineProject(t, up)
+			decl := "    Run  : BOOL;\n    Line_Shared : DINT;\n    Count : DINT;\n"
+			if strings.HasPrefix(c.network, "NewF") {
+				decl += "END_VAR\nVAR\n    NewF : TON;\n"
+			}
+			editProject(t, proj, "Line_Logic.fbd", "    Run  : BOOL;\n", decl)
+			editProject(t, proj, "Line_Logic.fbd", "  Flag := Run\n", "  Flag := Run\n  NETWORK\n  "+c.network+"\n")
+			f := newLineController(t, up)
+			if c.zero {
+				f.onImport = func(s string) string {
+					return regexp.MustCompile(`(?s)(<Tag Name="ADD_01".*?Name="SourceB" DataType="REAL" Value=")5.0"`).ReplaceAllString(s, `${1}0.0"`)
+				}
+			}
+			out, stderr, code := f.edit(proj)
+			if code != c.code || len(f.imports) != 1 {
+				t.Fatalf("exit %d, %d import(s):\n%s%s", code, len(f.imports), out, stderr)
+			}
+			wantAll(t, out+stderr, c.says)
+		})
+	}
+}
+
+// A tag the edit made that does not hold what was sent, and that no routine
+// writes, puts the edit in doubt: the base keeps the note of what was sent.
+func TestLogixOnlineProjectMadeTagInDoubt(t *testing.T) {
+	up := splitUpload(t)
+	proj := lineProject(t, up)
+	editProject(t, proj, "Line_Calc.st", "END_VAR", "END_VAR\nVAR\n  Extra : DINT := 500;\nEND_VAR")
+	editProject(t, proj, "Line_Calc.st", "1000", "Extra")
+	old := onlineNewTags
+	onlineNewTags = map[string]bool{"DINT/ST": true}
+	t.Cleanup(func() { onlineNewTags = old })
+	f := newLineController(t, up)
+	f.onImport = func(s string) string {
+		return regexp.MustCompile(`(?s)(<Tag Name="Extra".*?)Value="500"`).ReplaceAllString(s, `${1}Value="0"`)
+	}
+	out, stderr, code := f.edit(proj)
+	if code != 1 || len(f.imports) != 1 || strings.Contains(out, "done and verified") {
+		t.Fatalf("exit %d, %d import(s):\n%s%s", code, len(f.imports), out, stderr)
+	}
+	wantAll(t, stderr, "OUTCOME UNKNOWN", "tag Line.Extra, made by this edit, does not hold what was sent, and no routine writes it: 500 → 0",
+		"A tag this edit makes that the controller does not hold then is not made online again: that needs a download")
+	if b := baseOf(t, proj); b.Routines["Line/Calc"].Sent == nil || len(b.SentTags) != 1 {
+		t.Errorf("the base lost the note of what was sent: %+v, %v", b.Routines["Line/Calc"], b.SentTags)
+	}
+}
+
+// An import refused halfway: a tag it made stays noted as sent, so that the
+// next plan takes it in; one it did not make leaves no note, as the routine
+// does not. So does an edit stopped before the import.
+func TestLogixOnlineProjectMadeTagRefused(t *testing.T) {
+	up := splitUpload(t)
+	const refused = `{"ok":false,"error":{"kind":"operation_failed","message":"the import was cancelled due to errors"},"events":[]}`
+	for _, c := range []struct {
+		name      string
+		setup     func(*lineController)
+		sentTags  int
+		says, not string
+	}{
+		{"not made", func(f *lineController) { f.failImport = refused }, 0, "The import did not take", "made tag"},
+		{"made", func(f *lineController) { f.failImport, f.tagsAnyway = refused, true }, 1, "It made tag Line.Extra all the same, which stays on the controller: nothing uses it until the edit goes", ""},
+		{"stopped before", func(f *lineController) {
+			f.onOnline = func(f *lineController) { f.mu.Lock(); f.counter += 2; f.mu.Unlock() }
+		}, 0, "the controller was edited or downloaded to since its upload", "made tag"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			proj := lineProject(t, up)
+			editProject(t, proj, "Line_Calc.st", "END_VAR", "END_VAR\nVAR\n  Extra : DINT := 500;\nEND_VAR")
+			editProject(t, proj, "Line_Calc.st", "1000", "Extra")
+			old := onlineNewTags
+			onlineNewTags = map[string]bool{"DINT/ST": true}
+			t.Cleanup(func() { onlineNewTags = old })
+			f := newLineController(t, up)
+			c.setup(f)
+			was := baseOf(t, proj)
+			out, stderr, code := f.edit(proj)
+			if code != 1 || len(f.imports) != 0 {
+				t.Fatalf("exit %d, %d import(s):\n%s%s", code, len(f.imports), out, stderr)
+			}
+			wantAll(t, stderr, c.says)
+			if c.not != "" && strings.Contains(stderr, c.not) {
+				t.Errorf("says %q:\n%s", c.not, stderr)
+			}
+			if made := strings.Contains(f.running, `<Tag Name="Extra"`); made != (c.sentTags == 1) {
+				t.Errorf("the controller holds Extra: %v", made)
+			}
+			now := baseOf(t, proj)
+			if len(now.SentTags) != c.sentTags || now.Routines["Line/Calc"] != was.Routines["Line/Calc"] {
+				t.Errorf("the base's sent tags %v, Calc %+v (was %+v)", now.SentTags, now.Routines["Line/Calc"], was.Routines["Line/Calc"])
+			}
+		})
+	}
+}
+
+// A refused import that made a timer all the same, its preset dropped: the
+// next plan does not know who set the preset, and refuses it by name.
+func TestLogixOnlineProjectMadeTagRefusedPresetDropped(t *testing.T) {
+	up := splitUpload(t)
+	proj := lineProject(t, up)
+	editProject(t, proj, "Line_Ladder.ld", "    T1 : TON;\n", "    T1 : TON;\n    NewT : TON;\n")
+	editProject(t, proj, "Line_Ladder.ld", "END_LD", "\n  RUNG r2\n    Run NewT:TON(PT := T#60S)\nEND_LD")
+	f := newLineController(t, up)
+	f.failImport, f.tagsAnyway = `{"ok":false,"error":{"kind":"operation_failed","message":"the import was cancelled due to errors"},"events":[]}`, true
+	drop := regexp.MustCompile(`(?s)(<Tag Name="NewT".*?)\[0,60000,0\](.*?Name="PRE" DataType="DINT" Radix="Decimal" Value=")60000`)
+	f.onUpload = func() { f.running = drop.ReplaceAllString(f.running, "${1}[0,0,0]${2}0") }
+	if out, stderr, code := f.edit(proj); code != 1 || !strings.Contains(stderr, "It made tag Line.NewT all the same") {
+		t.Fatalf("exit %d:\n%s%s", code, out, stderr)
+	}
+	f.failImport, f.tagsAnyway, f.onUpload = "", false, nil
+	out, stderr, code := f.edit(proj)
+	if code != 1 || len(f.imports) != 0 {
+		t.Fatalf("exit %d, %d import(s):\n%s%s", code, len(f.imports), out, stderr)
+	}
+	wantAll(t, stderr, "online edit refused, nothing sent: Line.NewT.PRE is 0 on the controller and 60000 in the project, and which of them changed it is not known")
+}
+
+// An edit that made a tag, taken back in Studio: the tag stays on the
+// controller, the next plan makes nothing and takes the tag in as the
+// controller's, so that a delete of it later reads as one.
+func TestLogixOnlineProjectMadeTagTakenBack(t *testing.T) {
+	up := splitUpload(t)
+	proj := lineProject(t, up)
+	editProject(t, proj, "Line_Calc.st", "END_VAR", "END_VAR\nVAR\n  Extra : DINT := 500;\nEND_VAR")
+	editProject(t, proj, "Line_Calc.st", "1000", "Extra")
+	old := onlineNewTags
+	onlineNewTags = map[string]bool{"DINT/ST": true}
+	t.Cleanup(func() { onlineNewTags = old })
+	f := newLineController(t, up)
+	if out, stderr, code := f.edit(proj); code != 0 {
+		t.Fatalf("exit %d:\n%s%s", code, out, stderr)
+	}
+	_, was := routineEl(t, []byte(readText(t, up)), "Calc")
+	_, now := routineEl(t, []byte(f.running), "Calc")
+	f.running, f.counter = strings.Replace(f.running, now, was, 1), f.counter+2
+	out, stderr, code := f.edit(proj)
+	if code != 0 || len(f.imports) != 1 || strings.Contains(out, "tags to add") || !strings.Contains(f.running, `<Tag Name="Extra"`) {
+		t.Fatalf("exit %d, %d import(s):\n%s%s", code, len(f.imports), out, stderr)
+	}
+	wantAll(t, out, "routine Line/Calc\n      changed on the controller since the import")
+	if b := baseOf(t, proj); len(b.SentTags) != 0 || b.Had == nil || !slices.Contains(b.Had.Tags, "Line.Extra") {
+		t.Errorf("the base: sent tags %v, had %+v", b.SentTags, b.Had)
+	}
+}
+
+// No type goes in the online allowlist without a passed run on a controller:
+// these passed on Echo (2026-12-20).
+func TestLogixOnlineNewTagsMeasuredOnly(t *testing.T) {
+	want := map[string]bool{"DINT/RLL": true, "TIMER/RLL": true, "COUNTER/RLL": true, "BOOL/RLL": true, "SINT/RLL": true, "INT/RLL": true, "REAL/RLL": true, "LREAL/RLL": true,
+		"DINT/ST": true, "BOOL/ST": true, "REAL/ST": true,
+		"BOOL/FBD": true, "REAL/FBD": true, "FBD_TIMER/FBD": true, "FBD_MATH/FBD": true, "FBD_COMPARE/FBD": true, "SELECT/FBD": true, "FBD_ONESHOT/FBD": true,
+		"FBD_BOOLEAN_AND/FBD": true, "FBD_BOOLEAN_OR/FBD": true, "FBD_BOOLEAN_XOR/FBD": true, "FBD_BOOLEAN_NOT/FBD": true,
+		"DOMINANT_SET/FBD": true, "DOMINANT_RESET/FBD": true}
+	if !reflect.DeepEqual(onlineNewTags, want) {
+		t.Errorf("an online edit makes new tags of %v: each needs its Echo row first", onlineNewTags)
+	}
+}
+
+// Logix gives a tag it makes OpcUaAccess="None" (Echo, 2026-12-20): a made
+// tag that holds what was sent gives no warning for it. Another value of it
+// puts the edit in doubt.
+func TestLogixOnlineMadeTagLogixOwn(t *testing.T) {
+	up := splitUpload(t)
+	for _, c := range []struct {
+		name, attr string
+		code       int
+	}{
+		{"as Logix makes it", ` OpcUaAccess="None"`, 0},
+		{"without it", "", 0},
+		{"another value", ` OpcUaAccess="ReadOnly"`, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			old := onlineNewTags
+			onlineNewTags = map[string]bool{"DINT/ST": true}
+			t.Cleanup(func() { onlineNewTags = old })
+			proj := lineProject(t, up)
+			editProject(t, proj, "Line_Calc.st", "END_VAR", "END_VAR\nVAR\n  Extra : DINT := 500;\nEND_VAR")
+			editProject(t, proj, "Line_Calc.st", "1000", "Extra")
+			f := newLineController(t, up)
+			f.onImport = func(s string) string {
+				return strings.Replace(s, `<Tag Name="Extra" `, `<Tag Name="Extra"`+c.attr+` `, 1)
+			}
+			out, stderr, code := f.edit(proj, "--routine", "Line/Calc")
+			if code != c.code || len(f.imports) != 1 || !strings.Contains(f.running, `<Tag Name="Extra"`+c.attr+` `) || strings.Contains(out+stderr, "only in its text") {
+				t.Fatalf("exit %d, want %d, %d import(s):\n%s%s", code, c.code, len(f.imports), out, stderr)
+			}
+			if c.code == 0 {
+				wantAll(t, out, "tag Line.Extra, made by this edit, holds 500, as sent", "done and verified")
+			} else {
+				wantAll(t, stderr, "OUTCOME UNKNOWN", `tag Line.Extra: differs in parts this comparison does not examine: upload <Tag Constant="false" DataType="DINT" ExternalAccess="Read/Write" OpcUaAccess="ReadOnly`)
+			}
+		})
+	}
+}
+
+// The types measured on Echo go as they are allowed in naut: a ladder timer
+// and counter, and an FBD block's backing tag, each with its preset in its
+// data alone, and no setting to change besides.
+func TestLogixOnlineProjectMadeTagsMeasured(t *testing.T) {
+	up := splitUpload(t)
+	for _, c := range []struct {
+		name, file, from, to, routine, tag string
+		says                               []string
+	}{
+		{"a ladder timer", "Line_Ladder.ld", "    T1 : TON;\n", "    T1 : TON;\n    NewT : TON;\n", "Ladder", "NewT",
+			[]string{"Line.NewT\n      TIMER\n      made by this edit, := PRE 60000\n", "tag Line.NewT, made by this edit: sent PRE 60000, reads PRE 60000; not compared, routine Line/Ladder writes it"}},
+		{"a ladder counter", "Line_Ladder.ld", "    T1 : TON;\n", "    T1 : TON;\n    NewC : CTU;\n", "Ladder", "NewC",
+			[]string{"Line.NewC\n      COUNTER\n      made by this edit, := PRE 7\n", "not compared, routine Line/Ladder writes it"}},
+		{"an FBD timer", "Line_Logic.fbd", "END_VAR\nFBD", "END_VAR\nVAR\n    NewF : TON := (PT := T#60S);\nEND_VAR\nFBD", "Logic", "NewF",
+			[]string{"Line.NewF\n      FBD_TIMER\n      made by this edit, := ", "PRE 60000", "not compared, routine Line/Logic writes it"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			proj := lineProject(t, up)
+			editProject(t, proj, c.file, c.from, c.to)
+			switch c.tag {
+			case "NewT":
+				editProject(t, proj, c.file, "END_LD", "\n  RUNG r2\n    Run NewT:TON(PT := T#60S)\n\n  RUNG r3\n    NewT.Q ( Lamp )\nEND_LD")
+			case "NewC":
+				editProject(t, proj, c.file, "END_LD", "\n  RUNG r2\n    Run NewC:CTU(PV := 7)\nEND_LD")
+			case "NewF":
+				editProject(t, proj, c.file, "  Flag := Run\n", "  Flag := Run\n  NETWORK\n  NewF(IN := Run)\n")
+			}
+			f := newLineController(t, up)
+			out, stderr, code := f.edit(proj)
+			if code != 0 || len(f.imports) != 1 || strings.Contains(out, "settings to change") {
+				t.Fatalf("exit %d, %d import(s):\n%s%s", code, len(f.imports), out, stderr)
+			}
+			wantAll(t, out, append(c.says, "done and verified")...)
+			el := regexp.MustCompile(`(?s)<Tag Name="` + c.tag + `".*?</Tag>`).FindString(f.running)
+			if !strings.Contains(f.imports[0], el) || !strings.Contains(el, "<Data ") {
+				t.Errorf("the controller's %s is not the import's, data and all:\n%s", c.tag, f.imports[0])
+			}
+			if strings.Contains(f.imports[0], c.tag+",6") || strings.Contains(f.imports[0], c.tag+",7") {
+				t.Errorf("a rung states the preset in its text too:\n%s", f.imports[0])
 			}
 		})
 	}

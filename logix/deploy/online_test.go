@@ -95,7 +95,7 @@ func TestPlanRoutineRefusesAPartialUnlikeThePlan(t *testing.T) {
 	src := "PROGRAM Main\nVAR_EXTERNAL A : DINT; END_VAR\nA := 2;\nEND_PROGRAM\n"
 	tgt := Target{Controller: "C", Program: "P", Routine: "Main", Language: "st"}
 	plan := func(expected string) error {
-		_, err := planRoutine("P/Main", src, tgt, tgt.writerOptions(&Report{}), before, []byte(up), []byte(expected))
+		_, err := planRoutine("P/Main", src, tgt, tgt.writerOptions(&Report{}), before, []byte(up), []byte(expected), nil)
 		return err
 	}
 	if err := plan(strings.Replace(up, "A := 1;", "A := 2;", 1)); err != nil {
@@ -129,7 +129,7 @@ func TestPlanRoutineJudgesAMessagesParameters(t *testing.T) {
 		{"T#2S", "T#5S", ""},
 	} {
 		src := strings.Replace(strings.Replace(presetLD, "/Go ( Y2 )", "Go ( Y2 )", 1), c.from, c.to, 1)
-		_, err := planRoutine("MainProgram/MainRoutine", src, tgt, tgt.writerOptions(&Report{}), before, up, write(src))
+		_, err := planRoutine("MainProgram/MainRoutine", src, tgt, tgt.writerOptions(&Report{}), before, up, write(src), nil)
 		if c.says == "" && err != nil || c.says != "" && (!errors.As(err, new(*NeedsDownloadError)) || !strings.Contains(err.Error(), c.says)) {
 			t.Errorf("%s to %s: %v, want %q", c.from, c.to, err, c.says)
 		}
@@ -147,7 +147,7 @@ func TestPlanRoutineRefusesAShadowedTag(t *testing.T) {
 		t.Fatal(err)
 	}
 	tgt := Target{Controller: "C", Program: "P", Routine: "Main", Language: "st"}
-	_, err = planRoutine("P/Main", "PROGRAM Main\nVAR_EXTERNAL A : DINT; END_VAR\nA := 2;\nEND_PROGRAM\n", tgt, tgt.writerOptions(&Report{}), before, []byte(up), []byte(strings.Replace(up, "A := 1;", "A := 2;", 1)))
+	_, err = planRoutine("P/Main", "PROGRAM Main\nVAR_EXTERNAL A : DINT; END_VAR\nA := 2;\nEND_PROGRAM\n", tgt, tgt.writerOptions(&Report{}), before, []byte(up), []byte(strings.Replace(up, "A := 1;", "A := 2;", 1)), nil)
 	if !errors.As(err, new(*OntoRefusedError)) {
 		t.Errorf("the program's own A would be written: %v", err)
 	}
@@ -183,7 +183,7 @@ func TestPlanRoutineIsThePlannedOne(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = planRoutine(planned, src, tgt, tgt.writerOptions(&Report{}), before, []byte(up), []byte(strings.Replace(up, "A := 1;", "A := 2;", 1)))
+		_, err = planRoutine(planned, src, tgt, tgt.writerOptions(&Report{}), before, []byte(up), []byte(strings.Replace(up, "A := 1;", "A := 2;", 1)), nil)
 		return err
 	}
 	if err := plan("p/main", up); err != nil {

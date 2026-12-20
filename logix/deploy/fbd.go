@@ -77,7 +77,7 @@ func planFBD(src string, wopts writer.Options, upload *l5x.File) (*fbdEdit, erro
 	if upload != nil && upload.Controller != nil {
 		wopts.Upload = writer.UploadTagsOf(upload)
 	}
-	e, settings, err := planFBDRoutine(src, wopts, upload)
+	e, settings, err := planFBDRoutine(src, wopts, upload, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func planFBD(src string, wopts writer.Options, upload *l5x.File) (*fbdEdit, erro
 
 // planFBDRoutine is planFBD without the stored settings, which it returns
 // for the caller to judge.
-func planFBDRoutine(src string, wopts writer.Options, upload *l5x.File) (*fbdEdit, []writer.CodeValue, error) {
+func planFBDRoutine(src string, wopts writer.Options, upload *l5x.File, made map[string][]byte) (*fbdEdit, []writer.CodeValue, error) {
 	if strings.Contains(src, incompleteMarker) {
 		return nil, nil, &IncompleteImportError{}
 	}
@@ -102,6 +102,9 @@ func planFBDRoutine(src string, wopts writer.Options, upload *l5x.File) (*fbdEdi
 		return nil, nil, err
 	}
 	if err := checkOnlineData(partial); err != nil {
+		return nil, nil, err
+	}
+	if partial, err = spliceMade(partial, made); err != nil {
 		return nil, nil, err
 	}
 	_, settings, diags, err := writer.WriteFBDOnline(src, wopts)
@@ -139,7 +142,7 @@ func planFBDRoutine(src string, wopts writer.Options, upload *l5x.File) (*fbdEdi
 	e.want = wantR
 
 	// Never a tag the controller does not have, in that shape.
-	if tagDiffs := contextDiffs(want, have, true); len(tagDiffs) > 0 {
+	if tagDiffs := contextDiffs(want, have, true, made); len(tagDiffs) > 0 {
 		return nil, nil, &NeedsDownloadError{FBD: true, Diffs: tagDiffs}
 	}
 	// The routine the controller runs.
@@ -175,8 +178,9 @@ func planFBDRoutine(src string, wopts writer.Options, upload *l5x.File) (*fbdEdi
 
 // contextDiffs is what stands between an online edit and the controller's
 // tags: each tag the partial names that the controller lacks, or has in
-// another shape. An online edit creates and retypes nothing.
-func contextDiffs(want, have *l5x.Logic, fbd bool) []string {
+// another shape. An online edit retypes nothing, and makes only the new tags
+// its plan makes (made, by tagKey).
+func contextDiffs(want, have *l5x.Logic, fbd bool, made map[string][]byte) []string {
 	haveTags := map[string]string{}
 	for k, v := range have.Tags {
 		haveTags[strings.ToLower(k)] = v
@@ -191,8 +195,9 @@ func contextDiffs(want, have *l5x.Logic, fbd bool) []string {
 		}
 		got, ok := haveTags[strings.ToLower(k)]
 		switch {
+		case !ok && made[strings.ToLower(k)] != nil:
 		case !ok:
-			out = append(out, fmt.Sprintf("tag %s (%s): not on the controller; an online edit never creates a tag", label, shape))
+			out = append(out, fmt.Sprintf("tag %s (%s): not on the controller, and this online edit does not make it", label, shape))
 		case fbd && strings.HasPrefix(got, "alias of "):
 			out = append(out, fmt.Sprintf("tag %s is an alias (%s) on the controller; an FBD online edit names only base tags", label, got))
 		case !strings.EqualFold(got, shape):
