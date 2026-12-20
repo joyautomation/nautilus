@@ -3,10 +3,12 @@ package deploy
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/logix/diff"
 )
 
 const madePartial = `<RSLogix5000Content><Controller Name="C">
@@ -151,5 +153,66 @@ func TestPresetsAgree(t *testing.T) {
 		if got := fmt.Sprint(err); c.err == "" && err != nil || c.err != "" && got != c.err {
 			t.Errorf("%s: %v, want %q", name, err, c.err)
 		}
+	}
+}
+
+// Of the new tags a routine sent online names, the edit makes only a base
+// tag of its own program, not an array or constant: every other one stays
+// NOT sent with why.
+func TestPlanOntoOnlineNewTag(t *testing.T) {
+	const progQ = "<Program Name=\"Q\" TestEdits=\"false\" MainRoutineName=\"Main\" Disabled=\"false\" UseAsFolder=\"false\">\n<Tags/>\n<Routines/>\n</Program>\n</Programs>"
+	newTag := `<Tag Name="New" TagType="Base" DataType="DINT" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"/>` + "\n"
+	for name, c := range map[string]struct {
+		piece func(up string) string
+		item  string
+		why   string // "" when made
+	}{
+		"made":      {func(string) string { return hidingDoc(newTag, "B := New;", "") }, "P.New", ""},
+		"not named": {func(string) string { return hidingDoc(newTag, "B := 2;", "") }, "P.New", "not on the controller"},
+		"a constant": {func(string) string {
+			return hidingDoc(strings.Replace(newTag, `Constant="false"`, `Constant="true"`, 1), "B := New;", "")
+		}, "P.New", "it is a constant"},
+		"an alias": {func(string) string { return hidingDoc(aliasTag("New", "B", ""), "B := New;", "") }, "P.New", "it is an alias, produced or consumed tag"},
+		"an array": {func(string) string {
+			return hidingDoc(strings.Replace(newTag, `DataType="DINT"`, `DataType="DINT" Dimensions="2"`, 1), "B := New[0];", "")
+		}, "P.New", "it is an array"},
+		"not measured": {func(string) string { return hidingDoc(strings.Replace(newTag, "DINT", "INT", 1), "B := New;", "") }, "P.New", "a new INT tag in an ST routine is not measured"},
+		"a controller tag": {func(string) string {
+			return strings.Replace(hidingDoc("", "B := New;", ""), "<Tags>\n", "<Tags>\n"+newTag, 1)
+		}, "New", "an online edit makes no controller tag"},
+		"another program's": {func(string) string {
+			return strings.Replace(hidingDoc("", "B := New;", ""), "<Tags/>\n<Routines/>", "<Tags>\n"+newTag+"</Tags>\n<Routines/>", 1)
+		}, "Q.New", "not on the controller"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			up := hidingDoc("", "B := 1;", "")
+			piece := c.piece(up)
+			if name == "another program's" {
+				up = strings.Replace(up, "</Programs>", progQ, 1)
+				piece = strings.Replace(strings.Replace(piece, "</Programs>", progQ, 1), "<Tags/>\n<Routines/>", "<Tags>\n"+newTag+"</Tags>\n<Routines/>", 1)
+			}
+			in := OntoInput{Upload: []byte(up), Base: NewBase(), Only: "P/Main", Online: true, OnlineNew: map[string]bool{"DINT/ST": true}}
+			in.Pieces = []diff.Piece{{XML: []byte(piece)}}
+			sums, err := diff.Fingerprints([]byte(up))
+			if err != nil {
+				t.Fatal(err)
+			}
+			in.Base.Had = &BaseNames{}
+			in.Base.Routines["P/Main"] = BaseRoutine{Controller: sums["p/main"].Sum, Project: sums["p/main"].Sum}
+			p, err := PlanOnto(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			made := slices.ContainsFunc(p.Tags, func(it OntoItem) bool { return it.Name == c.item })
+			var why string
+			for _, it := range p.NotSent {
+				if it.Name == "tag "+c.item {
+					why = it.String()
+				}
+			}
+			if len(p.Replace) != 1 || len(p.Refusals) > 0 || made != (c.why == "") || c.why != "" && !strings.Contains(why, c.why) {
+				t.Errorf("sends %v, makes %v; not sent %v; refused %q; want %s: %q", p.Replace, p.Tags, p.NotSent, p.Refusals, c.item, c.why)
+			}
+		})
 	}
 }
