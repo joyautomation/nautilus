@@ -831,9 +831,12 @@ func (rt *routine) resetAfter(j, i int, c string) string {
 		if !rt.contOf(k, k-1) {
 			return fmt.Sprintf("the reset of counter %s is not right after its CTU on rung %d and the rungs that continue it, where nautilus would write it: other rungs would see the counter at another point of the scan", c, rt.rungs[j].rg.Number)
 		}
+		if rt.endsRoutine(k) {
+			return fmt.Sprintf("the reset of counter %s comes after rung %d, which ends the routine (TND) once the counter is done, so on the controller the reset does not run then, where nautilus's R pin would: the reset is not carried", c, rt.rungs[k].rg.Number)
+		}
 	}
 	if i+1 < len(rt.rungs) && rt.contOf(i+1, i-1) {
-		if t := rt.rungs[i+1].terms; len(t) != 2 || instrIs(t[1], "OTE") == nil {
+		if t := rt.rungs[i+1].terms; !rt.endsRoutine(i+1) && (len(t) != 2 || instrIs(t[1], "OTE") == nil) {
 			return fmt.Sprintf("the reset of counter %s comes before a rung that continues its CTU on rung %d, and nautilus would write it after that rung: other rungs would see the counter at another point of the scan", c, rt.rungs[j].rg.Number)
 		}
 	}
@@ -3499,4 +3502,11 @@ func (rt *routine) storageShared(self *l5x.Instr) string {
 		return why
 	}
 	return rt.namedElsewhere(self, 0, contactsRead, contactsRead)
+}
+
+// endsRoutine reports whether rung k has a TND, a nautilus ( RETURN ), at
+// any depth: as its last term, or in a branch's leg (the writer writes
+// `( Y ) ( RETURN )` after a counter's done bit as XIC(c.DN)[OTE(Y) ,TND() ]).
+func (rt *routine) endsRoutine(k int) bool {
+	return slices.ContainsFunc(termInstrs(rt.rungs[k].terms), func(in *l5x.Instr) bool { return strings.EqualFold(in.Mnemonic, "TND") })
 }

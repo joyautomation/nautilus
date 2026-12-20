@@ -84,15 +84,28 @@ func (lw *lowered) rung(r ld.Rung, notes string) {
 	c.segments = append(c.segments, text)
 
 	comment := rungComment(notes, r.Comment)
+	// A ( RETURN ) is a TND, which ends the routine: the helpers that run
+	// after the call (a counter's reset) go ahead of the segment that holds
+	// it, or the controller would return before them. A counter splits its
+	// rung, so its call is never in that last segment.
+	last := -1
+	if len(c.post) > 0 && c.returns() {
+		last = len(c.segments) - 1
+	}
 	lw.rungs = append(lw.rungs, c.pre...)
 	for i, seg := range c.segments {
+		if i == last {
+			lw.rungs = append(lw.rungs, c.post...)
+		}
 		out := rungOut{Text: seg, Source: r.Name, Line: r.Line}
 		if i == 0 {
 			out.Comment = comment
 		}
 		lw.rungs = append(lw.rungs, out)
 	}
-	lw.rungs = append(lw.rungs, c.post...)
+	if last < 0 {
+		lw.rungs = append(lw.rungs, c.post...)
+	}
 }
 
 // series lowers a run of condition elements. top is true for the rung's
@@ -1431,4 +1444,11 @@ func toTimeOfVar(val string) (string, bool) {
 		return "", false
 	}
 	return v, true
+}
+
+// returns reports whether the rung ends in a ( RETURN ).
+func (c *rungCtx) returns() bool {
+	ret := false
+	c.r.EachCoil(func(e ld.Element) { ret = ret || e.Mode == "RETURN" })
+	return ret
 }
