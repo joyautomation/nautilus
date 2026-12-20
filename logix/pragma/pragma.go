@@ -70,6 +70,10 @@ type Attrs struct {
 	// count-up bit too: the importer states it where it folds a RES; the
 	// writer's own form leaves that bit as the count set it.
 	ResetRES bool
+	// ResetAfter, on a timer instance (reset: after), says the timer's
+	// Reset (its own done bit) is written as the RES rung right after the
+	// timer's rung, as the controller's export had it, not ahead of it.
+	ResetAfter bool
 	// Bit, on a BOOL member of a type, is the bit of the hidden SINT host
 	// Studio keeps it in: ZZZZZZZZZZPanel1.0. The importer states it
 	// (lang/l5x, BitHosts), and the writer puts the host back.
@@ -425,10 +429,10 @@ func parseBody(body string, f *Found) string {
 			}
 			f.PreOf = v
 		case "reset":
-			if v != "RES" {
-				return fmt.Sprintf("reset %q: the one form is RES, on a CTU", v)
+			if v != "RES" && v != "after" {
+				return fmt.Sprintf("reset %q: RES on a CTU, after on a timer", v)
 			}
-			f.ResetRES = true
+			f.ResetRES, f.ResetAfter = v == "RES", v == "after"
 		case "bit":
 			if !bitRe.MatchString(v) {
 				return fmt.Sprintf("bit %q: use the host and the bit, like ZZZZZZZZZZPanel1.0 (bits 0 to 7)", v)
@@ -628,6 +632,9 @@ func (a Attrs) Text() string {
 	}
 	if a.ResetRES {
 		parts = append(parts, "reset: RES")
+	}
+	if a.ResetAfter {
+		parts = append(parts, "reset: after")
 	}
 	if a.Revision != "" {
 		parts = append(parts, "revision: "+q(a.Revision))

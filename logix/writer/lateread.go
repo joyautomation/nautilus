@@ -162,6 +162,9 @@ func (c *rungCtx) checkLate() bool {
 				if !l5x.PureRead(in) {
 					break // the reset itself
 				}
+				if b, _ := splitRef(inst); strings.EqualFold(a, inst+".DN") && c.lw.hasResetAfter(b) {
+					continue // a timer's own done bit: only its TON and this RES write it (checkResetReaders)
+				}
 				if w := l5x.NamesTag(between, a, c.lw.aliasOf, c.lw.stores); w != nil {
 					alias := ""
 					if b := c.lw.aliasOf(a); b != "" {

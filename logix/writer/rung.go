@@ -1159,7 +1159,20 @@ func (c *rungCtx) block(e ld.Element, top, isLast bool) (text, cont string, ok b
 		if !ok {
 			return "", "", false
 		}
-		if typ == "TONR" {
+		base, _ := splitRef(e.Inst)
+		if typ == "TONR" && c.lw.hasResetAfter(base) {
+			// @logix reset: after, an import's XIC(t.DN)RES(t) right after
+			// the TON's rung: only the timer's own done bit resets it.
+			if !strings.EqualFold(cond, "XIC("+e.Inst+".DN)") {
+				c.lw.diag(ruleResetAfter, c.r.Line, c.r.Name, "%s: @logix reset: after resets a timer by its own done bit, Reset := %s.Q; this Reset is %s: bind that, or delete the mark (then the RES goes ahead of the TON, nautilus's own order)", e.Inst, e.Inst, cond)
+				return "", "", false
+			}
+			c.lw.resetRES[strings.ToLower(base)] = -1
+			if c.mid == nil {
+				c.mid = map[int][]rungOut{}
+			}
+			c.mid[len(c.segments)] = append(c.mid[len(c.segments)], rungOut{Text: cond + "RES(" + e.Inst + ")", Source: c.r.Name, Line: c.r.Line, reset: e.Inst})
+		} else if typ == "TONR" {
 			// The dialect's resettable timer: Reset clears the timer at the
 			// call, so the RES rung runs ahead of the timer's rung — the
 			// Logix free-running-pulse shape, XIC(t.DN)RES(t) then TON(t).

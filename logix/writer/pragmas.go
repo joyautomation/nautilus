@@ -114,13 +114,20 @@ func boolText(b bool) string { return fmt.Sprint(b) }
 // and reports whether f states anything else. On another type the key
 // stays, for checkPragmaFor to refuse.
 func (lw *lowered) takeReset(f *pragma.Found, v ld.VarDecl) bool {
-	if !f.ResetRES || !strings.EqualFold(pragElemType(v.Type), "CTU") {
+	if !f.ResetRES && !f.ResetAfter {
 		return true
 	}
+	typ := strings.ToUpper(pragElemType(v.Type))
+	if f.ResetRES != (typ == "CTU") || f.ResetAfter != (typ == "TON" || typ == "TONR") {
+		lw.diag(rulePragma, f.Line, "", "%s: @logix reset does not apply here: RES is for a CTU and after for a TON, not a %s (line %d of the file that declares it)", v.Name, typ, f.Line)
+		f.Keys = slices.DeleteFunc(f.Keys, func(k string) bool { return k == "reset" })
+		return len(f.Keys) > 0
+	}
 	if lw.resetRES == nil {
-		lw.resetRES = map[string]int{}
+		lw.resetRES, lw.resetAfter = map[string]int{}, map[string]bool{}
 	}
 	lw.resetRES[strings.ToLower(v.Name)] = v.Line
+	lw.resetAfter[strings.ToLower(v.Name)] = f.ResetAfter
 	f.Keys = slices.DeleteFunc(f.Keys, func(k string) bool { return k == "reset" })
 	return len(f.Keys) > 0
 }
@@ -128,12 +135,16 @@ func (lw *lowered) takeReset(f *pragma.Found, v ld.VarDecl) bool {
 // hasResetRES reports that counter base's pragma says reset: RES.
 func (lw *lowered) hasResetRES(base string) bool {
 	_, ok := lw.resetRES[strings.ToLower(base)]
-	return ok
+	return ok && !lw.resetAfter[strings.ToLower(base)]
 }
+
+// hasResetAfter reports that timer base's pragma says reset: after.
+func (lw *lowered) hasResetAfter(base string) bool { return lw.resetAfter[strings.ToLower(base)] }
 
 // checkResetBound, after the rungs, warns of a reset: RES whose counter no
 // rung resets (its R := gone): the pragma has nothing to write.
 func (lw *lowered) checkResetBound() {
+	lw.checkResetReaders()
 	top := lw.top()
 	for _, name := range slices.Sorted(maps.Keys(lw.resetRES)) {
 		line := lw.resetRES[name]
@@ -141,12 +152,39 @@ func (lw *lowered) checkResetBound() {
 			continue
 		}
 		msg := fmt.Sprintf("%s: @logix reset: RES, but no rung binds its R: the pragma has nothing to write; remove it", name)
+		if lw.resetAfter[name] {
+			msg = fmt.Sprintf("%s: @logix reset: after, but no rung binds its Reset: the pragma has nothing to write; remove it", name)
+		}
 		if lw != top {
 			msg, line = fmt.Sprintf("block %s, line %d of its source: %s", lw.opts.Program, line, msg), 0
 		}
 		top.warns = append(top.warns, Diag{Rule: ruleResetUnused, Line: line, Message: msg})
 		if top.opts.Warn != nil {
 			top.opts.Warn(tagged(ruleResetUnused, msg))
+		}
+	}
+}
+
+// checkResetReaders refuses a timer with @logix reset: after that a rung
+// reads outside its own rung after the call (or ahead of the call): the
+// controller resets it at the RES right after, nautilus at the next call,
+// so such a rung would see the done bit where the controller never does.
+func (lw *lowered) checkResetReaders() {
+	reads := func(text, t string) bool {
+		for _, b := range operandBases(text) {
+			if i := strings.IndexAny(b, ".["); strings.EqualFold(b, t) || i > 0 && strings.EqualFold(b[:i], t) {
+				return true
+			}
+		}
+		return false
+	}
+	for t, on := range lw.resetAfter {
+		for _, r := range lw.rungs {
+			call := strings.Index(strings.ToLower(r.Text), "ton("+t+",")
+			if !on || !reads(r.Text, t) || r.reset != "" && strings.EqualFold(r.reset, t) || call >= 0 && !reads(r.Text[:call], t) {
+				continue
+			}
+			lw.diag(ruleResetAfter, r.Line, r.Source, "%s: @logix reset: after, but %s reads it outside the TON's own rung after the call: the controller resets it at the RES right after, so there the done bit is on only between the two; move the read onto the TON's rung after it, or delete the mark (then the RES goes ahead of the TON, nautilus's own order)", t, r.Source)
 		}
 	}
 }

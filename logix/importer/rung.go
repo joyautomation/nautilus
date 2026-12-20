@@ -197,6 +197,9 @@ func (im *importer) lowerRoutine(sc *scope, r *l5x.Routine, p *pou) {
 	if len(rt.sc.resetRES) > 0 {
 		im.proj.note(rt.sc.owner, -1, "reset-res", "counters "+strings.Join(rt.sc.resetRES, ", ")+": reset with RES, which clears the count-up bit too, so on the controller an input still on at the reset counts once more, and in nautilus it does not; @logix reset: RES keeps RES on the way back")
 	}
+	if len(rt.sc.resetAfter) > 0 {
+		im.proj.note(rt.sc.owner, -1, "reset-after", "timers "+strings.Join(rt.sc.resetAfter, ", ")+": reset by their own done bit right after the TON; the done bit is on for one scan in nautilus, which a rung or tool outside this routine reads where the controller never shows it (expected, not measured); @logix reset: after keeps the RES right after the TON on the way back")
+	}
 	rt.scanPresetWrites()
 	for i, pr := range rt.rungs {
 		if pr.drop {
@@ -608,8 +611,12 @@ func (rt *routine) prepass() {
 				if f := rt.sc.lookup(baseOf(res.Args[0])); f != nil && strings.EqualFold(f.dtype, "TIMER") && rt.timerRunBy(res.Args[0]) == "TON" {
 					if cond, ok := rt.boolCond(terms[:n-1]); ok {
 						why := rt.resetOnce(res.Args[0])
+						after := false
 						if why == "" && !rt.headsTON(i+1, res.Args[0]) {
-							why = rt.resetAway(i, res.Args[0])
+							if why = rt.resetAway(i, res.Args[0]); rt.runsAt(rt.blockRung(res.Args[0]), "TON", res.Args[0]) && rt.blockRung(res.Args[0]) < i {
+								why = rt.selfReset(i, f, res.Args[0], terms[:n-1], why)
+								after = why == ""
+							}
 						}
 						if j := rt.blockRung(res.Args[0]); why == "" && j > i {
 							if rt.namedAhead(i, j, res.Args[0], res.Args[0], nil) {
@@ -626,6 +633,14 @@ func (rt *routine) prepass() {
 						if why != "" {
 							pr.refused = refuse("RES", "%s", why)
 							continue
+						}
+						if after {
+							rt.sc.resetAfter = append(rt.sc.resetAfter, baseOf(res.Args[0]))
+							for _, d := range rt.p.decls { // declared already, by an earlier rung
+								if strings.EqualFold(d.Name, f.name) {
+									d.Pragma = localPragma(rt.sc, f)
+								}
+							}
 						}
 						rt.timerReset[strings.ToLower(res.Args[0])] = cond
 						rt.resetNote(pr, res.Args[0])
@@ -4030,4 +4045,101 @@ func (rt *routine) storageShared(self *l5x.Instr) string {
 // `( Y ) ( RETURN )` after a counter's done bit as XIC(c.DN)[OTE(Y) ,TND() ]).
 func (rt *routine) endsRoutine(k int) bool {
 	return slices.ContainsFunc(termInstrs(rt.rungs[k].terms), func(in *l5x.Instr) bool { return strings.EqualFold(in.Mnemonic, "TND") })
+}
+
+// selfReset is why the RES on rung i of timer t, after its TON, is not the
+// one shape nautilus gives back under @logix reset: after, or "" (away is
+// the plain reason for any other). The controller resets t at that RES, in
+// scan n, and nautilus at the TON call of scan n+1: only t's own done bit,
+// which nothing else writes, reads the same at both; and only rungs between
+// the TON and the RES see the done bit where the controller shows it.
+func (rt *routine) selfReset(i int, f *found, t string, cond []l5x.Term, away string) string {
+	if len(cond) != 1 {
+		return away
+	}
+	if x := instrIs(cond[0], "XIC"); x == nil || len(x.Args) != 1 || instKey(x.Args[0]) != instKey(t)+".dn" {
+		return away
+	}
+	j := rt.blockRung(t)
+	if f.dims != "" || strings.Contains(t, "[") {
+		return fmt.Sprintf("timer %s is an element of an array, which nautilus does not reset after the TON", t)
+	}
+	if i != j+1 {
+		return fmt.Sprintf("the reset of timer %s is not on the rung right after its TON on rung %d, where nautilus would write it", t, rt.rungs[j].rg.Number)
+	}
+	k := -1
+	for n, tm := range rt.rungs[j].terms {
+		if in := instrIs(tm, "TON"); in != nil && len(in.Args) > 0 && instKey(in.Args[0]) == instKey(t) {
+			k = n
+		}
+	}
+	names := append(rt.aliasNames(baseOf(t)), strings.ToLower(baseOf(t))) // an alias of it is a reader too
+	slices.Sort(names)
+	names = slices.Compact(names)
+	named := func(ins []*l5x.Instr, pure bool) bool {
+		for _, in := range ins {
+			for _, a := range in.Args {
+				if slices.Contains(names, strings.ToLower(baseOf(a))) && !(pure && l5x.PureRead(in)) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if k < 0 || named(l5x.Instrs(rt.rungs[j].terms[:k]), false) || named(l5x.Instrs(rt.rungs[j].terms[k+1:]), true) {
+		return fmt.Sprintf("a rung reads or writes timer %s ahead of its TON on rung %d, in a branch leg, or by more than a read after it, where the controller shows its done bit only between the TON and the RES", t, rt.rungs[j].rg.Number)
+	}
+	all := 0
+	for _, n := range names {
+		all += rt.refs[n]
+	}
+	if all != rt.refsIn(i, names)+rt.refsIn(j, names) {
+		return fmt.Sprintf("a rung other than the TON's and its reset reads timer %s, which the controller shows reset there and nautilus not yet", t)
+	}
+	if rt.sc.routine != nil {
+		return rt.namedAway(f, baseOf(t), t)
+	}
+	return ""
+}
+
+// namedAway is why another routine, or a source-protected one that may
+// name timer t, makes it no timer to reset after its TON, or "".
+func (rt *routine) namedAway(f *found, base, t string) string {
+	x := rt.im.aliases()
+	tags := x.reach(rt.sc.routine.Owner, base)
+	scope := ""
+	if f.tag != nil {
+		scope = f.tag.Scope
+	}
+	for _, p := range rt.im.file.Controller.Programs {
+		if scope != "" && !strings.EqualFold(p.Name, scope) {
+			continue
+		}
+		names := newTagNames(x.namesIn(p.Name, tags))
+		for _, r := range p.Routines {
+			if r != rt.sc.routine && names.inLower(rt.im.textOf(r)) {
+				return fmt.Sprintf("routine %s/%s names timer %s too", p.Name, r.Name, t)
+			}
+		}
+		if len(p.EncodedRoutines) > 0 {
+			return fmt.Sprintf("source-protected routine %s/%s may name timer %s", p.Name, p.EncodedRoutines[0].Name, t)
+		}
+	}
+	if len(rt.im.file.Controller.EncodedPrograms) > 0 && scope == "" {
+		return fmt.Sprintf("source-protected program %s may name timer %s", rt.im.file.Controller.EncodedPrograms[0].Name, t)
+	}
+	return ""
+}
+
+// refsIn is how many operands of rung j name one of names.
+func (rt *routine) refsIn(j int, names []string) int {
+	n := 0
+	walkTerms(rt.rungs[j].terms, func(in *l5x.Instr) {
+		for _, a := range in.Args {
+			if slices.Contains(names, strings.ToLower(baseOf(a))) {
+				n++
+			}
+		}
+	})
+	return n
 }
