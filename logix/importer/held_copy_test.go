@@ -21,10 +21,14 @@ func heldTrip(t *testing.T, rungs ...string) (p *Project, program string, back [
 		}
 		b.WriteString(`<Rung Number="` + string(rune('0'+i)) + `" Type="N">` + comment + `<Text><![CDATA[` + r + `]]></Text></Rung>`)
 	}
+	timerPRE := "1000"
+	if strings.Contains(strings.Join(rungs, ""), "T1.PRE") {
+		timerPRE = "0" // a timer with its own PRE keeps the MOVE a rung: the fold is what these rows are about
+	}
 	doc := strings.Replace(enoDoc, "@LOGIC@", enoRLL, 1)
 	doc = strings.Replace(doc, "@MAIN@", `<Routine Name="Main" Type="RLL"><RLLContent>`+b.String()+`</RLLContent></Routine>`, 1)
 	doc = strings.Replace(doc, `<Tag Name="Inst" `, `<Tag Name="Two" TagType="Base" DataType="Tally" Constant="false" ExternalAccess="Read/Write"/>
-<Tag Name="T1" TagType="Base" DataType="TIMER" Constant="false" ExternalAccess="Read/Write"><Data Format="Decorated"><Structure DataType="TIMER"><DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="1000"/></Structure></Data></Tag>
+<Tag Name="T1" TagType="Base" DataType="TIMER" Constant="false" ExternalAccess="Read/Write"><Data Format="Decorated"><Structure DataType="TIMER"><DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="`+timerPRE+`"/></Structure></Data></Tag>
 <Tag Name="i" TagType="Base" DataType="DINT" Constant="false" ExternalAccess="Read/Write"/>
 <Tag Name="Arr" TagType="Base" DataType="DINT" Dimensions="4" Constant="false" ExternalAccess="Read/Write"/>
 <Tag Name="Inst" `, 1)

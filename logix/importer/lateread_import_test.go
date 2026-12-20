@@ -34,17 +34,17 @@ func TestCopyAndPresetFoldsKeepTheScanOrder(t *testing.T) {
 			"a k:CTU(PV := 5, R := AND(b, x), Q => x)", "", true},
 		{"the block's rung writes the preset's source ahead of the block", []string{"MOVE(n,k.PRE);", "XIC(a)MOVE(5,n)CTU(k,?,?);"},
 			"{ k_PRE := n }", "PV := n", true},
-		{"the block's rung reads the preset's source ahead of the block: it folds", []string{"MOVE(n,k.PRE);", "XIC(a)GT(n,1)CTU(k,?,?);"},
-			"a GT(n, 1) k:CTU(PV := n)", "", true},
-		{"the block's rung writes the source after the block: it folds", []string{"MOVE(n,k.PRE);", "XIC(a)CTU(k,?,?);", "XIC(k.DN)MOVE(5,n);"},
-			"a k:CTU(PV := n) { n := 5 }", "", true},
+		{"the block's rung reads the preset's source ahead of the block: the counter's own PRE keeps the MOVE a rung", []string{"MOVE(n,k.PRE);", "XIC(a)GT(n,1)CTU(k,?,?);"},
+			"a GT(n, 1) k:CTU(PV := k_PRE)", "", true},
+		{"the block's rung writes the source after the block: the counter's own PRE keeps the MOVE a rung", []string{"MOVE(n,k.PRE);", "XIC(a)CTU(k,?,?);", "XIC(k.DN)MOVE(5,n);"},
+			"a k:CTU(PV := k_PRE) { n := 5 }", "", true},
 		// a timer's reset is not carried apart from its TON (TIMER instance):
 		// the routine is not complete, as it was not before (the writer
 		// refused the coil mid-rung on a tag its helper rung names)
 		{"the block's rung writes a timer reset's operand ahead of the timer", []string{"XIC(b)RES(t);", "XIC(a)OTE(b)TON(t,?,?);"},
 			"a ( b ) t:TON(PT := T#1S)", "Reset := b", false},
-		{"the block's rung writes an element the source indexes: it folds", []string{"MOVE(n,k.PRE);", "XIC(a)MOVE(5,arr[n])CTU(k,?,?);"},
-			"a { arr[n] := 5 } k:CTU(PV := n)", "", true},
+		{"the block's rung writes an element the source indexes: the counter's own PRE keeps the MOVE a rung", []string{"MOVE(n,k.PRE);", "XIC(a)MOVE(5,arr[n])CTU(k,?,?);"},
+			"a { arr[n] := 5 } k:CTU(PV := k_PRE)", "", true},
 	} {
 		for _, pl := range pulsePlaces[:1] {
 			t.Run(c.name+"/"+pl.name, func(t *testing.T) {

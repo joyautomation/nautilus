@@ -22,7 +22,13 @@ import (
 //     one-shot: rungOut.ahead) runs before the whole rung, so a write
 //     earlier on the rung of what it reads, or a copy of it by a call
 //     earlier on the rung, comes after it on the controller, where nautilus
-//     reads it at its element.
+//     reads it at its element; and what it writes, read earlier on the rung
+//     than its element, is the new value there, where nautilus reads the
+//     one before the call;
+//   - a block's reset set after the rung (a CTU's R) reads its condition
+//     after the call and what follows it, so what stores into that
+//     condition there (the counter's own done bit) is read after the store,
+//     where nautilus reads it at the call.
 //
 // It reports whether the rung passes.
 func (c *rungCtx) checkLate() bool {
@@ -30,7 +36,7 @@ func (c *rungCtx) checkLate() bool {
 	for _, h := range c.pre {
 		ahead = ahead || h.ahead != ""
 	}
-	if len(c.copies) == 0 && !ahead {
+	if len(c.post) == 0 && !ahead {
 		return true
 	}
 	// every instruction of the rungs this rung becomes, in the order the
@@ -131,6 +137,40 @@ func (c *rungCtx) checkLate() bool {
 			}
 		}
 	}
+	// a block's reset set after the rung (cond RES(inst), a CTU's R) reads
+	// its condition after the call and what follows it, nautilus at the
+	// call: nothing in between may store what it reads, the call included.
+	// The resets and the copies of the calls ahead of it are inputs nautilus
+	// has given it too.
+	for h := nMain; h < len(texts); h++ {
+		inst := resetOf[h]
+		k := callAt(inst)
+		if k < 0 {
+			continue
+		}
+		var between, cond []*l5x.Instr
+		for j := k; j < len(seq) && rungOf[j] <= h; j++ {
+			if r := resetOf[rungOf[j]]; rungOf[j] == h {
+				cond = append(cond, seq[j])
+			} else if !copyRung[rungOf[j]] && (r == "" || callAt(r) < 0 || callAt(r) >= k) {
+				between = append(between, seq[j])
+			}
+		}
+		for _, in := range cond[:len(cond)-1] {
+			for _, a := range in.Args {
+				if w := l5x.NamesTag(between, a, c.lw.aliasOf, c.lw.stores); w != nil {
+					alias := ""
+					if b := c.lw.aliasOf(a); b != "" {
+						alias = " (an alias of " + b + ")"
+					}
+					c.lw.diag(ruleRungOrder, c.r.Line, c.r.Name, "%s's reset runs on the rung %s, after this one, and reads %s%s, which %s writes at or after the call: "+
+						"the controller resets on %s as that write leaves it, nautilus on %s as it was at the call; read it into a BOOL on a rung before this one and bind the reset to that BOOL",
+						inst, texts[h], a, alias, w, a, a)
+					return false
+				}
+			}
+		}
+	}
 	for h, pre := range c.pre {
 		if pre.ahead == "" {
 			continue
@@ -175,6 +215,25 @@ func (c *rungCtx) checkLate() bool {
 					"the controller reads %s before the call, nautilus after it; set %s on a rung before this one",
 					pre.Text, cp.target, cp.inst, cp.out, cp.target, cp.target)
 				return false
+			}
+		}
+		// what it stores, read after it and ahead of where nautilus runs
+		// it: the controller reads the new value there, nautilus the old
+		// one (a rung set ahead for the same element is part of that set)
+		var after []*l5x.Instr
+		for k := end; k < at; k++ {
+			if rungOf[k] >= len(c.pre) || c.pre[rungOf[k]].ahead != pre.ahead {
+				after = append(after, seq[k])
+			}
+		}
+		for _, in := range ins {
+			for _, w := range c.lw.stores(in) {
+				if r := l5x.NamesTag(after, w, c.lw.aliasOf, nil); r != nil {
+					c.lw.diag(ruleRungOrder, c.r.Line, c.r.Name, "the rung %s runs ahead of this one and writes %s, which %s reads earlier on this rung than %s: "+
+						"the controller reads %s as that rung leaves it, nautilus as it was before the call; make that read on a rung before this one, into a tag this rung reads",
+						pre.Text, w, r, pre.ahead, w)
+					return false
+				}
 			}
 		}
 	}
