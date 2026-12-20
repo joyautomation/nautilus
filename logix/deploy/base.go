@@ -66,7 +66,11 @@ type SentRoutine struct {
 // controller's value of each block setting the source states, by
 // "Program.Tag.PRE".
 type Base struct {
-	Routines map[string]BaseRoutine
+	// Controller and Processor are the controller's name and processor
+	// type the base was made from (an import, an accepted upload), "" for a
+	// base from before they were recorded: it cannot be checked.
+	Controller, Processor string
+	Routines              map[string]BaseRoutine
 	// older holds the routines ReadOlderBase left out: an Accept of one of
 	// them has no project fingerprint to keep, and takes the project's
 	// present one (the routine nobody has edited since stays untouched).
@@ -103,10 +107,12 @@ func NewBase() *Base {
 
 // baseFile is the file's layout.
 type baseFile struct {
-	About    string                 `json:"about"`
-	Format   string                 `json:"format"`
-	Routines map[string]BaseRoutine `json:"routines"`
-	Settings map[string]string      `json:"settings"`
+	About      string                 `json:"about"`
+	Format     string                 `json:"format"`
+	Controller string                 `json:"controller"`
+	Processor  string                 `json:"processorType"`
+	Routines   map[string]BaseRoutine `json:"routines"`
+	Settings   map[string]string      `json:"settings"`
 
 	SentSettings       map[string]string   `json:"sentSettings"`
 	SentTags           []string            `json:"sentTags"`
@@ -194,6 +200,7 @@ func ReadOlderBase(dir string, isST func(key string) bool) (b *Base, dropped int
 
 func (f *baseFile) base() *Base {
 	b := NewBase()
+	b.Controller, b.Processor = f.Controller, f.Processor
 	for k, v := range f.Routines {
 		b.Routines[k] = v
 	}
@@ -289,6 +296,12 @@ func (b *Base) Write(dir string) error {
 		return strings.TrimSpace(e.String())
 	}
 	fmt.Fprintf(&out, "{\n  \"about\": %s,\n  \"format\": %s,\n", str(baseAbout), str(baseFormat))
+	if b.Controller != "" {
+		fmt.Fprintf(&out, "  \"controller\": %s,\n", str(b.Controller))
+		if b.Processor != "" {
+			fmt.Fprintf(&out, "  \"processorType\": %s,\n", str(b.Processor))
+		}
+	}
 	block := func(name string, lines []string, last string) {
 		fmt.Fprintf(&out, "  %s: {", str(name))
 		if len(lines) > 0 {
@@ -647,4 +660,40 @@ func (b *Base) acceptSetting(name string, upload []byte, settings []Setting) ([]
 		return []string{fmt.Sprintf("tag %s is gone from the controller: accepted. The next write adds it again while the project has it.", name)}, nil
 	}
 	return nil, fmt.Errorf("the project states no block setting %s (a routine is named PROGRAM/ROUTINE)", name)
+}
+
+// MadeFrom records the controller the base is for.
+func (b *Base) MadeFrom(uf *l5x.File) {
+	if uf != nil && uf.Controller != nil {
+		b.Controller, b.Processor = uf.Controller.Name, uf.Controller.ProcessorType
+	}
+}
+
+// ControllerMismatch is the base's refusal of an upload of another
+// controller: a base copied from another project would be believed, and
+// "the controller still holds what it held" is another controller's fact.
+// The processor type is only said, never judged: the same project on an
+// emulator, or on a bigger CPU, is the same controller. nil for a base that
+// names no controller (an older one) or the one named.
+type ControllerMismatch struct{ Base, BaseProcessor, Upload, UploadProcessor string }
+
+func (e *ControllerMismatch) Error() string {
+	of := func(n, p string) string {
+		if p == "" {
+			return fmt.Sprintf("%q", n)
+		}
+		return fmt.Sprintf("%q (%s)", n, p)
+	}
+	return fmt.Sprintf("%s was made from controller %s, and this upload is of controller %s", BaseName, of(e.Base, e.BaseProcessor), of(e.Upload, e.UploadProcessor))
+}
+
+// CheckController says whether the base is for the controller of uf.
+func (b *Base) CheckController(uf *l5x.File) error {
+	if b == nil || b.Controller == "" || uf == nil || uf.Controller == nil {
+		return nil
+	}
+	if strings.EqualFold(b.Controller, uf.Controller.Name) {
+		return nil
+	}
+	return &ControllerMismatch{b.Controller, b.Processor, uf.Controller.Name, uf.Controller.ProcessorType}
 }

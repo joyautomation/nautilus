@@ -1222,6 +1222,14 @@ It prints what the next write replaces. If the routine changes on the controller
 after that upload, the next write refuses again. A block setting is accepted by
 its name, such as `Line.T1.PRE`.
 
+The base also names the controller it was made from. An upload of a controller
+with another name is refused, because the base's record of what that controller
+held says nothing about this one. If it is the same controller under a new name,
+restamp the base with `naut logix base --controller NewName --from now.L5X`; that
+changes only the name, and everything else in the file is still believed, so use
+it for a rename and nothing else. For another controller, run `naut logix import`
+from its export, which writes the project's source files again.
+
 A project without the file, or with one that does not read (a merge conflict left
 in it, a format this version does not know), counts as having no base. A routine
 that differs, or that the controller does not have, is then refused until you
