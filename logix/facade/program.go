@@ -424,6 +424,12 @@ func reportBody(rep *deploy.Report, started time.Time) map[string]any {
 	if rep.Applied == deploy.Download {
 		body["resets"] = resets(rep)
 		body["valuesKept"] = valuesKept(rep)
+		if rep.Values != nil && len(rep.Values.ByName) > 0 {
+			// Counted in valuesKept: the ones whose values went by the
+			// members' names, with why and what that leaves out, as the
+			// plan has it.
+			body["valuesByName"] = rep.Values.ByName
+		}
 	}
 	return body
 }

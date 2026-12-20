@@ -195,13 +195,20 @@ func TestLogixDownloadValuesOfATypeWithBitHosts(t *testing.T) {
 	for _, c := range []struct {
 		name, want string
 		args       []string
+		late       string // the bit the project puts Late on
 	}{
-		{"keeping the controller's", "[1.50000000e+000,0,7,0,13,2.50000000e+000]", nil},
-		{"--reset-values", panelL5K, []string{"--reset-values"}},
+		{"keeping the controller's", "[1.50000000e+000,0,7,0,13,2.50000000e+000]", nil, "3"},
+		{"--reset-values", panelL5K, []string{"--reset-values"}, "3"},
+		// Ready, Held and Late are set; the controller's packed 13 has Late
+		// on bit 3, where the project now has nothing.
+		{"keeping them with a bit moved by hand", "[1.50000000e+000,0,7,0,21,2.50000000e+000]", nil, "4"},
 	} {
 		f, url, stop := newFakeLogixd(t)
 		f.controllerL5X, f.mode = running, "Program"
 		proj := importOf(t, up)
+		if c.late != "3" {
+			editOnce(t, filepath.Join(proj, "lib", "logix_types.st"), "ZZZZZZZZZZPanel6.3", "ZZZZZZZZZZPanel6."+c.late)
+		}
 		editOnce(t, filepath.Join(proj, "nautilus.yaml"), "    controller: Mini\n", "    controller: Mini\n    agent: "+url+"\n    comm-path: "+flagPath+"\n    downloads: allowed\n    writes: allowed\n")
 		editFile(t, filepath.Join(proj, "nautilus.yaml"), func(s string) string { return s + "\naudit:\n  path: " + t.TempDir() + "\n" })
 		run := func(args ...string) string {
@@ -221,6 +228,11 @@ func TestLogixDownloadValuesOfATypeWithBitHosts(t *testing.T) {
 		if m == nil {
 			t.Fatalf("%s: no plan:\n%s", c.name, said)
 		}
+		for _, line := range []string{"kept by name: Panel is packed otherwise than on the controller (p1)", "data type Panel: packed otherwise than on the controller, and the download writes the project's layout over it"} {
+			if strings.Contains(said, line) != (c.late != "3") {
+				t.Errorf("%s: the plan says %q when it should not, or does not when it should:\n%s", c.name, line, said)
+			}
+		}
 		f.files, f.seen = map[string][]byte{}, nil
 		said = run("--yes", "--program-mode", "--confirm", m[1], "--plan", m[2])
 		// The stand-in's controller does not take the project, so the end is
@@ -232,7 +244,11 @@ func TestLogixDownloadValuesOfATypeWithBitHosts(t *testing.T) {
 		for name, raw := range f.files {
 			if strings.HasSuffix(name, "/Mini.skeleton.L5X") {
 				got = pack(t, string(raw), "p1")
-				if element(t, string(raw), "Panel") != panelType {
+				tag := regexp.MustCompile(`(?s)<Tag Name="p1".*?</Tag>`).FindString(string(raw))
+				if strings.Contains(tag, `Format="L5K"`) && c.late != "3" {
+					t.Errorf("%s: the controller's packed data is sent under another packing:\n%s", c.name, tag)
+				}
+				if element(t, string(raw), "Panel") != strings.Replace(panelType, `BitNumber="3"`, `BitNumber="`+c.late+`"`, 1) {
 					t.Errorf("%s: Panel is sent as\n%s", c.name, element(t, string(raw), "Panel"))
 				}
 			}
@@ -402,5 +418,47 @@ func TestLogixImportNamesBitsItCannotState(t *testing.T) {
 	proj := filepath.Join(t.TempDir(), "p")
 	if said, _ := capture(t, func() int { return runLogix([]string{"import", "--project", proj, panelUpload(t, panelMembers)}) }); strings.Contains(said, "bit-host") {
 		t.Errorf("a note for a type whose bits are stated:\n%s", said)
+	}
+}
+
+// A type's member may be called any word of the language, and and, or, not,
+// xor and mod are Logix's for no other name: an upload with members Mod and
+// And imports and writes back the same, the rung that names them too.
+func TestLogixMembersCalledLikeOperatorsGoBack(t *testing.T) {
+	up := panelUpload(t, panelMembers)
+	doc := readText(t, up)
+	// Panel's Count and Level, and p1's data of them; no other tag or type.
+	for _, re := range []*regexp.Regexp{regexp.MustCompile(`(?s)<DataType Name="Panel".*?</DataType>`), regexp.MustCompile(`(?s)<Tag Name="p1".*?</Tag>`)} {
+		part := re.FindString(doc)
+		if part == "" {
+			t.Fatal("the fixture has no Panel or p1")
+		}
+		doc = strings.Replace(doc, part, strings.NewReplacer(`Name="Count"`, `Name="Mod"`, `Name="Level"`, `Name="And"`).Replace(part), 1)
+	}
+	if !strings.Contains(doc, "XIC(p1.Fault)") {
+		t.Fatal("the fixture has no rung on p1")
+	}
+	doc = strings.Replace(doc, "XIC(p1.Fault)", "XIC(p1.Fault)GT(p1.And,1.0)GT(p1.Mod,1)", 1)
+	if err := os.WriteFile(up, []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	proj := importOf(t, up)
+	out, said, code := writeLine(t, proj)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, said)
+	}
+	for _, want := range []string{`<Member Name="Mod" `, `<Member Name="And" `, `GT(p1.And,1.0)GT(p1.Mod,1)`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("what is written lacks %s", want)
+		}
+	}
+	diff, _ := diffAll(t, proj, up)
+	for _, want := range []string{`udt-member Panel\.Mod`, `udt-member Panel\.And`, `tag p1`} {
+		if !regexp.MustCompile(`SAME\s+` + want + `\n`).MatchString(diff) {
+			t.Errorf("the diff does not have %s SAME:\n%s", want, diff)
+		}
+	}
+	if !regexp.MustCompile(`\d+ items: \d+ SAME, 0 EQUIVALENT-TEXT, 0 CHANGED, 0 REFUSED, 0 NOT-CARRIED`).MatchString(diff) {
+		t.Errorf("the diff finds a difference:\n%s", diff)
 	}
 }

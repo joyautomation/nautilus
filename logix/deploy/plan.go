@@ -111,6 +111,10 @@ type DownloadPlan struct {
 	// that the project does not send, which the download takes away with
 	// the project it replaces: "Add-On Instruction A, B", "data type C".
 	Dropped []string `json:"definitionsDropped,omitempty"`
+	// Repacked are the data types both sides have with the same members
+	// that the download writes over with another layout: "Panel". Diffs
+	// does not count them.
+	Repacked []string `json:"typesRepacked,omitempty"`
 	// Diffs are the logic differences, controller first; nil when they
 	// were not worked out (they come after the build).
 	Diffs []string `json:"diffs"`
@@ -273,6 +277,9 @@ func (p *DownloadPlan) Lines() []string {
 		add("  tag values: every tag starts at the project's value (nothing to keep)")
 	case p.Values != nil:
 		add("  tag values: %d kept from the controller", len(p.Values.Kept))
+		for _, r := range p.Values.ByName {
+			add("    %s", r)
+		}
 		for _, r := range p.Values.Reset {
 			add("    reset to the project's value: %s", r)
 		}
@@ -288,6 +295,9 @@ func (p *DownloadPlan) Lines() []string {
 	}
 	for _, l := range p.FromUpload {
 		add("    %s", l)
+	}
+	for _, t := range p.Repacked {
+		add("  data type %s: packed otherwise than on the controller, and the download writes the project's layout over it", t)
 	}
 	if p.Diffs != nil {
 		add("  logic: %d difference(s) from what the controller runs", len(p.Diffs))
@@ -711,6 +721,7 @@ func makePlan(in planInput) *DownloadPlan {
 	// every definition it does not send.
 	if !in.empty && in.genRaw != nil {
 		p.Dropped = droppedDefinitions(in.before, in.gen)
+		p.Repacked = repackedTypes(in.before, in.gen)
 	}
 	have, want := ioModules(in.before), ioModules(in.gen)
 	var keys, same []string

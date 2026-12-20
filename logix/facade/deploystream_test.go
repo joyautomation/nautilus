@@ -80,7 +80,7 @@ func TestDeployStreamOnlineEdit(t *testing.T) {
 	if lines[len(lines)-1]["event"] != "done" {
 		t.Error("the report is not the last line")
 	}
-	for _, k := range []string{"valuesKept", "resets"} {
+	for _, k := range []string{"valuesKept", "valuesByName", "resets"} {
 		if _, has := done[0][k]; has {
 			t.Errorf("an online edit's done carries the download-only field %q: %v", k, done[0])
 		}
@@ -112,7 +112,7 @@ func TestDeployStreamDownload(t *testing.T) {
 			progress("imported and built")
 			rep := &deploy.Report{Applied: deploy.Download, Verified: true, ModeBefore: "Run", ModeAfter: "Program"}
 			if !o.ResetValues {
-				rep.Values = &deploy.ValuePlan{Kept: []string{"HiLevelSP", "SpareSP"}, Reset: []string{"Spare2: DINT → REAL"}, Fresh: []string{"dly: parameters kept, locals start at the new definition"}, Inputs: []string{"z.N: 0 → 4"}, InputsKept: []string{"z.T stays"}}
+				rep.Values = &deploy.ValuePlan{Kept: []string{"HiLevelSP", "SpareSP"}, ByName: []string{"1 kept by name: Panel is packed otherwise than on the controller (SpareSP)"}, Reset: []string{"Spare2: DINT → REAL"}, Fresh: []string{"dly: parameters kept, locals start at the new definition"}, Inputs: []string{"z.N: 0 → 4"}, InputsKept: []string{"z.T stays"}}
 			}
 			return rep, nil
 		},
@@ -153,6 +153,12 @@ func TestDeployStreamDownload(t *testing.T) {
 	}
 	if done[0]["valuesKept"] != float64(2) || fmt.Sprint(done[0]["resets"]) != "[Spare2: DINT → REAL dly: parameters kept, locals start at the new definition z.N: 0 → 4]" || gotReset {
 		t.Errorf("values: done = %v, resetValues %v", done[0], gotReset)
+	}
+	if b := reportBody(&deploy.Report{Applied: deploy.Download, Values: &deploy.ValuePlan{Kept: []string{"a"}}}, time.Now()); b["valuesKept"] != 1 || hasKey(b, "valuesByName") {
+		t.Errorf("a download with none by name reports %v", b)
+	}
+	if got := fmt.Sprint(done[0]["valuesByName"]); got != "[1 kept by name: Panel is packed otherwise than on the controller (SpareSP)]" {
+		t.Errorf("by name = %s", got)
 	}
 	if getProgram(t, url)["source"] != ladderB {
 		t.Error("a download did not become the served source")
@@ -824,3 +830,5 @@ func TestOnlineEditDeployKnowsItsRequester(t *testing.T) {
 		t.Error("a context with no requester names one")
 	}
 }
+
+func hasKey(m map[string]any, k string) bool { _, has := m[k]; return has }
