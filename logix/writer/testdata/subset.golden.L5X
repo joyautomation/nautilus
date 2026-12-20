@@ -461,12 +461,12 @@ seal-in with a stop]]>
 </Rung>
 <Rung Number="12" Type="N">
 <Text>
-<![CDATA[XIC(c1.DN)[OTL(Over) ,OTU(Maint) ];]]>
+<![CDATA[XIC(Reset)CLR(c1.ACC)OTU(c1.DN);]]>
 </Text>
 </Rung>
 <Rung Number="13" Type="N">
 <Text>
-<![CDATA[XIC(Reset)RES(c1);]]>
+<![CDATA[XIC(c1.DN)[OTL(Over) ,OTU(Maint) ];]]>
 </Text>
 </Rung>
 <Rung Number="14" Type="N">

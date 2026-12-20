@@ -36,18 +36,28 @@ func (c *rungCtx) checkLate() bool {
 	for _, h := range c.pre {
 		ahead = ahead || h.ahead != ""
 	}
-	if len(c.post) == 0 && !ahead {
+	if len(c.post) == 0 && len(c.mid) == 0 && !ahead {
 		return true
 	}
 	// every instruction of the rungs this rung becomes, in the order the
-	// controller runs them, and the rung each sits on: pre, segments, post
+	// controller runs them, and the rung each sits on: pre, segments with
+	// the counters' resets after them, post; resetOf: the reset rungs, by
+	// the rung, and the counter each resets
 	var seq []*l5x.Instr
 	var rungOf []int
-	texts := make([]string, 0, len(c.pre)+len(c.segments)+len(c.post))
+	resetOf := map[int]string{}
+	var texts []string
 	for _, h := range c.pre {
 		texts = append(texts, h.Text)
 	}
-	texts = append(texts, c.segments...)
+	for i, seg := range c.segments {
+		texts = append(texts, seg)
+		for _, m := range c.mid[i] {
+			resetOf[len(texts)] = m.reset
+			texts = append(texts, m.Text)
+		}
+	}
+	nMain := len(texts)
 	for _, h := range c.post {
 		texts = append(texts, h.Text)
 	}
@@ -61,7 +71,6 @@ func (c *rungCtx) checkLate() bool {
 			seq, rungOf = append(seq, in), append(rungOf, k)
 		}
 	}
-	nMain := len(c.pre) + len(c.segments)
 	// callAt is where the call of inst runs: the last block instruction on
 	// it (a call after the one that copies is refused, calledAgain), not a
 	// COP, a coil or a reset that names the instance
@@ -73,14 +82,6 @@ func (c *rungCtx) checkLate() bool {
 			}
 		}
 		return at
-	}
-	// resetOf: the post rungs that reset a block (cond RES(inst)), by
-	// the rung
-	resetOf := map[int]string{}
-	for k, in := range seq {
-		if rungOf[k] >= nMain && strings.EqualFold(in.Mnemonic, "RES") && len(in.Args) == 1 && (k+1 == len(seq) || rungOf[k+1] != rungOf[k]) {
-			resetOf[rungOf[k]] = in.Args[0]
-		}
 	}
 	copyRung := map[int]bool{}
 	for _, cp := range c.copies {
@@ -142,10 +143,10 @@ func (c *rungCtx) checkLate() bool {
 	// call: nothing in between may store what it reads, the call included.
 	// The resets and the copies of the calls ahead of it are inputs nautilus
 	// has given it too.
-	for h := nMain; h < len(texts); h++ {
-		inst := resetOf[h]
+	for h := range texts {
+		inst, ok := resetOf[h]
 		k := callAt(inst)
-		if k < 0 {
+		if !ok || k < 0 {
 			continue
 		}
 		var between, cond []*l5x.Instr
@@ -156,8 +157,11 @@ func (c *rungCtx) checkLate() bool {
 				between = append(between, seq[j])
 			}
 		}
-		for _, in := range cond[:len(cond)-1] {
+		for _, in := range cond {
 			for _, a := range in.Args {
+				if !l5x.PureRead(in) {
+					break // the reset itself
+				}
 				if w := l5x.NamesTag(between, a, c.lw.aliasOf, c.lw.stores); w != nil {
 					alias := ""
 					if b := c.lw.aliasOf(a); b != "" {

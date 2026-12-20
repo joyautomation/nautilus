@@ -33,6 +33,8 @@ var warningRules = map[string]bool{
 	// A rung kept as Logix text: written back as it is, never run by
 	// nautilus (verbatim.go).
 	ruleVerbatimRung: true,
+	// A counter's reset: RES with no reset to write.
+	ruleResetUnused: true,
 }
 
 // IsWarningRule says whether id is one of the target's warning rules,

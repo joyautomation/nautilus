@@ -339,7 +339,7 @@ func (c *lowered) aoiParams(block string, vars []ld.VarDecl, line int) ([]aoiPar
 		case "VAR_INPUT", "VAR_OUTPUT", "VAR_IN_OUT":
 		case "VAR", "VAR_TEMP":
 			// A local tag, with the attributes its pragma gives.
-			if pf, has := c.pragmaAt(blockSrc, v.Line); has {
+			if pf, has := c.pragmaAt(blockSrc, v.Line); has && c.takeReset(&pf, v) {
 				if !c.checkPragmaFor(pf, v.Type, "block "+block+" local "+v.Name, false, true, "external-access", "radix", "pre-of") {
 					good = false
 					continue
@@ -541,6 +541,7 @@ func (lw *lowered) aoiFromLadder(name, src string, line int) (*aoiDef, bool) {
 		}
 	}
 	c.checkPreOfBound()
+	c.checkResetBound()
 	c.dropUnusedClocks()
 	lw.takeBlocksOf(c)
 	if !ok || len(c.diags) > 0 {

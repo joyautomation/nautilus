@@ -38,13 +38,24 @@ func TestResetOrderWayOutRuns(t *testing.T) {
 			[]string{"GT(k.PV, 2) ( Kq )", "Kq k:CTU(PV := D, CV => C) ( Y )"},
 			[]string{"MOVE(D,k.PRE);", "GT(k.PRE,2)CTU(k,?,?);", "XIC(k.DN)OTE(Y);", "MOVE(k.ACC,C);"}, nil,
 			[]map[string]ir.Value{{"D": n(1)}, {"D": n(5)}, {}, {"D": n(1)}, {"D": n(5)}, {}, {"D": n(1)}}},
+		// not refused: the reset is written right after the count, and not
+		// as RES, so an input on at the reset does not count again
+		{"a counter reset with its done bit behind it", "",
+			[]string{"A k:CTU(PV := 2, R := B, CV => C) ( Y )"},
+			[]string{"XIC(A)CTU(k,?,?);", "XIC(k.DN)OTE(Y);", "XIC(B)RES(k);", "MOVE(k.ACC,C);"}, map[string]int{"k": 2},
+			[]map[string]ir.Value{{"A": T}, {"A": F}, {"A": T}, {"B": T}, {}, {"A": F}, {"B": F}, {"A": T}, {"A": F}, {"A": T}, {"B": T, "A": F}, {"A": T}, {"B": F}}},
 	} {
-		if d := lateRung(t, c.refused, "", nil); !strings.Contains(fmt.Sprint(d), "[logix/rung-order]") {
-			t.Fatalf("%s: want %q refused, got %v", c.name, c.refused, d)
+		was := c.refused
+		if was != "" {
+			if d := lateRung(t, c.refused, "", nil); !strings.Contains(fmt.Sprint(d), "[logix/rung-order]") {
+				t.Fatalf("%s: want %q refused, got %v", c.name, c.refused, d)
+			}
+		} else {
+			was = c.rungs[0]
 		}
-		// the evaluator sees the difference the refusal is for
-		if differ(runNautilus(t, program([]string{c.refused}), c.scans), runRungs(t, c.before, c.pre, c.scans)) == "" {
-			t.Errorf("%s: the refused rung runs the same in nautilus and as it was written", c.name)
+		// the evaluator sees the difference the change is for
+		if differ(runNautilus(t, program([]string{was}), c.scans), runRungs(t, c.before, c.pre, c.scans)) == "" {
+			t.Errorf("%s: the rung runs the same in nautilus and as it was written before", c.name)
 		}
 		src := program(c.rungs)
 		out, diags, err := Write(src, Options{Controller: "T", ExportDate: "(pinned)"})
@@ -62,7 +73,7 @@ func TestResetOrderWayOutRuns(t *testing.T) {
 }
 
 func program(rungs []string) string {
-	src := "PROGRAM P\nVAR_EXTERNAL A, Kq, Y : BOOL; C, D : DINT; END_VAR\nVAR k : CTU; END_VAR\nLD\n"
+	src := "PROGRAM P\nVAR_EXTERNAL A, B, Kq, Y : BOOL; C, D : DINT; END_VAR\nVAR k : CTU; END_VAR\nLD\n"
 	for i, r := range rungs {
 		src += fmt.Sprintf("  RUNG r%d\n    %s\n", i, r)
 	}
@@ -72,7 +83,7 @@ func program(rungs []string) string {
 // differ is the first tag the two runs disagree on after a scan, "" for none.
 func differ(naut, ctl []map[string]string) string {
 	for s := range naut {
-		for _, tag := range []string{"A", "Kq", "Y", "C"} {
+		for _, tag := range []string{"A", "B", "Kq", "Y", "C"} {
 			if naut[s][tag] != ctl[s][tag] {
 				return fmt.Sprintf("scan %d: %s is %s in nautilus, %s on the controller", s+1, tag, naut[s][tag], ctl[s][tag])
 			}
@@ -135,11 +146,11 @@ func (h *scanHost) WriteGlobal(name string, v ir.Value) error { h.vals[name] = v
 func (h *scanHost) NowMs() int64                              { return h.now }
 
 // runRungs runs Logix rungs the way the controller does, for the
-// instructions the tests write (contacts, coils, GRT, MOVE, CTU, RES), a
-// scan per element of scans, and gives the tags the scans set or a coil or
-// a MOVE writes, after each scan. A counter counts when its rung goes true
-// (its CU bit was off) and its DN is ACC >= PRE; RES clears ACC and its
-// bits.
+// instructions the tests write (contacts, coils, GRT, MOVE, CLR, CTU, RES),
+// a scan per element of scans, and gives the tags the scans set or a coil
+// or a MOVE writes, after each scan. A counter counts when its rung goes
+// true (its CU bit was off) and its DN is ACC >= PRE; RES clears ACC and its
+// bits, CU among them (as an Echo run of the controller showed).
 func runRungs(t *testing.T, rungs []string, pre map[string]int, scans []map[string]ir.Value) []map[string]string {
 	t.Helper()
 	bits, ints := map[string]bool{}, map[string]int{}
@@ -174,6 +185,14 @@ func runRungs(t *testing.T, rungs []string, pre map[string]int, scans []map[stri
 				in = in && val(a[0]) > val(a[1])
 			case "OTE":
 				bits[a[0]], shown[a[0]] = in, true
+			case "OTU":
+				if in {
+					bits[a[0]] = false
+				}
+			case "CLR":
+				if in {
+					ints[a[0]] = 0
+				}
 			case "MOVE", "MOV":
 				if in {
 					ints[a[1]], shown[a[1]] = val(a[0]), true

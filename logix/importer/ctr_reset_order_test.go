@@ -60,8 +60,8 @@ func TestResetOrderNotFolded(t *testing.T) {
 	}{
 		{"a counter reset by its own done bit", []string{"XIC(A)CTU(K,?,?);", "XIC(K.DN)RES(K);"},
 			[]string{"A K:CTU(PV := 3)\n", "not imported (RES: the reset of counter K reads K.DN after CTU(K,?,?) writes it, where nautilus's R pin would read it at the CTU, before the count: the controller resets in the scan that writes it, nautilus a scan later; bind R := on the CTU by hand where a reset one scan later is right"}, false, false},
-		{"a counter reset by its own done bit after its continuation", []string{"XIC(A)CTU(K,?,?);", "XIC(K.DN)OTE(Y);", "XIC(K.DN)RES(K);"},
-			[]string{"A K:CTU(PV := 3) ( Y )\n", "the reset of counter K reads K.DN after"}, false, false},
+		{"a counter reset after its continuation", []string{"XIC(A)CTU(K,?,?);", "XIC(K.DN)OTE(Y);", "XIC(K.DN)RES(K);"},
+			[]string{"A K:CTU(PV := 3) ( Y )\n", "the reset of counter K is not on the rung right after its CTU on rung 0"}, false, false},
 		{"a resettable timer read ahead of its TON", []string{"XIC(X)RES(T1);", "XIO(T1.DN)TON(T1,?,?)XIC(T1.DN)OTE(Y);"},
 			[]string{"/T1.Q T1:TON(PT := T#1S) ( Y )", "not imported (RES: the rungs that run timer T1 read it ahead of its TON, after this reset, where nautilus's Reset pin would reset it at the TON, after that read; give that read a tag set on a rung before this reset, here or by hand in nautilus"}, false, false},
 		{"a timer's preset read ahead of it", []string{"MOVE(i,T1.PRE);", "XIC(A)GT(T1.PRE,2)TON(T1,?,?);"},

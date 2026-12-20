@@ -22,13 +22,13 @@ func TestCopyAndPresetFoldsKeepTheScanOrder(t *testing.T) {
 		not      string // in no line of it
 		complete bool
 	}{
-		{"a continuation reads the copy's target", []string{"XIC(a)CTU(k,?,?);", "XIC(k.DN)XIC(x)OTE(y);", "XIC(b)RES(k);", "XIC(k.DN)OTE(x);"},
+		{"a continuation reads the copy's target", []string{"XIC(a)CTU(k,?,?);", "XIC(b)RES(k);", "XIC(k.DN)XIC(x)OTE(y);", "XIC(k.DN)OTE(x);"},
 			"k.Q ( x )", "Q => x", true},
-		{"a continuation writes the copy's target", []string{"XIC(a)CTU(k,?,?);", "XIC(k.DN)OTE(x);", "XIC(b)RES(k);", "XIC(k.DN)OTE(x);"},
+		{"a continuation writes the copy's target", []string{"XIC(a)CTU(k,?,?);", "XIC(b)RES(k);", "XIC(k.DN)XIC(z)OTE(x);", "XIC(k.DN)OTE(x);"},
 			"k.Q ( x )", "Q => x", true},
 		// the copy folds only right behind the reset, as before: a
 		// continuation between keeps it a rung, whatever it names
-		{"a continuation names another tag", []string{"XIC(a)CTU(k,?,?);", "XIC(k.DN)XIC(z)OTE(y);", "XIC(b)RES(k);", "XIC(k.DN)OTE(x);"},
+		{"a continuation names another tag", []string{"XIC(a)CTU(k,?,?);", "XIC(b)RES(k);", "XIC(k.DN)XIC(z)OTE(y);", "XIC(k.DN)OTE(x);"},
 			"k.Q ( x )", "Q => x", true},
 		{"the reset reads the copy's target: the call's own input", []string{"XIC(a)CTU(k,?,?);", "XIC(b)XIC(x)RES(k);", "XIC(k.DN)OTE(x);"},
 			"a k:CTU(PV := 5, R := AND(b, x), Q => x)", "", true},

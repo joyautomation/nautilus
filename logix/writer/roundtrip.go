@@ -211,16 +211,23 @@ func (c *cmp) rung(r ld.Rung, notes string) {
 		}
 	}
 	for _, rs := range c.resets {
-		ref, inst, _ := strings.Cut(rs, "|")
-		hr, ok := c.take(r.Name)
-		if !ok {
-			return
-		}
-		if len(hr.Elements) != 2 || len(hr.Coils) != 0 ||
-			hr.Elements[0].Kind != "contact" || hr.Elements[0].Ref != ref || hr.Elements[0].Neg ||
-			hr.Elements[1].Kind != "fn" || hr.Elements[1].Fn != "RES" || hr.Elements[1].Args != inst {
-			c.problemf(r.Name, "expected the reset rung XIC(%s)RES(%s), got %+v / %+v", ref, inst, hr.Elements, hr.Coils)
-		}
+		c.resetRung(r, rs)
+	}
+}
+
+// resetRung matches the next rung against a counter's reset rs, "ref|inst":
+// XIC(ref) and CLR(inst.ACC)OTU(inst.DN), or RES(inst) (reset: RES).
+func (c *cmp) resetRung(r ld.Rung, rs string) {
+	ref, inst, _ := strings.Cut(rs, "|")
+	hr, ok := c.take(r.Name)
+	if !ok {
+		return
+	}
+	e, k := hr.Elements, hr.Coils
+	res := len(e) == 2 && len(k) == 0 && e[1].Kind == "fn" && e[1].Fn == "RES" && e[1].Args == inst
+	clr := len(e) == 2 && len(k) == 1 && e[1].Kind == "fn" && e[1].Fn == "CLR" && e[1].Args == inst+".ACC" && k[0].Mode == "R" && k[0].Ref == inst+".DN"
+	if len(e) == 0 || e[0].Kind != "contact" || e[0].Ref != ref || e[0].Neg || !res && !clr {
+		c.problemf(r.Name, "expected the reset rung XIC(%s)CLR(%s.ACC)OTU(%s.DN), got %+v / %+v", ref, inst, inst, e, k)
 	}
 }
 
@@ -717,6 +724,14 @@ func (c *cmp) series(r ld.Rung, elems []ld.Element, top, noCoils bool) {
 				}
 				if len(c.got[c.pos-1].Coils) != 0 {
 					c.problemf(r.Name, "a %s's rung should carry no coils", typ)
+				}
+				// a counter's reset rung comes right after its rung
+				for i, rs := range c.resets {
+					if strings.HasSuffix(rs, "|"+l5x.LogixName(e.Inst)) {
+						c.resetRung(r, rs)
+						c.resets = append(c.resets[:i], c.resets[i+1:]...)
+						break
+					}
 				}
 				nr, ok := c.take(r.Name)
 				if !ok {

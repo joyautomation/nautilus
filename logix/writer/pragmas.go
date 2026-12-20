@@ -2,9 +2,12 @@ package writer
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
+	"github.com/joyautomation/nautilus/lang/ld"
 	"github.com/joyautomation/nautilus/logix/pragma"
 )
 
@@ -106,3 +109,44 @@ func (lw *lowered) aoiPragma(src, name string) (pragma.Found, bool) {
 }
 
 func boolText(b bool) string { return fmt.Sprint(b) }
+
+// takeReset takes a CTU instance's reset: RES (resetRES) off its pragma f
+// and reports whether f states anything else. On another type the key
+// stays, for checkPragmaFor to refuse.
+func (lw *lowered) takeReset(f *pragma.Found, v ld.VarDecl) bool {
+	if !f.ResetRES || !strings.EqualFold(pragElemType(v.Type), "CTU") {
+		return true
+	}
+	if lw.resetRES == nil {
+		lw.resetRES = map[string]int{}
+	}
+	lw.resetRES[strings.ToLower(v.Name)] = v.Line
+	f.Keys = slices.DeleteFunc(f.Keys, func(k string) bool { return k == "reset" })
+	return len(f.Keys) > 0
+}
+
+// hasResetRES reports that counter base's pragma says reset: RES.
+func (lw *lowered) hasResetRES(base string) bool {
+	_, ok := lw.resetRES[strings.ToLower(base)]
+	return ok
+}
+
+// checkResetBound, after the rungs, warns of a reset: RES whose counter no
+// rung resets (its R := gone): the pragma has nothing to write.
+func (lw *lowered) checkResetBound() {
+	top := lw.top()
+	for _, name := range slices.Sorted(maps.Keys(lw.resetRES)) {
+		line := lw.resetRES[name]
+		if line < 0 || lw.opts.Quiet[ruleResetUnused] || allowed(lw.allows, ruleResetUnused, line) {
+			continue
+		}
+		msg := fmt.Sprintf("%s: @logix reset: RES, but no rung binds its R: the pragma has nothing to write; remove it", name)
+		if lw != top {
+			msg, line = fmt.Sprintf("block %s, line %d of its source: %s", lw.opts.Program, line, msg), 0
+		}
+		top.warns = append(top.warns, Diag{Rule: ruleResetUnused, Line: line, Message: msg})
+		if top.opts.Warn != nil {
+			top.opts.Warn(tagged(ruleResetUnused, msg))
+		}
+	}
+}
