@@ -266,6 +266,24 @@ Analog_Input : STRUCT
 END_STRUCT;
 ```
 
+### Letting an AI assistant work the chain
+
+An assistant in your editor can read the controller and tell you what differs, and
+it cannot send anything. `naut agents` gives a project with `target: logix:` three
+tasks in `.vscode/tasks.json`: `naut logix pull --project . --json`, a diff of the
+project against a fresh upload (`naut logix diff --project . --json`), and the
+deploy plan (`naut logix deploy .`, no flag, which prints what would be sent and
+sends nothing). The same three steps are the extension's commands
+*Read Controller into Project*, *Compare Project with Logix Controller* and
+*Plan Online Edit / Download*; called with `executeCommand` they return the report
+the command shows, as plain data.
+
+No task or command carries `--online`, `--download`, `--yes`, `--confirm` or a
+plan token. Sending stays a person's step, after reading the plan. A
+`tasks.json` you already have is never changed: `naut agents` says it kept it, and
+the three tasks are yours to copy from naut's `templates/agents/logix-tasks.json`.
+The project's AGENTS.md names the same chain.
+
 ### The Logix view, in your editor
 
 Open an `.L5X` and the **Logix** view in the nautilus side bar shows the
