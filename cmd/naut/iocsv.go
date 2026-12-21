@@ -10,6 +10,7 @@ import (
 
 	"github.com/joyautomation/nautilus/internal/iolist"
 	"github.com/joyautomation/nautilus/internal/project"
+	"github.com/joyautomation/nautilus/internal/xlsxtab"
 	"github.com/joyautomation/nautilus/iobind"
 )
 
@@ -29,13 +30,48 @@ func ioListFile(dir, manifest string) (rel, abs string, raw []byte, err error) {
 	return rel, abs, raw, err
 }
 
+// isXLSX says a file is an Excel workbook by its extension.
+func isXLSX(name string) bool { return strings.EqualFold(filepath.Ext(name), ".xlsx") }
+
+// tableFile encodes CSV text for a file name: as is, or as an xlsx
+// workbook with the table on a sheet called sheet, when name ends .xlsx.
+func tableFile(name, sheet string, csvText []byte) ([]byte, error) {
+	if !isXLSX(name) {
+		return csvText, nil
+	}
+	rows, err := xlsxtab.FromCSV(csvText)
+	if err != nil {
+		return nil, err
+	}
+	return xlsxtab.Write(sheet, rows)
+}
+
+// readTable reads an import file as CSV text: a .xlsx file is converted
+// (the sheet named "io", else the first), so the merge rules are the CSV's.
+func readTable(name string, stderr io.Writer) ([]byte, error) {
+	data, err := os.ReadFile(name)
+	// a workbook by its extension or by its first bytes: never parse a zip
+	// or an old .xls as CSV
+	if err != nil || !(isXLSX(name) || xlsxtab.Sniff(data)) {
+		return data, err
+	}
+	sh, err := xlsxtab.Read(data, "io")
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	for _, n := range sh.Notes {
+		fmt.Fprintf(stderr, "naut io import: %s\n", n)
+	}
+	return xlsxtab.ToCSV(sh.Rows)
+}
+
 func ioExport(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("naut io export", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dir := fs.String("project", ".", "the project directory")
 	manifest := fs.String("m", "", manifestFlagUsage)
-	out := fs.String("o", "", "the CSV file to write (default stdout)")
-	mods := fs.String("modules", "", "also write the modules to this CSV file")
+	out := fs.String("o", "", "the file to write: CSV, or an Excel workbook when it ends .xlsx (default CSV on stdout)")
+	mods := fs.String("modules", "", "also write the modules to this file (CSV or .xlsx)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -51,12 +87,18 @@ func ioExport(args []string, stdout, stderr io.Writer) int {
 	}
 	if *out == "" {
 		stdout.Write(data)
-	} else if err := os.WriteFile(*out, data, 0o644); err != nil {
+	} else if data, err = tableFile(*out, "io", data); err == nil {
+		err = os.WriteFile(*out, data, 0o644)
+	}
+	if err != nil {
 		fmt.Fprintf(stderr, "naut io export: %v\n", err)
 		return 1
 	}
 	if *mods != "" {
 		md, err := iolist.ExportModulesCSV(raw)
+		if err == nil {
+			md, err = tableFile(*mods, "modules", md)
+		}
 		if err == nil {
 			err = os.WriteFile(*mods, md, 0o644)
 		}
@@ -65,7 +107,7 @@ func ioExport(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
-	fmt.Fprintln(stderr, "naut io export: comments in the YAML do not survive into a CSV; io.yaml stays the source (naut io import merges edits back)")
+	fmt.Fprintln(stderr, "naut io export: comments in the YAML do not survive into a CSV or workbook; io.yaml stays the source (naut io import merges edits back)")
 	return 0
 }
 
@@ -80,10 +122,10 @@ func ioImport(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if fl.NArg() != 1 {
-		fmt.Fprintln(stderr, "naut io import: give one CSV file")
+		fmt.Fprintln(stderr, "naut io import: give one CSV or .xlsx file")
 		return 2
 	}
-	data, err := os.ReadFile(fl.Arg(0))
+	data, err := readTable(fl.Arg(0), stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "naut io import: %v\n", err)
 		return 1

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/joyautomation/nautilus/internal/xlsxtab"
 )
 
 const ioCommented = `# Wet-well I/O list, reviewed by Dana.
@@ -456,5 +458,105 @@ func TestIOImportCommentsAndWrite(t *testing.T) {
 	}
 	if !strings.Contains(out, "comment lost: # note about it") {
 		t.Errorf("the fallback dropped a comment without saying:\n%s", out)
+	}
+}
+
+// xlsx: the same table in a workbook, through the same merge.
+func TestIOXLSXRoundTrip(t *testing.T) {
+	dir := csvProject(t)
+	x := filepath.Join(t.TempDir(), "io-list.xlsx")
+	mx := filepath.Join(t.TempDir(), "modules.xlsx")
+	if code, _, errs := ioRun(t, "export", "--project", dir, "-o", x, "-modules", mx); code != 0 {
+		t.Fatalf("export exit %d: %s", code, errs)
+	}
+	if b, _ := os.ReadFile(x); !bytes.HasPrefix(b, []byte("PK")) {
+		t.Fatalf("export -o .xlsx did not write a workbook")
+	}
+	// export then import: the same list, nothing written
+	code, out, errs := ioRun(t, "import", "--project", dir, x)
+	if code != 0 || !strings.Contains(out, "nothing to write") {
+		t.Fatalf("import of its own export: %d\n%s%s", code, out, errs)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "io.yaml")); string(got) != ioCommented {
+		t.Errorf("io.yaml changed:\n%s", got)
+	}
+	// and the workbook holds the CSV's cells (trailing empty cells aside)
+	want, err := xlsxtab.FromCSV([]byte(exportCSV(t, dir)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(x)
+	sh, err := xlsxtab.Read(b, "io")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sh.Rows) != len(want) {
+		t.Fatalf("%d rows, want %d", len(sh.Rows), len(want))
+	}
+	for i, row := range want {
+		for len(row) > 0 && row[len(row)-1] == "" {
+			row = row[:len(row)-1]
+		}
+		if strings.Join(sh.Rows[i], "\x00") != strings.Join(row, "\x00") {
+			t.Errorf("row %d: %q, want %q", i, sh.Rows[i], row)
+		}
+	}
+}
+
+// A sheet a person edited in LibreOffice: columns reordered, a blank row, a
+// number in a text column.
+func TestIOXLSXEditedByAPerson(t *testing.T) {
+	dir := csvProject(t)
+	src, err := os.ReadFile("../../internal/xlsxtab/testdata/libreoffice-edited.xlsx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(t.TempDir(), "edited.xlsx")
+	os.WriteFile(f, src, 0o644)
+	code, out, errs := ioRun(t, "import", "--project", dir, f)
+	if code != 0 {
+		t.Fatalf("exit %d\n%s%s", code, out, errs)
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "io.yaml"))
+	if !strings.Contains(string(got), "desc: \"42\"") && !strings.Contains(string(got), "desc: '42'") && !strings.Contains(string(got), "desc: 42") {
+		t.Errorf("the number in desc did not arrive as text:\n%s", got)
+	}
+	if !strings.Contains(string(got), "# Level transmitter, calibrated 2026-11.") {
+		t.Errorf("a comment was lost:\n%s", got)
+	}
+}
+
+func TestIOXLSXRefuses(t *testing.T) {
+	dir := csvProject(t)
+	for name, body := range map[string]string{"a csv named .xlsx": "signal,at\n"} {
+		f := filepath.Join(t.TempDir(), "bad.xlsx")
+		os.WriteFile(f, []byte(body), 0o644)
+		code, _, errs := ioRun(t, "import", "--project", dir, f)
+		if code == 0 || !strings.Contains(errs, "not an .xlsx file") {
+			t.Errorf("%s: exit %d, %s", name, code, errs)
+		}
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "io.yaml")); string(got) != ioCommented {
+		t.Errorf("a refused import wrote io.yaml")
+	}
+}
+
+// The bytes decide, not the name: a workbook called .csv is read as one, and
+// an old .xls gets the save-as message rather than a CSV parse error.
+func TestIOImportSniffsWorkbooks(t *testing.T) {
+	dir := csvProject(t)
+	src, err := os.ReadFile("../../internal/xlsxtab/testdata/libreoffice-edited.xlsx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(t.TempDir(), "list.csv")
+	os.WriteFile(f, src, 0o644)
+	if code, out, errs := ioRun(t, "import", "--project", dir, f); code != 0 {
+		t.Fatalf("zip named .csv: exit %d\n%s%s", code, out, errs)
+	}
+	os.WriteFile(f, []byte("\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1 old"), 0o644)
+	code, _, errs := ioRun(t, "import", "--project", dir, f)
+	if code == 0 || !strings.Contains(errs, "old .xls") {
+		t.Errorf("ole: exit %d %s", code, errs)
 	}
 }

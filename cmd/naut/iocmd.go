@@ -24,8 +24,8 @@ const ioUsage = `naut io — the I/O list (#1706, docs/design/io-list.md)
 Usage:
   naut io render [--project dir] [-m field.yaml]
   naut io render [--project dir] [-m field.yaml] -modbus <modules> [-o modbus_manifest.yaml]
-  naut io export [--project dir] [-m field.yaml] [-o io-list.csv] [-modules modules.csv]
-  naut io import [--project dir] [-m field.yaml] [-dry-run] [-prune] <io-list.csv>
+  naut io export [--project dir] [-m field.yaml] [-o io-list.csv|io-list.xlsx] [-modules modules.csv]
+  naut io import [--project dir] [-m field.yaml] [-dry-run] [-prune] <io-list.csv|io-list.xlsx>
 
 render prints what the manifest's io-list: derives: the tag each row
 declares and its role, each module's driver source and the binding each row

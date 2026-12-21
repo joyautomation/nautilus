@@ -439,12 +439,13 @@ var (
 		module + "/auth/users",         // the user store (argon2, blake2b)
 		"golang.org/x/crypto/argon2",
 		"golang.org/x/crypto/blake2b",
-		module + "/notes",           // operator notes store
-		module + "/oplog",           // the replicated operator log (notes, shift log, alarm intent); the playground keeps those local: server/oplog_js.go
-		module + "/checkout",        // the I/O checkout (#719): controller-only, mounted by cmd/naut
-		module + "/internal/report", // naut report (#1600): the CLI's, never the playground's
-		module + "/siemens/live",    // the siemens field driver (#1500); the playground simulates it (project_js.go)
-		module + "/siemens/webapi",  // ... and its Web API client
+		module + "/notes",            // operator notes store
+		module + "/oplog",            // the replicated operator log (notes, shift log, alarm intent); the playground keeps those local: server/oplog_js.go
+		module + "/internal/xlsxtab", // xlsx for the I/O list (naut io export/import): the CLI's, never the playground's
+		module + "/checkout",         // the I/O checkout (#719): controller-only, mounted by cmd/naut
+		module + "/internal/report",  // naut report (#1600): the CLI's, never the playground's
+		module + "/siemens/live",     // the siemens field driver (#1500); the playground simulates it (project_js.go)
+		module + "/siemens/webapi",   // ... and its Web API client
 		"html/template",
 		"github.com/lib/pq", // the Postgres driver
 		"database/sql",

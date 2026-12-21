@@ -365,8 +365,13 @@ The round trip:
   are added and changed rows updated. Rows the CSV lacks are listed and kept,
   unless `-prune` is given. It prints what it did and never deletes silently.
   It refuses unknown columns, naming the known ones.
-- **xlsx is a later slice.** It adds a dependency, and naut-lead is asking James
-  whether engineers need it sooner.
+- **xlsx** is the same table in a workbook: a file name ending `.xlsx` on
+  `export -o` and on `import`. It goes through the CSV path, so the columns,
+  merge, `-prune`, lost comments and the atomic write are the same code. The
+  reader (`internal/xlsxtab`, standard library only) takes the sheet named
+  `io`, else the first, and refuses merged cells, a formula with no saved
+  value, an error cell and a date cell, naming the cell; a number cell becomes
+  its text (`5`, not `5.0`).
 
 ## 9. The plant
 

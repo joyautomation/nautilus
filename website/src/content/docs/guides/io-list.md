@@ -260,6 +260,17 @@ naut io import -dry-run io-list.csv      # what would change, nothing written
 naut io import io-list.csv               # merge it into io.yaml
 ```
 
+Engineers who swap lists as Excel files can use a name ending `.xlsx` in
+place of the CSV, on both commands (`naut io export -o io-list.xlsx`,
+`naut io import io-list.xlsx`). It is the same table and the same merge: the
+columns, `-prune`, `comment lost` and the dry run behave as for CSV. Import
+reads the sheet named `io`, else the first one, and says which others it
+ignored. People edit these files, so reordered columns, blank rows and a number
+typed into a text column (`42` in `desc`) are fine. It refuses what it cannot
+read faithfully, naming the cell: merged cells, a formula with no saved value
+(open the file, save it, import again), an error value, or a date. Format
+those cells as text.
+
 Comments in the YAML do not survive into the CSV. Import merges by `signal`
 (by `at` for a spare): new rows are added, changed rows are edited in place,
 so the file's comments stay, and untouched rows keep their bytes. A row the
