@@ -1288,17 +1288,12 @@ func TestIOKeptRefusesAMixedVersionPair(t *testing.T) {
 	}
 }
 
-// #1013, the Kubernetes Lease mode: its replicas exchange no hello, so
-// this build cannot see whether every replica keeps a live I/O apply. One
-// on v0.22.0 or older does not: if it took over it would run the
-// manifest's addresses and its next save would clear what was kept. So a
-// live apply in Lease mode is refused at validate (kept), naming why and
-// what to do, while a pair whose peer said keeps-live-io still validates.
-//
-// Pinned (RELEASING.md, "#1013"): the refusal stays through the first
-// release that keeps a live apply, and is lifted only in the release after
-// it, when no replica a rolling upgrade can pair it with predates it.
-func TestIOKeptRefusesLeaseMode(t *testing.T) {
+// #1013, the Kubernetes Lease mode: its replicas exchange no hello. v0.24.0
+// lifted the refusal of a live apply there: every replica a rolling upgrade
+// can pair with this build is v0.23.0 or later, which keeps a live apply.
+// A Lease-mode project with a retain store validates, as a pair whose peer
+// keeps a live apply does.
+func TestIOKeptLeaseModeValidates(t *testing.T) {
 	s1, s2, s3 := newSlave(t, 4), newSlave(t, 7), newSlave(t, 9)
 	files := ioFiles(slavePort(s1), slavePort(s2), "")
 	stage := func(r *keepRig) *IOValidation {
@@ -1308,9 +1303,8 @@ func TestIOKeptRefusesLeaseMode(t *testing.T) {
 	lease := startKeepRig(t, files, keepOpts{store: &memStore{}, leaseMode: true, prep: func(io *IOConfig) {
 		io.KeepStore = "configmap"
 	}})
-	v := stage(lease)
-	if v.Valid || fmt.Sprint(failed(v)) != "[kept]" || !strings.Contains(fmt.Sprint(v), "Kubernetes Lease") || !strings.Contains(fmt.Sprint(v), "deploy the change") {
-		t.Fatalf("a live apply in Lease mode: failed %v; want kept, naming the Lease mode and to deploy instead (lift this only per RELEASING.md, #1013)\n%+v", failed(v), v)
+	if v := stage(lease); !v.Valid {
+		t.Fatalf("a live apply in Lease mode with a retain store: failed %v; want it to validate", failed(v))
 	}
 	pair := startKeepRig(t, files, keepOpts{store: &memStore{}, redundant: true, prep: func(io *IOConfig) {
 		io.KeepStore = "configmap"
@@ -1321,10 +1315,9 @@ func TestIOKeptRefusesLeaseMode(t *testing.T) {
 	}
 }
 
-// #1013: the Lease-mode refusal is on the apply only. A Lease-mode replica
-// on this build still follows and, taking over, runs a state kept in the
-// store (one a later release's apply, or a pair-shaped rig here, kept):
-// the lift of the refusal depends on it.
+// #1013: a Lease-mode replica on this build follows and, taking over, runs
+// a state kept in the store (one a live apply, or a pair-shaped rig here,
+// kept).
 func TestIOKeptLeaseModeStillRunsAKeptState(t *testing.T) {
 	shortFollow(t)
 	s1, s2, s3 := newSlave(t, 4), newSlave(t, 7), newSlave(t, 9)

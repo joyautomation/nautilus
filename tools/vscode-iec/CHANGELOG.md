@@ -3,7 +3,10 @@
 All notable changes to the **nautilus IEC 61131-3** extension are documented
 here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.21.5] - 2026-12-21
+
+Works with naut v0.24.0, which this release needs for everything below that says "needs a naut newer
+than 0.23"; with naut v0.23.x those entries do not apply and the rest works as in 0.21.4.
 
 ### Added
 

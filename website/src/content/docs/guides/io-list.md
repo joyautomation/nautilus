@@ -3,10 +3,6 @@ title: The I/O list
 description: List every field signal once in io.yaml, with the module it is wired to and the tag programs read; nautilus declares the tags and binds them to the driver.
 ---
 
-:::note[Not in a release yet]
-The I/O list is on `main` and ships in v0.24. The v0.23 releases (v0.23.0, v0.23.1) do not have it, and neither do the VS Code extension and CLI you install today. Build `naut` from `main` to try it.
-:::
-
 An **I/O list** is the table every control project starts from: one row per
 field signal, saying what it is, which module and channel it is wired to,
 and its range. In nautilus it is a file, `io.yaml`, and it does the work as

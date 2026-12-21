@@ -51,9 +51,9 @@ its first scan. On a project with `redundancy:` an apply without `retain:` is
 refused. Live applies are refused while a restart or takeover is still
 re-applying, and during a rolling upgrade of a pair make none until both
 controllers run the new build. Under the Kubernetes Lease (`redundancy:`
-without `peers:`) a live apply is refused for now, since its replicas
-cannot check that the others keep it: deploy the change instead (see the
-[HTTP API guide](/guides/http-api/)).
+without `peers:`) the replicas cannot check that the others keep a live
+apply: coming from v0.22.0 or older, deploy the change instead until every
+replica runs this build (see the [HTTP API guide](/guides/http-api/)).
 
 ## Forms instead of curl
 
