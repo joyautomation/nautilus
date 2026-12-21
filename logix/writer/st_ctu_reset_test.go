@@ -70,6 +70,8 @@ func TestSTCounterResetDoesNotRecount(t *testing.T) {
 		"k(CU := A, R := B, PV := 3);\nY := k.Q;\nC := k.CV;",
 		// a call some scans skip, and one that leaves R out after one that passed it
 		"IF En THEN\n  k(CU := A, R := B, PV := 2);\nELSE\n  k(CU := A, PV := 2);\nEND_IF;\nY := k.Q;\nC := k.CV;",
+		// a call some scans skip
+		"IF En THEN\n  k(CU := A, R := B, PV := 2);\nEND_IF;\nY := k.Q;\nC := k.CV;",
 		// R read from the counter's own Q: read before either call
 		"k(CU := A, R := k.Q AND B, PV := 1);\nY := k.Q;\nC := k.CV;",
 	} {
@@ -124,5 +126,14 @@ func TestSTCounterCUWriteRefused(t *testing.T) {
 		if got != c.refused {
 			t.Errorf("%q: refused %v, want %v (%v)", c.body, got, c.refused, diags)
 		}
+	}
+	// the same in a user block's body, written as an Add-On Instruction
+	lib := "FUNCTION_BLOCK Cnt\nVAR_INPUT A, B : BOOL; END_VAR\nVAR k : CTU; END_VAR\nk.CU := A;\nk(R := B, PV := 3);\nEND_FUNCTION_BLOCK\n"
+	diags, err := CheckST("PROGRAM P\nVAR X, Z : BOOL; c : Cnt; END_VAR\nc(A := X, B := Z);\nEND_PROGRAM\n", lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(fmt.Sprint(diags), "k.CU: written outside a call of k") {
+		t.Errorf("a user block's k.CU write is not refused: %v", diags)
 	}
 }

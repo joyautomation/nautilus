@@ -724,29 +724,29 @@ func (w *stWriter) call(c *st.CallExpr, depth int) {
 // checkCounterCU refuses k.CU written outside a call of k, a CTU some call
 // resets: the call's undo of a recount reads k.CUEnable as k's last CU.
 func (lw *lowered) checkCounterCU(stmts []st.Statement) {
-	resets, writes := map[string]bool{}, map[string]int{}
-	cuWrite := func(e st.Expression, line int) {
+	resets, writes := map[string]bool{}, []st.IdentExpr{} // the counters written, in source order
+	cuWrite := func(e st.Expression, pos st.Pos) {
 		if m, ok := e.(*st.MemberExpr); ok && strings.EqualFold(m.Member, "CU") {
 			if id, ok := m.Object.(*st.IdentExpr); ok {
-				writes[strings.ToLower(id.Name)] = line
+				writes = append(writes, st.IdentExpr{Name: strings.ToLower(id.Name), Pos: pos})
 			}
 		}
 	}
 	(&useWalker{note: func(string, st.Pos) {}, each: func(s st.Statement) {
 		switch v := s.(type) {
 		case *st.AssignStmt:
-			cuWrite(v.TargetExpr, v.Pos.Line)
+			cuWrite(v.TargetExpr, v.Pos)
 		case *st.CallStmt:
 			k := strings.ToLower(v.Call.Name)
 			resets[k] = resets[k] || slices.ContainsFunc(v.Call.NamedArgs, func(a st.NamedArg) bool { return strings.EqualFold(a.Name, "R") })
 			for _, b := range v.Call.OutputBindings {
-				cuWrite(b.Target, b.Pos.Line)
+				cuWrite(b.Target, b.Pos)
 			}
 		}
 	}}).stmts(stmts)
-	for name, line := range writes {
-		if v, ok := lw.vars[name]; ok && resets[name] && strings.EqualFold(strings.TrimSpace(v.Type), "CTU") {
-			lw.diag(ruleFBPin, line, "", "%s.CU: written outside a call of %s, which a call resets (R :=); the Logix counter undoes the recount of a CU held through the reset only from the CU of its last call: pass CU in the call (%s(CU := x, R := r))", v.Name, v.Name, v.Name)
+	for _, k := range writes {
+		if v, ok := lw.vars[k.Name]; ok && resets[k.Name] && strings.EqualFold(strings.TrimSpace(v.Type), "CTU") {
+			lw.diag(ruleFBPin, k.Pos.Line, "", "%s.CU: written outside a call of %s, which a call resets (R :=); the Logix counter undoes the recount of a CU held through the reset only from the CU of its last call: pass CU in the call (%s(CU := x, R := r))", v.Name, v.Name, v.Name)
 		}
 	}
 }
