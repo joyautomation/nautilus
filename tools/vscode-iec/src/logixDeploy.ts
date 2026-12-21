@@ -47,6 +47,7 @@ import {
   readDeployStream,
   refusalButtons,
   runOnlineEdit,
+  runPlanOnly,
   serveCliArgs,
   SHOW_OUTPUT,
 } from "./logixDeployLogic";
@@ -209,6 +210,42 @@ export class LogixDeploy implements vscode.Disposable {
       // nautilus.confirmControllerWrites says.
       ask: async (c) => vscode.window.showQuickPick([c.no, c.yes], { title: c.title, ignoreFocusOut: true }),
       push: (token, routine) => this.pushPlan(info, pushed, token, routine),
+    });
+  }
+
+  /** The plan alone, for an online edit or a download: the plan modes
+   * only, shown beside the editor. It asks nothing and sends nothing, and
+   * keeps no plan token. */
+  async plan(): Promise<void> {
+    const kind = (await vscode.window.showQuickPick(["online edit", "download"], { title: "Plan which? (nothing is sent)", ignoreFocusOut: true })) as "online edit" | "download" | undefined;
+    if (!kind) return;
+    const prog = await this.online.programForLogix(kind === "download" ? "plan a download" : "plan an online edit");
+    if (!prog) return;
+    const info = await this.logixInfo(prog.dir, kind === "download" ? "a download plan" : "an online edit plan", kind === "download" ? "" : prog.pou);
+    if (!info) return;
+    let planProg: LogixProgram = prog;
+    await runPlanOnly(kind, info, prog.programFile, runtimeUrl(), {
+      plan: async (mode) => {
+        if (mode === "online-plan") {
+          const saved = await this.savedForPlan(prog.dir);
+          if (!saved) return undefined;
+          const again = saved === "saved" ? await this.online.programForLogix("plan an online edit") : prog;
+          if (!again) return undefined;
+          planProg = again;
+        }
+        const resetValues = vscode.workspace.getConfiguration("nautilus").get<boolean>("logix.resetValuesOnDownload", false);
+        const planned = await this.send(mode, info, planProg, mode === "plan" ? { resetValues } : {}, mode === "plan" ? "download plan" : "online edit plan");
+        if (planned === undefined && this.running) return undefined;
+        if (planned?.event === "done" && planned.plan) return planned;
+        await this.failed(mode, planned, {});
+        return undefined;
+      },
+      show: async (content, lines) => {
+        for (const l of lines) this.out.appendLine("  " + l);
+        const doc = await vscode.workspace.openTextDocument({ content, language: "plaintext" });
+        await vscode.window.showTextDocument(doc, { preview: true, preserveFocus: true, viewColumn: vscode.ViewColumn.Beside });
+      },
+      error: (m) => void notifyError(m),
     });
   }
 

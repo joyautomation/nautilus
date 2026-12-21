@@ -284,6 +284,10 @@
         "icon": "$(desktop-download)"
       },
       {
+        "command": "nautilus.logix.plan",
+        "title": "nautilus: Plan Online Edit / Download"
+      },
+      {
         "command": "nautilus.logix.compare",
         "title": "nautilus: Compare Project with Logix Controller"
       },
@@ -827,6 +831,10 @@
         {
           "command": "nautilus.logix.download",
           "when": "!isWeb"
+        },
+        {
+          "command": "nautilus.logix.plan",
+          "when": "!isWeb && nautilus.logixTarget"
         },
         {
           "command": "nautilus.logix.compare",

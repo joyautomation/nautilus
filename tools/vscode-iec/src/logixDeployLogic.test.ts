@@ -32,6 +32,7 @@ import {
   shellLine,
   unsavedInProject,
   runOnlineEdit,
+  runPlanOnly,
   type DeployEvent,
   type LogixInfo,
 } from "./logixDeployLogic";
@@ -474,4 +475,37 @@ test("a push without a plan is refused in words that offer no way to send", () =
 test("the summary of a recorded routine's edit names the base to commit", () => {
   const msg = doneSummary("online", RECORDED, { event: "done", applied: "online edit", verified: true, mode: "Run", elapsedMs: 130_000 });
   assert.match(msg, /commit the file and logix-base\.json to keep it/);
+});
+
+// Plan only: plan modes are the only requests, whatever the answer.
+
+async function planOnlyRun(kind: "online edit" | "download", info: LogixInfo, planned: Extract<DeployEvent, { event: "done" }> | undefined): Promise<{ modes: string[]; docs: string[]; errors: string[] }> {
+  const r = { modes: [] as string[], docs: [] as string[], errors: [] as string[] };
+  await runPlanOnly(kind, info, "Line_Calc.st", "http://x", {
+    plan: async (mode) => (r.modes.push(mode), planned),
+    show: async (doc) => void r.docs.push(doc),
+    error: (m) => void r.errors.push(m),
+  });
+  return r;
+}
+
+test("plan only asks for the online-plan or plan mode, shows the plan, and never sends", async () => {
+  const done = { event: "done" as const, lines: ["routines to replace:", "  Line/Calc"], plan: { token: "p1", routine: "Line/Calc" } };
+  const edit = await planOnlyRun("online edit", RECORDED, done);
+  assert.deepEqual(edit.modes, ["online-plan"]);
+  assert.match(edit.docs[0], /an online edit of Line\/Calc.*nothing has been sent/);
+  assert.deepEqual(edit.errors, []);
+  const dl = await planOnlyRun("download", { ...INFO, canDownload: true, canPlan: true }, { event: "done", lines: ["DOWNLOAD"], plan: { token: "d1", controller: "Skid" } });
+  assert.deepEqual(dl.modes, ["plan"]);
+  assert.match(dl.docs[0], /what downloading Line_Calc.st will do/);
+});
+
+test("plan only: a refused plan is shown and said, no other request follows; no plan means no request at all", async () => {
+  const refused = { event: "done" as const, lines: ["x"], plan: { token: "p1", routine: "Line/Calc", refused: "tags changed" } };
+  const r = await planOnlyRun("online edit", RECORDED, refused);
+  assert.deepEqual(r.modes, ["online-plan"]);
+  assert.match(r.errors[0], /would be refused — tags changed/);
+  assert.deepEqual((await planOnlyRun("online edit", INFO, undefined)).modes, []);
+  assert.deepEqual((await planOnlyRun("download", RECORDED, undefined)).modes, []);
+  assert.deepEqual((await planOnlyRun("download", INFO, undefined)).modes, []);
 });
