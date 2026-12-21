@@ -75,11 +75,14 @@ Exit 0 when there are no errors, 1 when there is at least one.
   machine's Chrome, Chromium or Edge. **The project's JavaScript runs in that
   browser.** By default the browser reaches only the page's own origin (the
   local server naut starts): a request to any other host, a second port on this
-  machine included, a `fetch`, an image or a WebSocket, is refused and said as
-  the warning `hmi/render-blocked`, once per host and page, naming the host and
-  never the URL. The browser's own background traffic (component updates, Safe
-  Browsing, metrics) is off. `--render-external` lifts the block for a screen
-  that needs a CDN or a font host; `check: disable: [hmi/render-blocked]` in
+  machine included, a `fetch`, an image, a WebSocket or a WebRTC
+  connection, is refused and said as the warning `hmi/render-blocked`, once per
+  host and page (the first 10 hosts, then one line for the rest), naming the
+  host (a `file:` or `ftp:` URL, which has none, by its scheme) and never the
+  URL. A worker's own requests are refused too but not said. The browser's own
+  background traffic (component updates, Safe Browsing, metrics) is off,
+  whatever else is set. `--render-external` lifts the block on the page's
+  requests, for a screen that needs a CDN or a font host; `check: disable: [hmi/render-blocked]` in
   `nautilus.yaml` silences the warning. This is a guard on the browser naut
   starts, not a sandbox: for a project you do not trust, run `naut check` in a
   sandbox too (below), or use `--render=false`.

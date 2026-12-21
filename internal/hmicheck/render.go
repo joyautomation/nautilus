@@ -296,18 +296,15 @@ func (b *browser) look(ctx context.Context, url, page string, v view) ([]Finding
 	var thrown []string
 	var blocked []string // hosts the page asked for and was refused, once each
 	refuse := func(raw string) {
-		u, err := neturl.Parse(raw)
-		if err != nil || u.Host == "" {
-			return
-		}
+		host := refusedName(raw)
 		mu.Lock()
 		defer mu.Unlock()
 		for _, h := range blocked {
-			if h == u.Host {
+			if h == host {
 				return
 			}
 		}
-		blocked = append(blocked, u.Host)
+		blocked = append(blocked, host)
 	}
 	loaded := make(chan struct{}, 1)
 	add := func(text string) {
@@ -434,7 +431,11 @@ func (b *browser) look(ctx context.Context, url, page string, v view) ([]Finding
 	for _, t := range thrown {
 		f(true, "throws: %s", t)
 	}
-	for _, h := range blocked {
+	for i, h := range blocked {
+		if i == maxBlockedHosts {
+			out = append(out, Finding{Page: page, View: v.name, Blocked: true, Text: fmt.Sprintf("and %d more hosts were refused the same way", len(blocked)-i)})
+			break
+		}
 		out = append(out, Finding{Page: page, View: v.name, Blocked: true, Text: fmt.Sprintf("the page asked for host %q and was refused: the render lets a page reach only its own origin (naut check --render-external lifts that)", h)})
 	}
 	mu.Unlock()
@@ -609,4 +610,23 @@ func ownOrigin(own, raw string) bool {
 		return u.Host == own
 	}
 	return false
+}
+
+// maxBlockedHosts is how many refused hosts one page names per view; a page
+// that tries hundreds says the rest in one line.
+const maxBlockedHosts = 10
+
+// refusedName is how a refused URL is named in a warning: its host (never the
+// path or query), or its scheme when it has none (file:, ftp:).
+func refusedName(raw string) string {
+	u, err := neturl.Parse(raw)
+	switch {
+	case err != nil:
+		return "(an unreadable URL)"
+	case u.Host != "":
+		return u.Host
+	case u.Scheme != "":
+		return u.Scheme + ":"
+	}
+	return "(an unreadable URL)"
 }
