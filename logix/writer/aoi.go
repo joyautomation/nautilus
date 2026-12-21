@@ -618,6 +618,7 @@ func (lw *lowered) aoiFromST(name, src string, line int) (*aoiDef, bool) {
 		}
 		stmts = stmts[1:] // the importer's `ENO := TRUE;`
 	}
+	c.checkCounterCU(stmts)
 	w.block(stmts, 0)
 	lines := w.finishSource(name, src)
 	lw.takeBlocksOf(c)
