@@ -40,6 +40,7 @@ var checkIDs = []struct{ ID, Fix string }{
 	{"hmi/error", ""},
 	{"hmi/not-rendered", ""},
 	{"hmi/empty-package-json", ""},
+	{"hmi/render-blocked", "if the page needs that host, run naut check --render-external; if it should not, remove the request from the page (or list hmi/render-blocked under check: disable:)"},
 	{"hmi/render-error", ""},
 	{"hmi/render-failed", "the page hangs or crashes the browser: find the loop or the allocation in its script"},
 	{"hmi/render-warning", ""},

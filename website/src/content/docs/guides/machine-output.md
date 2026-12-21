@@ -73,8 +73,16 @@ Exit 0 when there are no errors, 1 when there is at least one.
   That is a list a person read, not a proof that no path reaches a process.
 - With render on (the default), a project that has an HMI app is opened in the
   machine's Chrome, Chromium or Edge. **The project's JavaScript runs in that
-  browser and can reach the network.** Run `naut check` in a sandbox if you do
-  not trust the project, or use `--render=false`.
+  browser.** By default the browser reaches only the page's own origin (the
+  local server naut starts): a request to any other host, a second port on this
+  machine included, a `fetch`, an image or a WebSocket, is refused and said as
+  the warning `hmi/render-blocked`, once per host and page, naming the host and
+  never the URL. The browser's own background traffic (component updates, Safe
+  Browsing, metrics) is off. `--render-external` lifts the block for a screen
+  that needs a CDN or a font host; `check: disable: [hmi/render-blocked]` in
+  `nautilus.yaml` silences the warning. This is a guard on the browser naut
+  starts, not a sandbox: for a project you do not trust, run `naut check` in a
+  sandbox too (below), or use `--render=false`.
 - The browser never gets naut's standard output, so it cannot write into the
   JSON. A page can still catch its own errors: `"render": "done"` means every page
   loaded, not that the page works. A page that misbehaves after it was looked at
@@ -93,6 +101,28 @@ Exit 0 when there are no errors, 1 when there is at least one.
   project directory or driver behind it: a page can set or force a tag value in
   memory, and nothing else changes. No project file is written and no driver is written.
 - A symlink inside the project is followed to wherever it points.
+
+### Running check under a sandbox
+
+A sandbox holds even where a guard is wrong. With bubblewrap, no network at all
+(the render talks to its own server on loopback, which the empty network
+namespace still has), the machine and the project read-only
+(the render writes nothing into the project):
+
+```sh
+bwrap --unshare-all --die-with-parent --ro-bind / / --dev /dev --proc /proc \
+  --tmpfs /tmp --ro-bind "$PWD" /tmp/project \
+  naut check --json /tmp/project
+```
+
+`--unshare-all` includes the network, so the page can reach nothing, with or
+without `--render-external`. Chrome needs the `/dev` and `/proc` above and a
+writable `/tmp` for its profile; on a machine that restricts user namespaces
+(an AppArmor profile), Chrome's own sandbox may need `--no-sandbox`, which is
+safe only inside a sandbox like this one. (Tried on a lift-station example:
+the render ran to `done`, but a 3D screen could not get its WebGL context in
+that sandbox and said so as `hmi/render-error`; give the sandbox the GPU or
+software-GL files it needs, or accept that for 3D screens.)
 
 ### Checking a project you do not trust
 

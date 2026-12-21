@@ -80,6 +80,7 @@ func runCheckBody(args []string) int {
 	fset := flag.NewFlagSet("check", flag.ContinueOnError)
 	manifest := fset.String("m", "", manifestFlagUsage)
 	render := fset.Bool("render", true, "render the operator screen in the browser on this machine (Chrome, Chromium or Edge; NAUT_BROWSER names one) and report a page that throws or is blank, a pipe that draws nothing, a drawing far outside its box, sideways scroll on a phone")
+	renderExternal := fset.Bool("render-external", false, "let the pages of the --render reach other origins (a CDN, a font host, another port); by default the browser reaches only the page's own origin, a request to any other host is refused and said (hmi/render-blocked), and its own background traffic (updates, Safe Browsing, metrics) is off")
 	target := fset.String("target", "", "also check the sources against a deploy target (experimental): \"logix\" runs the Allen-Bradley writer's rules and \"siemens\" the S7-1500 SCL writer's, so a construct the target's writer cannot express is a diagnostic here, not a download failure")
 	simOnly := fset.Bool("sim-only", false, "touch nothing real, whatever the project says: no driver, peer or server of its is built, nothing outside its directory is read, and no browser starts (so --render is off). Takes one directory, the one with the manifest. What the project asks for and does not get is listed")
 	verbose := fset.Bool("v", false, "verbose: list every site behind a summary warning (the Siemens target's REAL → integer conversions)")
@@ -91,6 +92,7 @@ func runCheckBody(args []string) int {
 		return 2
 	}
 	renderScreens = *render
+	renderExternalOrigins = *renderExternal
 	if *simOnly {
 		if code, ok := enterSimOnly(fset, *manifest); !ok {
 			return code
@@ -1721,7 +1723,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 				chk.setRender(renderOff)
 				emit(Diag{File: loc.file, Sev: sevInfo, Implicit: true, ID: "hmi/not-rendered", Msg: "hmi: not rendered: every page is generated from plant.yaml (no app, no mimic), and nothing in them is the project's to lay out"})
 			default:
-				e, w := renderHMI(loc.file, proj, res)
+				e, w := renderHMI(loc.file, proj, res, checkDisables(dir, manifestName, project.RenderBlockedRule))
 				errs += e
 				warns += w
 			}
@@ -2528,4 +2530,19 @@ func checkDocsIntro(loc manifestLoc, dir string, proj *project.Project) int {
 		}
 	}
 	return n
+}
+
+// checkDisables reports whether the manifest in dir lists id under check:
+// disable:.
+func checkDisables(dir, manifestName, id string) bool {
+	raw, err := project.ReadManifest(project.DirFS(dir), manifestName)
+	if err != nil || raw.Check == nil {
+		return false
+	}
+	for _, d := range raw.Check.Disable {
+		if strings.EqualFold(strings.TrimSpace(d), id) {
+			return true
+		}
+	}
+	return false
 }
