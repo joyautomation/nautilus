@@ -1062,6 +1062,7 @@ func runLogixDrift(args []string) int {
 	agent, token := agentFlags(fs)
 	commPath := fs.String("comm-path", "", "controller to upload from (required)")
 	keep := fs.String("keep", "", "also write the controller's L5X here")
+	asJSON := fs.Bool("json", false, "print one JSON object on stdout (schema, ok, drift, logic, differences) instead of text; the exit codes stay")
 	logic := fs.Bool("logic", false, "compare logic only — programs, routines, rungs and tag shapes, never tag values, which move on a running controller")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -1129,6 +1130,9 @@ func runLogixDrift(args []string) int {
 			return 1
 		}
 		diffs := l5x.LogicDiff(l5x.LogicOf(repoFile), l5x.LogicOf(ctrlFile))
+		if *asJSON {
+			return driftJSON(len(diffs) > 0, true, diffs, *commPath, repoPath)
+		}
 		if len(diffs) == 0 {
 			fmt.Printf("no logic drift — the controller at %s runs the logic in %s\n", *commPath, repoPath)
 			return 0
@@ -1143,6 +1147,9 @@ func runLogixDrift(args []string) int {
 	// Normalization is what makes this a comparison rather than a diff of
 	// timestamps: every export stamps a new ExportDate.
 	opts := l5x.NormalizeOptions{}
+	if *asJSON {
+		return driftJSON(!l5x.Equivalent(repoRaw, ctrlRaw, opts), false, nil, *commPath, repoPath)
+	}
 	if l5x.Equivalent(repoRaw, ctrlRaw, opts) {
 		fmt.Printf("no drift — the controller at %s matches %s\n", *commPath, repoPath)
 		return 0
@@ -1157,6 +1164,23 @@ func runLogixDrift(args []string) int {
 		fmt.Println("  re-run with --keep <path> to get the controller's export and diff it")
 	}
 	return 1
+}
+
+// driftJSON is drift --json: one object, the exit code the text form gives.
+// differences lists each difference with --logic and is empty without it
+// (the whole-export comparison says only that they differ).
+func driftJSON(drift, logic bool, diffs []string, commPath, repo string) int {
+	if diffs == nil {
+		diffs = []string{}
+	}
+	out := map[string]any{"schema": 1, "ok": !drift, "drift": drift, "logic_only": logic, "comm_path": commPath, "repo": repo, "differences": diffs}
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(out)
+	if drift {
+		return 1
+	}
+	return 0
 }
 
 // --- upload ---------------------------------------------------------------

@@ -1,0 +1,585 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing/fstest"
+	"time"
+
+	"github.com/joyautomation/nautilus/internal/project"
+	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/logix/deploy"
+	"github.com/joyautomation/nautilus/logix/diff"
+	"github.com/joyautomation/nautilus/logix/importer"
+	"github.com/joyautomation/nautilus/logix/logixd"
+)
+
+// pullRecordName is the file beside nautilus.yaml that says what the
+// controller's side of every imported file was at the last import or pull:
+// its SHA-256. With it a file that differs from the controller's now can be
+// told apart: the controller changed it, the project did, or both. It is
+// committed with the project, like logix-base.json.
+const pullRecordName = "logix-pulled.json"
+
+// exitPullStopped is the exit code of a pull that stopped: both sides changed
+// something, or the manifest would need an edit. Nothing was written.
+const exitPullStopped = 5
+
+type pullRecord struct {
+	About      string            `json:"about"`
+	Controller string            `json:"controller"`
+	Files      map[string]string `json:"files"`
+}
+
+func sumOf(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+func readPullRecord(dir string) (*pullRecord, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, pullRecordName))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var r pullRecord
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return nil, fmt.Errorf("%s: %w", pullRecordName, err)
+	}
+	return &r, nil
+}
+
+// writePullRecord notes the controller's side of the project's files, those
+// an import or pull just made (manifest excluded: it is the user's).
+func writePullRecord(dir, controller string, files map[string][]byte) error {
+	r := pullRecord{
+		About:      "naut logix import and naut logix pull note here what the controller held of each project file, so a later pull can tell who changed a file. Commit it.",
+		Controller: controller,
+		Files:      map[string]string{},
+	}
+	for name, b := range files {
+		if name == project.ManifestName {
+			continue
+		}
+		r.Files[name] = sumOf(b)
+	}
+	raw, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeUnder(filepath.Join(dir, pullRecordName), append(raw, '\n'))
+}
+
+// pullItem is one thing a pull looked at.
+type pullItem struct {
+	Kind    string   `json:"kind"` // routine, tags, types, aoi, definitions, file, manifest
+	Name    string   `json:"name"`
+	Verdict string   `json:"verdict"` // SAME, TAKEN, ADDED, KEPT, STOPPED, MANIFEST
+	Details []string `json:"details"`
+}
+
+// pullReport is the one JSON object `naut logix pull --json` prints.
+type pullReport struct {
+	Schema     int             `json:"schema"`
+	OK         bool            `json:"ok"`
+	Stopped    bool            `json:"stopped"`
+	Fresh      bool            `json:"fresh"`
+	Controller string          `json:"controller"`
+	CommPath   string          `json:"comm_path"`
+	Summary    map[string]int  `json:"summary"`
+	Items      []pullItem      `json:"items"`
+	Written    []string        `json:"written"`
+	Warnings   []string        `json:"warnings"`
+	Error      string          `json:"error,omitempty"`
+	Diff       json.RawMessage `json:"diff"`
+	DiffError  string          `json:"diff_error,omitempty"`
+	Notes      []string        `json:"notes"`
+}
+
+func (r *pullReport) add(kind, name, verdict string, details ...string) {
+	if details == nil {
+		details = []string{}
+	}
+	r.Items = append(r.Items, pullItem{kind, name, verdict, details})
+	r.Summary[strings.ToLower(verdict)]++
+}
+
+func pullKind(name string, results []importer.RoutineResult) string {
+	for _, rr := range results {
+		if rr.File == name {
+			return "routine"
+		}
+	}
+	switch {
+	case strings.HasPrefix(name, "lib/"):
+		return "aoi"
+	case name == importer.DefinitionsFile:
+		return "definitions"
+	case strings.HasSuffix(name, ".yaml"):
+		return "tags"
+	case name == "logix_types.st" || strings.HasSuffix(name, "_types.st"):
+		return "types"
+	}
+	return "file"
+}
+
+// runLogixPull is `naut logix pull --project dir [--comm-path P] [--json]`:
+// upload what the controller runs, bring the project up to it, and say what
+// still differs. Into an empty directory it is `naut logix import --project`
+// of a fresh upload. Into an existing project it is a three-way take:
+// a file only the controller changed is rewritten, one only the project
+// changed is kept, one both changed stops the pull with nothing written,
+// and so does anything nautilus.yaml would need changed. nautilus.yaml is
+// never rewritten. It only reads the controller.
+func runLogixPull(args []string) int {
+	fs := flag.NewFlagSet("logix pull", flag.ContinueOnError)
+	agent, token := agentFlags(fs)
+	dir := fs.String("project", "", "the nautilus project to bring up to the controller (made when it does not exist)")
+	commPath := fs.String("comm-path", "", "controller to upload from (default: the project's target.logix.comm-path)")
+	host := fs.String("host", "", "a new project's target.logix.host")
+	asJSON := fs.Bool("json", false, "print one JSON object on stdout instead of text")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	rep := &pullReport{Schema: 1, Summary: map[string]int{}, Items: []pullItem{}, Written: []string{}, Warnings: []string{}, Notes: []string{}, Diff: json.RawMessage("null")}
+	finish := func(code int, err error) int {
+		if err != nil {
+			rep.Error = err.Error()
+		}
+		rep.OK = code == 0
+		rep.Stopped = code == exitPullStopped
+		emitPull(rep, *asJSON)
+		return code
+	}
+	if fs.NArg() != 0 || *dir == "" {
+		fmt.Fprintln(os.Stderr, "usage: naut logix pull --project <dir> [--comm-path <path>] [--json]")
+		return 2
+	}
+	_, statErr := os.Stat(filepath.Join(*dir, project.ManifestName))
+	rep.Fresh = statErr != nil
+	var local *project.Manifest
+	if !rep.Fresh {
+		// Only the manifest is read: a project with a file deleted is still
+		// one to pull into.
+		m, err := project.ReadManifest(os.DirFS(*dir), "")
+		if err != nil {
+			return finish(2, err)
+		}
+		if m.Target == nil || m.Target.Logix == nil {
+			return finish(2, fmt.Errorf("%s declares no target: logix section", filepath.Join(*dir, project.ManifestName)))
+		}
+		local = m
+		tgt := m.Target.Logix
+		if *commPath == "" {
+			*commPath = tgt.CommPath
+		} else if tgt.CommPath != "" && *commPath != tgt.CommPath {
+			return finish(2, fmt.Errorf("--comm-path %s is not the project's target.logix.comm-path %s; pass one or the other", *commPath, tgt.CommPath))
+		}
+		if *agent == "" && os.Getenv("NAUTILUS_LOGIXD_URL") == "" {
+			*agent = tgt.Agent
+		}
+	}
+	if *commPath == "" {
+		return finish(2, errors.New("no controller: pass --comm-path, or a project whose target.logix names one"))
+	}
+	rep.CommPath = *commPath
+
+	c := logixd.New(*agent, *token)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	upRaw, evs, err := c.UploadL5XKeepACD(ctx, *commPath, newRunID(), false, "", nil)
+	printEvents(evs)
+	if err != nil {
+		var e *logixd.Error
+		if errors.As(err, &e) {
+			printEvents(e.Events)
+		}
+		return finish(1, fmt.Errorf("upload from %s: %w", *commPath, err))
+	}
+	uf, err := l5x.Parse(upRaw)
+	if err != nil || uf.Controller == nil || uf.Partial() {
+		return finish(1, fmt.Errorf("the controller's export does not read as a whole controller: %v", err))
+	}
+	rep.Controller = uf.Controller.Name
+
+	opts := importer.Options{CommPath: *commPath, Host: *host, Source: "pull from " + rep.Controller, KeptTags: keptTagsByImport(upRaw)}
+	if local != nil && local.Target != nil && local.Target.Logix != nil {
+		opts.Host = local.Target.Logix.Host
+	}
+	opts.Written = writtenByImport
+	staged, err := importer.Import(uf, opts)
+	if err != nil {
+		return finish(1, err)
+	}
+	for _, n := range staged.Notes {
+		rep.Notes = append(rep.Notes, fmt.Sprint(n))
+	}
+
+	if rep.Fresh {
+		if code, err := pullWriteFresh(rep, *dir, staged, uf, upRaw); err != nil || code != 0 {
+			return finish(code, err)
+		}
+	} else if code, err := pullUpdate(rep, *dir, staged, uf, upRaw, local); err != nil || code != 0 {
+		rep.Diff, rep.DiffError = pullDiff(*dir, upRaw)
+		return finish(code, err)
+	}
+	rep.Diff, rep.DiffError = pullDiff(*dir, upRaw)
+	return finish(0, nil)
+}
+
+// pullDiff is `naut logix diff --json --ignore-values` of the project as it
+// stands against the upload, for the report.
+func pullDiff(dir string, upRaw []byte) (json.RawMessage, string) {
+	r, cause, err := logixDiffReport(dir, upRaw, true)
+	if err != nil {
+		return json.RawMessage("null"), err.Error()
+	}
+	var buf bytes.Buffer
+	if err := r.WriteJSON(&buf, cause); err != nil {
+		return json.RawMessage("null"), err.Error()
+	}
+	return json.RawMessage(bytes.TrimSpace(buf.Bytes())), ""
+}
+
+// pullQuietly runs fn with what it prints to stdout sent to stderr, so stdout
+// stays the one JSON object.
+func pullQuietly(fn func()) {
+	old := os.Stdout
+	os.Stdout = os.Stderr
+	defer func() { os.Stdout = old }()
+	fn()
+}
+
+func pullWriteFresh(rep *pullReport, dir string, p *importer.Project, uf *l5x.File, upRaw []byte) (int, error) {
+	names := pullSortedKeys(p.Files)
+	// A directory with files of the project's names is not a place to start
+	// one: nothing is written over them.
+	var clash []string
+	for _, name := range append(append([]string{}, names...), pullRecordName, deploy.BaseName) {
+		if !filepath.IsLocal(filepath.FromSlash(name)) {
+			return 1, fmt.Errorf("the import names a file outside the project (%q): nothing written", name)
+		}
+		if old, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name))); err == nil && !bytes.Equal(old, p.Files[name]) {
+			clash = append(clash, name)
+		}
+	}
+	if len(clash) > 0 {
+		return 2, fmt.Errorf("%s has no nautilus.yaml but already holds %s: pull into an empty directory, or into the project", dir, strings.Join(clash, ", "))
+	}
+	if err := writeAllOrNone(dir, p.Files); err != nil {
+		return 1, err
+	}
+	for _, name := range names {
+		rep.Written = append(rep.Written, name)
+		if name != project.ManifestName {
+			rep.add(pullKind(name, p.RoutineResults), name, "ADDED")
+		}
+	}
+	pullQuietly(func() { writeImportBase(dir, uf, upRaw) })
+	if _, err := os.Stat(filepath.Join(dir, deploy.BaseName)); err == nil {
+		rep.Written = append(rep.Written, deploy.BaseName)
+	}
+	if err := writePullRecord(dir, uf.Controller.Name, p.Files); err != nil {
+		return 1, err
+	}
+	rep.Written = append(rep.Written, pullRecordName)
+	return 0, nil
+}
+
+func pullSortedKeys(m map[string][]byte) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// pullUpdate judges every file of the staged import against the project and
+// the record, and writes only if nothing stops it.
+func pullUpdate(rep *pullReport, dir string, p *importer.Project, uf *l5x.File, upRaw []byte, local *project.Manifest) (int, error) {
+	if b, err := deploy.ReadBase(dir); err == nil && b != nil {
+		if err := b.CheckController(uf); err != nil {
+			rep.add("manifest", project.ManifestName, "MANIFEST", fmt.Sprintf("%v: the project was made from another controller; import it again from this one's export", err))
+		}
+	}
+	// What nautilus.yaml would need.
+	if staged, err := project.ReadManifest(fsOf(p.Files), ""); err == nil && staged.Target != nil && staged.Target.Logix != nil && local != nil && local.Target != nil && local.Target.Logix != nil {
+		sl, ll := staged.Target.Logix, local.Target.Logix
+		if ll.Controller != "" && !strings.EqualFold(sl.Controller, ll.Controller) {
+			rep.add("manifest", "target.logix.controller", "MANIFEST", fmt.Sprintf("the controller is called %q, nautilus.yaml says %q: set target.logix.controller to %q if it was renamed", sl.Controller, ll.Controller, sl.Controller))
+		}
+		pullManifestDiff(rep, sl, ll)
+		pullTasksDiff(rep, staged.Tasks, local.Tasks)
+	}
+	rec, err := readPullRecord(dir)
+	if err != nil {
+		return 1, err
+	}
+	var take []string
+	for _, name := range pullSortedKeys(p.Files) {
+		if name == project.ManifestName {
+			continue
+		}
+		if !filepath.IsLocal(filepath.FromSlash(name)) {
+			return 1, fmt.Errorf("the import names a file outside the project (%q): nothing written", name)
+		}
+		kind := pullKind(name, p.RoutineResults)
+		ctl := p.Files[name]
+		cur, rerr := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+		was := ""
+		if rec != nil {
+			was = rec.Files[name]
+		}
+		switch {
+		case rerr != nil && was == "":
+			rep.add(kind, name, "ADDED", "the controller has it, the project does not")
+			take = append(take, name)
+		case rerr != nil && sumOf(ctl) == was:
+			rep.add(kind, name, "KEPT", "deleted in the project only; the controller's is as at the last import or pull")
+		case rerr != nil:
+			rep.add(kind, name, "STOPPED", "deleted in the project, and changed on the controller since the last import or pull")
+		case bytes.Equal(cur, ctl):
+			rep.add(kind, name, "SAME")
+		case was == "":
+			rep.add(kind, name, "STOPPED", "it differs from the controller's, and "+pullRecordName+" does not say who changed it: import the project again from a fresh upload, or take the controller's by deleting the file and pulling")
+		case sumOf(ctl) == was:
+			rep.add(kind, name, "KEPT", "changed in the project only; the controller's is as at the last import or pull")
+		case sumOf(cur) == was:
+			rep.add(kind, name, "TAKEN", "changed on the controller only")
+			take = append(take, name)
+		default:
+			rep.add(kind, name, "STOPPED", "changed on both sides since the last import or pull: put the controller's change in the project by hand, then `naut logix base --accept` or pull again")
+		}
+	}
+	// A file the last import or pull made that the controller no longer
+	// has: the routine, tag file or type was deleted there. Never deleted
+	// here: it stops the pull until the project drops it too.
+	if rec != nil {
+		var recorded []string
+		for name := range rec.Files {
+			recorded = append(recorded, name)
+		}
+		sort.Strings(recorded)
+		for _, name := range recorded {
+			if _, there := p.Files[name]; there || !filepath.IsLocal(filepath.FromSlash(name)) {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name))); err == nil {
+				rep.add(pullKind(name, nil), name, "GONE", "the controller no longer has it: delete the file (and its entry in nautilus.yaml, for a routine) and pull again; kept in "+pullRecordName+" until then")
+			}
+		}
+	}
+	if rep.Summary["stopped"]+rep.Summary["manifest"]+rep.Summary["gone"] > 0 {
+		return exitPullStopped, nil
+	}
+	// All judged: stage every file beside its place, rename them all, and
+	// write the base and the record last.
+	staged := map[string][]byte{}
+	for _, name := range take {
+		staged[name] = p.Files[name]
+	}
+	if err := writeAllOrNone(dir, staged); err != nil {
+		return 1, err
+	}
+	rep.Written = append(rep.Written, take...)
+	// logix-base.json takes each routine pulled, as base --accept does. It
+	// holds fingerprints of routines, block settings and the names of what
+	// the controller had; it keeps no text of tags, types or Add-On
+	// Instructions, so those need nothing more than the files.
+	if b, err := deploy.ReadBase(dir); err == nil && b != nil && len(take) > 0 {
+		m, merr := recordedProject(dir)
+		if merr != nil {
+			return 1, fmt.Errorf("files written, but logix-base.json could not be updated: %w; run naut logix base --accept for each routine pulled", merr)
+		}
+		r := logixRenderRecorded(dir, m, uf, diff.Options{NotCarried: logixNotCarriedIn(uf)})
+		for _, rr := range p.RoutineResults {
+			for _, n := range take {
+				if rr.File != "" && rr.File == n {
+					if _, aerr := b.Accept(rr.Program+"/"+rr.Routine, upRaw, r.pieces, r.opts, r.settings); aerr != nil {
+						return 1, fmt.Errorf("files written, but logix-base.json did not take %s/%s: %w; run naut logix base --accept for it", rr.Program, rr.Routine, aerr)
+					}
+				}
+			}
+		}
+		b.SetHad(uf)
+		if err := b.Write(dir); err != nil {
+			return 1, fmt.Errorf("files written, but logix-base.json is not: %w; run naut logix base --accept for each routine pulled", err)
+		}
+		rep.Written = append(rep.Written, deploy.BaseName)
+	}
+	if err := writePullRecord(dir, uf.Controller.Name, p.Files); err != nil {
+		return 1, err
+	}
+	rep.Written = append(rep.Written, pullRecordName)
+	return 0, nil
+}
+
+// writeAllOrNone writes every file to a temporary file in its own directory
+// first, which is where a write fails (a full disk, a directory that is a
+// file, no permission), and renames them into place only when all were
+// written. A rename that fails after others went through is reported with
+// the files already in place.
+func writeAllOrNone(dir string, files map[string][]byte) error {
+	type staged struct{ tmp, dst string }
+	var done []staged
+	undo := func() {
+		for _, s := range done {
+			os.Remove(s.tmp)
+		}
+	}
+	for _, name := range pullSortedKeys(files) {
+		dst := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			undo()
+			return err
+		}
+		f, err := os.CreateTemp(filepath.Dir(dst), ".pull-*")
+		if err != nil {
+			undo()
+			return err
+		}
+		_, werr := f.Write(files[name])
+		if cerr := f.Close(); werr == nil {
+			werr = cerr
+		}
+		done = append(done, staged{f.Name(), dst})
+		if werr != nil {
+			undo()
+			return fmt.Errorf("%s: %w; nothing written", name, werr)
+		}
+	}
+	for i, s := range done {
+		if err := os.Rename(s.tmp, s.dst); err != nil {
+			for _, rest := range done[i:] {
+				os.Remove(rest.tmp)
+			}
+			return fmt.Errorf("%s: %w (%d file(s) were already in place)", s.dst, err, i)
+		}
+	}
+	return nil
+}
+
+// pullManifestDiff names what nautilus.yaml lacks of the controller's
+// programs and routines, or holds that the controller no longer has.
+func pullManifestDiff(rep *pullReport, sl, ll *project.LogixTarget) {
+	if ll.Controller != "" && !strings.EqualFold(sl.Controller, ll.Controller) {
+		rep.add("manifest", "target.logix.controller", "MANIFEST", fmt.Sprintf("the controller is called %q, nautilus.yaml says %q: set target.logix.controller to %q if it was renamed", sl.Controller, ll.Controller, sl.Controller))
+	}
+	have := map[string]project.LogixProgram{}
+	for _, lp := range ll.Programs {
+		have[strings.ToLower(lp.Name)] = lp
+	}
+	got := map[string]bool{}
+	for _, sp := range sl.Programs {
+		got[strings.ToLower(sp.Name)] = true
+		lp, ok := have[strings.ToLower(sp.Name)]
+		if !ok {
+			rep.add("manifest", "target.logix.programs", "MANIFEST", fmt.Sprintf("program %s is on the controller and not in nautilus.yaml: add it under target.logix.programs", sp.Name))
+			continue
+		}
+		names := func(p project.LogixProgram) map[string]bool {
+			m := map[string]bool{}
+			for _, r := range p.Routines {
+				m["routine "+strings.ToLower(r.Name)] = true
+			}
+			for _, r := range p.Protected {
+				m["protected "+strings.ToLower(r)] = true
+			}
+			return m
+		}
+		a, b := names(sp), names(lp)
+		for _, r := range sp.Routines {
+			if !b["routine "+strings.ToLower(r.Name)] {
+				rep.add("manifest", "target.logix.programs."+sp.Name, "MANIFEST", fmt.Sprintf("routine %s/%s is new on the controller and not in nautilus.yaml: add it under that program's routines, with its file", sp.Name, r.Name))
+			}
+		}
+		for _, r := range lp.Routines {
+			if !a["routine "+strings.ToLower(r.Name)] {
+				rep.add("manifest", "target.logix.programs."+sp.Name, "MANIFEST", fmt.Sprintf("routine %s/%s is in nautilus.yaml and no longer on the controller: take it out", sp.Name, r.Name))
+			}
+		}
+		for k := range a {
+			if !b[k] && strings.HasPrefix(k, "protected ") {
+				rep.add("manifest", "target.logix.programs."+sp.Name, "MANIFEST", fmt.Sprintf("%s/%s is source-protected on the controller: add it under protected", sp.Name, strings.TrimPrefix(k, "protected ")))
+			}
+		}
+		for k := range b {
+			if !a[k] && strings.HasPrefix(k, "protected ") {
+				rep.add("manifest", "target.logix.programs."+sp.Name, "MANIFEST", fmt.Sprintf("%s/%s is listed as protected and is not on the controller as such: take it out", sp.Name, strings.TrimPrefix(k, "protected ")))
+			}
+		}
+	}
+	for _, lp := range ll.Programs {
+		if !got[strings.ToLower(lp.Name)] {
+			rep.add("manifest", "target.logix.programs", "MANIFEST", fmt.Sprintf("program %s is in nautilus.yaml and no longer on the controller: take it out of target.logix.programs", lp.Name))
+		}
+	}
+}
+
+// pullTasksDiff names program files the controller's tasks run that no task
+// of the manifest runs, and the reverse. The import leaves a task unnamed,
+// so a task is its program file.
+func pullTasksDiff(rep *pullReport, st, lt []project.TaskConfig) {
+	l, g := map[string]bool{}, map[string]bool{}
+	for _, t := range lt {
+		l[t.Program] = true
+	}
+	for _, t := range st {
+		g[t.Program] = true
+		if !l[t.Program] {
+			rep.add("manifest", "tasks", "MANIFEST", fmt.Sprintf("the controller runs %s and no task in nautilus.yaml does: add it under tasks", t.Program))
+		}
+	}
+	for _, t := range lt {
+		if !g[t.Program] {
+			rep.add("manifest", "tasks", "MANIFEST", fmt.Sprintf("a task in nautilus.yaml runs %s, which the controller does not: take it out of tasks", t.Program))
+		}
+	}
+}
+
+func emitPull(rep *pullReport, asJSON bool) {
+	if asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(rep)
+		return
+	}
+	for _, it := range rep.Items {
+		if it.Verdict == "SAME" {
+			continue
+		}
+		fmt.Printf("%-8s %s %s\n", it.Verdict, it.Kind, it.Name)
+		for _, d := range it.Details {
+			fmt.Println("    " + d)
+		}
+	}
+	switch {
+	case rep.Error != "":
+		fmt.Fprintln(os.Stderr, "naut logix pull:", rep.Error)
+	case rep.Stopped:
+		fmt.Println("stopped: nothing was written")
+	default:
+		fmt.Printf("pulled %s: %d written\n", rep.Controller, len(rep.Written))
+	}
+}
+
+func fsOf(files map[string][]byte) fstest.MapFS {
+	m := fstest.MapFS{}
+	for k, v := range files {
+		m[k] = &fstest.MapFile{Data: v}
+	}
+	return m
+}

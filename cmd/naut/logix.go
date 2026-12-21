@@ -92,6 +92,16 @@ Usage:
                                        refused by name. --overwrite NAME sends
                                        one it cannot tell about. With -o it notes
                                        in logix-base.json what it sent.
+  naut logix pull --project <dir> [--comm-path <p>] [--json]
+                                       Upload what the controller runs and bring
+                                       the project up to it: a fresh directory is
+                                       imported; an existing project takes each
+                                       file only the controller changed, keeps
+                                       each only the project changed, and STOPS
+                                       (exit 5, nothing written) when both did or
+                                       nautilus.yaml would need an edit, which it
+                                       never rewrites. Ends with the diff.
+                                       Reads the controller only.
   naut logix base --accept <PROGRAM/ROUTINE> --from <upload.L5X> [--project <dir>]
                                        Record that the project has taken in the
                                        controller's change to this routine (or
@@ -268,6 +278,8 @@ func runLogix(args []string) int {
 		return runLogixDiff(args[1:])
 	case "base":
 		return runLogixBase(args[1:])
+	case "pull":
+		return runLogixPull(args[1:])
 	case "upload":
 		return runLogixUpload(args[1:])
 	default:
@@ -394,6 +406,9 @@ func runLogixImportProject(f *l5x.File, dir string, opts importer.Options, verbo
 			return 1
 		}
 		fmt.Println("wrote", filepath.Join(dir, filepath.FromSlash(name)))
+	}
+	if err := writePullRecord(dir, f.Controller.Name, p.Files); err != nil {
+		fmt.Fprintf(os.Stderr, "naut logix import: warning: %s is not written, so a later pull cannot tell who changed a file: %v\n", pullRecordName, err)
 	}
 	if p.Files[importer.DefinitionsFile] == nil {
 		if err := removeStaleDefinitions(dir, importer.DefinitionsFile, importer.DefinitionsMark); err != nil {
