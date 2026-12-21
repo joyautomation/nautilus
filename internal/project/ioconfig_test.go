@@ -362,8 +362,8 @@ func TestIOValidateRefuses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := startIORig(t, files, false)
 			if tc.redundant {
-				// A pair: the Lease mode refuses every live apply (#1013),
-				// which would hide the no-retain: refusal under test.
+				// A pair (peers:), not Lease mode: the no-retain: refusal under
+				// test is the pair's.
 				r.p.Redundancy = &RedundancyConfig{Peers: map[string]string{"a": "127.0.0.1:7001", "b": "127.0.0.1:7002"}}
 			}
 			c := r.io.Stage(tc.files, "upload", "tester")

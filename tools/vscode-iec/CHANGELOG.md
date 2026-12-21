@@ -3,27 +3,30 @@
 All notable changes to the **nautilus IEC 61131-3** extension are documented
 here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.21.5] - 2026-12-21
+
+Works with naut v0.23.x and v0.24.0. naut v0.24.0 is needed for the entries below that say "needs a
+naut newer than 0.23"; with naut v0.23.x those do not apply and the rest works as in 0.21.4.
 
 ### Added
 
 - **Agent hooks for the Logix commands.** *Compare*, *Read* and *Plan* now return what they show
   (the report, or why there is none) from `executeCommand`, so an agent in the editor can call
   them. The plan result carries the plan's words and refusal, never a plan token. `naut agents`
-  writes matching `.vscode/tasks.json` tasks for a Logix project (never over a file you have).
+  writes matching `.vscode/tasks.json` tasks for a Logix project (never over a file you have). Needs a naut newer than 0.23.
 - **`nautilus: Plan Online Edit / Download`.** Today's plan step on its own: asks which, requests
   only the server's `online-plan` / `plan` mode and shows the plan beside the editor. No question
   to confirm, no plan token sent back, nothing sent to the controller. Refusals show the server's reasons.
-  Push Online Edit and Download Project are unchanged.
+  Push Online Edit and Download Project are unchanged. Needs a naut newer than 0.23.
 - **`nautilus: Read Controller into Project`.** Runs `naut logix pull --json`: uploads what the
   controller runs (read only) and brings the project's files up to it. A routine only you
   changed is kept; one both sides changed stops the pull with nothing written (naut's own
   rule, the command passes no flag that loosens it). The verdicts open beside the editor and
-  in the Problems panel. It sends nothing to the controller.
+  in the Problems panel. It sends nothing to the controller. Needs a naut newer than 0.23.
 - **`nautilus: Compare Project with Logix Controller`.** Uploads what the controller runs
   (`naut logix upload`, read only) and compares it with the project (`naut logix diff --json
   --ignore-values`): the differences open beside the editor and in the Problems panel. It
-  sends nothing to the controller.
+  sends nothing to the controller. Needs a naut newer than 0.23.
 - **`check.disable` offers `logix/reset-unused`.** It is the warning for a counter's
   `(* @logix reset: RES *)` mark when no rung binds the counter's `R`, so the mark has
   nothing to write.

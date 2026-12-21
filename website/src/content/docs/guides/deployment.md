@@ -45,9 +45,7 @@ anything that is not an executable.
 
 ### The runtime image
 
-:::note[Not in a release yet]
-The image is on `main` and ships with v0.24: no `ghcr.io/joyautomation/naut` tag exists for v0.23.x. Until then, build a controller with `naut build`.
-:::
+The image ships from v0.24: no `ghcr.io/joyautomation/naut` tag exists for v0.23.x.
 
 If you would rather not build a controller, run a project from plain files
 with the official image, `ghcr.io/joyautomation/naut` (linux/amd64 and

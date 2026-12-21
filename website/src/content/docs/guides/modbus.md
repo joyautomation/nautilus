@@ -189,9 +189,7 @@ format side by side.
 
 ## Several sources on one host: one connection
 
-:::note[Not in a release yet]
-Sharing one connection per host and port is on `main` and ships in v0.24. In v0.23 releases every source opens its own connection.
-:::
+*New in v0.24: v0.23 releases open one connection per source.*
 
 Sources whose `host` and `port` match share **one TCP connection**, however
 many unit ids they use. That is how a protocol gateway or a small device with a

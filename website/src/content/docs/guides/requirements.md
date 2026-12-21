@@ -3,10 +3,6 @@ title: Requirements
 description: Number what the system must do in requirements.yaml, start each acceptance test's name with the IDs it checks, and let naut check and naut test show which requirements are covered, failing or untested.
 ---
 
-:::note[Not in a release yet]
-Requirements are on `main` and ship in v0.24. The v0.23 releases (v0.23.0, v0.23.1) do not have them, and neither do the VS Code extension and CLI you install today. Build `naut` from `main` to try it.
-:::
-
 A control narrative is a list of numbered statements: "R4.1 Low suction for
 5 s stops the pumps." In nautilus that list is a file, `requirements.yaml`.
 Each acceptance test says which requirements it checks by starting its name
