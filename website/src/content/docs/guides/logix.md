@@ -204,6 +204,10 @@ Add-On Instructions, so a taken tag file or type is only the file. A fresh
 pull into a directory that already holds a different file of the project's
 names is refused (exit 2). Nothing here sends to a controller.
 
+In VS Code, **nautilus: Read Controller into Project** runs this pull (reads the
+controller only), shows the verdicts beside the editor and in the Problems panel, and never
+passes a flag that overwrites a file you changed.
+
 The rest of the loop, the plan and its checks, and what an import carries, are
 in [Authoring for Logix](/guides/logix-authoring/#the-loop).
 

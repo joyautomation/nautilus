@@ -30,6 +30,7 @@ import { broadcastSyncState, FbdEditorProvider, FbdPreview } from "./fbdPreview"
 import { LdEditorProvider, LdPreview } from "./ldPreview";
 import { registerLogixView } from "./logixView";
 import { LogixCompare } from "./logixCompare";
+import { LogixRead } from "./logixRead";
 import { SfcEditorProvider, SfcPreview } from "./sfcPreview";
 import { registerDiagramExport } from "./diagramExport";
 import { registerDiagramCommands } from "./diagramCommands";
@@ -159,6 +160,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   if (logix) context.subscriptions.push(logix);
   const logixCompare = IS_WEB ? undefined : new LogixCompare();
   if (logixCompare) context.subscriptions.push(logixCompare);
+  const logixRead = IS_WEB ? undefined : new LogixRead();
+  if (logixRead) context.subscriptions.push(logixRead);
 
   const fbd = new FbdPreview(context, live);
   context.subscriptions.push(fbd);
@@ -330,6 +333,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand("nautilus.logix.onlineEdit", () => logix?.onlineEdit()),
     vscode.commands.registerCommand("nautilus.logix.download", () => logix?.download()),
     vscode.commands.registerCommand("nautilus.logix.compare", () => logixCompare?.compare()),
+    vscode.commands.registerCommand("nautilus.logix.read", () => logixRead?.read()),
     vscode.commands.registerCommand("nautilus.installCli", () => installCliCommand()),
     vscode.commands.registerCommand("nautilus.showCliInfo", () => showCliInfo()),
     vscode.commands.registerCommand("nautilus.addCliToPath", () => addCliToPathCommand()),

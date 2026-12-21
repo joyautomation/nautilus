@@ -7,6 +7,11 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **`nautilus: Read Controller into Project`.** Runs `naut logix pull --json`: uploads what the
+  controller runs (read only) and brings the project's files up to it. A routine only you
+  changed is kept; one both sides changed stops the pull with nothing written (naut's own
+  rule, the command passes no flag that loosens it). The verdicts open beside the editor and
+  in the Problems panel. It sends nothing to the controller.
 - **`nautilus: Compare Project with Logix Controller`.** Uploads what the controller runs
   (`naut logix upload`, read only) and compares it with the project (`naut logix diff --json
   --ignore-values`): the differences open beside the editor and in the Problems panel. It
