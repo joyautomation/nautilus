@@ -9,8 +9,8 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 - **`nautilus: Plan Online Edit / Download`.** Today's plan step on its own: asks which, requests
   only the server's `online-plan` / `plan` mode and shows the plan beside the editor. No question
-  to confirm, no plan token sent back, nothing sent to the controller. Refusals read as they do
-  in Push Online Edit and Download Project, which are unchanged.
+  to confirm, no plan token sent back, nothing sent to the controller. Refusals show the server's reasons.
+  Push Online Edit and Download Project are unchanged.
 - **`nautilus: Read Controller into Project`.** Runs `naut logix pull --json`: uploads what the
   controller runs (read only) and brings the project's files up to it. A routine only you
   changed is kept; one both sides changed stops the pull with nothing written (naut's own
