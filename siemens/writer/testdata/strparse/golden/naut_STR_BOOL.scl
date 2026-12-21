@@ -1,0 +1,117 @@
+FUNCTION "naut_STR_BOOL" : Bool
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT 
+      A : String;
+   END_VAR
+   VAR_OUTPUT 
+      Valid : Bool;
+   END_VAR
+   VAR_TEMP 
+      n : Int;
+      lo : Int;
+      hi : Int;
+      k : Int;
+      m : Int;
+      p : Int;
+      b0 : Byte;
+      b1 : Byte;
+      b2 : Byte;
+      u : Array[1..10] of Byte;
+   END_VAR
+
+BEGIN
+	// nautilus: TRUE, 1, BOOL#TRUE, FALSE, 0, BOOL#FALSE after TrimSpace, any case.
+	#n := LEN(#A);
+	#lo := 1;
+	#hi := #n;
+	WHILE #lo <= #hi DO
+		#k := 0;
+		#b0 := CHAR_TO_BYTE(#A[#lo]);
+		IF (#b0 = 16#20 OR (#b0 >= 16#09 AND #b0 <= 16#0D)) THEN
+			#k := 1;
+		ELSIF #b0 = 16#C2 AND #lo + 1 <= #hi THEN
+			#b1 := CHAR_TO_BYTE(#A[#lo + 1]);
+			IF #b1 = 16#85 OR #b1 = 16#A0 THEN
+				#k := 2;
+			END_IF;
+		ELSIF (#b0 = 16#E1 OR #b0 = 16#E2 OR #b0 = 16#E3) AND #lo + 2 <= #hi THEN
+			#b1 := CHAR_TO_BYTE(#A[#lo + 1]);
+			#b2 := CHAR_TO_BYTE(#A[#lo + 2]);
+			IF ((#b0 = 16#E1 AND #b1 = 16#9A AND #b2 = 16#80) OR (#b0 = 16#E3 AND #b1 = 16#80 AND #b2 = 16#80) OR (#b0 = 16#E2 AND ((#b1 = 16#80 AND ((#b2 >= 16#80 AND #b2 <= 16#8A) OR #b2 = 16#A8 OR #b2 = 16#A9 OR #b2 = 16#AF)) OR (#b1 = 16#81 AND #b2 = 16#9F)))) THEN
+				#k := 3;
+			END_IF;
+		END_IF;
+		IF #k = 0 THEN
+			EXIT;
+		END_IF;
+		#lo := #lo + #k;
+	END_WHILE;
+	WHILE #hi >= #lo DO
+		#k := 0;
+		#b2 := CHAR_TO_BYTE(#A[#hi]);
+		IF (#b2 = 16#20 OR (#b2 >= 16#09 AND #b2 <= 16#0D)) THEN
+			#k := 1;
+		ELSIF #hi - 1 >= #lo THEN
+			#b1 := CHAR_TO_BYTE(#A[#hi - 1]);
+			IF #b1 = 16#C2 AND (#b2 = 16#85 OR #b2 = 16#A0) THEN
+				#k := 2;
+			ELSIF #hi - 2 >= #lo THEN
+				#b0 := CHAR_TO_BYTE(#A[#hi - 2]);
+				IF ((#b0 = 16#E1 AND #b1 = 16#9A AND #b2 = 16#80) OR (#b0 = 16#E3 AND #b1 = 16#80 AND #b2 = 16#80) OR (#b0 = 16#E2 AND ((#b1 = 16#80 AND ((#b2 >= 16#80 AND #b2 <= 16#8A) OR #b2 = 16#A8 OR #b2 = 16#A9 OR #b2 = 16#AF)) OR (#b1 = 16#81 AND #b2 = 16#9F)))) THEN
+					#k := 3;
+				END_IF;
+			END_IF;
+		END_IF;
+		IF #k = 0 THEN
+			EXIT;
+		END_IF;
+		#hi := #hi - #k;
+	END_WHILE;
+	#naut_STR_BOOL := FALSE;
+	#Valid := FALSE;
+	#m := 0;
+	#p := #lo;
+	WHILE #p <= #hi AND #m <= 9 DO
+		#b0 := CHAR_TO_BYTE(#A[#p]);
+		#m := #m + 1;
+		IF #b0 >= 16#61 AND #b0 <= 16#7A THEN
+			#u[#m] := #b0 - 16#20;
+		ELSE
+			#u[#m] := #b0;
+			IF #b0 = 16#C5 AND #p + 1 <= #hi THEN
+				IF CHAR_TO_BYTE(#A[#p + 1]) = 16#BF THEN
+					#u[#m] := 16#53; // U+017F upper-cases to S
+					#p := #p + 1;
+				END_IF;
+			END_IF;
+		END_IF;
+		#p := #p + 1;
+	END_WHILE;
+	IF #p > #hi THEN
+		IF #m = 4 AND #u[1] = 16#54 AND #u[2] = 16#52 AND #u[3] = 16#55 AND #u[4] = 16#45 THEN
+			#Valid := TRUE;
+			#naut_STR_BOOL := TRUE;
+		END_IF;
+		IF #m = 1 AND #u[1] = 16#31 THEN
+			#Valid := TRUE;
+			#naut_STR_BOOL := TRUE;
+		END_IF;
+		IF #m = 9 AND #u[1] = 16#42 AND #u[2] = 16#4F AND #u[3] = 16#4F AND #u[4] = 16#4C AND #u[5] = 16#23 AND #u[6] = 16#54 AND #u[7] = 16#52 AND #u[8] = 16#55 AND #u[9] = 16#45 THEN
+			#Valid := TRUE;
+			#naut_STR_BOOL := TRUE;
+		END_IF;
+		IF #m = 5 AND #u[1] = 16#46 AND #u[2] = 16#41 AND #u[3] = 16#4C AND #u[4] = 16#53 AND #u[5] = 16#45 THEN
+			#Valid := TRUE;
+			#naut_STR_BOOL := FALSE;
+		END_IF;
+		IF #m = 1 AND #u[1] = 16#30 THEN
+			#Valid := TRUE;
+			#naut_STR_BOOL := FALSE;
+		END_IF;
+		IF #m = 10 AND #u[1] = 16#42 AND #u[2] = 16#4F AND #u[3] = 16#4F AND #u[4] = 16#4C AND #u[5] = 16#23 AND #u[6] = 16#46 AND #u[7] = 16#41 AND #u[8] = 16#4C AND #u[9] = 16#53 AND #u[10] = 16#45 THEN
+			#Valid := TRUE;
+			#naut_STR_BOOL := FALSE;
+		END_IF;
+	END_IF;
+END_FUNCTION

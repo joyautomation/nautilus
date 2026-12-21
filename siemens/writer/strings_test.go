@@ -21,6 +21,25 @@ func TestStringsGolden(t *testing.T) {
 	}
 }
 
+// TestStringParseGolden: STRING_TO_BOOL and STRING_TO_BYTE..LWORD as the
+// helper functions that compiled 0/0 on TIA (testdata/strparse/README.md).
+func TestStringParseGolden(t *testing.T) {
+	src, err := os.ReadFile("testdata/strparse/main.st")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := goldenInput(t, "strparse", stringsInput(string(src)))
+	have := map[string]bool{}
+	for _, f := range out.Files {
+		have[f.Path] = true
+	}
+	for _, f := range []string{"naut_STR_BOOL.scl", "naut_STR_BITS.scl", "naut_STR_ULINT.scl"} {
+		if !have[f] {
+			t.Errorf("no %s among the files", f)
+		}
+	}
+}
+
 func stringsInput(src string) Input {
 	return Input{
 		Programs:    []Program{{Path: "main.st", Source: src}},
