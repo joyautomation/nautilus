@@ -29,6 +29,15 @@ const MaxPart = 50 << 20
 // Magic reports whether data starts like a zip (an xlsx is one).
 func Magic(data []byte) bool { return bytes.HasPrefix(data, []byte("PK\x03\x04")) }
 
+// Sniff reports whether data is a workbook by its first bytes: a zip (xlsx)
+// or an OLE container (an old .xls or an encrypted workbook).
+func Sniff(data []byte) bool { return Magic(data) || bytes.HasPrefix(data, []byte("\xd0\xcf\x11\xe0")) }
+
+// MaxCells caps the cells one sheet may hold, blanks the reader pads in
+// included, so a few bytes naming column XFD on a thousand rows cannot
+// allocate a gigabyte.
+const MaxCells = 2_000_000
+
 // Sheet is what Read found.
 type Sheet struct {
 	Name  string     // the sheet read
@@ -71,7 +80,7 @@ func Write(name string, rows [][]string) ([]byte, error) {
 				continue
 			}
 			var t bytes.Buffer
-			xml.EscapeText(&t, []byte(v))
+			xml.EscapeText(&t, []byte(encodeText(v)))
 			fmt.Fprintf(&s, `<c r="%s%d" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>`, colName(j), i+1, t.String())
 		}
 		s.WriteString(`</row>`)
@@ -84,6 +93,51 @@ func Write(name string, rows [][]string) ([]byte, error) {
 		return nil, err
 	}
 	return b.Bytes(), nil
+}
+
+// encodeText escapes what XML text cannot hold as Excel does: a character
+// XML 1.0 forbids becomes _xHHHH_, and a literal "_xHHHH_" keeps its
+// underscore as _x005F_.
+func encodeText(s string) string {
+	var b strings.Builder
+	for i, r := range s {
+		switch {
+		case r == '_' && hexEscapeAt(s[i:]):
+			b.WriteString("_x005F_")
+		case r == '\t' || r == '\n' || r == '\r' || r >= 0x20 && r <= 0xD7FF || r >= 0xE000 && r <= 0xFFFD || r >= 0x10000 && r <= 0x10FFFF:
+			b.WriteRune(r)
+		default:
+			fmt.Fprintf(&b, "_x%04X_", r&0xFFFF)
+		}
+	}
+	return b.String()
+}
+
+func hexEscapeAt(s string) bool {
+	if len(s) < 7 || s[0] != '_' || s[1] != 'x' || s[6] != '_' {
+		return false
+	}
+	_, err := strconv.ParseUint(s[2:6], 16, 32)
+	return err == nil && !strings.ContainsAny(s[2:6], "+-")
+}
+
+// decodeText undoes encodeText: _xHHHH_ is the character HHHH.
+func decodeText(s string) string {
+	if !strings.Contains(s, "_x") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if hexEscapeAt(s[i:]) {
+			n, _ := strconv.ParseUint(s[i+2:i+6], 16, 32)
+			b.WriteRune(rune(n))
+			i += 7
+			continue
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
 }
 
 func colName(i int) string {
@@ -253,7 +307,7 @@ func sharedStrings(z zipFiles) ([]string, error) {
 		for _, r := range si.R {
 			s += r.T
 		}
-		out[i] = s
+		out[i] = decodeText(s)
 	}
 	return out, nil
 }
@@ -287,7 +341,7 @@ func dateStyles(z zipFiles) ([]bool, error) {
 		if c, ok := custom[x.ID]; ok {
 			out[i] = c
 		} else {
-			out[i] = x.ID >= 14 && x.ID <= 22 || x.ID >= 45 && x.ID <= 47
+			out[i] = x.ID >= 14 && x.ID <= 22 || x.ID >= 27 && x.ID <= 36 || x.ID >= 45 && x.ID <= 47 || x.ID >= 50 && x.ID <= 58
 		}
 	}
 	return out, nil
@@ -319,7 +373,7 @@ type xmlCell struct {
 	T  string  `xml:"t,attr"`
 	S  int     `xml:"s,attr"`
 	F  *string `xml:"f"`
-	V  string  `xml:"v"`
+	V  *string `xml:"v"`
 	IS struct {
 		T string `xml:"t"`
 		R []struct {
@@ -331,7 +385,7 @@ type xmlCell struct {
 func readSheet(body []byte, sst []string, dates []bool, name string) ([][]string, error) {
 	dec := xml.NewDecoder(bytes.NewReader(body))
 	var rows [][]string
-	rowNo := 0
+	rowNo, cells := 0, 0
 	where := func(ref string) string { return fmt.Sprintf("sheet %q cell %s", name, ref) }
 	for {
 		tok, err := dec.Token()
@@ -366,6 +420,9 @@ func readSheet(body []byte, sst []string, dates []bool, name string) ([][]string
 			if err := dec.DecodeElement(&c, &se); err != nil {
 				return nil, fmt.Errorf("sheet %q: %w", name, err)
 			}
+			if rowNo == 0 && c.R == "" {
+				return nil, fmt.Errorf("sheet %q has a cell outside any row", name)
+			}
 			col, r := -1, rowNo
 			if cc, rr, ok := colIndex(c.R); ok {
 				col, r = cc, rr
@@ -387,7 +444,7 @@ func readSheet(body []byte, sst []string, dates []bool, name string) ([][]string
 				return nil, err
 			}
 			if r < 1 {
-				r = 1
+				return nil, fmt.Errorf("%s is outside any row", where(ref))
 			}
 			if col > 16383 || r > 1048576 {
 				return nil, fmt.Errorf("%s is outside the sheet", where(ref))
@@ -395,8 +452,11 @@ func readSheet(body []byte, sst []string, dates []bool, name string) ([][]string
 			for len(rows) < r {
 				rows = append(rows, nil)
 			}
-			for len(rows[r-1]) <= col {
-				rows[r-1] = append(rows[r-1], "")
+			if pad := col + 1 - len(rows[r-1]); pad > 0 {
+				if cells += pad; cells > MaxCells {
+					return nil, fmt.Errorf("sheet %q is too sparse or too big (%s would take it past %d cells, blanks included): remove the stray cells", name, ref, MaxCells)
+				}
+				rows[r-1] = append(rows[r-1], make([]string, pad)...)
 			}
 			rows[r-1][col] = text
 		}
@@ -414,12 +474,18 @@ func readSheet(body []byte, sst []string, dates []bool, name string) ([][]string
 }
 
 func cellText(c xmlCell, sst []string, dates []bool, where string) (string, error) {
-	if c.F != nil && c.V == "" && c.T != "inlineStr" {
+	v0 := ""
+	if c.V != nil {
+		v0 = *c.V
+	}
+	// an empty result is <v></v> (Excel) on a str cell; no <v> at all is a
+	// formula nobody calculated
+	if c.F != nil && c.V == nil && c.T != "inlineStr" {
 		return "", fmt.Errorf("%s holds a formula with no saved value: open the file, save it, and try again (or paste values)", where)
 	}
 	switch c.T {
 	case "s":
-		i, err := strconv.Atoi(strings.TrimSpace(c.V))
+		i, err := strconv.Atoi(strings.TrimSpace(v0))
 		if err != nil || i < 0 || i >= len(sst) {
 			return "", fmt.Errorf("%s points at a missing shared string", where)
 		}
@@ -429,21 +495,21 @@ func cellText(c xmlCell, sst []string, dates []bool, where string) (string, erro
 		for _, r := range c.IS.R {
 			s += r.T
 		}
-		return s, nil
+		return decodeText(s), nil
 	case "str":
-		return c.V, nil
+		return decodeText(v0), nil
 	case "b":
-		if strings.TrimSpace(c.V) == "1" {
+		if strings.TrimSpace(v0) == "1" {
 			return "TRUE", nil
 		}
 		return "FALSE", nil
 	case "e":
-		return "", fmt.Errorf("%s holds the error value %s", where, c.V)
+		return "", fmt.Errorf("%s holds the error value %s", where, v0)
 	case "d":
 		return "", fmt.Errorf("%s holds a date: write dates as text", where)
 	}
 	// number (t="n" or none)
-	v := strings.TrimSpace(c.V)
+	v := strings.TrimSpace(v0)
 	if v == "" {
 		return "", nil
 	}
@@ -454,8 +520,8 @@ func cellText(c xmlCell, sst []string, dates []bool, where string) (string, erro
 	if err != nil {
 		return v, nil
 	}
-	if f == math.Trunc(f) && math.Abs(f) < 1e15 {
-		return strconv.FormatInt(int64(f), 10), nil
+	if f == math.Trunc(f) || strings.ContainsAny(v, "eE") {
+		return strconv.FormatFloat(f, 'f', -1, 64), nil // 1E+15 and 1.0E-5 as digits
 	}
 	return v, nil
 }

@@ -50,7 +50,9 @@ func tableFile(name, sheet string, csvText []byte) ([]byte, error) {
 // (the sheet named "io", else the first), so the merge rules are the CSV's.
 func readTable(name string, stderr io.Writer) ([]byte, error) {
 	data, err := os.ReadFile(name)
-	if err != nil || !isXLSX(name) {
+	// a workbook by its extension or by its first bytes: never parse a zip
+	// or an old .xls as CSV
+	if err != nil || !(isXLSX(name) || xlsxtab.Sniff(data)) {
 		return data, err
 	}
 	sh, err := xlsxtab.Read(data, "io")

@@ -540,3 +540,23 @@ func TestIOXLSXRefuses(t *testing.T) {
 		t.Errorf("a refused import wrote io.yaml")
 	}
 }
+
+// The bytes decide, not the name: a workbook called .csv is read as one, and
+// an old .xls gets the save-as message rather than a CSV parse error.
+func TestIOImportSniffsWorkbooks(t *testing.T) {
+	dir := csvProject(t)
+	src, err := os.ReadFile("../../internal/xlsxtab/testdata/libreoffice-edited.xlsx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(t.TempDir(), "list.csv")
+	os.WriteFile(f, src, 0o644)
+	if code, out, errs := ioRun(t, "import", "--project", dir, f); code != 0 {
+		t.Fatalf("zip named .csv: exit %d\n%s%s", code, out, errs)
+	}
+	os.WriteFile(f, []byte("\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1 old"), 0o644)
+	code, _, errs := ioRun(t, "import", "--project", dir, f)
+	if code == 0 || !strings.Contains(errs, "old .xls") {
+		t.Errorf("ole: exit %d %s", code, errs)
+	}
+}

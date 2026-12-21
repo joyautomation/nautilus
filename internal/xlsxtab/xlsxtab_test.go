@@ -3,6 +3,7 @@ package xlsxtab
 import (
 	"archive/zip"
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"reflect"
@@ -155,5 +156,75 @@ func TestIsDateFormat(t *testing.T) {
 		if got := isDateFormat(code); got != want {
 			t.Errorf("%q: %v", code, got)
 		}
+	}
+}
+
+func sheetOf(t *testing.T, sheetXML string, extra map[string]string) ([][]string, error) {
+	t.Helper()
+	p := wb(`<sheet name="io" sheetId="1" r:id="rId9"/>`)
+	p["xl/worksheets/data.xml"] = `<worksheet ` + ns + `>` + sheetXML + `</worksheet>`
+	for k, v := range extra {
+		p[k] = v
+	}
+	sh, err := Read(build(t, p), "io")
+	if err != nil {
+		return nil, err
+	}
+	return sh.Rows, nil
+}
+
+// 1000 rows each naming column XFD is ~70 KB of XML and would pad 16 M cells.
+func TestReadCapsPaddedCells(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`<sheetData>`)
+	for i := 1; i <= 1000; i++ {
+		fmt.Fprintf(&b, `<row r="%d"><c r="XFD%d" t="inlineStr"><is><t>x</t></is></c></row>`, i, i)
+	}
+	b.WriteString(`</sheetData>`)
+	_, err := sheetOf(t, b.String(), nil)
+	if err == nil || !strings.Contains(err.Error(), "too sparse or too big") {
+		t.Errorf("err %v", err)
+	}
+}
+
+func TestReadCellOutsideRow(t *testing.T) {
+	_, err := sheetOf(t, `<sheetData><c t="inlineStr"><is><t>x</t></is></c></sheetData>`, nil)
+	if err == nil || !strings.Contains(err.Error(), "outside any row") {
+		t.Errorf("err %v", err)
+	}
+}
+
+func TestReadFormulaResults(t *testing.T) {
+	rows, err := sheetOf(t, `<sheetData><row r="1"><c r="A1" t="str"><f>""</f><v></v></c><c r="B1" t="inlineStr"><is><t>k</t></is></c></row></sheetData>`, nil)
+	if err != nil || !reflect.DeepEqual(rows, [][]string{{"", "k"}}) {
+		t.Errorf("empty formula result: %v %q", err, rows)
+	}
+}
+
+func TestControlCharsAndEscapes(t *testing.T) {
+	in := [][]string{{"a\x01b", "_x0041_", "_x", "tab\there"}}
+	data, err := Write("io", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh, err := Read(data, "io")
+	if err != nil || !reflect.DeepEqual(sh.Rows, in) {
+		t.Errorf("%v %q", err, sh.Rows)
+	}
+	rows, err := sheetOf(t, `<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>a_x000D_b</t></is></c></row></sheetData>`, nil)
+	if err != nil || rows[0][0] != "a\rb" {
+		t.Errorf("%v %q", err, rows)
+	}
+}
+
+func TestReadNumberForms(t *testing.T) {
+	st := map[string]string{"xl/styles.xml": `<styleSheet ` + ns + `><cellXfs><xf numFmtId="0"/><xf numFmtId="30"/></cellXfs></styleSheet>`}
+	rows, err := sheetOf(t, `<sheetData><row r="1"><c r="A1"><v>1E+15</v></c><c r="B1"><v>1.0E-5</v></c><c r="C1"><v>1.5</v></c></row></sheetData>`, st)
+	if err != nil || !reflect.DeepEqual(rows, [][]string{{"1000000000000000", "0.00001", "1.5"}}) {
+		t.Errorf("%v %q", err, rows)
+	}
+	_, err = sheetOf(t, `<sheetData><row r="1"><c r="A1" s="1"><v>45000</v></c></row></sheetData>`, st)
+	if err == nil || !strings.Contains(err.Error(), "date") {
+		t.Errorf("built-in id 30: %v", err)
 	}
 }
