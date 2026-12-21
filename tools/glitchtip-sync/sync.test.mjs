@@ -4,7 +4,7 @@
 //     node --test tools/glitchtip-sync/sync.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { plan, readMarker, render, allowed } from './sync.mjs';
+import { plan, readMarker, render, allowed, group } from './sync.mjs';
 import { run, MAX_CREATES } from './main.mjs';
 
 const OPTS = { base: 'https://errors.example.invalid', org: 'joy' };
@@ -42,7 +42,7 @@ test('a public issue carries only the allowlist: no culprit, frame, URL, tag or 
 	assert.match(body, /\| Events \| 10 \|/);
 	assert.match(body, /\[NAUTILUS-WEB-7\]\(https:\/\/errors\.example\.invalid\/joy\/issues\/42\)/);
 	assert.equal(title, 'GlitchTip NAUTILUS-WEB-7: TypeError: x is undefined');
-	assert.deepEqual(Object.keys(allowed(gt())).sort(), ['count', 'firstSeen', 'id', 'lastSeen', 'numeric', 'status', 'title']);
+	assert.deepEqual(Object.keys(allowed(gt())).sort(), ['count', 'firstSeen', 'id', 'lastSeen', 'members', 'numeric', 'status', 'title']);
 });
 
 test('the title is scrubbed again: one line, a URL to its path, long quoted strings gone', () => {
@@ -218,4 +218,48 @@ test('main: a first run opens at most MAX_CREATES issues; the rest come next run
 test('the marker read is the last one on a line of its own', () => {
 	const body = 'text <!-- glitchtip:{"id":"INLINE"} --> text\n<!-- glitchtip:{"id":"EARLY"} -->\nmore\n<!-- glitchtip:{"id":"REAL","count":3} -->';
 	assert.equal(readMarker(body).id, 'REAL');
+});
+
+// Generic browser network errors: one GitHub issue for all of them (the
+// daily sync was off because each opened its own near-empty issue).
+const net = (n, title, over = {}) => gt({ id: String(100 + n), shortId: `NAUTILUS-WEB-${n}`, title, count: String(n), ...over });
+const NETS = () => [
+	net(1, 'Load failed', { firstSeen: '2026-11-20T10:00:00.000Z', lastSeen: '2026-11-25T10:00:00.000Z' }),
+	net(2, 'Failed to fetch', { firstSeen: '2026-11-22T10:00:00.000Z', lastSeen: '2026-12-01T10:00:00.000Z' }),
+	net(3, 'NetworkError when attempting to fetch resource.', { firstSeen: '2026-11-21T10:00:00.000Z', lastSeen: '2026-11-28T10:00:00.000Z' }),
+	net(4, 'TypeError: Failed to fetch')
+];
+
+test('generic network titles share one GitHub issue, however many GlitchTip issues there are', () => {
+	const acts = plan([...NETS(), gt()], [], OPTS);
+	assert.deepEqual(acts.map((a) => a.op), ['create', 'create'], 'one for the group, one for the real error');
+	const g = acts.find((a) => /Generic browser network/.test(a.title));
+	assert.match(g.body, /\| Events \| 10 \|/, 'counts summed 1+2+3+4');
+	assert.match(g.body, /NAUTILUS-WEB-1, NAUTILUS-WEB-2, NAUTILUS-WEB-3, NAUTILUS-WEB-4/);
+	assert.match(g.body, /First seen \| 2026-11-20/);
+	assert.match(g.body, /Last seen \| 2026-12-01/);
+	assert.ok(!g.body.includes(CANARY));
+});
+
+test('the network group is found again by its marker: a rerun is a no-op, growth updates the same issue', () => {
+	const [first] = plan(NETS(), [], OPTS);
+	const issue = { number: 7, state: 'open', title: first.title, body: first.body };
+	assert.deepEqual(plan(NETS(), [issue], OPTS), []);
+	// A new browser's wording joins the same issue; the count passing double comments once.
+	const more = [...NETS(), net(9, 'Load failed', { count: '40' })];
+	const acts = plan(more, [issue], OPTS);
+	assert.deepEqual(acts.map((a) => a.op), ['comment', 'update']);
+	assert.equal(acts[0].number, 7);
+	assert.ok(!acts.some((a) => a.op === 'create'));
+});
+
+test('the network group closes only when every member is resolved, and a title that merely mentions a fetch is not grouped', () => {
+	const [first] = plan(NETS(), [], OPTS);
+	const issue = { number: 7, state: 'open', title: first.title, body: first.body };
+	const some = NETS().map((n, i) => (i ? n : { ...n, status: 'resolved' }));
+	assert.ok(!plan(some, [issue], OPTS).some((a) => a.op === 'close'));
+	const all = NETS().map((n) => ({ ...n, status: 'resolved' }));
+	assert.ok(plan(all, [issue], OPTS).some((a) => a.op === 'close' && a.number === 7));
+	assert.equal(group([gt({ title: 'Failed to fetch dynamically imported module' })]).length, 1);
+	assert.ok(!group([gt({ title: 'Failed to fetch dynamically imported module' })])[0].group);
 });

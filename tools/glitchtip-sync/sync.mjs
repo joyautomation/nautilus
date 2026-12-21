@@ -39,11 +39,40 @@ const iso = (t) => (typeof t === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{
 const day = (t) => (typeof t === 'string' && /^\d{4}-\d{2}-\d{2}/.test(t) ? t.slice(0, 10) : 'unknown');
 const shortId = (s) => String(s).replace(/[^A-Za-z0-9-]/g, '').slice(0, 40);
 
+// The browser's own words for "the network failed" carry no information: one
+// per page, per browser, per flaky connection. Each used to open its own
+// near-empty issue; they all share one (GROUP_ID) that keeps the totals.
+const GENERIC = /^(?:(?:Type)?Error:\s*)?(?:load failed|failed to fetch|networkerror when attempting to fetch resource\.?)$/i;
+export const GROUP_ID = 'GENERIC-NETWORK';
+const isGeneric = (g) => GENERIC.test(String(g.title ?? '').trim());
+
+/** The GlitchTip issues with every generic network one folded into a single
+ * entry (count summed, earliest first seen, latest last seen, unresolved while
+ * any member is), in the place of the first member. */
+export function group(gt) {
+	const members = gt.filter(isGeneric);
+	if (!members.length) return gt;
+	const times = (k) => members.map((m) => iso(m[k])).filter(Boolean).sort();
+	const folded = {
+		id: '',
+		shortId: GROUP_ID,
+		group: [...new Set(members.map((m) => shortId(m.shortId)).filter(Boolean))].sort(),
+		title: 'Generic browser network errors (Load failed, Failed to fetch, NetworkError)',
+		count: members.reduce((n, m) => n + (Number(m.count) || 0), 0),
+		firstSeen: times('firstSeen')[0] || '',
+		lastSeen: times('lastSeen').at(-1) || '',
+		status: members.some((m) => m.status === 'unresolved') ? 'unresolved' : 'resolved'
+	};
+	let placed = false;
+	return gt.flatMap((g) => (!isGeneric(g) ? [g] : placed ? [] : ((placed = true), [folded])));
+}
+
 /** The fields a public issue may carry, and nothing else. */
 export function allowed(g) {
 	return {
 		id: shortId(g.shortId),
 		numeric: String(g.id).replace(/\D/g, ''),
+		members: Array.isArray(g.group) ? g.group.map(shortId) : null,
 		// cleanText keeps a URL's path (GlitchTip is private); a public issue
 		// keeps no URL. No < or > (an HTML comment, a fake marker), no | (a
 		// table cell), no line or paragraph separators.
@@ -65,14 +94,14 @@ export function allowed(g) {
 export function render(g, { base, org }, noted) {
 	const a = allowed(g);
 	const link = `${base.replace(/\/+$/, '')}/${encodeURIComponent(org)}/issues/${a.numeric}`;
-	const title = `GlitchTip ${a.id}: ${a.title}`.slice(0, 250);
+	const title = a.members ? `GlitchTip: ${a.title}` : `GlitchTip ${a.id}: ${a.title}`.slice(0, 250);
 	const marker = `<!-- glitchtip:${JSON.stringify({ id: a.id, count: a.count, lastSeen: a.lastSeen, noted: noted ?? a.count })} -->`;
 	const body = [
 		`An error the docs site or the playground reported to our GlitchTip (#1600). The stack, browser and page path are in GlitchTip (login only); this issue carries none of them.`,
 		'',
 		`| | |`,
 		`|---|---|`,
-		`| GlitchTip | [${a.id}](${link}) |`,
+		a.members ? `| GlitchTip | ${a.members.length ? a.members.join(', ') : 'none listed'} (all generic network errors, grouped here) |` : `| GlitchTip | [${a.id}](${link}) |`,
 		`| Message | \`${a.title.replace(/`/g, "'")}\` |`,
 		`| Events | ${a.count} |`,
 		`| First seen | ${day(a.firstSeen)} |`,
@@ -96,6 +125,7 @@ export function render(g, { base, org }, noted) {
  *   {op: 'close', number}  {op: 'reopen', number}
  */
 export function plan(gt, gh, opts) {
+	gt = group(gt);
 	const byId = new Map();
 	for (const i of gh) {
 		const m = readMarker(i.body);
