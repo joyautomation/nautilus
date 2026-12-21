@@ -29,6 +29,7 @@ import { LogixDeploy } from "./logixDeploy";
 import { broadcastSyncState, FbdEditorProvider, FbdPreview } from "./fbdPreview";
 import { LdEditorProvider, LdPreview } from "./ldPreview";
 import { registerLogixView } from "./logixView";
+import { LogixCompare } from "./logixCompare";
 import { SfcEditorProvider, SfcPreview } from "./sfcPreview";
 import { registerDiagramExport } from "./diagramExport";
 import { registerDiagramCommands } from "./diagramCommands";
@@ -156,6 +157,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // A project with a Logix target deploys through `naut logix serve`.
   const logix = IS_WEB ? undefined : new LogixDeploy(online, context.workspaceState);
   if (logix) context.subscriptions.push(logix);
+  const logixCompare = IS_WEB ? undefined : new LogixCompare();
+  if (logixCompare) context.subscriptions.push(logixCompare);
 
   const fbd = new FbdPreview(context, live);
   context.subscriptions.push(fbd);
@@ -326,6 +329,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand("nautilus.program.pull", () => online.pull()),
     vscode.commands.registerCommand("nautilus.logix.onlineEdit", () => logix?.onlineEdit()),
     vscode.commands.registerCommand("nautilus.logix.download", () => logix?.download()),
+    vscode.commands.registerCommand("nautilus.logix.compare", () => logixCompare?.compare()),
     vscode.commands.registerCommand("nautilus.installCli", () => installCliCommand()),
     vscode.commands.registerCommand("nautilus.showCliInfo", () => showCliInfo()),
     vscode.commands.registerCommand("nautilus.addCliToPath", () => addCliToPathCommand()),
