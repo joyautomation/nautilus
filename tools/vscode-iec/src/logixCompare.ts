@@ -65,6 +65,9 @@ export class LogixCompare implements vscode.Disposable {
       if (pick !== SAVE_AND_PLAN) return;
       for (const d of docs.filter((d) => d.isDirty && d.uri.path.startsWith(dir.path.replace(/\/+$/, "") + "/"))) await d.save();
     }
+    // What the last run said may no longer be so, and a run that cannot read
+    // the controller must not leave it standing.
+    this.problems.clear();
     this.running = true;
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nautilus-compare-"));
     try {
