@@ -30,7 +30,8 @@ import (
 //	t:TOF                    TOFR(t), no Reset — TOFR already restarts
 //	                         from the input's rising edge
 //	c(CU := x, PV := 3, R := r)   c is an FBD_COUNTER; CUEnable, PRE,
-//	                         Reset, then CTUD(c)
+//	                         Reset, then CTUD(c); with R, an undo of
+//	                         the recount of a CU held as R drops
 //	t.Q t.ET t.IN c.CV c.CU  t.DN t.ACC t.TimerEnable c.ACC c.CUEnable
 //	Q => y                   y := t.DN; after the call
 //	EXPT(a, b)               a ** b
