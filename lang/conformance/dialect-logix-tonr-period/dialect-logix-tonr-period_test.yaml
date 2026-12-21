@@ -1,0 +1,12 @@
+tests:
+  - name: a self-resetting TONR repeats every ceil(PT/scan) + 1 scans, as the controller does
+    steps:
+      - scans: 100
+        expect: { g200: 11, g210: 12, g1: 2 }
+
+  - name: Reset held with IN on keeps ET 0 and Q FALSE every scan
+    steps:
+      - scans: 5
+      - given: { HoldReset: true }
+        scans: 4
+        expect: { h_Q: false, h_ET: 0 }
