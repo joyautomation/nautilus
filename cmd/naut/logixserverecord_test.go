@@ -296,8 +296,9 @@ func TestLogixServeRecordedPlans(t *testing.T) {
 	}{
 		{name: "nothing changed", same: true},
 		{name: "another changed", setup: func(t *testing.T, proj string) { editProject(t, proj, "Line_Ladder.ld", "GT(", "GE(") }, same: true},
-		{name: "a preset", setup: func(t *testing.T, proj string) {
-			editProject(t, proj, "Line_Calc.st", "END_VAR", "END_VAR\nVAR\n  Extra : DINT;\nEND_VAR")
+		// An INT in an ST routine is not in the online allowlist.
+		{name: "a new tag not made online", setup: func(t *testing.T, proj string) {
+			editProject(t, proj, "Line_Calc.st", "END_VAR", "END_VAR\nVAR\n  Extra : INT;\nEND_VAR")
 			editProject(t, proj, "Line_Calc.st", "1000", "Extra")
 		}, refused: []string{"a download is needed", "naut logix deploy --download sends it"}},
 		{name: "no base", setup: func(t *testing.T, proj string) { calc(t, proj); _ = os.Remove(filepath.Join(proj, deploy.BaseName)) },
@@ -512,4 +513,35 @@ func TestLogixServeRecordedOverHTTP(t *testing.T) {
 func jsonText(m map[string]any) string {
 	b, _ := json.Marshal(m)
 	return string(b)
+}
+
+// The editor's token names the value a new tag is made with: the plan for
+// another initial value has another token, so a plan read at one value never
+// sends another.
+func TestLogixServeRecordedTokenNamesAMadeTagsValue(t *testing.T) {
+	up := splitUpload(t)
+	proj := lineProject(t, up)
+	f := newLineController(t, up)
+	editProject(t, proj, "Line_Ladder.ld", "    T1 : TON;\n", "    T1 : TON;\n    NewD : DINT := 500;\n")
+	editProject(t, proj, "Line_Ladder.ld", "END_LD", "\n  RUNG r2\n    LT(NewD, 1) ( Lamp )\nEND_LD")
+	captureStdout(t, func() int {
+		plan, _ := linePlane(t, f, proj)
+		at := func(want string) string {
+			t.Helper()
+			ep, err := plan("Line/Ladder")
+			if err != nil || ep.Token == "" || ep.Refused != "" || !strings.Contains(strings.Join(ep.Lines, "\n"), want) {
+				t.Fatalf("plan = %+v, %v", ep, err)
+			}
+			return ep.Token
+		}
+		five := at("made by this edit, := 500")
+		if again := at("made by this edit, := 500"); again != five {
+			t.Errorf("the same plan has another token")
+		}
+		editProject(t, proj, "Line_Ladder.ld", "NewD : DINT := 500;", "NewD : DINT := 600;")
+		if six := at("made by this edit, := 600"); six == five {
+			t.Errorf("the plans for 500 and 600 have one token")
+		}
+		return 0
+	})
 }

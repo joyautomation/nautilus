@@ -625,8 +625,39 @@ Before its tag:
     parameter's default), and a block's ST body gets its locals' stored values as
     a ladder body did. A TIME literal bound to a block's input in a ladder call is
     refused with a text that says what to write.
+  - **A write can now refuse a project that wrote before: a ladder timer or
+    counter called on two rungs with two presets.** Logix keeps one preset, so
+    one rung ran on the other's (`T#60S` and `T#5S` both ran on 5000). A literal
+    on one rung and a tag on the other counts as two. Give both calls one
+    preset, or declare a timer or counter for each call. The same preset
+    written two ways (`T#5S`, `T#5000MS`) still goes.
 
 After that release, remove this paragraph.
+
+logix-online-new-program-tag: an online edit of a recorded project (`naut logix
+deploy --online`, the editor's online plan) can make a new program tag. It must be
+a tag of the sent routine's own program, and the routine must name it. It goes
+with its initial value. Only a type and routine language measured on a
+controller qualifies (`onlineNewTags` in cmd/naut). In this release that is a
+BOOL, SINT, INT, DINT, REAL, LREAL, TIMER or COUNTER of a ladder routine; a BOOL,
+DINT or REAL of a structured text routine; and in a function block diagram a BOOL,
+a REAL, and the tag of a timer, math, compare, select, one-shot, boolean, set or
+reset block. Every other new tag still needs a download, as before.
+
+Verify then compares the new tag's type. It compares the value too, unless a
+routine writes the tag. A preset no logic writes, and a block's input no wire
+drives, are compared all the same.
+
+The plan's text and its refusals changed. A new tag the edit does not make is
+listed under NOT sent with why. The refusal reads "not on the controller, and
+this online edit does not make it". A new program tag named like a controller
+tag is refused when something else of the program reads the controller's tag.
+That is a routine not sent (by its text on the controller, whatever its file
+declares), a routine naut cannot read, a MESSAGE's configuration, or the sent
+routine itself. Controller tags, arrays, aliases, constants, data-type and
+Add-On Instruction instances are never made online. A tag the edit made stays
+on the controller when the edit is taken back in Studio. Nothing deletes one
+online. Remove these three paragraphs after that release.
 
 ## Guard rails
 
