@@ -192,3 +192,35 @@ func TestLogixPullNeverRewritesTheManifest(t *testing.T) {
 		t.Fatal("a stopped pull changed the project")
 	}
 }
+
+// drift --json is one object with the exit code the text form gives.
+func TestLogixDriftJSON(t *testing.T) {
+	repo := filepath.Join("..", "..", "lang", "l5x", "testdata", "demoline.L5X")
+	changed, err := os.ReadFile(filepath.Join("..", "..", "lang", "l5x", "testdata", "demoline.v80.L5X"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	same, _ := os.ReadFile(repo)
+	for _, c := range []struct {
+		controller string
+		code       int
+		drift      bool
+	}{{string(same), 0, false}, {string(changed), 1, true}} {
+		f, url, stop := newFakeLogixd(t)
+		f.controllerL5X = c.controller
+		var code int
+		out := captureStdout(t, func() int {
+			code = runLogixDrift([]string{"--agent", url, "--comm-path", `AB_ETH-1\10.0.0.5`, "--json", repo})
+			return code
+		})
+		stop()
+		var o struct {
+			Schema      int
+			OK, Drift   bool
+			Differences []string
+		}
+		if err := json.Unmarshal([]byte(out), &o); err != nil || code != c.code || o.Drift != c.drift || o.OK == c.drift || o.Schema != 1 || o.Differences == nil {
+			t.Errorf("exit %d, %v, %+v:\n%s", code, err, o, out)
+		}
+	}
+}
