@@ -343,3 +343,38 @@ func TestLogixPullNamesStayInsideTheProject(t *testing.T) {
 		}
 	}
 }
+
+// The controller renamed: one MANIFEST item for it, not two.
+func TestLogixPullRenameIsOneManifestItem(t *testing.T) {
+	dir := freshPulled(t)
+	p, code := pullFrom(t, dir, strings.ReplaceAll(pullDoc("XIC(A)OTE(Y);"), "Tank", "Pond"))
+	n := 0
+	for _, it := range p.Items {
+		if it.Verdict == "MANIFEST" && it.Name == "target.logix.controller" {
+			n++
+		}
+	}
+	if code != exitPullStopped || n != 1 {
+		t.Fatalf("exit %d, %d controller items: %+v", code, n, p.Items)
+	}
+}
+
+// A rename that fails after others went through leaves no temporary file,
+// keeps what was put in place, and says how many that was.
+func TestWriteAllOrNoneFailureMidwayThroughTheRenames(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "z.txt", "inside"), 0o755) // a directory where a file goes: its rename fails
+	err := writeAllOrNone(dir, map[string][]byte{"a.txt": []byte("a"), "z.txt": []byte("z")})
+	if err == nil || !strings.Contains(err.Error(), "1 file(s) were already in place") {
+		t.Fatalf("error %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(b) != "a" {
+		t.Error("the file renamed before the failure is not in place")
+	}
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), ".pull-") {
+			t.Errorf("temporary file left: %s", e.Name())
+		}
+	}
+}

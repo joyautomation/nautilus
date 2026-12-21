@@ -287,8 +287,17 @@ func pullWriteFresh(rep *pullReport, dir string, p *importer.Project, uf *l5x.Fi
 			rep.add(pullKind(name, p.RoutineResults), name, "ADDED")
 		}
 	}
-	pullQuietly(func() { writeImportBase(dir, uf, upRaw) })
-	if _, err := os.Stat(filepath.Join(dir, deploy.BaseName)); err == nil {
+	// The base is part of the project: a project that records its programs
+	// and has no base would ask for every changed routine by name. Not
+	// written is an error, as it is for an update.
+	b, err := importBase(dir, uf, upRaw)
+	if err != nil {
+		return 1, fmt.Errorf("files written, but %s is not: %w; import the project again from a fresh upload", deploy.BaseName, err)
+	}
+	if b != nil {
+		if err := b.Write(dir); err != nil {
+			return 1, fmt.Errorf("files written, but %s is not: %w; import the project again from a fresh upload", deploy.BaseName, err)
+		}
 		rep.Written = append(rep.Written, deploy.BaseName)
 	}
 	if err := writePullRecord(dir, uf.Controller.Name, p.Files); err != nil {
@@ -318,9 +327,6 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, uf *l5x.File, 
 	// What nautilus.yaml would need.
 	if staged, err := project.ReadManifest(fsOf(p.Files), ""); err == nil && staged.Target != nil && staged.Target.Logix != nil && local != nil && local.Target != nil && local.Target.Logix != nil {
 		sl, ll := staged.Target.Logix, local.Target.Logix
-		if ll.Controller != "" && !strings.EqualFold(sl.Controller, ll.Controller) {
-			rep.add("manifest", "target.logix.controller", "MANIFEST", fmt.Sprintf("the controller is called %q, nautilus.yaml says %q: set target.logix.controller to %q if it was renamed", sl.Controller, ll.Controller, sl.Controller))
-		}
 		pullManifestDiff(rep, sl, ll)
 		pullTasksDiff(rep, staged.Tasks, local.Tasks)
 	}
