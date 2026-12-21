@@ -47,6 +47,7 @@ import {
   readDeployStream,
   refusalButtons,
   runOnlineEdit,
+  PlanHookResult,
   runPlanOnly,
   serveCliArgs,
   SHOW_OUTPUT,
@@ -216,15 +217,16 @@ export class LogixDeploy implements vscode.Disposable {
   /** The plan alone, for an online edit or a download: the plan modes
    * only, shown beside the editor. It asks nothing and sends nothing, and
    * keeps no plan token. */
-  async plan(): Promise<void> {
+  async plan(): Promise<PlanHookResult> {
+    const none = (error: string): PlanHookResult => ({ ok: false, error });
     const kind = (await vscode.window.showQuickPick(["online edit", "download"], { title: "Plan which? (nothing is sent)", ignoreFocusOut: true })) as "online edit" | "download" | undefined;
-    if (!kind) return;
+    if (!kind) return none("cancelled");
     const prog = await this.online.programForLogix(kind === "download" ? "plan a download" : "plan an online edit");
-    if (!prog) return;
+    if (!prog) return none("no Logix project open");
     const info = await this.logixInfo(prog.dir, kind === "download" ? "a download plan" : "an online edit plan", kind === "download" ? "" : prog.pou);
-    if (!info) return;
+    if (!info) return none("no Logix project info");
     let planProg: LogixProgram = prog;
-    await runPlanOnly(kind, info, prog.programFile, runtimeUrl(), {
+    return runPlanOnly(kind, info, prog.programFile, runtimeUrl(), {
       plan: async (mode) => {
         if (mode === "online-plan") {
           const saved = await this.savedForPlan(prog.dir);

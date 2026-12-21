@@ -530,13 +530,24 @@ export type PlanOnlySteps = {
 
 /** The plan alone: what an online edit or a download would do, shown, and
  * never sent. There is no confirm and no token sent back; the only requests
- * are plan modes. */
-export async function runPlanOnly(kind: "online edit" | "download", info: LogixInfo, programFile: string, runtimeUrl: string, steps: PlanOnlySteps): Promise<void> {
+ * are plan modes. The result is what an agent calling the command gets: the
+ * plan's words and refusal, never its token or the name to confirm. */
+export type PlanHookResult = { ok: true; kind: string; routine?: string; refused?: string; lines: string[] } | { ok: false; error: string };
+
+export async function runPlanOnly(kind: "online edit" | "download", info: LogixInfo, programFile: string, runtimeUrl: string, steps: PlanOnlySteps): Promise<PlanHookResult> {
+  let failed = "";
+  const quiet: PlanOnlySteps = { ...steps, error: (m) => { failed = m; steps.error(m); } };
+  const r = await planOnly(kind, info, programFile, runtimeUrl, quiet);
+  return r ?? { ok: false, error: failed || "no plan" };
+}
+
+async function planOnly(kind: "online edit" | "download", info: LogixInfo, programFile: string, runtimeUrl: string, steps: PlanOnlySteps): Promise<PlanHookResult | undefined> {
   if (kind === "online edit") {
     if (!info.planEdits) {
-      return steps.error(
+      steps.error(
         "nautilus: this project pushes in one step, so there is no separate plan to show — Push Online Edit asks before it sends anything"
-      );
+    );
+    return;
     }
     const planned = await steps.plan("online-plan");
     if (!planned?.plan) return;
@@ -544,21 +555,24 @@ export async function runPlanOnly(kind: "online edit" | "download", info: LogixI
     const lines = planned.lines ?? [];
     await steps.show(editPlanDocument(info, routine, lines, planned.plan.refused), lines);
     if (planned.plan.refused) steps.error(`nautilus: this online edit would be refused — ${planned.plan.refused}`);
-    return;
+    return { ok: true, kind, routine, refused: planned.plan.refused, lines };
   }
   if (info.planEdits) {
-    return steps.error(
+    steps.error(
       "nautilus: this project records several routines, and naut does not download such a project yet. Plan an online edit of one routine instead"
     );
+    return;
   }
   if (!info.canDownload || !info.canPlan) {
-    return steps.error(
+    steps.error(
       "nautilus: the server at " + runtimeUrl + " does not plan downloads from the editor: it has no download, or its `naut logix serve` is older than this extension"
     );
+    return;
   }
   const planned = await steps.plan("plan");
   if (!planned?.plan) return;
   const lines = planned.lines ?? [];
   await steps.show(planDocument(programFile, lines), lines);
   if (planned.plan.refused) steps.error(`nautilus: this download would be refused — ${planned.plan.refused}`);
+  return { ok: true, kind, refused: planned.plan.refused, lines };
 }
