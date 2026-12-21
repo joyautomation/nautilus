@@ -26,6 +26,9 @@ func NewBenchTrio(t *testing.T, n int, compact Compactor) *BenchTrio {
 	t.Helper()
 	tr := newTrio(t, func(i int, o *Options) {
 		o.CompactRules = 1
+		// The trio's Apply keeps every applied entry for the sim tests'
+		// assertions; at 216,000 entries that is ~113 MB a member, bench only.
+		o.Apply = func(Entry) error { return nil }
 		o.Compact = compact
 		o.decide = decideLimits{every: 24 * time.Hour, paceWork: benchPace.work, paceDuty: benchPace.duty}
 		o.lim.compactDelay = func() time.Duration { return 0 }
