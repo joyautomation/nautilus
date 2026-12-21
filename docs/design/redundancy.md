@@ -1925,7 +1925,8 @@ for the kept I/O configuration to be re-applied: up to `DefaultTakeoverIOWait` (
 wait is about 0 otherwise. A pair refuses live I/O applies until the state stream (its retain is
 a file), and also while the peer's build doesn't keep them (the hello's `keeps-live-io`,
 #1013). The Kubernetes Lease mode has no hello; v0.23.x refused every live I/O apply there, and v0.24.0
-lifted that (#1013), since every build a rolling upgrade can pair with keeps them. The term
+lifted that (#1013). A replica on v0.22.0 or older does not keep them, so an upgrade straight from
+there deploys I/O changes until every replica runs the new build. The term
 matters once step 4 lets a pair keep them.
 
 **An I/O-health handover** (§3.2) waits for its hold-off (3 × lease) first, then hands over by
