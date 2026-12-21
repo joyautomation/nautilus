@@ -175,8 +175,8 @@ func TestLogixPullNeverRewritesTheManifest(t *testing.T) {
 	raw, _ := os.ReadFile(mf)
 	raw = append(raw, []byte("# writes stays as I set it\n")...)
 	os.WriteFile(mf, raw, 0o644)
-	if _, code := pullFrom(t, dir, pullDoc("XIO(A)OTE(Y);")); code != 0 {
-		t.Fatal("pull failed")
+	if p0, code := pullFrom(t, dir, pullDoc("XIO(A)OTE(Y);")); code != 0 {
+		t.Fatalf("pull failed %+v", p0.Items)
 	}
 	if got, _ := os.ReadFile(mf); !bytes.Equal(got, raw) {
 		t.Fatal("nautilus.yaml was rewritten")
@@ -221,6 +221,125 @@ func TestLogixDriftJSON(t *testing.T) {
 		}
 		if err := json.Unmarshal([]byte(out), &o); err != nil || code != c.code || o.Drift != c.drift || o.OK == c.drift || o.Schema != 1 || o.Differences == nil {
 			t.Errorf("exit %d, %v, %+v:\n%s", code, err, o, out)
+		}
+	}
+}
+
+const sideRoutine = `<Routine Name="Side" Type="RLL"><RLLContent>
+<Rung Number="0" Type="N"><Text><![CDATA[XIC(A)OTE(Y);]]></Text></Rung>
+</RLLContent></Routine>`
+
+func freshPulled(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "tank")
+	if _, code := pullFrom(t, dir, pullDoc("XIC(A)OTE(Y);")); code != 0 {
+		t.Fatal("fresh pull failed")
+	}
+	return dir
+}
+
+// A routine the controller gained is not in nautilus.yaml: a stop, not a
+// project nothing can run.
+func TestLogixPullNewRoutineStopsOnTheManifest(t *testing.T) {
+	dir := freshPulled(t)
+	tree := treeOf(t, dir)
+	doc := strings.Replace(pullDoc("XIC(A)OTE(Y);"), sideRoutine, sideRoutine+strings.Replace(sideRoutine, `"Side"`, `"Extra"`, 1), 1)
+	p, code := pullFrom(t, dir, doc)
+	if code != exitPullStopped || p.OK {
+		t.Fatalf("exit %d %+v", code, p.Items)
+	}
+	found := false
+	for _, it := range p.Items {
+		found = found || it.Verdict == "MANIFEST" && strings.Contains(strings.Join(it.Details, " "), "Fill/Extra")
+	}
+	if !found || !pullSameTree(tree, treeOf(t, dir)) {
+		t.Fatalf("no MANIFEST item for Fill/Extra, or the tree moved: %+v", p.Items)
+	}
+}
+
+// A routine deleted on the controller is a top-level GONE and not ok.
+func TestLogixPullDeletedRoutineIsGone(t *testing.T) {
+	dir := freshPulled(t)
+	tree := treeOf(t, dir)
+	p, code := pullFrom(t, dir, strings.Replace(pullDoc("XIC(A)OTE(Y);"), sideRoutine, "", 1))
+	gone := false
+	for _, it := range p.Items {
+		gone = gone || it.Verdict == "GONE" && strings.Contains(it.Name, "Side")
+	}
+	if code != exitPullStopped || p.OK || !gone || !pullSameTree(tree, treeOf(t, dir)) {
+		t.Fatalf("exit %d ok %v: %+v", code, p.OK, p.Items)
+	}
+	rec, _ := os.ReadFile(filepath.Join(dir, pullRecordName))
+	if !strings.Contains(string(rec), "Side") {
+		t.Error("the record dropped the deleted routine's entry")
+	}
+}
+
+// A file the user deleted is theirs to have deleted: not written back.
+func TestLogixPullDeletedLocallyIsKept(t *testing.T) {
+	dir := freshPulled(t)
+	side := sideFile(t, dir)
+	os.Remove(side)
+	p, code := pullFrom(t, dir, pullDoc("XIC(A)OTE(Y);"))
+	rel := filepath.ToSlash(mustRel(t, dir, side))
+	if code != 0 || p.verdict(rel) != "KEPT" {
+		t.Fatalf("exit %d %+v", code, p.Items)
+	}
+	if _, err := os.Stat(side); err == nil {
+		t.Fatal("a file the project deleted was written back")
+	}
+	p, code = pullFrom(t, dir, pullDoc("XIO(A)OTE(Y);"))
+	if code != exitPullStopped || p.verdict(rel) != "STOPPED" {
+		t.Fatalf("deleted here and changed there: exit %d %+v", code, p.Items)
+	}
+}
+
+// Fresh mode does not write over what is in the directory.
+func TestLogixPullFreshRefusesToOverwrite(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tank")
+	os.MkdirAll(filepath.Join(dir, "tags"), 0o755)
+	mine := filepath.Join(dir, "tags", "logix.yaml")
+	os.WriteFile(mine, []byte("mine"), 0o644)
+	if _, code := pullFrom(t, dir, pullDoc("XIC(A)OTE(Y);")); code != 2 {
+		t.Fatalf("exit %d, want 2", code)
+	}
+	if b, _ := os.ReadFile(mine); string(b) != "mine" {
+		t.Fatal("overwrote the file")
+	}
+}
+
+// All files are staged before any is put in place.
+func TestWriteAllOrNoneWritesNothingOnAFailure(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "sub"), []byte("a file, not a directory"), 0o644)
+	err := writeAllOrNone(dir, map[string][]byte{"a.txt": []byte("a"), "sub/b.txt": []byte("b")})
+	if err == nil {
+		t.Fatal("no error")
+	}
+	if _, e := os.Stat(filepath.Join(dir, "a.txt")); e == nil {
+		t.Error("a.txt was written though sub/b.txt could not be")
+	}
+	ents, _ := os.ReadDir(dir)
+	if len(ents) != 1 {
+		t.Errorf("temporary files left: %v", ents)
+	}
+}
+
+// A program or routine name cannot put a file outside the project.
+func TestLogixPullNamesStayInsideTheProject(t *testing.T) {
+	for _, name := range []string{"../evil", "a/b", "/abs", `..\win`} {
+		root := t.TempDir()
+		dir := filepath.Join(root, "p")
+		doc := strings.NewReplacer(`Program Name="Fill"`, `Program Name="`+name+`"`, `ScheduledProgram Name="Fill"`, `ScheduledProgram Name="`+name+`"`).Replace(pullDoc("XIC(A)OTE(Y);"))
+		pullFrom(t, dir, doc)
+		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if rel, _ := filepath.Rel(dir, p); err == nil && !d.IsDir() && strings.HasPrefix(rel, "..") {
+				t.Errorf("%q wrote %s outside the project", name, p)
+			}
+			return nil
+		})
+		if _, err := os.Stat(filepath.Join(root, "evil")); err == nil {
+			t.Errorf("%q escaped", name)
 		}
 	}
 }
