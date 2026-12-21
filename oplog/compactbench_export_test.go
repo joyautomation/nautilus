@@ -26,6 +26,9 @@ func NewBenchTrio(t *testing.T, n int, compact Compactor) *BenchTrio {
 	t.Helper()
 	tr := newTrio(t, func(i int, o *Options) {
 		o.CompactRules = 1
+		// The trio's Apply keeps every applied entry for the sim tests'
+		// assertions; at 216,000 entries that is ~113 MB a member, bench only.
+		o.Apply = func(Entry) error { return nil }
 		o.Compact = compact
 		o.decide = decideLimits{every: 24 * time.Hour, paceWork: benchPace.work, paceDuty: benchPace.duty}
 		o.lim.compactDelay = func() time.Duration { return 0 }
@@ -132,6 +135,13 @@ func causalMix(w *bufio.Writer, n int) error {
 			}
 		}
 		return nil
+	}
+	// The log of a plant whose three copies have run the rules for as long
+	// as the log goes back: the all-marker (markAll) is its first entry, so
+	// the margin since it has passed. Without one the leader writes its own,
+	// dated now, and waits 7 days (#1489).
+	if err := write(Entry{Kind: KindNoop, Value: json.RawMessage(`{"rules":1,"all":true}`)}); err != nil {
+		return err
 	}
 	for int(seq) < n {
 		if len(queue) > 0 && r.IntN(3) > 0 {
