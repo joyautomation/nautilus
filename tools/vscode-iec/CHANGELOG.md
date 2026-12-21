@@ -7,6 +7,10 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **`nautilus: Compare Project with Logix Controller`.** Uploads what the controller runs
+  (`naut logix upload`, read only) and compares it with the project (`naut logix diff --json
+  --ignore-values`): the differences open beside the editor and in the Problems panel. It
+  sends nothing to the controller.
 - **`check.disable` offers `logix/reset-unused`.** It is the warning for a counter's
   `(* @logix reset: RES *)` mark when no rung binds the counter's `R`, so the mark has
   nothing to write.

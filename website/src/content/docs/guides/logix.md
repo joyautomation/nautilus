@@ -161,6 +161,10 @@ same thing in the same words into one line with a count and the places; a note
 that differs, or that says nautilus faults the scan, keeps its own line, and
 `--verbose` prints every note on its own.
 
+In VS Code, **nautilus: Compare Project with Logix Controller** runs the upload and
+the `diff` for you (reads only) and lists the differences beside the editor and in
+the Problems panel.
+
 ### Bringing the project up to the controller: `naut logix pull`
 
 Steps 1 to 3 in one command, and the one to run again later:

@@ -9,8 +9,8 @@ const report = JSON.stringify({
   summary: { same: 1, changed: 1 },
   items: [
     { kind: "tag", name: "Fill.A", verdict: "SAME", details: [] },
+    { kind: "task", name: "AMain", verdict: "EQUIVALENT-TEXT", details: [] },
     { kind: "routine", name: "Fill/Side", verdict: "CHANGED", details: ["rung 0 differs"] },
-    { kind: "task", name: "Main", verdict: "EQUIVALENT-TEXT", details: [] },
   ],
 });
 
@@ -34,7 +34,7 @@ test("a report is read, anything else is refused with a reason", () => {
 test("the worst items come first, SAME is left out", () => {
   const r = parseDiff(report);
   if (typeof r === "string") throw new Error(r);
-  assert.deepEqual(differing(r).map((i) => i.name), ["Fill/Side", "Main"]);
+  assert.deepEqual(differing(r).map((i) => i.name), ["Fill/Side", "AMain"]);
   assert.match(headline("Tank", r), /Tank differs from the project: 1 changed/);
   assert.match(compareDocument("Tank", r), /CHANGED\s+routine Fill\/Side\n {4}rung 0 differs/);
   assert.match(compareDocument("Tank", r), /Nothing was sent/);
