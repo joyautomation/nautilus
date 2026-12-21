@@ -547,7 +547,40 @@ func agentsWrite(dir string, mode agentsMode) ([]string, error) {
 			return nil, err
 		}
 	}
-	return []string{agentsFileName + ": " + did, claudeFileName + ": " + cdid}, nil
+	lines := []string{agentsFileName + ": " + did, claudeFileName + ": " + cdid}
+	if agentsTargetFor(project.DirFS(dir)) == "logix" {
+		line, err := logixTasksWrite(dir)
+		if err != nil {
+			return nil, err
+		}
+		lines = append(lines, line)
+	}
+	return lines, nil
+}
+
+// logixTasksFile is where a Logix project's editor tasks go.
+const logixTasksFile = ".vscode/tasks.json"
+
+// logixTasksWrite gives a Logix-target project the editor tasks an assistant
+// in VS Code runs for the pull, diff and deploy-plan steps (no MCP: a task
+// is a command a person can read). Every task reads the controller or writes
+// project files; none carries a flag that sends. An existing tasks.json is
+// the project's own and is never touched, and nothing checks for the file,
+// so a project that has none or does not want one stays quiet.
+func logixTasksWrite(dir string) (string, error) {
+	p := filepath.Join(dir, filepath.FromSlash(logixTasksFile))
+	if _, err := os.Stat(p); err == nil {
+		return logixTasksFile + ": kept (yours); the Logix tasks are in naut's templates/agents/logix-tasks.json, add the ones you want", nil
+	} else if !os.IsNotExist(err) {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(p, []byte(embeddedText("agents/logix-tasks.json")), 0o644); err != nil {
+		return "", err
+	}
+	return logixTasksFile + ": written", nil
 }
 
 const agentsUsage = `naut agents [-check [-json]] [-append | -force] [-m manifest] [dir]
