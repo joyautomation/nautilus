@@ -534,6 +534,13 @@ export type PlanOnlySteps = {
  * plan's words and refusal, never its token or the name to confirm. */
 export type PlanHookResult = { ok: true; kind: string; routine?: string; refused?: string; lines: string[] } | { ok: false; error: string };
 
+/** A plan's lines as an agent may see them: the token and the name to confirm
+ * are what authorizes a send, so "(plan TOKEN)", "--plan TOKEN" and
+ * "--confirm NAME" are blanked. The document shown to the person keeps them. */
+export function redactPlanLines(lines: string[]): string[] {
+  return lines.map((l) => l.replace(/\(plan [^)\s]*\)/g, "(plan …)").replace(/--(plan|confirm) \S+/g, "--$1 …"));
+}
+
 export async function runPlanOnly(kind: "online edit" | "download", info: LogixInfo, programFile: string, runtimeUrl: string, steps: PlanOnlySteps): Promise<PlanHookResult> {
   let failed = "";
   const quiet: PlanOnlySteps = { ...steps, error: (m) => { failed = m; steps.error(m); } };
@@ -555,7 +562,7 @@ async function planOnly(kind: "online edit" | "download", info: LogixInfo, progr
     const lines = planned.lines ?? [];
     await steps.show(editPlanDocument(info, routine, lines, planned.plan.refused), lines);
     if (planned.plan.refused) steps.error(`nautilus: this online edit would be refused — ${planned.plan.refused}`);
-    return { ok: true, kind, routine, refused: planned.plan.refused, lines };
+    return { ok: true, kind, routine, refused: planned.plan.refused, lines: redactPlanLines(lines) };
   }
   if (info.planEdits) {
     steps.error(
@@ -574,5 +581,5 @@ async function planOnly(kind: "online edit" | "download", info: LogixInfo, progr
   const lines = planned.lines ?? [];
   await steps.show(planDocument(programFile, lines), lines);
   if (planned.plan.refused) steps.error(`nautilus: this download would be refused — ${planned.plan.refused}`);
-  return { ok: true, kind, refused: planned.plan.refused, lines };
+  return { ok: true, kind, refused: planned.plan.refused, lines: redactPlanLines(lines) };
 }

@@ -82,3 +82,14 @@ func TestAgentsWriteAddsTasksOnlyForLogix(t *testing.T) {
 		}
 	}
 }
+
+// The diff task leaves a whole controller export in the project: it must be
+// cwd-relative and ignored by git.
+func TestLogixDiffTaskExportIsIgnored(t *testing.T) {
+	if !strings.Contains(embeddedText("agents/logix-tasks.json"), "-o .naut-controller.L5X") || strings.Contains(embeddedText("agents/logix-tasks.json"), "workspaceFolder}/.naut") {
+		t.Error("the diff task must write a cwd-relative .naut-controller.L5X")
+	}
+	if !strings.Contains(embeddedText("gitignore.tmpl"), "\n/.naut-controller.L5X\n") {
+		t.Error("the new-project .gitignore must ignore .naut-controller.L5X")
+	}
+}

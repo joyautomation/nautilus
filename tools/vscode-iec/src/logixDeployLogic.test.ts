@@ -34,6 +34,7 @@ import {
   runOnlineEdit,
   runPlanOnly,
   type PlanHookResult,
+  redactPlanLines,
   type DeployEvent,
   type LogixInfo,
 } from "./logixDeployLogic";
@@ -519,4 +520,12 @@ test("plan only returns the plan as data for an agent, and never a token or the 
   const none = await planOnlyRun("download", INFO, undefined);
   assert.equal(none.result.ok, false);
   assert.match((none.result as { error: string }).error, /nautilus:/);
+});
+
+test("plan only: a download plan's real-shaped first line gives an agent no token", async () => {
+  const lines = ["DOWNLOAD to DemoLine at AB_ETH-1\\10.0.0.5 (plan 9f8e7d6c5b4a)", "  then: naut logix deploy --download --yes --confirm DemoLine --plan 9f8e7d6c5b4a"];
+  const r = await planOnlyRun("download", { ...INFO, canDownload: true, canPlan: true }, { event: "done", lines, plan: { token: "9f8e7d6c5b4a", controller: "DemoLine" } });
+  assert.doesNotMatch(JSON.stringify(r.result), /9f8e7d6c5b4a/);
+  assert.match(r.docs[0], /9f8e7d6c5b4a/, "the person's document keeps the plan");
+  assert.deepEqual(redactPlanLines(["x"]), ["x"]);
 });

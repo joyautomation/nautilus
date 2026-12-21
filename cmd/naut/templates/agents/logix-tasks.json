@@ -24,7 +24,7 @@
     {
       "label": "nautilus: logix diff (project against the controller)",
       "type": "shell",
-      "command": "naut logix upload . -o ${workspaceFolder}/.naut-controller.L5X && naut logix diff --project . --json --ignore-values ${workspaceFolder}/.naut-controller.L5X",
+      "command": "naut logix upload . -o .naut-controller.L5X && naut logix diff --project . --json --ignore-values .naut-controller.L5X",
       "problemMatcher": {
         "owner": "nautilus-logix",
         "fileLocation": [
@@ -42,7 +42,7 @@
       }
     },
     {
-      "label": "nautilus: logix deploy plan (what would be sent; sends nothing)",
+      "label": "nautilus: logix deploy plan (prints the plan, or only builds; sends nothing)",
       "type": "shell",
       "command": "naut logix deploy .",
       "problemMatcher": {
