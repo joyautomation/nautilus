@@ -33,6 +33,8 @@ import {
   unsavedInProject,
   runOnlineEdit,
   runPlanOnly,
+  type PlanHookResult,
+  redactPlanLines,
   type DeployEvent,
   type LogixInfo,
 } from "./logixDeployLogic";
@@ -479,14 +481,14 @@ test("the summary of a recorded routine's edit names the base to commit", () => 
 
 // Plan only: plan modes are the only requests, whatever the answer.
 
-async function planOnlyRun(kind: "online edit" | "download", info: LogixInfo, planned: Extract<DeployEvent, { event: "done" }> | undefined): Promise<{ modes: string[]; docs: string[]; errors: string[] }> {
+async function planOnlyRun(kind: "online edit" | "download", info: LogixInfo, planned: Extract<DeployEvent, { event: "done" }> | undefined): Promise<{ modes: string[]; docs: string[]; errors: string[]; result: PlanHookResult }> {
   const r = { modes: [] as string[], docs: [] as string[], errors: [] as string[] };
-  await runPlanOnly(kind, info, "Line_Calc.st", "http://x", {
+  const result = await runPlanOnly(kind, info, "Line_Calc.st", "http://x", {
     plan: async (mode) => (r.modes.push(mode), planned),
     show: async (doc) => void r.docs.push(doc),
     error: (m) => void r.errors.push(m),
   });
-  return r;
+  return { ...r, result };
 }
 
 test("plan only asks for the online-plan or plan mode, shows the plan, and never sends", async () => {
@@ -508,4 +510,22 @@ test("plan only: a refused plan is shown and said, no other request follows; no 
   assert.deepEqual((await planOnlyRun("online edit", INFO, undefined)).modes, []);
   assert.deepEqual((await planOnlyRun("download", RECORDED, undefined)).modes, []);
   assert.deepEqual((await planOnlyRun("download", INFO, undefined)).modes, []);
+});
+
+test("plan only returns the plan as data for an agent, and never a token or the name to confirm", async () => {
+  const done = { event: "done" as const, lines: ["routines to replace:", "  Line/Calc"], plan: { token: "SECRET-TOKEN", routine: "Line/Calc", refused: "tags changed", confirm: "TYPE-THIS" } };
+  const r = await planOnlyRun("online edit", RECORDED, done);
+  assert.deepEqual(r.result, { ok: true, kind: "online edit", routine: "Line/Calc", refused: "tags changed", lines: ["routines to replace:", "  Line/Calc"] });
+  assert.doesNotMatch(JSON.stringify(r.result), /SECRET-TOKEN|TYPE-THIS/);
+  const none = await planOnlyRun("download", INFO, undefined);
+  assert.equal(none.result.ok, false);
+  assert.match((none.result as { error: string }).error, /nautilus:/);
+});
+
+test("plan only: a download plan's real-shaped first line gives an agent no token", async () => {
+  const lines = ["DOWNLOAD to DemoLine at AB_ETH-1\\10.0.0.5 (plan 9f8e7d6c5b4a)", "  then: naut logix deploy --download --yes --confirm DemoLine --plan 9f8e7d6c5b4a"];
+  const r = await planOnlyRun("download", { ...INFO, canDownload: true, canPlan: true }, { event: "done", lines, plan: { token: "9f8e7d6c5b4a", controller: "DemoLine" } });
+  assert.doesNotMatch(JSON.stringify(r.result), /9f8e7d6c5b4a/);
+  assert.match(r.docs[0], /9f8e7d6c5b4a/, "the person's document keeps the plan");
+  assert.deepEqual(redactPlanLines(["x"]), ["x"]);
 });

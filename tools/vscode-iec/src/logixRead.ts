@@ -10,7 +10,8 @@ import * as vscode from "vscode";
 import { cliCommand, cliExecOptions } from "./cli";
 import { errorAwareChannel } from "./errorPopup";
 import { declaresLogixTarget, SAVE_AND_PLAN, unsavedInProject } from "./logixDeployLogic";
-import { headline, outcome, parsePull, problems, pullArgs, pullDocument } from "./logixReadLogic";
+import { hookFail, hookOk, HookResult } from "./logixCompareLogic";
+import { headline, outcome, parsePull, problems, PullReport, pullArgs, pullDocument } from "./logixReadLogic";
 import { projectDirFor } from "./projectFiles";
 import { notifyError, notifyInfo, notifyWarning } from "./testHooks";
 
@@ -41,36 +42,40 @@ export class LogixRead implements vscode.Disposable {
   private problems = vscode.languages.createDiagnosticCollection("nautilus-logix-read");
   private running = false;
 
-  async read(): Promise<void> {
-    if (this.running) return void notifyInfo("nautilus: a read from the controller is already running");
+  async read(): Promise<HookResult<PullReport>> {
+    const fail = (msg: string): HookResult<PullReport> => {
+      void notifyError(msg);
+      return hookFail(msg);
+    };
+    if (this.running) return fail("nautilus: a read from the controller is already running");
     const file = activeFileUri();
-    if (!file) return void notifyError("nautilus: open a file of the Logix project first");
+    if (!file) return fail("nautilus: open a file of the Logix project first");
     const dir = await projectDirFor(file);
     const manifest = vscode.Uri.joinPath(dir, "nautilus.yaml");
     try {
       const yaml = new TextDecoder().decode(await vscode.workspace.fs.readFile(manifest));
-      if (!declaresLogixTarget(yaml)) return void notifyError(`nautilus: ${manifest.fsPath} declares no target: logix, so there is no controller to read`);
+      if (!declaresLogixTarget(yaml)) return fail(`nautilus: ${manifest.fsPath} declares no target: logix, so there is no controller to read`);
     } catch {
-      return void notifyError(`nautilus: no nautilus.yaml in ${dir.fsPath}`);
+      return fail(`nautilus: no nautilus.yaml in ${dir.fsPath}`);
     }
     // pull reads the project from disk and may rewrite files in it.
     const docs = vscode.workspace.textDocuments.filter((d) => d.uri.scheme === "file");
     const unsaved = unsavedInProject(dir.path, docs.map((d) => ({ path: d.uri.path, dirty: d.isDirty })));
     if (unsaved.length > 0) {
       const pick = await notifyWarning(`Save ${unsaved.join(", ")}? The pull compares the project on disk, so unsaved edits would not count as yours.`, { modal: true }, SAVE_AND_PLAN);
-      if (pick !== SAVE_AND_PLAN) return;
+      if (pick !== SAVE_AND_PLAN) return hookFail("unsaved edits in the project");
       for (const d of docs.filter((d) => d.isDirty && d.uri.path.startsWith(dir.path.replace(/\/+$/, "") + "/"))) await d.save();
     }
     this.problems.clear();
     this.running = true;
     try {
-      await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "nautilus: reading the Logix controller into the project…" }, async () => {
+      return await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "nautilus: reading the Logix controller into the project…" }, async () => {
         this.out.appendLine(`$ naut ${pullArgs(dir.fsPath).join(" ")}`);
         const res = await run(pullArgs(dir.fsPath), dir.fsPath, PULL_TIMEOUT_MS);
         const report = parsePull(res.stdout);
         if (typeof report === "string") {
           this.out.appendLine(res.stderr);
-          return void notifyError(`nautilus: ${report}${res.stderr.trim() ? " — " + res.stderr.trim().split("\n").pop() : ""}`);
+          return fail(`nautilus: ${report}${res.stderr.trim() ? " — " + res.stderr.trim().split("\n").pop() : ""}`);
         }
         this.problems.set(
           manifest,
@@ -88,6 +93,7 @@ export class LogixRead implements vscode.Disposable {
         // before the run, so none holds an edit that would be lost.
         const o = outcome(res.code);
         void (o === "pulled" ? notifyInfo("nautilus: " + line) : o === "stopped" ? notifyWarning("nautilus: " + line) : notifyError("nautilus: " + line));
+        return hookOk(report);
       });
     } finally {
       this.running = false;

@@ -89,3 +89,10 @@ export function problems(r: DiffReport): Problem[] {
     severity: it.verdict === "CHANGED" || it.verdict === "REFUSED" ? "warning" : "info",
   }));
 }
+
+/** What an agent calling `nautilus.logix.compare` / `.read` through
+ * executeCommand gets back: the report the command already built, or why
+ * there is none. Plain data; it holds no plan token (no hook has one). */
+export type HookResult<R> = { ok: true; report: R } | { ok: false; error: string };
+export const hookOk = <R>(report: R): HookResult<R> => ({ ok: true, report });
+export const hookFail = (error: string): HookResult<never> => ({ ok: false, error });

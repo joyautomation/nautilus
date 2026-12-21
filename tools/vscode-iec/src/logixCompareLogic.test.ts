@@ -46,3 +46,9 @@ test("equivalent text alone is a match", () => {
   if (typeof r === "string") throw new Error(r);
   assert.match(headline("Tank", r), /matches the project/);
 });
+
+test("hook results are plain data an agent can read: the report, or why there is none", async () => {
+  const { hookOk, hookFail } = await import("./logixCompareLogic");
+  assert.deepEqual(JSON.parse(JSON.stringify(hookOk({ a: 1 }))), { ok: true, report: { a: 1 } });
+  assert.deepEqual(JSON.parse(JSON.stringify(hookFail("nope"))), { ok: false, error: "nope" });
+});

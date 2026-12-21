@@ -1,0 +1,65 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "nautilus: logix pull (read the controller into the project)",
+      "type": "shell",
+      "command": "naut logix pull --project . --json",
+      "problemMatcher": {
+        "owner": "nautilus-logix",
+        "fileLocation": [
+          "relative",
+          "${workspaceFolder}"
+        ],
+        "pattern": {
+          "regexp": "^(.+):(\\d+):(\\d+): (error|warning): (.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "message": 5
+        }
+      }
+    },
+    {
+      "label": "nautilus: logix diff (project against the controller)",
+      "type": "shell",
+      "command": "naut logix upload . -o .naut-controller.L5X && naut logix diff --project . --json --ignore-values .naut-controller.L5X",
+      "problemMatcher": {
+        "owner": "nautilus-logix",
+        "fileLocation": [
+          "relative",
+          "${workspaceFolder}"
+        ],
+        "pattern": {
+          "regexp": "^(.+):(\\d+):(\\d+): (error|warning): (.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "message": 5
+        }
+      }
+    },
+    {
+      "label": "nautilus: logix deploy plan (prints the plan, or only builds; sends nothing)",
+      "type": "shell",
+      "command": "naut logix deploy .",
+      "problemMatcher": {
+        "owner": "nautilus-logix",
+        "fileLocation": [
+          "relative",
+          "${workspaceFolder}"
+        ],
+        "pattern": {
+          "regexp": "^(.+):(\\d+):(\\d+): (error|warning): (.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "message": 5
+        }
+      }
+    }
+  ]
+}

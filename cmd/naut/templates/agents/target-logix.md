@@ -16,3 +16,13 @@ rules.
 Declare every FBD block instance in the header (`VAR hiTmr : TON; END_VAR`) so
 it has a backing tag. Ladder (`.ld`), structured text (`.st`) and FBD (`.fbd`)
 are the only languages the Logix writer takes.
+
+### Working with the controller from the editor
+
+The chain is **pull -> check/diff -> plan**, and an assistant runs only those:
+`naut logix pull --project . --json` (reads the controller, updates project
+files), `naut check` and `naut logix diff --project . --json` (compare), then
+`naut logix deploy .` with no flag (prints the plan and sends nothing). In VS
+Code they are tasks in `.vscode/tasks.json`. **Never** add `--online`,
+`--download`, `--yes`, `--confirm` or a plan token: sending to a controller is
+for a person, in the editor or the CLI, after reading the plan.

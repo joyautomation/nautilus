@@ -7,6 +7,10 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **Agent hooks for the Logix commands.** *Compare*, *Read* and *Plan* now return what they show
+  (the report, or why there is none) from `executeCommand`, so an agent in the editor can call
+  them. The plan result carries the plan's words and refusal, never a plan token. `naut agents`
+  writes matching `.vscode/tasks.json` tasks for a Logix project (never over a file you have).
 - **`nautilus: Plan Online Edit / Download`.** Today's plan step on its own: asks which, requests
   only the server's `online-plan` / `plan` mode and shows the plan beside the editor. No question
   to confirm, no plan token sent back, nothing sent to the controller. Refusals show the server's reasons.
