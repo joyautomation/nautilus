@@ -1,0 +1,136 @@
+FUNCTION "naut_STR_BITS" : ULInt
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT 
+      A : String;
+      MX : ULInt;
+   END_VAR
+   VAR_OUTPUT 
+      Valid : Bool;
+   END_VAR
+   VAR_TEMP 
+      n : Int;
+      lo : Int;
+      hi : Int;
+      k : Int;
+      p : Int;
+      q : Int;
+      base : Int;
+      ndig : Int;
+      pv : Int;
+      d : Int;
+      b0 : Byte;
+      b1 : Byte;
+      b2 : Byte;
+      bad : Bool;
+      neg : Bool;
+      hash : Bool;
+      ovf : Bool;
+      mag : ULInt;
+   END_VAR
+
+BEGIN
+	// nautilus parseIntInto: TrimSpace, every _ removed, + or -, then digits or 2#, 8#, 16# and digits.
+	#n := LEN(#A);
+	#lo := 1;
+	#hi := #n;
+	WHILE #lo <= #hi DO
+		#k := 0;
+		#b0 := CHAR_TO_BYTE(#A[#lo]);
+		IF (#b0 = 16#20 OR (#b0 >= 16#09 AND #b0 <= 16#0D)) THEN
+			#k := 1;
+		ELSIF #b0 = 16#C2 AND #lo + 1 <= #hi THEN
+			#b1 := CHAR_TO_BYTE(#A[#lo + 1]);
+			IF #b1 = 16#85 OR #b1 = 16#A0 THEN
+				#k := 2;
+			END_IF;
+		ELSIF (#b0 = 16#E1 OR #b0 = 16#E2 OR #b0 = 16#E3) AND #lo + 2 <= #hi THEN
+			#b1 := CHAR_TO_BYTE(#A[#lo + 1]);
+			#b2 := CHAR_TO_BYTE(#A[#lo + 2]);
+			IF ((#b0 = 16#E1 AND #b1 = 16#9A AND #b2 = 16#80) OR (#b0 = 16#E3 AND #b1 = 16#80 AND #b2 = 16#80) OR (#b0 = 16#E2 AND ((#b1 = 16#80 AND ((#b2 >= 16#80 AND #b2 <= 16#8A) OR #b2 = 16#A8 OR #b2 = 16#A9 OR #b2 = 16#AF)) OR (#b1 = 16#81 AND #b2 = 16#9F)))) THEN
+				#k := 3;
+			END_IF;
+		END_IF;
+		IF #k = 0 THEN
+			EXIT;
+		END_IF;
+		#lo := #lo + #k;
+	END_WHILE;
+	WHILE #hi >= #lo DO
+		#k := 0;
+		#b2 := CHAR_TO_BYTE(#A[#hi]);
+		IF (#b2 = 16#20 OR (#b2 >= 16#09 AND #b2 <= 16#0D)) THEN
+			#k := 1;
+		ELSIF #hi - 1 >= #lo THEN
+			#b1 := CHAR_TO_BYTE(#A[#hi - 1]);
+			IF #b1 = 16#C2 AND (#b2 = 16#85 OR #b2 = 16#A0) THEN
+				#k := 2;
+			ELSIF #hi - 2 >= #lo THEN
+				#b0 := CHAR_TO_BYTE(#A[#hi - 2]);
+				IF ((#b0 = 16#E1 AND #b1 = 16#9A AND #b2 = 16#80) OR (#b0 = 16#E3 AND #b1 = 16#80 AND #b2 = 16#80) OR (#b0 = 16#E2 AND ((#b1 = 16#80 AND ((#b2 >= 16#80 AND #b2 <= 16#8A) OR #b2 = 16#A8 OR #b2 = 16#A9 OR #b2 = 16#AF)) OR (#b1 = 16#81 AND #b2 = 16#9F)))) THEN
+					#k := 3;
+				END_IF;
+			END_IF;
+		END_IF;
+		IF #k = 0 THEN
+			EXIT;
+		END_IF;
+		#hi := #hi - #k;
+	END_WHILE;
+	#q := 0;
+	#base := 10;
+	#ndig := 0;
+	#pv := 0;
+	#bad := FALSE;
+	#neg := FALSE;
+	#hash := FALSE;
+	#ovf := FALSE;
+	#mag := 0;
+	FOR #p := #lo TO #hi DO
+		#b0 := CHAR_TO_BYTE(#A[#p]);
+		IF #b0 <> 16#5F THEN
+			#q := #q + 1;
+			IF #q = 1 AND (#b0 = 16#2B OR #b0 = 16#2D) THEN
+				#neg := #b0 = 16#2D;
+			ELSIF #b0 = 16#23 THEN
+				IF #hash OR NOT ((#ndig = 1 AND (#pv = 2 OR #pv = 8)) OR (#ndig = 2 AND #pv = 16)) THEN
+					#bad := TRUE;
+				ELSE
+					#base := #pv;
+					#hash := TRUE;
+					#ndig := 0;
+					#mag := 0;
+					#ovf := FALSE;
+				END_IF;
+			ELSE
+				#d := -1;
+				IF #b0 >= 16#30 AND #b0 <= 16#39 THEN
+					#d := BYTE_TO_INT(#b0) - 48;
+				ELSIF #hash AND #base = 16 AND #b0 >= 16#41 AND #b0 <= 16#46 THEN
+					#d := BYTE_TO_INT(#b0) - 55;
+				ELSIF #hash AND #base = 16 AND #b0 >= 16#61 AND #b0 <= 16#66 THEN
+					#d := BYTE_TO_INT(#b0) - 87;
+				END_IF;
+				IF #d < 0 OR #d >= #base THEN
+					#bad := TRUE;
+				ELSE
+					IF NOT #hash AND #ndig < 3 THEN
+						#pv := #pv * 10 + #d;
+					END_IF;
+					#ndig := #ndig + 1;
+					IF #mag > (LWORD_TO_ULINT(16#FFFFFFFFFFFFFFFF) - INT_TO_ULINT(#d)) / INT_TO_ULINT(#base) THEN
+						#ovf := TRUE;
+					ELSE
+						#mag := #mag * INT_TO_ULINT(#base) + INT_TO_ULINT(#d);
+					END_IF;
+				END_IF;
+			END_IF;
+		END_IF;
+	END_FOR;
+	#Valid := NOT #bad AND NOT #ovf AND #ndig >= 1 AND #mag <= #MX AND (NOT #neg OR #mag = 0);
+	IF #Valid THEN
+		#naut_STR_BITS := #mag;
+	ELSE
+		#naut_STR_BITS := 0;
+	END_IF;
+END_FUNCTION

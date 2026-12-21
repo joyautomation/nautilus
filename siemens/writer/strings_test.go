@@ -21,6 +21,25 @@ func TestStringsGolden(t *testing.T) {
 	}
 }
 
+// TestStringParseGolden: STRING_TO_BOOL and STRING_TO_BYTE..LWORD as the
+// helper functions that compiled 0/0 on TIA (testdata/strparse/README.md).
+func TestStringParseGolden(t *testing.T) {
+	src, err := os.ReadFile("testdata/strparse/main.st")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := goldenInput(t, "strparse", stringsInput(string(src)))
+	have := map[string]bool{}
+	for _, f := range out.Files {
+		have[f.Path] = true
+	}
+	for _, f := range []string{"naut_STR_BOOL.scl", "naut_STR_BITS.scl", "naut_STR_ULINT.scl"} {
+		if !have[f] {
+			t.Errorf("no %s among the files", f)
+		}
+	}
+}
+
 func stringsInput(src string) Input {
 	return Input{
 		Programs:    []Program{{Path: "main.st", Source: src}},
@@ -161,7 +180,6 @@ func TestStringRefusals(t *testing.T) {
 		{"r := REAL_TO_STRING(x);", "the Siemens writer doesn't translate REAL_TO_STRING yet (#1375): TIA writes +2.150000E+1 where nautilus writes 21.5"},
 		{"r := LREAL_TO_STRING(lx);", "LREAL_TO_STRING yet (#1375)"},
 		{"r := TO_STRING(x);", "REAL_TO_STRING yet (#1375)"},
-		{"b := STRING_TO_BOOL(s);", "STRING_TO_BOOL yet (#1375): TIA has no such conversion in SCL"},
 	} {
 		_, diags, _ := writeMain(t, c.st)
 		if len(diags) == 0 || !strings.Contains(fmt.Sprint(diags), c.want) {
@@ -268,18 +286,11 @@ END_PROGRAM
 	}
 	// The other direction of a TIME, and the REAL ones, stay refused.
 	for _, c := range []string{"tm := STRING_TO_TIME(Msg);", "Msg := REAL_TO_STRING(x);"} {
+		name := strings.TrimSuffix(strings.Fields(strings.SplitN(c, ":= ", 2)[1])[0], "(Msg);")
+		name = strings.SplitN(name, "(", 2)[0]
 		_, diags, _ = Write(stringsInput("PROGRAM main\nVAR_EXTERNAL Msg : STRING; END_VAR\nVAR tm : TIME; x : REAL; END_VAR\n" + c + "\nEND_PROGRAM\n"))
-		if len(diags) == 0 || !strings.Contains(fmt.Sprint(diags), "#1375") {
+		if len(diags) == 0 || !strings.Contains(fmt.Sprint(diags), "#1375") || !strings.Contains(fmt.Sprint(diags), name) {
 			t.Errorf("%s: %v", c, diags)
 		}
-	}
-	// STRING_TO_BOOL stays refused: nautilus also takes any case and BOOL#TRUE.
-	_, diags, _ = Write(stringsInput(`PROGRAM main
-VAR_EXTERNAL Msg : STRING; Go : BOOL; END_VAR
-Go := STRING_TO_BOOL(Msg);
-END_PROGRAM
-`))
-	if len(diags) == 0 {
-		t.Error("STRING_TO_BOOL must stay refused")
 	}
 }
