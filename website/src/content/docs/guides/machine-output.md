@@ -282,7 +282,7 @@ be read, `1` the upload or a write failed.
 `items[].verdict` is `SAME`, `TAKEN`, `ADDED`, `KEPT`, `STOPPED`, `GONE` or `MANIFEST` (the last three stop the pull: exit 5, `ok` false, nothing written);
 `kind` is `routine`, `tags`, `types`, `aoi`, `definitions`, `file` or
 `manifest`. `written` lists what the pull wrote, `diff` is the
-[`naut logix diff --json`](#naut-logix-diff-json) object of the project
+`naut logix diff --json` object (described above) of the project
 against the upload (`null`, with `diff_error`, when it could not be made), and
 `error` is present when `ok` is false for a reason other than a stop.
 
