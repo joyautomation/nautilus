@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	neturl "net/url"
 	"strings"
 	"sync"
 	"time"
@@ -16,12 +17,13 @@ var probeJS string
 
 // Finding is one thing wrong with a rendered page.
 type Finding struct {
-	Page   string // route, "/" or "/pumps"
-	View   string // "desktop" or "phone"
-	Error  bool   // an error (else a warning)
-	Failed bool   // the page failed the browser twice (hmi/render-failed), not a finding about its content
-	NoLoad bool   // the page never finished loading (an hmi/render-error; the outcome is PageFailed, or Incomplete if the budget ended)
-	Text   string
+	Page    string // route, "/" or "/pumps"
+	View    string // "desktop" or "phone"
+	Error   bool   // an error (else a warning)
+	Failed  bool   // the page failed the browser twice (hmi/render-failed), not a finding about its content
+	Blocked bool   // the page asked for another origin and was refused (hmi/render-blocked, a warning)
+	NoLoad  bool   // the page never finished loading (an hmi/render-error; the outcome is PageFailed, or Incomplete if the budget ended)
+	Text    string
 }
 
 func (f Finding) String() string {
@@ -100,8 +102,18 @@ type looker interface {
 // crash, before or after the page answered the probe) is looked at once
 // more in a fresh browser after a blank-page control: failing again is a
 // Failed finding and outcome PageFailed. Only Done says every page was loaded.
-func Render(ctx context.Context, path, base string, pages []string) (Result, error) {
-	return renderWith(ctx, func() (looker, error) { return launch(ctx, path) }, base, pages)
+//
+// Unless external, a page reaches nothing but base's own origin: a request to
+// any other host is refused and said (Finding.Blocked), and the browser's own
+// background traffic is off.
+func Render(ctx context.Context, path, base string, pages []string, external bool) (Result, error) {
+	own := ""
+	if !external {
+		if u, err := neturl.Parse(base); err == nil {
+			own = u.Host
+		}
+	}
+	return renderWith(ctx, func() (looker, error) { return launch(ctx, path, own) }, base, pages)
 }
 
 func renderWith(ctx context.Context, open func() (looker, error), base string, pages []string) (Result, error) {
@@ -282,6 +294,21 @@ func (b *browser) look(ctx context.Context, url, page string, v view) ([]Finding
 
 	var mu sync.Mutex
 	var thrown []string
+	var blocked []string // hosts the page asked for and was refused, once each
+	refuse := func(raw string) {
+		u, err := neturl.Parse(raw)
+		if err != nil || u.Host == "" {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		for _, h := range blocked {
+			if h == u.Host {
+				return
+			}
+		}
+		blocked = append(blocked, u.Host)
+	}
 	loaded := make(chan struct{}, 1)
 	add := func(text string) {
 		mu.Lock()
@@ -299,6 +326,32 @@ func (b *browser) look(ctx context.Context, url, page string, v view) ([]Finding
 			select {
 			case loaded <- struct{}{}:
 			default:
+			}
+		case "Fetch.requestPaused":
+			// Called with the browser's lock held: answer from another goroutine.
+			var p struct {
+				RequestID string `json:"requestId"`
+				Request   struct {
+					URL string `json:"url"`
+				} `json:"request"`
+			}
+			if json.Unmarshal(m.Params, &p) != nil {
+				return
+			}
+			method, args := "Fetch.continueRequest", map[string]any{"requestId": p.RequestID}
+			if !ownOrigin(b.own, p.Request.URL) {
+				refuse(p.Request.URL)
+				method, args = "Fetch.failRequest", map[string]any{"requestId": p.RequestID, "errorReason": "BlockedByClient"}
+			}
+			go b.call(context.Background(), s, method, args, nil)
+		case "Network.webSocketCreated":
+			// Fetch does not see a WebSocket; the browser's flags refuse it,
+			// and this says so.
+			var p struct {
+				URL string `json:"url"`
+			}
+			if json.Unmarshal(m.Params, &p) == nil && !ownOrigin(b.own, p.URL) {
+				refuse(p.URL)
 			}
 		case "Runtime.exceptionThrown":
 			var p struct {
@@ -333,15 +386,18 @@ func (b *browser) look(ctx context.Context, url, page string, v view) ([]Finding
 	})
 	defer b.on(s, nil)
 
-	for _, c := range []struct {
+	type cmd struct {
 		method string
 		params any
-	}{
-		{"Page.enable", nil},
-		{"Runtime.enable", nil},
-		{"Emulation.setDeviceMetricsOverride", map[string]any{"width": v.width, "height": v.height, "deviceScaleFactor": 1, "mobile": v.mobile}},
-		{"Page.navigate", map[string]any{"url": url}},
-	} {
+	}
+	setup := []cmd{{"Page.enable", nil}, {"Runtime.enable", nil}}
+	if b.own != "" {
+		setup = append(setup, cmd{"Network.enable", nil}, cmd{"Fetch.enable", map[string]any{"patterns": []map[string]string{{"urlPattern": "*"}}}})
+	}
+	setup = append(setup,
+		cmd{"Emulation.setDeviceMetricsOverride", map[string]any{"width": v.width, "height": v.height, "deviceScaleFactor": 1, "mobile": v.mobile}},
+		cmd{"Page.navigate", map[string]any{"url": url}})
+	for _, c := range setup {
 		if err := b.call(ctx, s, c.method, c.params, nil); err != nil {
 			return nil, err
 		}
@@ -377,6 +433,9 @@ func (b *browser) look(ctx context.Context, url, page string, v view) ([]Finding
 	mu.Lock()
 	for _, t := range thrown {
 		f(true, "throws: %s", t)
+	}
+	for _, h := range blocked {
+		out = append(out, Finding{Page: page, View: v.name, Blocked: true, Text: fmt.Sprintf("the page asked for host %q and was refused: the render lets a page reach only its own origin (naut check --render-external lifts that)", h)})
 	}
 	mu.Unlock()
 	if pr.Blank {
@@ -533,4 +592,21 @@ func firstLine(s string) string {
 		s = s[:i]
 	}
 	return strings.TrimSpace(s)
+}
+
+// ownOrigin reports whether raw may be fetched with the page's own origin
+// being own (host:port): the same host and port, or a URL that is no
+// network request at all (data:, blob:, about:).
+func ownOrigin(own, raw string) bool {
+	u, err := neturl.Parse(raw)
+	if err != nil {
+		return false
+	}
+	switch u.Scheme {
+	case "data", "blob", "about":
+		return true
+	case "http", "https", "ws", "wss":
+		return u.Host == own
+	}
+	return false
 }

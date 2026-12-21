@@ -73,6 +73,7 @@ func FindBrowser() string {
 type browser struct {
 	cmd     *exec.Cmd
 	profile string
+	own     string // host:port the page may reach; empty: anything
 	ws      *websocket.Conn
 
 	wmu     sync.Mutex
@@ -130,17 +131,41 @@ func startTimeout() (time.Duration, error) {
 // throws "Error creating WebGL context" (CI's runner image moved from Chrome
 // 158 to 159 on 2026-12-14 and every 3D example failed on it). The flag is
 // harmless to an older Chrome, which ignores what it does not know.
-func browserArgs(profile string) []string {
-	return []string{
+//
+// own is the host:port of the server the render loads (empty: no limit on the
+// network). With it set the browser gets no way out but that server: every
+// request to another host is refused (see netguard.go for the page-level
+// block; these flags are the backstop for what it cannot see, a WebSocket,
+// a worker, the browser's own requests). Chrome sends loopback straight past
+// a proxy unless told not to, so "<-loopback>" takes that default away and
+// only the check server is let through; every other name fails to resolve.
+func browserArgs(profile, own string) []string {
+	args := []string{
 		"--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1",
 		"--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check",
 		"--disable-gpu", "--enable-unsafe-swiftshader", "--disable-extensions", "--disable-sync", "--hide-scrollbars",
 		"--mute-audio", "--disable-background-networking", "--password-store=basic",
-		"--use-mock-keychain", "about:blank",
+		"--use-mock-keychain",
+		// the browser's own traffic: component and extension updates, Safe
+		// Browsing lists, metrics and crash reports, hint and translate
+		// fetches, link pings. None of it is the page's.
+		"--disable-component-update", "--disable-domain-reliability", "--disable-client-side-phishing-detection",
+		"--disable-default-apps", "--metrics-recording-only", "--no-pings", "--safebrowsing-disable-auto-update",
+		"--disable-breakpad", "--disable-component-extensions-with-background-pages",
+		"--disable-features=OptimizationHints,MediaRouter,Translate,AutofillServerCommunication,CertificateTransparencyComponentUpdater,OptimizationGuideModelDownloading",
 	}
+	if own != "" {
+		host, _, _ := net.SplitHostPort(own)
+		rules := "MAP * ~NOTFOUND, EXCLUDE localhost"
+		if host != "" && host != "localhost" {
+			rules += ", EXCLUDE " + host
+		}
+		args = append(args, "--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>;"+own, "--host-resolver-rules="+rules)
+	}
+	return append(args, "about:blank")
 }
 
-func launch(ctx context.Context, path string) (*browser, error) {
+func launch(ctx context.Context, path, own string) (*browser, error) {
 	wait, err := startTimeout()
 	if err != nil {
 		return nil, err
@@ -149,7 +174,7 @@ func launch(ctx context.Context, path string) (*browser, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(path, browserArgs(profile)...)
+	cmd := exec.Command(path, browserArgs(profile, own)...)
 	detach(cmd)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
@@ -160,7 +185,7 @@ func launch(ctx context.Context, path string) (*browser, error) {
 		os.RemoveAll(profile)
 		return nil, err
 	}
-	b := &browser{cmd: cmd, profile: profile, pending: map[int]chan message{}, events: map[string]func(message){}, closed: make(chan struct{})}
+	b := &browser{own: own, cmd: cmd, profile: profile, pending: map[int]chan message{}, events: map[string]func(message){}, closed: make(chan struct{})}
 	found := make(chan string, 1)
 	go func() {
 		sc := bufio.NewScanner(stderr)

@@ -243,6 +243,10 @@ const (
 // renderScreens is naut check -render (on unless -render=false).
 var renderScreens = true
 
+// renderExternalOrigins is naut check --render-external: the render's pages may
+// reach hosts other than the one naut serves them from.
+var renderExternalOrigins bool
+
 // generatedScreen reports a screen naut generates whole: the plant model's
 // asset and area pages in the default shell, with no app and no mimic of
 // the project's. naut check builds it (a label that breaks the build is
@@ -267,7 +271,7 @@ func renderServer(rt *runtime.Runtime, hmi fs.FS) *server.Server {
 // that never scans (no driver, no write reaches anything; every tag at
 // its initial value) and looks at each page in the machine's browser, at
 // desktop and phone size. No browser is a note, not a failure.
-func renderHMI(file string, proj *project.Project, res *hmibuild.Result) (errs, warns int) {
+func renderHMI(file string, proj *project.Project, res *hmibuild.Result, quietBlocked bool) (errs, warns int) {
 	path := hmicheck.FindBrowser()
 	if path == "" {
 		chk.setRender(renderNoBrowser)
@@ -293,8 +297,15 @@ func renderHMI(file string, proj *project.Project, res *hmibuild.Result) (errs, 
 	go hs.Serve(ln)
 	defer hs.Close()
 	t0 := time.Now()
-	rr, err := hmicheck.Render(ctx, path, "http://"+ln.Addr().String(), res.Pages)
+	rr, err := hmicheck.Render(ctx, path, "http://"+ln.Addr().String(), res.Pages, renderExternalOrigins)
 	for _, f := range rr.Findings {
+		if f.Blocked {
+			if !quietBlocked { // check: disable: [hmi/render-blocked]
+				warns++
+				emit(hmiDiag(file, "hmi/render-blocked", sevWarning, f.String()))
+			}
+			continue
+		}
 		if f.Failed {
 			errs++
 			emit(hmiDiag(file, "hmi/render-failed", sevError, f.String()))

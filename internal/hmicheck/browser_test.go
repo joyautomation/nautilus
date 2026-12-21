@@ -31,7 +31,7 @@ func TestLaunchWaitsAsLongAsTheOverrideSays(t *testing.T) {
 	start := time.Now()
 	done := make(chan error, 1)
 	go func() {
-		b, err := launch(context.Background(), slow)
+		b, err := launch(context.Background(), slow, "")
 		if b != nil {
 			b.close()
 		}
@@ -124,7 +124,7 @@ func TestLaunchWaitsForASlowHandshake(t *testing.T) {
 	t.Setenv(StartTimeoutEnv, "")
 	lowerHandshakeFloor(t, time.Second)
 	path := fakeBrowser(t, 1100*time.Millisecond)
-	b, err := launch(context.Background(), path)
+	b, err := launch(context.Background(), path, "")
 	if err != nil {
 		t.Fatalf("a handshake answered past the 1 s floor, within the %s start budget: %v", DefaultStartTimeout, err)
 	}
@@ -139,7 +139,7 @@ func TestLaunchNamesTheOverrideWhenTheHandshakeRunsOut(t *testing.T) {
 	lowerHandshakeFloor(t, time.Second)
 	path := fakeBrowser(t, -1)
 	start := time.Now()
-	_, err := launch(context.Background(), path)
+	_, err := launch(context.Background(), path, "")
 	if err == nil {
 		t.Fatal("a handshake that never comes: no error")
 	}
@@ -154,7 +154,7 @@ func TestLaunchNamesTheOverrideWhenTheHandshakeRunsOut(t *testing.T) {
 // A render without a GPU gets WebGL from SwiftShader only when the browser is
 // told it may (Chrome 159); without the flag every 3D screen throws.
 func TestBrowserAllowsSoftwareWebGL(t *testing.T) {
-	args := strings.Join(browserArgs("/p"), " ")
+	args := strings.Join(browserArgs("/p", ""), " ")
 	for _, want := range []string{"--disable-gpu", "--enable-unsafe-swiftshader", "--user-data-dir=/p"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("the browser's command line lacks %s: %s", want, args)

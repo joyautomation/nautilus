@@ -113,7 +113,7 @@ func TestGeneratedScreenRendersWithoutErrors(t *testing.T) {
 		prev := chk
 		chk = &checkSink{out: os.Stdout} // what runCheck sets up
 		defer func() { chk = prev }()
-		errs, _ = renderHMI("nautilus.yaml", proj, res)
+		errs, _ = renderHMI("nautilus.yaml", proj, res, false)
 		return 0
 	})
 	if errs != 0 || !strings.Contains(out, "hmi: rendered") {

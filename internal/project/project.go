@@ -229,6 +229,11 @@ type CheckConfig struct {
 	MaxNesting     *int     `yaml:"max-nesting"`
 }
 
+// RenderBlockedRule is the check rule that warns of a request the render
+// refused because it left the page's own origin; check.disable takes it
+// (naut check reads it).
+const RenderBlockedRule = "hmi/render-blocked"
+
 var targetRuleRe = regexp.MustCompile(`(?i)^(logix|siemens)/[a-z0-9-]+$`)
 
 // TargetDisabled is the rules of one deploy target (logix, siemens) that
@@ -268,7 +273,7 @@ func (c *CheckConfig) Structure() (lint.Config, error) {
 			}
 			continue
 		}
-		if strings.TrimSpace(id) == DocsIntroRule {
+		if strings.TrimSpace(id) == DocsIntroRule || strings.TrimSpace(id) == RenderBlockedRule {
 			// A docs: introduction warning: naut check reads it (DocsIntroDisabled).
 			continue
 		}
