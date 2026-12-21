@@ -266,18 +266,20 @@ be read, `1` the upload or a write failed.
   "fresh": false,
   "controller": "Line",
   "comm_path": "AB_ETH-1\\10.0.0.5\\Backplane\\0",
-  "summary": { "same": 3, "taken": 0, "kept": 1, "stopped": 1 },
+  "summary": { "same": 3, "kept": 1, "stopped": 1, "gone": 1 },
   "items": [
-    { "kind": "routine", "name": "programs/fill_side.ld", "verdict": "STOPPED", "details": ["changed on both sides since the last import or pull: ..."] }
+    { "kind": "routine", "name": "Fill_Side.ld", "verdict": "STOPPED", "details": ["changed on both sides since the last import or pull: ..."] },
+    { "kind": "routine", "name": "Fill_Old.ld", "verdict": "GONE", "details": ["the controller no longer has it: ..."] },
+    { "kind": "manifest", "name": "target.logix.programs.Fill", "verdict": "MANIFEST", "details": ["routine Fill/Extra is new on the controller and not in nautilus.yaml: ..."] }
   ],
   "written": [],
   "warnings": [],
   "notes": [],
-  "diff": null
+  "diff": { "schema": 1, "ok": false, "complete": true, "summary": {}, "items": [] }
 }
 ```
 
-`items[].verdict` is `SAME`, `TAKEN`, `ADDED`, `KEPT`, `STOPPED` or `MANIFEST`;
+`items[].verdict` is `SAME`, `TAKEN`, `ADDED`, `KEPT`, `STOPPED`, `GONE` or `MANIFEST` (the last three stop the pull: exit 5, `ok` false, nothing written);
 `kind` is `routine`, `tags`, `types`, `aoi`, `definitions`, `file` or
 `manifest`. `written` lists what the pull wrote, `diff` is the
 [`naut logix diff --json`](#naut-logix-diff---json) object of the project

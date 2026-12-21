@@ -181,17 +181,24 @@ controller held of each file at the last time:
 | `SAME` | The project has what the controller has. |
 | `TAKEN` / `ADDED` | Only the controller changed it: the file is rewritten (and `logix-base.json` takes the routine, as `naut logix base --accept` does). |
 | `KEPT` | Only you changed it: left alone. |
-| `STOPPED` | You and the controller both changed it, or the file differs and no record says who changed it. |
-| `MANIFEST` | `nautilus.yaml` would need an edit (another controller name, a program added or gone). |
+| `STOPPED` | You and the controller both changed it, or the file differs and no record says who changed it. A file you deleted is `KEPT`, or `STOPPED` when the controller changed it too. |
+| `GONE` | The controller no longer has a file the last import or pull made (a routine, the tag file, a type): delete it here, and its entry in `nautilus.yaml`, and pull again. It stays in `logix-pulled.json` until then. |
+| `MANIFEST` | `nautilus.yaml` would need an edit: another controller name, a program, routine or task added or gone. |
 
-`STOPPED` and `MANIFEST` stop the whole pull: exit 5, **nothing is written**,
+`STOPPED`, `GONE` and `MANIFEST` stop the whole pull: exit 5, **nothing is written**,
 and the JSON names each one. `nautilus.yaml` is never rewritten, so `writes:`
 and `downloads:` stay as you set them. To take the controller's change to a
 file you also changed, put it in by hand and pull again, or accept a routine
 with `naut logix base --accept`. A project imported before `logix-pulled.json`
 existed has no record: import it again from a fresh upload. The report ends
 with the `naut logix diff --json --ignore-values` of the project against the
-upload. Nothing here sends to a controller.
+upload. Files are staged beside their places and renamed together, then
+`logix-base.json` and the record are written last; a failure in any of them is
+an error, not a warning. `logix-base.json` holds routine fingerprints, block
+settings and the names the controller had, not the text of tags, types or
+Add-On Instructions, so a taken tag file or type is only the file. A fresh
+pull into a directory that already holds a different file of the project's
+names is refused (exit 2). Nothing here sends to a controller.
 
 The rest of the loop, the plan and its checks, and what an import carries, are
 in [Authoring for Logix](/guides/logix-authoring/#the-loop).
