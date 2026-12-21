@@ -286,8 +286,10 @@ END_PROGRAM
 	}
 	// The other direction of a TIME, and the REAL ones, stay refused.
 	for _, c := range []string{"tm := STRING_TO_TIME(Msg);", "Msg := REAL_TO_STRING(x);"} {
+		name := strings.TrimSuffix(strings.Fields(strings.SplitN(c, ":= ", 2)[1])[0], "(Msg);")
+		name = strings.SplitN(name, "(", 2)[0]
 		_, diags, _ = Write(stringsInput("PROGRAM main\nVAR_EXTERNAL Msg : STRING; END_VAR\nVAR tm : TIME; x : REAL; END_VAR\n" + c + "\nEND_PROGRAM\n"))
-		if len(diags) == 0 || !strings.Contains(fmt.Sprint(diags), "#1375") {
+		if len(diags) == 0 || !strings.Contains(fmt.Sprint(diags), "#1375") || !strings.Contains(fmt.Sprint(diags), name) {
 			t.Errorf("%s: %v", c, diags)
 		}
 	}

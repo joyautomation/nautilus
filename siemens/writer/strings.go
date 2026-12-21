@@ -296,7 +296,7 @@ func stringConvWhy(t string) string {
 	case isReal(t):
 		return "TIA writes +2.150000E+1 where nautilus writes 21.5"
 	case t == "TIME":
-		return "TIA has no such conversion in SCL; nautilus writes T#5000ms"
+		return "TIA has no STRING to TIME conversion in SCL, and nautilus reads the whole IEC duration (T#1h2m, fractions, us and ns, past what a TIA TIME holds)"
 	}
 	return "TIA has no such conversion in SCL"
 }
