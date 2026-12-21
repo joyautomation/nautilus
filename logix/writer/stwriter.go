@@ -1,7 +1,6 @@
 package writer
 
 import (
-	stdcmp "cmp"
 	"fmt"
 	"math"
 	"regexp"
@@ -687,12 +686,13 @@ func (w *stWriter) call(c *st.CallExpr, depth int) {
 			// drops counts again, which nautilus's CTU does not. So a call
 			// with Reset off counts once on that scan (the members still hold
 			// the last call's CUEnable and Reset), and a rising CDEnable has
-			// the next call count it back down; a task of higher priority
-			// could read ACC 1 between them. Inputs are read before either
-			// call; a k.CU write outside a call is refused (checkCounterCU).
-			// CDEnable stays 1 after: only its rise counts, and the next call
-			// with R writes it again before CTUD.
-			w.emitf(depth, "%s.CDEnable := %s.Reset AND %s.CUEnable AND (%s) AND NOT (%s);", inst, inst, inst, stdcmp.Or(cu, inst+".CUEnable"), r)
+			// the next call count it back down; an HMI, a MSG or another
+			// task could read ACC 1 between them (DN 1 too, PV <= 1). CU and
+			// R are read once each, before either call; a k.CU write outside
+			// a call is refused (checkCounterCU). CDEnable (and CD) stay 1
+			// after: only its rise counts, and the next call with R writes
+			// it again before CTUD.
+			w.emitf(depth, "%s.CDEnable := %s.Reset AND %s.CUEnable;", inst, inst, inst)
 		}
 		if cu != "" { // left out: it keeps its last value, as above
 			w.emitf(depth, "%s.CUEnable := %s;", inst, cu)
@@ -703,6 +703,7 @@ func (w *stWriter) call(c *st.CallExpr, depth int) {
 		// has the member's own 0, which is nautilus's R of FALSE.
 		if r != "" {
 			w.emitf(depth, "%s.Reset := %s;", inst, r)
+			w.emitf(depth, "%s.CDEnable := %s.CDEnable AND %s.CUEnable AND NOT %s.Reset;", inst, inst, inst, inst)
 			w.emitf(depth, "IF %s.CDEnable THEN", inst)
 			w.emitf(depth+1, "%s.CDEnable := 0;", inst)
 			w.emitf(depth+1, "CTUD(%s);", inst)
@@ -722,7 +723,8 @@ func (w *stWriter) call(c *st.CallExpr, depth int) {
 }
 
 // checkCounterCU refuses k.CU written outside a call of k, a CTU some call
-// resets: the call's undo of a recount reads k.CUEnable as k's last CU.
+// resets or a global one: the call's undo of a recount reads k.CUEnable as
+// k's last CU.
 func (lw *lowered) checkCounterCU(stmts []st.Statement) {
 	resets, writes := map[string]bool{}, []st.IdentExpr{} // the counters written, in source order
 	cuWrite := func(e st.Expression, pos st.Pos) {
@@ -745,8 +747,16 @@ func (lw *lowered) checkCounterCU(stmts []st.Statement) {
 		}
 	}}).stmts(stmts)
 	for _, k := range writes {
-		if v, ok := lw.vars[k.Name]; ok && resets[k.Name] && strings.EqualFold(strings.TrimSpace(v.Type), "CTU") {
+		v, ok := lw.vars[k.Name]
+		if !ok || !strings.EqualFold(strings.TrimSpace(v.Type), "CTU") {
+			continue
+		}
+		switch {
+		case resets[k.Name]:
 			lw.diag(ruleFBPin, k.Pos.Line, "", "%s.CU: written outside a call of %s, which a call resets (R :=); the Logix counter undoes the recount of a CU held through the reset only from the CU of its last call: pass CU in the call (%s(CU := x, R := r))", v.Name, v.Name, v.Name)
+		case strings.EqualFold(v.Section, "VAR_EXTERNAL"):
+			// another program's call may reset it, out of this check's sight
+			lw.diag(ruleFBPin, k.Pos.Line, "", "%s.CU: written outside a call of %s, a global counter another program's call may reset (R :=); the Logix counter undoes the recount of a CU held through the reset only from the CU of its last call: pass CU in the call that counts it (%s(CU := x))", v.Name, v.Name, v.Name)
 		}
 	}
 }

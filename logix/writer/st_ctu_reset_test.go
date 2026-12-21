@@ -14,8 +14,8 @@ import (
 // ctudModel is the controller's CTUD on an FBD_COUNTER as an ST block: it
 // counts on a rising CUEnable (CDEnable: down) against its CU (CD) bit, and
 // Reset clears ACC and both bits, so a CUEnable still on when Reset drops
-// counts again (Echo E3, 1756-L85E v38.11). The CD half is assumed to work
-// like the CU half until Echo E5-E9 measure it.
+// counts again (Echo E3, 1756-L85E v38.11); the CD half works like the CU
+// half (Echo E5, E8, E10).
 const ctudModel = `FUNCTION_BLOCK FBDC
 VAR_INPUT CUEnable, CDEnable, Reset : BOOL; PRE : DINT; END_VAR
 VAR_OUTPUT ACC : DINT; DN, CU, CD : BOOL; END_VAR
@@ -74,6 +74,8 @@ func TestSTCounterResetDoesNotRecount(t *testing.T) {
 		"IF En THEN\n  k(CU := A, R := B, PV := 2);\nEND_IF;\nY := k.Q;\nC := k.CV;",
 		// R read from the counter's own Q: read before either call
 		"k(CU := A, R := k.Q AND B, PV := 1);\nY := k.Q;\nC := k.CV;",
+		"k(CU := A, R := k.CU AND B, PV := 3);\nY := k.Q;\nC := k.CV;",
+		"k(CU := A, R := B, PV := 0);\nY := k.Q;\nC := k.CV;",
 	} {
 		src := "PROGRAM P\n" + fmt.Sprintf(decl, "CTU") + body + "\nEND_PROGRAM\n"
 		text := writeRoutine(t, src)
@@ -117,6 +119,8 @@ func TestSTCounterCUWriteRefused(t *testing.T) {
 		{"t(IN := A, PT := T#1S, Q => k.CU);\nIF Y THEN\n  k(R := B, PV := 3);\nEND_IF;", true},
 		{"k.CU := A;\nk(PV := 3);", false},
 		{"k(CU := A, R := B, PV := 3);\nY := k.CU;", false},
+		// a later call without R does not forget the reset
+		{"k(CU := A, R := B, PV := 3);\nk.CU := A;\nk(PV := 3);", true},
 	} {
 		diags, err := CheckST(wrap(c.body))
 		if err != nil {
@@ -135,5 +139,52 @@ func TestSTCounterCUWriteRefused(t *testing.T) {
 	}
 	if !strings.Contains(fmt.Sprint(diags), "k.CU: written outside a call of k") {
 		t.Errorf("a user block's k.CU write is not refused: %v", diags)
+	}
+}
+
+// A global counter's CU written outside a call is refused even with no
+// reset here: another program's call may reset it. A block named k with
+// inputs CU and R, global or not, is no CTU and is not refused.
+func TestSTCounterCUWriteRefusedGlobal(t *testing.T) {
+	lib := "FUNCTION_BLOCK Two\nVAR_INPUT CU, R : BOOL; END_VAR\nVAR_OUTPUT Q : BOOL; END_VAR\nQ := CU AND NOT R;\nEND_FUNCTION_BLOCK\n"
+	for _, c := range []struct {
+		decl, body string
+		refused    bool
+	}{
+		{"VAR_EXTERNAL k : CTU; END_VAR", "k.CU := A;", true},
+		{"VAR_EXTERNAL k : CTU; END_VAR", "k.CU := A;\nk(PV := 3);", true},
+		{"VAR_EXTERNAL k : CTU; END_VAR", "k(CU := A, PV := 3);", false},
+		{"VAR k : Two; END_VAR", "k.CU := A;\nk(R := B);", false},
+		{"VAR_EXTERNAL k : Two; END_VAR", "k.CU := A;\nk(R := B);", false},
+	} {
+		src := "PROGRAM P\nVAR A, B : BOOL; END_VAR\n" + c.decl + "\n" + c.body + "\nEND_PROGRAM\n"
+		diags, err := CheckST(src, lib)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(fmt.Sprint(diags), "k.CU: written outside a call of k"); got != c.refused {
+			t.Errorf("%s %q: refused %v, want %v (%v)", c.decl, c.body, got, c.refused, diags)
+		}
+	}
+}
+
+// The written call reads CU and R once each (a tag that changes between
+// two reads, an input module's or an HMI's, would undo a count it did not
+// make), both before either CTUD.
+func TestSTCounterResetText(t *testing.T) {
+	got := writeRoutine(t, "PROGRAM P\nVAR A, B : BOOL; k : CTU; END_VAR\nk(CU := A, R := B, PV := 3);\nEND_PROGRAM\n")
+	want := `k.PRE := 3;
+k.CDEnable := k.Reset AND k.CUEnable;
+k.CUEnable := A;
+k.Reset := B;
+k.CDEnable := k.CDEnable AND k.CUEnable AND NOT k.Reset;
+IF k.CDEnable THEN
+  k.CDEnable := 0;
+  CTUD(k);
+  k.CDEnable := 1;
+END_IF;
+CTUD(k);`
+	if strings.TrimSpace(got) != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
