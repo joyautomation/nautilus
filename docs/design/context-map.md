@@ -234,6 +234,9 @@ break one changes this section first and says why.
 - `internal/docs` (the rendered documents, #1705 part 5) imports only
   `internal/plant`, `internal/iolist` and `internal/reqs`, and only the CLI
   imports it: a controller and the playground never render a document.
+- `internal/xlsxtab` (one worksheet of text cells as an .xlsx, for `naut io
+  export` and `import`) imports the standard library only, and only the CLI
+  imports it: the playground never links it (`wasmForbidden`).
 - `internal/iolist` (the I/O list format and its own rules) imports no other
   nautilus package. `iobind` keeps `devbind`'s distance: no `runtime`,
   `server`, `alarm`, `acceptance`, `internal/project`, `internal/lsp`,
