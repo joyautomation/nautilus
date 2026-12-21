@@ -247,6 +247,50 @@ The exit codes are the ones in [Checking a round trip](/guides/logix-diff/).
 | `items[].verdict` | `SAME`, `EQUIVALENT-TEXT`, `CHANGED`, `REFUSED` or `NOT-CARRIED`. |
 | `items[].details` | What differs, one sentence each. Not part of the contract. |
 
+## naut logix pull --json
+
+```sh
+naut logix pull --project ./my-project --comm-path 'AB_ETH-1\10.0.0.5\Backplane\0' --json
+```
+
+One object on stdout, always, including when it stops or fails (progress and
+agent events go to stderr). Exit codes: `0` pulled (a project-only change kept
+is still 0), `5` stopped with nothing written, `2` usage or the project cannot
+be read, `1` the upload or a write failed.
+
+```jsonc
+{
+  "schema": 1,
+  "ok": false,
+  "stopped": true,
+  "fresh": false,
+  "controller": "Line",
+  "comm_path": "AB_ETH-1\\10.0.0.5\\Backplane\\0",
+  "summary": { "same": 3, "taken": 0, "kept": 1, "stopped": 1 },
+  "items": [
+    { "kind": "routine", "name": "programs/fill_side.ld", "verdict": "STOPPED", "details": ["changed on both sides since the last import or pull: ..."] }
+  ],
+  "written": [],
+  "warnings": [],
+  "notes": [],
+  "diff": null
+}
+```
+
+`items[].verdict` is `SAME`, `TAKEN`, `ADDED`, `KEPT`, `STOPPED` or `MANIFEST`;
+`kind` is `routine`, `tags`, `types`, `aoi`, `definitions`, `file` or
+`manifest`. `written` lists what the pull wrote, `diff` is the
+[`naut logix diff --json`](#naut-logix-diff---json) object of the project
+against the upload (`null`, with `diff_error`, when it could not be made), and
+`error` is present when `ok` is false for a reason other than a stop.
+
+## naut logix drift --json
+
+`naut logix drift --json --comm-path P repo.L5X` prints
+`{"schema":1,"ok":…,"drift":…,"logic_only":…,"comm_path":…,"repo":…,"differences":[…]}`
+with the exit codes of the text form (0 no drift, 1 drift). `differences` lists
+each difference with `--logic` and is empty without it.
+
 ## naut diagram model
 
 ```sh

@@ -161,6 +161,38 @@ same thing in the same words into one line with a count and the places; a note
 that differs, or that says nautilus faults the scan, keeps its own line, and
 `--verbose` prints every note on its own.
 
+### Bringing the project up to the controller: `naut logix pull`
+
+Steps 1 to 3 in one command, and the one to run again later:
+
+```bash
+naut logix pull --project plant --comm-path 'AB_ETH-1\10.0.0.5\Backplane\0' --json
+```
+
+It uploads (reads only), then brings the project up to what it found. Into a
+directory with no `nautilus.yaml` it is `naut logix import --project` of a fresh
+upload. Into an existing project it judges each generated file (routines, the
+tag file, the types, Add-On Instructions, `definitions.L5X`) against
+`logix-pulled.json`, which `import` and `pull` write and records what the
+controller held of each file at the last time:
+
+| Verdict | Meaning |
+|---|---|
+| `SAME` | The project has what the controller has. |
+| `TAKEN` / `ADDED` | Only the controller changed it: the file is rewritten (and `logix-base.json` takes the routine, as `naut logix base --accept` does). |
+| `KEPT` | Only you changed it: left alone. |
+| `STOPPED` | You and the controller both changed it, or the file differs and no record says who changed it. |
+| `MANIFEST` | `nautilus.yaml` would need an edit (another controller name, a program added or gone). |
+
+`STOPPED` and `MANIFEST` stop the whole pull: exit 5, **nothing is written**,
+and the JSON names each one. `nautilus.yaml` is never rewritten, so `writes:`
+and `downloads:` stay as you set them. To take the controller's change to a
+file you also changed, put it in by hand and pull again, or accept a routine
+with `naut logix base --accept`. A project imported before `logix-pulled.json`
+existed has no record: import it again from a fresh upload. The report ends
+with the `naut logix diff --json --ignore-values` of the project against the
+upload. Nothing here sends to a controller.
+
 The rest of the loop, the plan and its checks, and what an import carries, are
 in [Authoring for Logix](/guides/logix-authoring/#the-loop).
 
