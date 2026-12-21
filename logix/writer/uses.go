@@ -105,6 +105,7 @@ func (lw *lowered) implicitLadder(src string) []ld.VarDecl {
 // variable.
 type useWalker struct {
 	note func(name string, pos st.Pos)
+	each func(s st.Statement) // when set, sees every statement
 }
 
 func (u *useWalker) stmts(ss []st.Statement) {
@@ -114,6 +115,9 @@ func (u *useWalker) stmts(ss []st.Statement) {
 }
 
 func (u *useWalker) stmt(s st.Statement) {
+	if u.each != nil {
+		u.each(s)
+	}
 	switch v := s.(type) {
 	case *st.AssignStmt:
 		if v.TargetExpr != nil {

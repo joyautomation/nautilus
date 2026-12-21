@@ -772,7 +772,7 @@ was written on the belief that TONR alone holds ACC; measured on Echo
 2026-12-02, it does not: FBD TONR is non-retentive, ACC clears the scan
 TimerEnable drops, so the Reset is redundant though harmless); a
 TOF is `TOFR(t)` without Reset; a counter is an `FBD_COUNTER` driven by
-`CUEnable`, `PRE`, `Reset` and `CTUD(c)`. FBD structures are emitted
+`CUEnable`, `PRE`, `Reset` and `CTUD(c)`. A reset clears CTUD's edge memory (Echo E3, 2026-12-20). On the scan the reset drops with `CU` held, a call with `Reset` off counts once and a rising `CDEnable` counts it back down, so the held `CU` is not counted again; this needs `CUEnable` to be the last call's `CU`, so a `c.CU` write outside a call is refused where a call resets `c` or `c` is a `VAR_EXTERNAL`, and `CU` and `R` are read once each, before either call (logix-st-ctud-reset-recount; Echo E5-E10). FBD structures are emitted
 without initial data and the preset is assigned in code, because their
 Decorated layout has not been seen in an export. Refused by name:
 STRING, MIN / MAX / LIMIT / SEL / MUX, ATAN2, RETURN, CONTINUE, user
