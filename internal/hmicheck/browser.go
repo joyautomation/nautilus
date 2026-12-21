@@ -137,7 +137,10 @@ func startTimeout() (time.Duration, error) {
 // request to another host is refused (see netguard.go for the page-level
 // block; these flags are the backstop for what it cannot see, a WebSocket,
 // a worker, the browser's own requests). Chrome sends loopback straight past
-// a proxy unless told not to, so "<-loopback>" takes that default away and
+// a proxy unless told not to, and WebRTC sends its UDP (STUN, ICE) round the proxy,
+// so the policy flag (this Chrome honours --webrtc-ip-handling-policy, not
+// only the --force- spelling; both are given) keeps it to proxied traffic,
+// which is none, so "<-loopback>" takes that default away and
 // only the check server is let through; every other name fails to resolve.
 func browserArgs(profile, own string) []string {
 	args := []string{
@@ -160,7 +163,7 @@ func browserArgs(profile, own string) []string {
 		if host != "" && host != "localhost" {
 			rules += ", EXCLUDE " + host
 		}
-		args = append(args, "--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>;"+own, "--host-resolver-rules="+rules)
+		args = append(args, "--proxy-server=127.0.0.1:9", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--proxy-bypass-list=<-loopback>;"+own, "--host-resolver-rules="+rules)
 	}
 	return append(args, "about:blank")
 }
