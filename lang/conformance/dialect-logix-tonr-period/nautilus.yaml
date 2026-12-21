@@ -1,0 +1,21 @@
+# dialect-logix-tonr-period: the period of a self-resetting TONR at 20 ms a
+# scan, from the controller's own traces (a TON after a RES starts at once).
+#
+#   go test ./lang/conformance/ -run 'TestConformance/dialect-logix-tonr-period'
+name: dialect-logix-tonr-period
+dialect: logix
+
+tasks:
+  - program: dialect-logix-tonr-period.st
+    scan: 20ms
+
+tags:
+  - { name: HoldReset, role: state, init: false }
+  - { name: g200, role: state, init: 0 }
+  - { name: g210, role: state, init: 0 }
+  - { name: g1,   role: state, init: 0 }
+  - { name: h_Q,  role: state, init: false }
+  - { name: h_ET, role: state, init: 0, unit: ms }
+
+driver:
+  type: memory

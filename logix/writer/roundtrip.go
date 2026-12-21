@@ -424,7 +424,15 @@ func (c *cmp) helpers(r ld.Rung, elems []ld.Element, top bool) {
 				case "R":
 					c.resets = append(c.resets, c.logixRef(val)+"|"+l5x.LogixName(e.Inst))
 				case "RESET":
-					// TONR: the RES rung runs ahead of the timer's rung.
+					// TONR: the RES rung runs ahead of the timer's rung,
+					// or right after it (reset: after).
+					if n := len(c.got) - c.pos; n > 0 {
+						nx := c.got[c.pos].Elements
+						if m := len(nx); m == 0 || nx[m-1].Fn != "RES" || nx[m-1].Args != l5x.LogixName(e.Inst) {
+							c.resets = append(c.resets, c.logixRef(val)+"|"+l5x.LogixName(e.Inst))
+							continue
+						}
+					}
 					hr, ok := c.take(r.Name)
 					if !ok {
 						return

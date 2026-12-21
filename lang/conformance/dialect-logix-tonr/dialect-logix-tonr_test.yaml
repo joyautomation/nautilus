@@ -17,9 +17,9 @@ tests:
       - advance: 7s # held cleared for as long as Reset stays TRUE
         expect: { st_Q: false, ld_Q: false, fbd_Q: false, st_ET: 0, ld_ET: 0, fbd_ET: 0 }
       - given: { Reset: false }
-        scans: 1 # the scan Reset drops: the TON starts again
-        expect: { st_Q: false, ld_Q: false, fbd_Q: false, st_ET: 0, ld_ET: 0, fbd_ET: 0 }
-      - advance: 4.999s
+        scans: 1 # the scan Reset drops: the TON restarted in each Reset call, so 1 ms in
+        expect: { st_Q: false, ld_Q: false, fbd_Q: false, st_ET: 1, ld_ET: 1, fbd_ET: 1 }
+      - advance: 4.998s
         expect: { st_Q: false, ld_Q: false, fbd_Q: false, st_ET: 4999, ld_ET: 4999, fbd_ET: 4999 }
       - advance: 1ms
         expect: { st_Q: true, ld_Q: true, fbd_Q: true, st_ET: 5000, ld_ET: 5000, fbd_ET: 5000 }
@@ -33,8 +33,8 @@ tests:
         scans: 1
         expect: { st_Q: false, ld_Q: false, fbd_Q: false, st_ET: 0, ld_ET: 0, fbd_ET: 0 }
       - given: { Reset: false }
-        advance: 3s # 3s since the clear, not 5s since IN rose: still timing
-        expect: { st_Q: false, ld_Q: false, fbd_Q: false, st_ET: 2999, ld_ET: 2999, fbd_ET: 2999 }
+        advance: 3s # 3s since the clear (the Reset call restarted the timer), not 5s since IN rose: still timing
+        expect: { st_Q: false, ld_Q: false, fbd_Q: false, st_ET: 3000, ld_ET: 3000, fbd_ET: 3000 }
 
   - name: without Reset it is a TON - IN dropping clears Q and ET
     given: { IN: true }
@@ -57,9 +57,7 @@ tests:
         expect: { st_P: false, ld_P: false, fbd_P: false, st_PET: 999, ld_PET: 999, fbd_PET: 999 }
       - advance: 1ms # PT reached: Q for this scan
         expect: { st_P: true, ld_P: true, fbd_P: true, st_PET: 1000, ld_PET: 1000, fbd_PET: 1000 }
-      - scans: 1 # Q fed back as Reset clears it the next scan
-        expect: { st_P: false, ld_P: false, fbd_P: false, st_PET: 0, ld_PET: 0, fbd_PET: 0 }
-      - scans: 1 # Reset FALSE again: the timer restarts
+      - scans: 1 # Q fed back as Reset clears it and the timer starts again in that call, as a TON after a RES does
         expect: { st_P: false, ld_P: false, fbd_P: false, st_PET: 0, ld_PET: 0, fbd_PET: 0 }
       - advance: 999ms
         expect: { st_P: false, ld_P: false, fbd_P: false, st_PET: 999, ld_PET: 999, fbd_PET: 999 }

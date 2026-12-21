@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/lang/ld"
 	"github.com/joyautomation/nautilus/logix/pragma"
 )
@@ -110,21 +111,30 @@ func (lw *lowered) aoiPragma(src, name string) (pragma.Found, bool) {
 
 func boolText(b bool) string { return fmt.Sprint(b) }
 
-// takeReset takes a CTU instance's reset: RES (resetRES) off its pragma f
-// and reports whether f states anything else. On another type it is
-// refused.
+// takeReset takes a CTU instance's reset: RES (resetRES), or a timer's
+// reset: after (resetAfter), off its pragma f and reports whether f states
+// anything else. On another type it is refused.
 func (lw *lowered) takeReset(f *pragma.Found, v ld.VarDecl) bool {
-	if !f.ResetRES {
+	if !f.ResetRES && !f.ResetAfter {
 		return true
 	}
-	if !strings.EqualFold(pragElemType(v.Type), "CTU") {
-		lw.diag(rulePragma, f.Line, "", "%s: @logix reset: RES is for a CTU (it keeps an imported counter's RES); remove it", v.Name)
+	typ := strings.ToUpper(pragElemType(v.Type))
+	switch {
+	case f.ResetRES && typ != "CTU":
+		lw.diag(rulePragma, f.Line, "", "%s: @logix reset: RES is for a CTU (it keeps an imported counter's RES); on a %s, say reset: after (a TON) or remove it", v.Name, typ)
+		return false
+	case f.ResetAfter && typ != "TON" && typ != "TONR":
+		lw.diag(rulePragma, f.Line, "", "%s: @logix reset: after is for a TON (it keeps an imported timer's RES right after it); on a %s, say reset: RES (a CTU) or remove it", v.Name, typ)
+		return false
+	case f.ResetAfter && v.Type != pragElemType(v.Type):
+		lw.diag(rulePragma, f.Line, "", "%s: @logix reset: after is for one timer, not an array of them; remove it", v.Name)
 		return false
 	}
 	if lw.resetRES == nil {
-		lw.resetRES = map[string]int{}
+		lw.resetRES, lw.resetAfter = map[string]int{}, map[string]bool{}
 	}
 	lw.resetRES[strings.ToLower(v.Name)] = v.Line
+	lw.resetAfter[strings.ToLower(v.Name)] = f.ResetAfter
 	f.Keys = slices.DeleteFunc(f.Keys, func(k string) bool { return k == "reset" })
 	return len(f.Keys) > 0
 }
@@ -132,12 +142,16 @@ func (lw *lowered) takeReset(f *pragma.Found, v ld.VarDecl) bool {
 // hasResetRES reports that counter base's pragma says reset: RES.
 func (lw *lowered) hasResetRES(base string) bool {
 	_, ok := lw.resetRES[strings.ToLower(base)]
-	return ok
+	return ok && !lw.resetAfter[strings.ToLower(base)]
 }
+
+// hasResetAfter reports that timer base's pragma says reset: after.
+func (lw *lowered) hasResetAfter(base string) bool { return lw.resetAfter[strings.ToLower(base)] }
 
 // checkResetBound, after the rungs, warns of a reset: RES whose counter no
 // rung resets (its R := gone): the pragma has nothing to write.
 func (lw *lowered) checkResetBound() {
+	lw.checkResetReaders()
 	top := lw.top()
 	for _, name := range slices.Sorted(maps.Keys(lw.resetRES)) {
 		line := lw.resetRES[name]
@@ -145,12 +159,66 @@ func (lw *lowered) checkResetBound() {
 			continue
 		}
 		msg := fmt.Sprintf("%s: @logix reset: RES, but no rung binds its R: the pragma has nothing to write; remove it", name)
+		if lw.resetAfter[name] {
+			msg = fmt.Sprintf("%s: @logix reset: after, but no rung binds its Reset: the pragma has nothing to write; remove it", name)
+		}
 		if lw != top {
 			msg, line = fmt.Sprintf("block %s, line %d of its source: %s", lw.opts.Program, line, msg), 0
 		}
 		top.warns = append(top.warns, Diag{Rule: ruleResetUnused, Line: line, Message: msg})
 		if top.opts.Warn != nil {
 			top.opts.Warn(tagged(ruleResetUnused, msg))
+		}
+	}
+}
+
+// checkResetReaders refuses a timer with @logix reset: after that a rung
+// reads outside its own rung after the call (or ahead of the call): the
+// controller resets it at the RES right after, nautilus at the next call,
+// so such a rung would see the done bit where the controller never does.
+func (lw *lowered) checkResetReaders() {
+	reads := func(text, t string) bool {
+		for _, b := range operandBases(text) {
+			if i := strings.IndexAny(b, ".["); strings.EqualFold(b, t) || i > 0 && strings.EqualFold(b[:i], t) {
+				return true
+			}
+		}
+		return false
+	}
+	for t, on := range lw.resetAfter {
+		// no RES is written (the mark's Reset is gone: the unused warning
+		// says so), so nothing is reset after the TON and no rung can see it
+		if !on || lw.resetRES[t] != -1 {
+			continue
+		}
+		calls := 0
+		for _, r := range lw.rungs {
+			call := strings.Index(strings.ToLower(r.Text), "ton("+t+",")
+			if call >= 0 {
+				if calls++; calls > 1 {
+					lw.diag(ruleResetAfter, r.Line, r.Source, "%s: @logix reset: after, but %s calls the timer too: it is reset by the RES right after its one TON; call it once, or delete the mark", t, r.Source)
+				}
+			}
+			if call >= 0 && !reads(r.Text[:call], t) {
+				// the TON's rung: what follows the call may read the timer,
+				// not write it (t.DN or t.ACC would be set where the RES,
+				// on the controller, never lets it be seen)
+				if terms, err := l5x.ParseRung(r.Text + ";"); err == nil {
+					ins := l5x.Instrs(terms)
+					at := slices.IndexFunc(ins, func(in *l5x.Instr) bool {
+						return strings.EqualFold(in.Mnemonic, "TON") && len(in.Args) > 0 && strings.EqualFold(in.Args[0], t)
+					})
+					if at >= 0 {
+						if w := l5x.NamesTag(ins[at+1:], t, lw.aliasOf, lw.stores); w != nil {
+							lw.diag(ruleResetAfter, r.Line, r.Source, "%s: @logix reset: after, but %s writes the timer after its TON (%s): the controller resets it at the RES right after, so only the TON writes it; move the write onto another rung, or delete the mark (then the RES goes ahead of the TON, nautilus's own order)", t, r.Source, w)
+						}
+					}
+				}
+			}
+			if !reads(r.Text, t) || r.reset != "" && strings.EqualFold(r.reset, t) || call >= 0 && !reads(r.Text[:call], t) {
+				continue
+			}
+			lw.diag(ruleResetAfter, r.Line, r.Source, "%s: @logix reset: after, but %s reads it outside the TON's own rung after the call: the controller resets it at the RES right after, so there the done bit is on only between the two; move the read onto the TON's rung after it, or delete the mark (then the RES goes ahead of the TON, nautilus's own order)", t, r.Source)
 		}
 	}
 }

@@ -538,8 +538,9 @@ type lowered struct {
 	preOf map[string]preAlias
 	// resetRES names the counters whose @logix pragma says reset: RES,
 	// with the pragma's declaration line, -1 once a rung has written it.
-	resetRES map[string]int
-	genNames map[string]string
+	resetRES   map[string]int
+	resetAfter map[string]bool // those of them that are timers (reset: after)
+	genNames   map[string]string
 	// genMarkers maps a generated bit to the header marker (edge-rung,
 	// en-rung) of the rung that took it, for the clash's diagnostic.
 	genMarkers map[string]string
