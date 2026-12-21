@@ -136,6 +136,13 @@ func causalMix(w *bufio.Writer, n int) error {
 		}
 		return nil
 	}
+	// The log of a plant whose three copies have run the rules for as long
+	// as the log goes back: the all-marker (markAll) is its first entry, so
+	// the margin since it has passed. Without one the leader writes its own,
+	// dated now, and waits 7 days (#1489).
+	if err := write(Entry{Kind: KindNoop, Value: json.RawMessage(`{"rules":1,"all":true}`)}); err != nil {
+		return err
+	}
 	for int(seq) < n {
 		if len(queue) > 0 && r.IntN(3) > 0 {
 			e := queue[0]
