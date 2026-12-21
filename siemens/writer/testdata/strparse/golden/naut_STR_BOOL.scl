@@ -76,7 +76,7 @@ BEGIN
 		#b0 := CHAR_TO_BYTE(#A[#p]);
 		#m := #m + 1;
 		IF #b0 >= 16#61 AND #b0 <= 16#7A THEN
-			#u[#m] := #b0 - 16#20;
+			#u[#m] := INT_TO_BYTE(BYTE_TO_INT(#b0) - 32);
 		ELSE
 			#u[#m] := #b0;
 			IF #b0 = 16#C5 AND #p + 1 <= #hi THEN

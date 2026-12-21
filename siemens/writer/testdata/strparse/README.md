@@ -7,7 +7,7 @@ the helper functions `naut_STR_BOOL` and `naut_STR_BITS`, which read the
 text as nautilus does and say whether they could, and the fault the scan
 takes on text nautilus refuses.
 
-Not yet compiled on TIA: the tia1 build lost its STEP 7 Professional
+Not yet compiled on TIA: the TIA bench VM lost its STEP 7 Professional
 licence (software import: "Necessary license 'STEP 7 Professional' is
 missing", 2026-12-21), so the OB cannot be created. Change a spelling here
 only with a new TIA compile of this golden, and record that compile here.

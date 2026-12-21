@@ -43,6 +43,13 @@ func parseTarget(name string) string {
 	return ""
 }
 
+// parsesText reports a call by name that parseCall may write: it
+// over-approximates (the argument's type is not looked at) for canFault.
+func parsesText(name string) bool {
+	u := strings.ToUpper(name)
+	return parseTarget(name) != "" && (strings.HasPrefix(u, "STRING_TO_") || strings.HasPrefix(u, "TO_"))
+}
+
 // parseCall reports a call that liftParse writes: STRING_TO_<BOOL or bit
 // string> (or TO_ of one) of a STRING.
 func (pw *progWriter) parseCall(x *st.CallExpr) (to string, arg st.Expression, ok bool) {
@@ -148,7 +155,7 @@ func strParseSource(prefix, fn string) []byte {
 		b.WriteString(trimSCL())
 		fmt.Fprintf(&b, "\t#%s := FALSE;\n\t#Valid := FALSE;\n\t#m := 0;\n", name)
 		b.WriteString("\t#p := #lo;\n\tWHILE #p <= #hi AND #m <= 9 DO\n\t\t#b0 := CHAR_TO_BYTE(#A[#p]);\n\t\t#m := #m + 1;\n")
-		b.WriteString("\t\tIF #b0 >= 16#61 AND #b0 <= 16#7A THEN\n\t\t\t#u[#m] := #b0 - 16#20;\n")
+		b.WriteString("\t\tIF #b0 >= 16#61 AND #b0 <= 16#7A THEN\n\t\t\t#u[#m] := INT_TO_BYTE(BYTE_TO_INT(#b0) - 32);\n")
 		b.WriteString("\t\tELSE\n\t\t\t#u[#m] := #b0;\n")
 		b.WriteString("\t\t\tIF #b0 = 16#C5 AND #p + 1 <= #hi THEN\n\t\t\t\tIF CHAR_TO_BYTE(#A[#p + 1]) = 16#BF THEN\n\t\t\t\t\t#u[#m] := 16#53; // U+017F upper-cases to S\n\t\t\t\t\t#p := #p + 1;\n\t\t\t\tEND_IF;\n\t\t\tEND_IF;\n\t\tEND_IF;\n\t\t#p := #p + 1;\n\tEND_WHILE;\n")
 		b.WriteString("\tIF #p > #hi THEN\n")

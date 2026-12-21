@@ -1012,6 +1012,9 @@ func (w *writer) bodyCanFault(vbs []st.VarBlock, stmts []st.Statement) bool {
 			if p := w.userFC(x.Name); p != nil && x.Callee == nil && w.canFault(p) {
 				found = true
 			}
+			if x.Callee == nil && parsesText(x.Name) {
+				found = true // STRING_TO_BOOL and the bit strings fault on text nautilus refuses (strparse.go)
+			}
 		}
 	})
 	return found

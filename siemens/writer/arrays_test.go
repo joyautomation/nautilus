@@ -443,3 +443,27 @@ func TestWriterNamesAvoidProjectConstants(t *testing.T) {
 	}
 	wantLines(t, fileOf(t, out, "naut_P.scl"), "naut_ix1 : INT := 3;", "#naut_ix2 := #i;", "#a[#naut_ix2]) + INT_TO_LINT(#naut_ix1)")
 }
+
+// TestParseFaultTravelsThroughAWrapper (#1375): a FUNCTION or FUNCTION_BLOCK
+// whose only fault source is STRING_TO_BOOL or a bit-string parse faults
+// inside; its caller must read that fault, or the PLC would carry on with 0
+// where nautilus stops.
+func TestParseFaultTravelsThroughAWrapper(t *testing.T) {
+	lib := "FUNCTION Rd : BOOL\nVAR_INPUT s : STRING; END_VAR\nRd := STRING_TO_BOOL(s);\nEND_FUNCTION\n" +
+		"FUNCTION_BLOCK Wd\nVAR_INPUT s : STRING; END_VAR\nVAR_OUTPUT y : WORD; END_VAR\ny := STRING_TO_WORD(s);\nEND_FUNCTION_BLOCK\n"
+	out, diags, err := Write(Input{
+		Programs: []Program{{Path: "p.st", Libs: []string{lib}, Source: "PROGRAM P\nVAR_EXTERNAL Msg : STRING; Go : BOOL; END_VAR\nVAR w : Wd; z : WORD; END_VAR\nGo := Rd(s := Msg);\nw(s := Msg, y => z);\nEND_PROGRAM\n"}},
+		Globals:     []Global{{Name: "Msg", Type: "STRING"}, {Name: "Go", Type: "BOOL"}},
+		Tasks:       []Task{{Name: "main", Program: "P", Interval: time.Second}},
+		BlockPrefix: "naut_",
+	})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	p := fileOf(t, out, "naut_P.scl")
+	for _, want := range []string{"naut_fault => #naut_ff", "IF #w.naut_fault.faulted THEN"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("the caller does not read the wrapper's fault (%q):\n%s", want, p)
+		}
+	}
+}
