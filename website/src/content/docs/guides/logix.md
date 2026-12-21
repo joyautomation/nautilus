@@ -208,6 +208,9 @@ In VS Code, **nautilus: Read Controller into Project** runs this pull (reads the
 controller only), shows the verdicts beside the editor and in the Problems panel, and never
 passes a flag that overwrites a file you changed.
 
+In VS Code, **nautilus: Plan Online Edit / Download** shows the plan alone, beside the
+editor: it asks which, requests only the plan, and never confirms or sends.
+
 The rest of the loop, the plan and its checks, and what an import carries, are
 in [Authoring for Logix](/guides/logix-authoring/#the-loop).
 

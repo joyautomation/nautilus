@@ -515,3 +515,50 @@ export function shellLine(cmd: string, args: string[], kind: ShellKind): string 
   // PowerShell runs a quoted command only behind the call operator.
   return (kind === "powershell" && w[0].startsWith("'") ? "& " : "") + w.join(" ");
 }
+
+/** The two plan modes the plan-only command may request. Nothing else goes
+ * to POST /api/logix/deploy from it: no "online", no "download", no token. */
+export type PlanMode = "online-plan" | "plan";
+
+/** What "Plan Online Edit / Download" asks of the editor. */
+export type PlanOnlySteps = {
+  /** One plan request; undefined when the person was told why there is none. */
+  plan(mode: PlanMode): Promise<Extract<DeployEvent, { event: "done" }> | undefined>;
+  show(doc: string, lines: string[]): Promise<void>;
+  error(message: string): void;
+};
+
+/** The plan alone: what an online edit or a download would do, shown, and
+ * never sent. There is no confirm and no token sent back; the only requests
+ * are plan modes. */
+export async function runPlanOnly(kind: "online edit" | "download", info: LogixInfo, programFile: string, runtimeUrl: string, steps: PlanOnlySteps): Promise<void> {
+  if (kind === "online edit") {
+    if (!info.planEdits) {
+      return steps.error(
+        "nautilus: this project pushes in one step, so there is no separate plan to show — Push Online Edit asks before it sends anything"
+      );
+    }
+    const planned = await steps.plan("online-plan");
+    if (!planned?.plan) return;
+    const routine = planned.plan.routine ?? programFile;
+    const lines = planned.lines ?? [];
+    await steps.show(editPlanDocument(info, routine, lines, planned.plan.refused), lines);
+    if (planned.plan.refused) steps.error(`nautilus: this online edit would be refused — ${planned.plan.refused}`);
+    return;
+  }
+  if (info.planEdits) {
+    return steps.error(
+      "nautilus: this project records several routines, and naut does not download such a project yet. Plan an online edit of one routine instead"
+    );
+  }
+  if (!info.canDownload || !info.canPlan) {
+    return steps.error(
+      "nautilus: the server at " + runtimeUrl + " does not plan downloads from the editor: it has no download, or its `naut logix serve` is older than this extension"
+    );
+  }
+  const planned = await steps.plan("plan");
+  if (!planned?.plan) return;
+  const lines = planned.lines ?? [];
+  await steps.show(planDocument(programFile, lines), lines);
+  if (planned.plan.refused) steps.error(`nautilus: this download would be refused — ${planned.plan.refused}`);
+}

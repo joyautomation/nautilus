@@ -332,6 +332,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand("nautilus.program.pull", () => online.pull()),
     vscode.commands.registerCommand("nautilus.logix.onlineEdit", () => logix?.onlineEdit()),
     vscode.commands.registerCommand("nautilus.logix.download", () => logix?.download()),
+    vscode.commands.registerCommand("nautilus.logix.plan", () => logix?.plan()),
     vscode.commands.registerCommand("nautilus.logix.compare", () => logixCompare?.compare()),
     vscode.commands.registerCommand("nautilus.logix.read", () => logixRead?.read()),
     vscode.commands.registerCommand("nautilus.installCli", () => installCliCommand()),
