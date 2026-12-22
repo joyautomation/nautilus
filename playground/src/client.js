@@ -131,7 +131,10 @@ export class Playground {
 		const p = this.pending.get(m.id);
 		if (!p) return;
 		this.pending.delete(m.id);
-		m.ok ? p.resolve(m.result) : p.reject(new Error(m.error));
+		if (m.ok) return p.resolve(m.result);
+		// A file-system error keeps its code, so a caller can tell a missing
+		// file from a failure.
+		p.reject(Object.assign(new Error(m.error), m.code && { code: m.code }));
 	}
 
 	/** Low-level RPC into the worker. */

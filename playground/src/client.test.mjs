@@ -112,3 +112,13 @@ test('a report keeps a stop\'s cause only when Go\'s runtime wrote it (#1600)', 
 	assert.equal(publicExitMessage('naut.wasm stopped (exit code 2): panic: assignment to entry in nil map CANARY'), 'naut.wasm stopped (exit code 2): panic withheld (it may name the project)');
 	assert.equal(publicExitMessage('something else CANARY'), 'naut.wasm stopped');
 });
+
+test('a failed call keeps the file-system code the worker sent, and only then', async () => {
+	const { pg, send, posted } = fake();
+	const missing = pg.call('fsCall', 'stat', '/project/lib');
+	send({ id: posted.at(-1).id, ok: false, error: 'ENOENT: /project/lib', code: 'ENOENT' });
+	await assert.rejects(within(missing), { message: 'ENOENT: /project/lib', code: 'ENOENT' });
+	const other = pg.call('load', '/project');
+	send({ id: posted.at(-1).id, ok: false, error: 'boom' });
+	await assert.rejects(within(other), (e) => !('code' in e));
+});

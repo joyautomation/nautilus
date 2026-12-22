@@ -4,7 +4,8 @@
 // after naut.wasm itself is fetched.
 //
 // page -> worker   {id, op, args}
-// worker -> page   {id, ok, result} | {id, ok: false, error}
+// worker -> page   {id, ok, result} | {id, ok: false, error, code?}
+//                  code: a file-system error's ('ENOENT', 'EEXIST', ...)
 //                  {event: 'ready', version, timing}
 //                  {event: 'stream', sid, chunk}     chunk null = ended
 //                  {event: 'lsp', msg}               one JSON-RPC message
@@ -206,6 +207,6 @@ onmessage = async (e) => {
 		const result = await ops[op](...(args || []));
 		if (id != null) postMessage({ id, ok: true, result });
 	} catch (err) {
-		if (id != null) postMessage({ id, ok: false, error: String((err && err.message) || err) });
+		if (id != null) postMessage({ id, ok: false, error: String((err && err.message) || err), code: err?.code });
 	}
 };

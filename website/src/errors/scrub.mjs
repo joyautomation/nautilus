@@ -12,6 +12,8 @@
 // scrubs the connection's address too), breadcrumbs, `extra`, modules,
 // server_name, and any exception text beyond its first line.
 //
+// Nothing is sent for a crawler (CRAWLER): its failures are not a visitor's.
+//
 // What it cannot promise: an error message is text a program wrote. We keep
 // one line of at most 200 characters with long quoted strings replaced, but a
 // short message could still name something from a visitor's project. If one
@@ -23,6 +25,9 @@ const MAX_TEXT = 200;
 // reported with one of these as its `kind` tag and nothing else added:
 // startup failed, naut.wasm stopped, the screen builder's worker failed.
 export const KINDS = ['startup', 'wasm-exit', 'hmi-worker'];
+// Crawlers that run our scripts: Meta's and the named search and AI bots.
+// Listed by name, so no visitor's browser matches by accident.
+const CRAWLER = /\b(meta-webindexer|meta-externalagent|facebookexternalhit|Googlebot|bingbot|Applebot|Amazonbot|GPTBot|ClaudeBot|YandexBot|AhrefsBot|SemrushBot|Bytespider|PetalBot|Baiduspider|DuckDuckBot)\b/i;
 const MAX_FRAMES = 50;
 const MAX_QUOTED = 24;
 
@@ -86,6 +91,8 @@ function ctx(c, keys) {
 /** The SDK's beforeSend: the event to send, or null to send nothing. */
 export function scrubEvent(event, { base = 'http://invalid.invalid/', userAgent } = {}) {
 	if (!event || typeof event !== 'object') return null;
+	const ua = userAgent ?? event.request?.headers?.['User-Agent'];
+	if (CRAWLER.test(ua ?? '')) return null;
 	// A stop of the playground's engine is reported once, by the page, with
 	// its kind and a message it chose (#1600). The same error reaching the
 	// SDK any other way (a call it failed, left unhandled) carries the raw
@@ -98,7 +105,6 @@ export function scrubEvent(event, { base = 'http://invalid.invalid/', userAgent 
 	if (typeof event.message === 'string') out.message = cleanText(event.message);
 	const url = event.request?.url ?? base;
 	out.request = { url: cleanUrl(url, base) };
-	const ua = userAgent ?? event.request?.headers?.['User-Agent'];
 	if (ua) out.request.headers = { 'User-Agent': ua };
 	const contexts = {};
 	const browser = ctx(event.contexts?.browser, ['name', 'version']);

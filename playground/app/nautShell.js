@@ -75,6 +75,9 @@ class NautShell extends SimpleTerminalProcess {
 		// The tab's title ("nautilus", not the default shell's name).
 		this.props = new Emitter();
 		this.onDidChangeProperty = this.props.event;
+		// VS Code asks for the cwd after every Enter and throws on anything
+		// that is not a string; the base class answers undefined.
+		this.refreshProperty = async (type) => (type === 'cwd' || type === 'initialCwd' ? ROOT : undefined);
 	}
 
 	write(s) {
