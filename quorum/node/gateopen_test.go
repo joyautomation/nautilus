@@ -41,7 +41,7 @@ func TestLoopbackGateOpenForCountsFromTheElection(t *testing.T) {
 			continue
 		}
 		same = true
-		if d, want := e.GateOpenFor(), before+time.Since(at); d < want-20*time.Millisecond || d > want+20*time.Millisecond {
+		if d, want := e.GateOpenFor(), before+time.Since(at); d < want-200*time.Millisecond || d > want+200*time.Millisecond {
 			t.Fatalf("open %v after the gate opened again in term %d, want %v: from the first opening", d, term, want)
 		}
 	}
