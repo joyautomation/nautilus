@@ -697,22 +697,25 @@ func (o *spObserver) waitReason(t *testing.T, client, want string) {
 // follow-up): an operator alarms on a failover, not on a switchover.
 func TestTakeoverCause(t *testing.T) {
 	for _, c := range []struct {
-		handBack, fromResign, takeover bool
-		by                             string
-		askedEpoch, term               uint64
-		want                           string
+		handBack, fromResign, fromYield, takeover bool
+		by                                        string
+		askedEpoch, term                          uint64
+		want                                      string
 	}{
-		{false, false, false, "", 0, 1, causeStart},
-		{false, false, true, "", 0, 5, causeFailover},
-		{false, true, true, "", 0, 5, causeSwitchover}, // a leader before the label
-		{false, true, true, switchByOperator, 4, 5, causeSwitchover},
-		{false, true, true, switchByFailback, 4, 5, causeFailback},
-		{false, true, true, "something new", 4, 5, causeSwitchover},  // unknown: a switchover
-		{false, true, true, switchByFailback, 5, 5, causeSwitchover}, // an ask of this very term: not the one resigned
-		{true, true, true, switchByFailback, 4, 5, causeHandBack},
-		{false, false, true, switchByFailback, 4, 5, causeFailover}, // no RESIGN: the label says nothing
+		{false, false, false, false, "", 0, 1, causeStart},
+		{false, false, false, true, "", 0, 5, causeFailover},
+		{false, true, false, true, "", 0, 5, causeSwitchover}, // a leader before the label
+		{false, true, false, true, switchByOperator, 4, 5, causeSwitchover},
+		{false, true, false, true, switchByFailback, 4, 5, causeFailback},
+		{false, true, false, true, "something new", 4, 5, causeSwitchover},  // unknown: a switchover
+		{false, true, false, true, switchByFailback, 5, 5, causeSwitchover}, // an ask of this very term: not the one resigned
+		{true, true, false, true, switchByFailback, 4, 5, causeHandBack},
+		{false, false, false, true, switchByFailback, 4, 5, causeFailover}, // no RESIGN: the label says nothing
+		{false, false, true, true, "", 0, 5, causeYield},
+		{false, false, true, false, "", 0, 5, causeYield},    // its lease unseen here, but the peer said it led
+		{false, true, true, true, "", 0, 5, causeSwitchover}, // a RESIGN is the later word
 	} {
-		if got := takeoverCause(c.handBack, c.fromResign, c.takeover, c.by, c.askedEpoch, c.term); got != c.want {
+		if got := takeoverCause(c.handBack, c.fromResign, c.fromYield, c.takeover, c.by, c.askedEpoch, c.term); got != c.want {
 			t.Errorf("%+v: %q, want %q", c, got, c.want)
 		}
 	}

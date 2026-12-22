@@ -13,8 +13,8 @@ import (
 )
 
 // TakeoverAlarmID is the system alarm a pair member raises when it takes
-// over from its peer (a failover, a switchover, a failback or a
-// hand-back; never the pair's first start): one occurrence per takeover,
+// over from its peer (a failover, a switchover, a failback, a hand-back
+// or a yield; never the pair's first start, a yield that ends it included): one occurrence per takeover,
 // low priority, latched until an operator acknowledges it, its text that
 // takeover's (takeoverAlarmText). The new leader raises it once it leads,
 // so it outlives the takeover that caused it.
@@ -54,6 +54,9 @@ func takeoverAlarmText(self, peer, cause string, rep runtime.TakeoverReport, tim
 	how := "hot"
 	if !rep.Hot {
 		how = "cold (" + rep.Reason + ")"
+	}
+	if cause == causeYield {
+		cause += " (" + peer + "'s operator log was unsynced)"
 	}
 	t := fmt.Sprintf("Redundancy: %s took over from %s by %s, %s: %s", self, peer, cause, how, times.text())
 	if n := len(rep.InstancesReset); n > 0 {

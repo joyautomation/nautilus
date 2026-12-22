@@ -497,6 +497,18 @@ type Elector struct {
 	resignAt    quorum.Instant
 	resignHeard bool
 	byResign    atomic.Bool
+	// What a yield is called (logpref.go, yieldWord): ledAt is when this
+	// controller's last leadership began; yielded what it tells its peer
+	// of the yield under way; peerYield what the peer last told of its
+	// own, and peerLed the highest epoch the peer renewed here; byYield
+	// what the last leadership acquired began from (FromYield). Notes
+	// beside the vote path too.
+	ledAt     quorum.Instant
+	yielded   yieldWord
+	peerYield yieldWord
+	peerLed   uint64
+	byYield   atomic.Int32
+	yieldNow  chan struct{} // asks probeLog to tell the peer at once
 
 	gate    atomic.Pointer[gateState]
 	counted atomic.Uint64 // the witness incarnation the candidate counts (CountedIncarnation)
@@ -617,7 +629,7 @@ func New(o Options) (*Elector, error) {
 		call: caller{client: client, token: o.Token, lease: o.Lease, members: members(o.Self, o.Peer)},
 		peer: baseURL(o.PeerAddr, o.TLS != nil), wit: baseURL(o.WitnessAddr, o.TLS != nil), nonce: drawNonce(),
 		waiters: map[waitKey]chan quorum.Reply{}, written: make(chan struct{}), mismatch: map[string]string{}, links: map[string]string{},
-		wake: make(chan struct{}, 1), helloNow: make(chan struct{}, 1), events: make(chan Event, 64), decided: make(chan struct{}),
+		wake: make(chan struct{}, 1), helloNow: make(chan struct{}, 1), yieldNow: make(chan struct{}, 1), events: make(chan Event, 64), decided: make(chan struct{}),
 	}
 	e.call.note, e.call.tls = e.noteLink, o.TLS != nil
 	e.call.wit, e.call.adopted = e.wit, e.adopted.Load
@@ -1111,6 +1123,8 @@ func (e *Elector) after(now quorum.Instant) {
 		e.tookOver.Store(e.acquired > 1 || e.peerLeaseSeen || mut("every_acquisition_a_takeover"))
 		e.byResign.Store(e.resignHeard && now.Sub(e.resignAt) <= resignWindow*e.o.Lease && !mut("cause_resign_unnoted"))
 		e.resignHeard = false // one RESIGN names one leadership
+		e.noteFromYield(now, t)
+		e.ledAt = now
 		e.log.Info("redundancy: this controller leads", "term", t)
 	}
 	e.publish(now)
@@ -1718,6 +1732,7 @@ func (e *Elector) serveVote(w http.ResponseWriter, r *http.Request) {
 			e.peerVoteNonce = req.Nonce
 			defer e.hellosAgain()
 		}
+		e.notePeerLeads(req)
 		e.c.Observe(req.Term)
 		quorum.YieldTo(now, e.v, e.c, req)
 	}
@@ -1972,6 +1987,7 @@ func (e *Elector) serveHello(w http.ResponseWriter, r *http.Request) {
 	}
 	if pi, ok := infoFromQuery(r.URL.Query()); ok {
 		e.heard(pi)
+		e.heardYield(r.URL.Query())
 	}
 	self := e.selfInfo()
 	self.Raises = e.raisesWord()

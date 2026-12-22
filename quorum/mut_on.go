@@ -686,6 +686,10 @@ var Mutations = []string{
 	"spark_send_uncounted",              // sparkplug: a fenced edge node publish is not counted for a switchover's drain (#798)
 	"spark_gate_unlatched",              // naut: an edge node session's gate opens again in its term after reading closed, so a rebirth caught in the gap leaves the session silent (#798, Fable)
 	"cause_resign_unnoted",              // node: a leadership taken from the peer's RESIGN is not noted as one, so a planned switchover reads as a failover (#798 follow-up)
+	"yield_untold",                      // node: a yielding leader does not tell its peer, so its yield reads as a failover and pages, a new pair's start included
+	"yield_start_unbounded",             // node: a yield counts as part of the pair's start however long the first leader ran the plant, so its takeover raises no alarm
+	"yield_word_kept",                   // node: a peer's yield word names a takeover after a later leadership of that peer, so a real failover reads as a yield
+	"yield_at_start_alarmed",            // naut: a yield that ends the pair's first, brief leadership raises the takeover alarm
 	"switch_by_dropped",                 // naut: a switch-ask's by label is not kept, so a failback reads as a switchover (#798 follow-up)
 	"takeover_cause_from_hook",          // naut: a reader takes the takeover cause as the runtime's report hook left it, so the new report reads with the last takeover's cause until the hook runs (#1120)
 	"switch_ask_kept_late",              // naut: the standby keeps a switch-ask's by label only after a reader settled the next takeover's cause, which then misses it (#1120)

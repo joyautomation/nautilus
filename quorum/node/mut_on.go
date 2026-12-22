@@ -114,6 +114,9 @@ var mutations = []string{
 	"peer_tls_handshake_unbounded",   // node: a peer TLS handshake has no bound of its own, so a silent peer holds a connection per call (#1230 review)
 	"peer_tls_mismatch_unnamed",      // node: a voter that speaks the other protocol, or holds another key, raises nothing (#710)
 	"peer_api_guessed",               // node: a standby names the leader's tag API as the peer's host and its OWN API port (#710 demo finding 1)
+	"yield_untold",                   // node: a yielding leader does not tell its peer, so its yield reads as a failover
+	"yield_start_unbounded",          // node: a yield counts as part of the pair's start however long the first leader ran the plant
+	"yield_word_kept",                // node: a peer's yield word names a takeover after a later leadership of that peer
 	"peer_api_unbound",               // node: the announced tag API is outside the hello's InfoMAC, so whoever answers can name it
 	"peer_api_self",                  // node: a peer that announces this controller's own tag API is proxied to: the standby proxies to itself
 	"lease_mismatch_never_clears",    // node: a lease refusal stays raised after the voter takes the lease again (#710 1 s lease)
