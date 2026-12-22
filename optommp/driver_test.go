@@ -74,7 +74,9 @@ func value(t *testing.T, drv *Driver, name string) any {
 func TestDriverReadsTheBenchChassis(t *testing.T) {
 	dev := newBenchDevice()
 	drv := startDriver(t, dev, benchManifest(t, dev, ManifestOptions{}))
-	eventually(t, "first scan", func() bool { return drv.Health().Reads > 0 })
+	// Requests is stored when a scan has finished, after Reads counts
+	// it: a second read means the first scan's count is there.
+	scansPast(t, drv, 2)
 
 	v, _ := drv.ReadInputs()
 	if v["EPIC_M0_DI03"] != true || v["EPIC_M0_DI02"] != false {
@@ -284,6 +286,9 @@ func TestDriverScratchpad(t *testing.T) {
 		v, _ := drv.ReadInputs()
 		return v["EPIC_SP_B1"] == true && v["EPIC_SP_B0"] == false && v["EPIC_SP_I0"] == int64(-42) && v["EPIC_SP_F1"] == 2.5
 	})
+	// Past the scan that read them back, whose Requests may not be stored
+	// yet: the one before it may have counted the writes.
+	scansPast(t, drv, 2)
 	if h := drv.Health(); h.Requests != 5 {
 		t.Errorf("scan with three scratch areas: %d requests, want 5", h.Requests)
 	}
@@ -323,7 +328,9 @@ func TestDriverQualityCodes(t *testing.T) {
 	dev := newBenchDevice()
 	dev.PutU32(addrQualityCodes+2*qualityModuleStride+1*4, 9)
 	drv := startDriver(t, dev, benchManifest(t, dev, ManifestOptions{Quality: true}))
-	eventually(t, "first scan", func() bool { return drv.Health().Reads > 0 })
+	// Requests is stored when a scan has finished, after Reads counts
+	// it: a second read means the first scan's count is there.
+	scansPast(t, drv, 2)
 	if v := value(t, drv, "EPIC_M2_AI01_Quality"); v != int64(9) {
 		t.Errorf("AI01 quality code = %v", v)
 	}
