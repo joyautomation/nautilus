@@ -80,6 +80,10 @@ jobs:
       # (website-only) PR runs it too; the real-Chrome one is in the playground job.
       - name: the error reporter's scrubber passes its own test
         run: node --test website/src/errors/scrub.test.mjs
+      # The .catch the docs build adds to Astro's prefetch fetch (WebKit's
+      # unhandled "Load failed"); the build itself fails if Astro moved it.
+      - name: the prefetch patch passes its own test
+        run: node --test website/src/prefetch/catch.test.mjs
       # GlitchTip → GitHub issues (#1600 L1): what a public issue may carry,
       # and one issue per GlitchTip issue however often it runs.
       - name: the GlitchTip issue sync passes its own test

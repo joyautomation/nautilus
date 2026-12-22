@@ -3,6 +3,7 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import { RUNTIME_LISTED } from './src/lib/runtime-listed.mjs';
 import { ERRORS_ENABLED } from './src/lib/errors.mjs';
+import prefetchCatch from './src/prefetch/catch.mjs';
 
 // The VS Code extension's TextMate grammars, reused as-is so IEC code blocks
 // highlight the way they do in the editor. Fence tags: iecst, iecld, iecfbd,
@@ -16,6 +17,8 @@ const grammar = (lang) => ({
 export default defineConfig({
   site: 'https://nautilus.joyautomation.com',
   integrations: [
+    // WebKit: an aborted prefetch must not surface as an error.
+    prefetchCatch(),
     starlight({
       title: 'nautilus',
       favicon: '/favicon.png',
