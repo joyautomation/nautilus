@@ -123,6 +123,7 @@ func init() {
 //   - param_member_failure_aborts: a member's set: edit that does not read back aborts every parameter's write-back (#1458 slice 6);
 //   - takeover_elected_unsplit: a takeover's time is reported as leading only, not split into elected and leading;
 //   - takeover_alarm_never: a takeover from the peer raises no takeover system alarm (nautilus.pair-takeover);
+//   - yield_at_start_alarmed: a yield that ends the pair's first, brief leadership raises the takeover alarm;
 //   - stream_tags_differ_as_tasks: a standby whose carried tags differ warns "tasks [] run another program here" instead of saying the tags differ (#1661);
 var mutOn = os.Getenv("QUORUM_MUT")
 

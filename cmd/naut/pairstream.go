@@ -146,6 +146,9 @@ type pairStream struct {
 	cause      string
 	causeAt    time.Time
 	causeFrom  *handBackOffer
+	// causeFirst: that takeover ended the pair's first, brief leadership
+	// by a yield (node.Elector.FromYield): part of its start, no alarm.
+	causeFirst bool
 	// beforeTookOver, in tests, runs at the start of the takeover hook,
 	// before it takes mu: the runtime's report is out by then.
 	beforeTookOver atomic.Pointer[func()]
@@ -1075,7 +1078,7 @@ func (s *pairStream) tookOver(rep runtime.TakeoverReport) {
 	s.heardAt = time.Time{} // this takeover's
 	times := s.times        // for the journal, read under the lock
 	alarmText := ""
-	if cause != causeStart && cause != "" {
+	if cause != causeStart && cause != "" && (!s.causeFirst || mutNaut("yield_at_start_alarmed")) {
 		alarmText = takeoverAlarmText(string(s.m.o.Self), string(s.m.o.Peer), cause, rep, times)
 	}
 	s.flushTook = false // the edge is taken
@@ -1140,15 +1143,16 @@ const (
 	causeSwitchover = "switchover" // the peer resigned: a planned switchover
 	causeFailback   = "failback"   // the peer resigned for failback
 	causeHandBack   = "hand-back"  // the peer handed the lead back (its retain store unreadable)
+	causeYield      = "yield"      // the peer, healthy, gave way: its operator log was unsynced
 	causeFailover   = "failover"   // the peer's lease ran out: it died or was cut off
 )
 
 // takeoverCause names why this controller took the lead: handBack (the
 // peer's hand-back was taken), fromResign (the elector's leadership began
-// from the peer's RESIGN), takeover (from the peer at all), and the label
+// from the peer's RESIGN), fromYield (from its yield), takeover (from the peer at all), and the label
 // of the last switch-ask accepted (askedBy, for leadership askedEpoch)
 // against term, the new leadership's. A label only.
-func takeoverCause(handBack, fromResign, takeover bool, askedBy string, askedEpoch, term uint64) string {
+func takeoverCause(handBack, fromResign, fromYield, takeover bool, askedBy string, askedEpoch, term uint64) string {
 	switch {
 	case handBack:
 		return causeHandBack
@@ -1157,6 +1161,8 @@ func takeoverCause(handBack, fromResign, takeover bool, askedBy string, askedEpo
 			return causeFailback
 		}
 		return causeSwitchover
+	case fromYield:
+		return causeYield
 	case takeover:
 		return causeFailover
 	}
@@ -1180,8 +1186,10 @@ func (s *pairStream) settleCauseLocked(rep runtime.TakeoverReport) (string, *han
 	}
 	from := s.handBackTakenLocked(rep.Term)
 	q := s.m.q
-	s.cause = takeoverCause(from != nil, q.Node().FromResign(), q.IsTakeover(), s.askedBy, s.askedEpoch, rep.Term)
+	yielded, brief := q.Node().FromYield()
+	s.cause = takeoverCause(from != nil, q.Node().FromResign(), yielded, q.IsTakeover(), s.askedBy, s.askedEpoch, rep.Term)
 	s.causeAt, s.causeFrom = rep.At, from
+	s.causeFirst = s.cause == causeYield && brief
 	s.askedBy, s.askedEpoch = "", 0
 	return s.cause, from
 }

@@ -159,7 +159,7 @@ type StreamStatus struct {
 	Takeover     string `json:"takeover,omitempty"`
 	TakeoverCold string `json:"takeoverCold,omitempty"`
 	// TakeoverCause is why this controller last took the lead: start,
-	// switchover, failback, hand-back or failover (#798 follow-up).
+	// switchover, failback, hand-back, yield or failover (#798 follow-up).
 	TakeoverCause string `json:"takeoverCause,omitempty"`
 	// TakeoverOldestFrameMs is, after a hot takeover, how old the oldest
 	// task's frame was at the install (a fast task's state can be older

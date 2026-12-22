@@ -500,7 +500,7 @@ this controller since it started (a standby that restarted, or never
 followed), rather than measured from an older retain file.
 
 **The takeover alarm.** Each takeover from the peer (a failover, a
-switchover, a failback or a hand-back, never the pair's first start)
+switchover, a failback, a hand-back or a yield, never the pair's first start)
 raises one low-priority system alarm on the new leader,
 `nautilus.pair-takeover`, in the alarm list and the alarm journal. Its
 text is that takeover's, on one line, for example "Redundancy: b took over
@@ -511,6 +511,15 @@ leading 1.6s after it (480ms waiting for live inputs)", with
 an operator acknowledges it. A project without an `alarms:` section has
 no alarm engine, so no takeover alarm; the journal entry and status still
 say it all.
+
+On a new pair the controller you did not commission can lead first, and
+gives way to the commissioned one as soon as that one can lead (a
+yield: its operator log is unsynced). That is still the pair's first start: when
+the leadership given up was itself a start and lasted at most 16 leases
+(at least 5 s), the yield is journalled but raises no alarm. A controller
+that ran the plant alone for longer and then gave way was taken over
+from, and that raises the alarm: "Redundancy: a took over from b by yield
+(b's operator log was unsynced), ...".
 
 hot-max-age is judged on the image; each task's state is at most one of
 its own scan periods older than the image. The journal entry and `GET /api/cluster`
@@ -802,7 +811,8 @@ is a plain death and birth, not a seamless handover:
   (the takeover hold), `LastSwitchoverAt` and `LastSwitchoverReason`.
   The reason is `switchover` (an operator's), `failback`, `hand-back`
   (the other controller could not read its retained values and handed
-  the lead back), `failover` (the other controller died or was cut off:
+  the lead back), `yield` (the other controller was healthy and gave way
+  because its operator log was unsynced), `failover` (the other controller died or was cut off:
   the one to alarm on) or `start`, followed by `(cold: why)` when the
   takeover was cold. `naut redundancy status` and the takeover's audit
   entry name the same cause. These metrics are in every NBIRTH, and in an
@@ -1580,6 +1590,8 @@ while the other is synced, able to lead and able to sync the others (a
 vouch of its own pending, or another copy that counts), it hands the
 lead over (`yielded to a: own operator log unsynced, a synced and able to
 sync the others` in `GET /api/cluster`), at most once every 10 minutes.
+The takeover that follows has the cause `yield`. While one of the two runs
+a build before this one, it is still called a `failover`.
 
 **A synced controller alone among the copies can't decide either.** If
 both other copies were lost (the other controller's and the witness's),

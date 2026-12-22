@@ -198,9 +198,110 @@ func (e *Elector) maybeYield(now quorum.Instant, ls LogState, has bool) {
 	}
 	e.yieldedAt = time.Now()
 	e.yieldHold, e.yieldDue = true, e.c.LeaseEnd()
+	e.yielded = yieldWord{term: e.c.Term(), brief: e.briefStart(now)}
+	select {
+	case e.yieldNow <- struct{}{}:
+	default:
+	}
 	msg := fmt.Sprintf("yielded to %s: own operator log unsynced, %s synced and able to sync the others", e.o.Peer, e.o.Peer)
 	e.log.Warn("redundancy: " + msg + "; this controller stops renewing so " + string(e.o.Peer) + " takes over and syncs it")
 	e.event(Event{Kind: EventYielded, Detail: msg})
+}
+
+// yieldWord is what a yielding leader tells its peer in the hellos it
+// asks until its lease is over (askLog's query, "yield" and
+// "yield-start"), so the takeover that follows is called a yield, not a
+// failover. A label only: nothing in the election reads it. A word lost,
+// or not sent by a build before it, leaves the takeover a failover, which
+// pages.
+type yieldWord struct {
+	// term is the leadership given up.
+	term uint64
+	// brief: that leadership was a start (IsTakeover false) no longer
+	// than briefStart allows.
+	brief bool
+	// at is when the word was heard (the peer's side).
+	at quorum.Instant
+}
+
+// briefStart reports whether the leadership this controller holds is a
+// start and at most one hello interval old (helloEvery: 16 leases, at
+// least 5 s). A new pair's first leader gives way to the vouched
+// controller well within it; one that ran the plant alone for longer has
+// led it, and giving way then is a takeover like any other. Under mu.
+func (e *Elector) briefStart(now quorum.Instant) bool {
+	return !e.tookOver.Load() && (now.Sub(e.ledAt) <= helloEvery(e.o.Lease) || mut("yield_start_unbounded"))
+}
+
+// yieldQuery adds the yield under way, if any, to a hello's query.
+func (e *Elector) yieldQuery(q url.Values) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.yielding(e.now()) || mut("yield_untold") {
+		return
+	}
+	q.Set("yield", strconv.FormatUint(e.yielded.term, 10))
+	if e.yielded.brief {
+		q.Set("yield-start", "1")
+	}
+}
+
+// heardYield notes the yield a hello's query tells of. Takes mu.
+func (e *Elector) heardYield(q url.Values) {
+	t, err := strconv.ParseUint(q.Get("yield"), 10, 64)
+	if err != nil || t == 0 {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.peerYield = yieldWord{term: t, brief: q.Get("yield-start") == "1", at: e.now()}
+}
+
+// notePeerLeads follows the peer's leaderships from its vote requests: a
+// renewal says which it holds, and a campaign after a yield that it wants
+// the lead again, so its word is void. Under mu.
+func (e *Elector) notePeerLeads(r quorum.Request) {
+	switch {
+	case r.Renewal:
+		e.peerLed = max(e.peerLed, r.Epoch)
+	case r.Term > e.peerYield.term && !mut("yield_word_kept"):
+		e.peerYield = yieldWord{}
+	}
+}
+
+// What FromYield says, as byYield keeps it.
+const (
+	notYield = iota
+	yieldLater
+	yieldBrief
+)
+
+// noteFromYield settles what the leadership just acquired, of term, began
+// from: the peer's yield only when its word is of its last leadership
+// known here and no older than resignWindow. In doubt it is a failover,
+// so a peer that yielded, led again and died is never called a yield.
+// Under mu.
+func (e *Elector) noteFromYield(now quorum.Instant, term uint64) {
+	w := e.peerYield
+	e.peerYield = yieldWord{} // one word names one leadership
+	from := int32(notYield)
+	if w.term != 0 && w.term < term && (w.term >= e.peerLed && now.Sub(w.at) <= resignWindow*e.o.Lease || mut("yield_word_kept")) {
+		from = yieldLater
+		if w.brief {
+			from = yieldBrief
+		}
+	}
+	e.byYield.Store(from)
+}
+
+// FromYield reports whether the leadership acquired last began from its
+// peer's yield (maybeYield: healthy, it gave way for its log's sake), not
+// from a lease that ran out, and whether the leadership given up was a
+// start that had only just begun (briefStart). A label for operators, as
+// FromResign.
+func (e *Elector) FromYield() (yielded, brief bool) {
+	from := e.byYield.Load()
+	return from != notYield, from == yieldBrief
 }
 
 // yielding: a yield's lease has not run out yet. Under mu.
@@ -292,6 +393,7 @@ func (e *Elector) probeLog(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-time.After(every):
+		case <-e.yieldNow:
 		}
 		if ls, has := e.logState(); has && !ls.Synced {
 			e.askLog(ctx)
@@ -308,6 +410,7 @@ func (e *Elector) askLog(ctx context.Context) {
 	c := newChallenge()
 	q := url.Values{"c": {c}, "from": {string(e.o.Self)}, "log": {"1"}}
 	e.selfInfo().query(q)
+	e.yieldQuery(q)
 	body, err := e.call.call(ctx, max(e.o.Lease/2, 100*time.Millisecond), http.MethodGet, e.peer+Prefix+e.o.Cluster+"/hello?"+q.Encode(), nil)
 	if err != nil {
 		return

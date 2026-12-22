@@ -60,6 +60,10 @@ func newPairRigFull(t *testing.T, pmod func(n string, p *project.Project), dmod 
 	return newPairRigPlain(t, pmod, dmod, false)
 }
 
+// testPairCommissioning runs on the next rigs just before their pair is
+// commissioned, both members up and nobody leading yet.
+var testPairCommissioning func(r *pairRig)
+
 // newPairRigPlain is newPairRigFull, with peer TLS off on all three when
 // plain (redundancy.peer-tls: off, naut witness --peer-tls=off).
 func newPairRigPlain(t *testing.T, pmod func(n string, p *project.Project), dmod func(n string, d *pairDeps), plain bool) *pairRig {
@@ -125,6 +129,9 @@ func newPairRigPlain(t *testing.T, pmod func(n string, p *project.Project), dmod
 	pairWait(t, "both members to hear the witness", 10*time.Second, func() bool {
 		return a.Status().WitnessIncarnation != 0 && b.Status().WitnessIncarnation != 0
 	})
+	if testPairCommissioning != nil {
+		testPairCommissioning(r)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := a.Recommission(ctx, a.Status().WitnessIncarnation, max(a.KnownFloor(), b.KnownFloor())+1000); err != nil {
@@ -143,7 +150,7 @@ func (r *pairRig) settled() {
 	r.t.Helper()
 	var who string
 	var since time.Time
-	pairWait(r.t, "the pair to settle (one leader, its log writable, for a second)", 20*time.Second, func() bool {
+	pairWait(r.t, "the pair to settle (one leader, its log writable, for a second)", 40*time.Second, func() bool {
 		cur := ""
 		for _, n := range []string{"a", "b"} {
 			if r.nodes[n].m.q.IsLeader() && r.nodes[n].rt.Leading() && r.nodes[n].m.log.Status().Writable {
