@@ -500,8 +500,8 @@ this controller since it started (a standby that restarted, or never
 followed), rather than measured from an older retain file.
 
 **The takeover alarm.** Each takeover from the peer (a failover, a
-switchover, a failback, a hand-back or a yield, never the pair's first start)
-raises one low-priority system alarm on the new leader,
+switchover, a failback, a hand-back or a yield, never the pair's first
+start) raises one low-priority system alarm on the new leader,
 `nautilus.pair-takeover`, in the alarm list and the alarm journal. Its
 text is that takeover's, on one line, for example "Redundancy: b took over
 from a by failover, hot: elected 1.1s after the old leader's last state,
@@ -514,9 +514,9 @@ say it all.
 
 On a new pair the controller you did not commission can lead first, and
 gives way to the commissioned one as soon as that one can lead (a
-yield: its operator log is unsynced). That is still the pair's first start: when
-the leadership given up was itself a start and lasted at most 16 leases
-(at least 5 s), the yield is journalled but raises no alarm. A controller
+yield: its operator log is unsynced). That is still the pair's first
+start: when the leadership given up was itself a start and lasted at most
+16 leases (at least 5 s), the yield is journalled but raises no alarm. A controller
 that ran the plant alone for longer and then gave way was taken over
 from, and that raises the alarm: "Redundancy: a took over from b by yield
 (b's operator log was unsynced), ...".
