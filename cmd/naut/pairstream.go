@@ -83,8 +83,11 @@ type pairStream struct {
 	// hotMaxAge is redundancy.hot-max-age, -1 for its default (3 × lease
 	// + 2 × the stream's interval).
 	hotMaxAge time.Duration
-	client    *http.Client
-	url       string
+	// beforeCarry, set by a test before the member can take over, runs in
+	// a takeover's flush before its carry: a slow disk.
+	beforeCarry func()
+	client      *http.Client
+	url         string
 	// ctx ends with the member (Close): every handler and the follower
 	// stop with it, so a closing member's peer listener shuts down at
 	// once rather than waiting on a stream that never ends by itself.
@@ -974,11 +977,17 @@ func (s *pairStream) takeoverFlush() (*runtime.HotImage, error) {
 	}
 	s.mu.Unlock()
 	following := s.following()
-	// The one candidate: the shadow's newest image, taken before the
-	// carry's fsync so a slow disk does not age it (hot-max-age is judged
-	// at the election: SinceElection, below). It must be the image whose retain section the
-	// file then takes.
+	// The one candidate: the shadow's newest image, whose retain section
+	// the file then takes. Its age and the time since the election are both
+	// read here, before the carry's fsync, as hot-max-age is judged on
+	// their difference: read after it, a slow disk would make an image too
+	// old at the election look fresh. The election's first, so what passes
+	// between the two makes the image older, never younger (#2093).
+	sinceElection := s.m.q.Node().GateOpenFor()
 	hot := s.shadow.Take()
+	if s.beforeCarry != nil {
+		s.beforeCarry()
+	}
 	var took time.Duration
 	var err error
 	if !mutNaut("stream_flush_no_persist") {
@@ -1008,6 +1017,9 @@ func (s *pairStream) takeoverFlush() (*runtime.HotImage, error) {
 		// This flush runs at the first scan slot after the election, up to
 		// the fastest task's period late (#2093).
 		if !mutNaut("hot_age_at_the_load") {
+			hot.SinceElection = sinceElection
+		}
+		if mutNaut("hot_age_after_the_carry") {
 			hot.SinceElection = s.m.q.Node().GateOpenFor()
 		}
 		if mutNaut("hot_age_from_the_load") {

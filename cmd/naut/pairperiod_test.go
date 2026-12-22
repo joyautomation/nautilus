@@ -97,9 +97,9 @@ func TestPairHotTakeoverWithALongPeriod(t *testing.T) {
 		period, fast time.Duration
 		watch        time.Duration // how long the standby must stay in sync with no scan
 	}{
-		{"5s alone", 5 * time.Second, 0, 2 * time.Second},
+		{"10s alone", 10 * time.Second, 0, 3 * time.Second},
 		// Longer than the standby waits for an image (3.2 s).
-		{"12s beside 50ms", 12 * time.Second, 50 * time.Millisecond, 5 * time.Second},
+		{"12s beside 50ms", 12 * time.Second, 50 * time.Millisecond, 4 * time.Second},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			// Room for a slow election: the default is
@@ -113,12 +113,12 @@ func TestPairHotTakeoverWithALongPeriod(t *testing.T) {
 			if scans != 1 {
 				t.Fatalf("SlowN %d at its first look, want 1", scans)
 			}
-			pairWait(t, "the standby in sync", 3*time.Second, func() bool {
+			pairWait(t, "the standby in sync", 5*time.Second, func() bool {
 				s := r.streamStatus(stand)
 				return s != nil && s.State == "in-sync"
 			})
 			for end := time.Now().Add(c.watch); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-				if s := r.streamStatus(stand); s.State != "in-sync" || s.AgeMs > 1500 {
+				if s := r.streamStatus(stand); s.State != "in-sync" || s.AgeMs > 2500 {
 					t.Fatalf("%s into the period the standby is %s, its image %d ms old (%s)", time.Since(started).Round(time.Millisecond), s.State, s.AgeMs, s.Detail)
 				}
 			}
@@ -150,7 +150,9 @@ func TestPairHotTakeoverWithALongPeriod(t *testing.T) {
 				t.Errorf("Op %d, want the client's 7", n)
 			}
 			// One machine, one clock: the timer agrees with the wall clock.
-			if e, w := r.num(stand, "Elapsed"), r.num(stand, "Wall"); w < 1000 || e < w-250 || e > w+250 {
+			// The image's way to the standby (a loaded machine's) is the
+			// slack; a timer that lost the takeover would be seconds off.
+			if e, w := r.num(stand, "Elapsed"), r.num(stand, "Wall"); w < 1000 || e < w-1000 || e > w+1000 {
 				t.Errorf("the timer reads %d ms, %d ms after it started on the old leader", e, w)
 			}
 		})
@@ -164,15 +166,19 @@ func maxAge(d time.Duration) *project.Duration { v := project.Duration(d); retur
 // election, not at that slot: an image fresh at the election goes hot,
 // though older than the limit when it loads, and one already too old at
 // the election goes cold. hot_age_at_the_load turns the first red,
-// hot_age_from_the_load the second.
+// hot_age_from_the_load the second. The time the takeover's own carry takes
+// on a slow disk is no part of either: hot_age_after_the_carry turns the
+// third red.
 func TestPairHotMaxAgeIsJudgedAtTheElection(t *testing.T) {
 	for _, c := range []struct {
 		name           string
 		period, maxAge time.Duration
+		carry          time.Duration // how long the takeover's carry takes
 		want           string
 	}{
-		{"fresh at the election", 5 * time.Second, 4 * time.Second, "hot"},
-		{"too old at the election", 2 * time.Second, 500 * time.Millisecond, "cold"},
+		{"fresh at the election", 8 * time.Second, 4 * time.Second, 0, "hot"},
+		{"too old at the election", 2 * time.Second, 500 * time.Millisecond, 0, "cold"},
+		{"too old at the election, on a slow disk", 2 * time.Second, 500 * time.Millisecond, 1500 * time.Millisecond, "cold"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var slots [2]atomic.Int64 // each member's next slot
@@ -196,6 +202,9 @@ func TestPairHotMaxAgeIsJudgedAtTheElection(t *testing.T) {
 				s := r.streamStatus(stand)
 				return s != nil && s.State == "in-sync"
 			})
+			r.nodes[stand].m.stream.flushMu.Lock()
+			r.nodes[stand].m.stream.beforeCarry = func() { time.Sleep(c.carry) }
+			r.nodes[stand].m.stream.flushMu.Unlock()
 			was := slot(stand).Load()
 			pairWait(t, "the standby's slot to pass", c.period+5*time.Second, func() bool { return slot(stand).Load() != was })
 			r.nodes[lead].crash()

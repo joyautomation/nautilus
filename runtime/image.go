@@ -277,7 +277,9 @@ type namedProgram struct {
 //
 // It copies only while this runtime leads in term, its takeover done: a
 // step-down, or a takeover still loading, leaves frames and tags that are
-// no leadership's state. A copy holds the task's own lock, for about 4 ns a
+// no leadership's state. That is as this runtime knows it: a caller that sends
+// the copies also asks the elector, as a term lost and won again between two
+// scans is not seen here until the next. A copy holds the task's own lock, for about 4 ns a
 // variable, so a scan that comes due meanwhile starts that much later; a
 // task at or under slower never pays that. Experimental, like Image.
 func (r *Runtime) CopyIdleTasks(term uint64, slower time.Duration) int {

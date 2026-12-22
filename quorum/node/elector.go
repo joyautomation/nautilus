@@ -571,8 +571,10 @@ type gateState struct {
 	epoch uint64         // the last fencing token led under (only rises)
 	end   quorum.Instant // the lease end, on this node's clock (0: none)
 	open  bool           // healthy, not released, and leading when published
-	// opened is when the gate first opened in openedIn, a term.
-	opened   quorum.Instant
+	// opened is when the gate first opened in openedIn, a term: on Go's
+	// monotonic clock, not this node's (which runs on through a suspend),
+	// as an image's age is, which it is subtracted from (GateOpenFor).
+	opened   time.Time
 	openedIn uint64
 }
 
@@ -871,14 +873,16 @@ func (e *Elector) SendGate() (bool, time.Duration, uint64) {
 func (e *Elector) Term() uint64 { return e.gate.Load().epoch }
 
 // GateOpenFor is how long ago the write gate first opened in the current
-// term: this controller's election, whenever its scans then take over. 0
-// when it hasn't.
+// term: this controller's election, whenever its scans then take over. A
+// gate that closed and opened again in the term counts from the first
+// opening. 0 when it hasn't opened in it. On the monotonic clock, like
+// time.Since.
 func (e *Elector) GateOpenFor() time.Duration {
 	g := e.gate.Load()
-	if g.epoch == 0 || g.openedIn != g.epoch {
+	if g.epoch == 0 || g.openedIn != g.epoch && !mut("gate_opened_of_first_term") {
 		return 0
 	}
-	return max(e.now().Sub(g.opened), 0)
+	return time.Since(g.opened)
 }
 
 // IsTakeover reports whether the leadership this controller acquired
@@ -1176,8 +1180,9 @@ func (e *Elector) publish(now quorum.Instant) {
 			g.open = false
 		}
 	}
-	if g.open && g.openedIn != g.epoch {
-		g.opened, g.openedIn = now, g.epoch
+	reopened := mut("gate_opened_at_reopen") && g.open && !e.gate.Load().open
+	if g.open && (g.openedIn != g.epoch && !(mut("gate_opened_of_first_term") && g.openedIn != 0) || reopened) {
+		g.opened, g.openedIn = time.Now(), g.epoch
 	}
 	e.gate.Store(g)
 }
