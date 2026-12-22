@@ -394,6 +394,31 @@ func TestHotTakeoverColdCases(t *testing.T) {
 	}
 }
 
+// hot-max-age is judged at the election, not at the scan slot the takeover
+// loads at (#2093): an image 2 s old at the load is judged on what it was
+// when the gate opened. The timers count all of it either way
+// (TestHotTakeoverGoesOnFromTheImage).
+func TestHotMaxAgeIsJudgedAtTheElection(t *testing.T) {
+	for _, c := range []struct {
+		since time.Duration
+		hot   bool
+	}{{1600 * time.Millisecond, true}, {1400 * time.Millisecond, false}} {
+		r := newHotRig(t, hotMain, hotMain)
+		r.stream(t, 5)
+		take := r.take(500*time.Millisecond, nil)
+		r.flush = func() (*HotImage, error) {
+			h, err := take()
+			h.SinceElection = c.since
+			return h, err
+		}
+		r.sc.step(2 * time.Second)
+		rep := r.takeOver(t)
+		if at := 2*time.Second - c.since; rep.Hot != c.hot || rep.ImageAge != at {
+			t.Errorf("elected %s before the load: %+v; want hot %v on an image %s old at the election", c.since, rep, c.hot, at)
+		}
+	}
+}
+
 // A flush that ends after its wait hands over nothing: the takeover went
 // on cold, and the late candidate is never installed.
 func TestHotTakeoverNeverInstallsALateFlush(t *testing.T) {

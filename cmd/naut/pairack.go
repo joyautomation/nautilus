@@ -28,9 +28,9 @@ import (
 // epoch and at most one image behind the last sent, and the oldest image
 // not yet acknowledged went out no longer ago than streamAckCap times the
 // measured send-to-send time. A time-only rule (an acknowledgement within
-// two stream intervals) went out of sync whenever a slow task stretched
-// the capture (it waits for the slowest task) or the budget stretched the
-// interval.
+// two stream intervals) went out of sync whenever a long scan stretched
+// the capture (a task is never copied in the middle of one) or the budget
+// stretched the interval.
 
 // streamAckCap is how many measured send-to-send times the oldest
 // unacknowledged image may have been out before the standby counts as

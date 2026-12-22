@@ -55,6 +55,11 @@ import "os"
 //   - image_tags_retained_twice: an image's store section carries the retained tags the retain section already carries (#710 S2a).
 //   - copy_first_scan_only: an image is taken from the first copies, with no second round for the faster tasks, so a fast task's state can be as old as the slowest task's period (#710 S2c).
 //   - copy_from_older_round: an image takes a copy made for an earlier round, whose image was never taken (#710 S2c).
+//   - idle_copy_waits_for_the_scan: a copy between scans waits for a scan in progress (#2093).
+//   - idle_copy_mid_scan: a copy between scans is made of a program in the middle of one (#2093).
+//   - idle_copy_before_first_scan: a task that has not scanned since its state started over is copied, initial values and all (#2093).
+//   - idle_copy_not_leading: a task is copied between scans while this runtime does not lead in the stream's term (#2093).
+//   - idle_copy_of_fast_tasks: a task that scans within the stream's interval is copied between scans too (#2093).
 //   - hot_no_age_check: a takeover goes hot on an image older than hot-max-age, or with hot-max-age 0 (#710 S2b).
 //   - hot_source_unchecked: a takeover goes hot with a task running another source than the image's (#710 S2b).
 //   - hot_partial_tasks: a takeover installs the tasks that fit and resets the rest, not all or none (#710 S2b).

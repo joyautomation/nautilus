@@ -23,8 +23,10 @@ import (
 //     slots), flattened by ir.FlattenInto. A standby applies one only to a
 //     program of the same Layout.
 //
-// Each task's frame is copied at the end of that task's own scan, so the
-// frames of two tasks are not of one instant, as their scans never are.
+// Each task's frame is copied between two of that task's own scans: at the
+// end of one, or, for a task that scans seldom, while it waits for its next
+// (CopyIdleTasks). So the frames of two tasks are not of one instant, as
+// their scans never are.
 //
 // Experimental: Image, TaskImage, Shadow and the functions that make and
 // read them serve the pair's state stream while redundancy is
@@ -93,7 +95,8 @@ type TaskImage struct {
 }
 
 // imageCap is one program's frame copy: requested by the stream, taken by
-// the scan at its end (captureLocked, a copy of values and nothing else),
+// the scan at its end (captureLocked, a copy of values and nothing else) or
+// by the stream while the task waits for its next scan (CopyIdleTasks),
 // collected by the stream (takeImage). The two leaf buffers ping-pong
 // between the program and the stream's Image, so after the first copies
 // neither side allocates.
@@ -141,8 +144,9 @@ func stampCurrent(stamp, want uint64) bool {
 	return stamp == want
 }
 
-// captureLocked copies the frame if the stream asked. The caller (Run)
-// holds p.mu, at the end of a scan.
+// captureLocked copies the frame the stream asked for. The caller holds
+// p.mu and no scan is halfway: Run, at the end of one, or copyIdle, between
+// two.
 func (p *Program) captureLocked(tags *Tags) {
 	if mutRuntime("image_copy_in_scan_encodes") {
 		_ = p.prog.Layout() // the hash inside the scan, which guard (a) forbids
@@ -172,6 +176,35 @@ func (p *Program) captureLocked(tags *Tags) {
 func (p *Program) requestImage(stamp uint64) {
 	p.img.reqStamp.Store(stamp)
 	p.img.want.Store(true)
+}
+
+// copyIdle makes the copy the stream asked for now, between two scans, if
+// the request still stands and the program has scanned since its state last
+// started over. A program in a scan is left alone: that scan makes the
+// copy at its end, and nothing here ever waits for it. leads is asked with
+// p.mu held.
+func (p *Program) copyIdle(tags *Tags, leads func() bool) bool {
+	if !p.img.want.Load() {
+		return false
+	}
+	if mutRuntime("idle_copy_waits_for_the_scan") {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+	} else if p.mu.TryLock() {
+		defer p.mu.Unlock()
+	} else if !mutRuntime("idle_copy_mid_scan") {
+		return false
+	}
+	if !p.img.want.Load() || !leads() {
+		return false
+	}
+	// Before its first scan a frame holds initial values, no state yet: a
+	// takeover from it would go on without a FIRST_SCAN() ever TRUE.
+	if !p.ran && !mutRuntime("idle_copy_before_first_scan") {
+		return false
+	}
+	p.captureLocked(tags)
+	return true
 }
 
 // imageReady reports whether a copy of this stamp waits to be taken, and
@@ -236,8 +269,37 @@ type namedProgram struct {
 	prog *Program
 }
 
+// CopyIdleTasks makes the copies still asked for (RequestImage) of the
+// tasks that scan less often than every slower and are between two scans
+// now, and returns how many it made. Without it an image waits for the
+// slowest task's next scan: with a period of seconds, longer than a standby
+// waits for a stream (#2093).
+//
+// It copies only while this runtime leads in term, its takeover done: a
+// step-down, or a takeover still loading, leaves frames and tags that are
+// no leadership's state. A copy holds the task's own lock, for about 4 ns a
+// variable, so a scan that comes due meanwhile starts that much later; a
+// task at or under slower never pays that. Experimental, like Image.
+func (r *Runtime) CopyIdleTasks(term uint64, slower time.Duration) int {
+	leads := func() bool {
+		t, lead := r.LeadingTerm()
+		return lead && t == term || mutRuntime("idle_copy_not_leading")
+	}
+	n := 0
+	copyOne := func(p *Program, period time.Duration) {
+		if (period > slower || mutRuntime("idle_copy_of_fast_tasks")) && p.copyIdle(r.tags, leads) {
+			n++
+		}
+	}
+	copyOne(r.prog, r.scan)
+	for _, tr := range r.tasks {
+		copyOne(tr.prog, tr.scan)
+	}
+	return n
+}
+
 // RequestImage starts a round: it asks every task's program to copy its
-// frame at the end of its next scan. The copy is values only
+// frame at the end of its next scan (or before it: CopyIdleTasks). The copy is values only
 // (ir.FlattenInto into a buffer it reuses); the hashing and encoding happen
 // in TakeImage and EncodeImage, on the caller's goroutine.
 //
@@ -379,7 +441,7 @@ func (r *Runtime) RetainImage() ([]byte, error) {
 // ImageNow is an Image of every task's frame as it stands, copied without
 // a scan, with the retain section: what naut check sizes a pair's state
 // stream by. Term and Seq are zero. Not for a running runtime's stream,
-// whose copies come from the end of a scan (RequestImage, TakeImage),
+// whose copies are asked for (RequestImage, CopyIdleTasks, TakeImage),
 // except a switchover's final image, taken once the scans have stopped
 // (FinalImage, switch.go).
 func (r *Runtime) ImageNow() (*Image, error) {

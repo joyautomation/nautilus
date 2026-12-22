@@ -192,8 +192,8 @@ func hotColdOf(h *HotImage, why string) string {
 		return h.Cold
 	case h.MaxAge <= 0 && !mutRuntime("hot_no_age_check"):
 		return "redundancy.hot-max-age is 0: every takeover is cold"
-	case h.Age > h.MaxAge && !mutRuntime("hot_no_age_check"):
-		return fmt.Sprintf("the image was %s old at the election, over hot-max-age %s", h.Age.Round(time.Millisecond), h.MaxAge)
+	case h.electionAge() > h.MaxAge && !mutRuntime("hot_no_age_check"):
+		return fmt.Sprintf("the image was %s old at the election, over hot-max-age %s", h.electionAge().Round(time.Millisecond), h.MaxAge)
 	}
 	return ""
 }

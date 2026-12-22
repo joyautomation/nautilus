@@ -61,9 +61,15 @@ const (
 	streamMinInterval  = 100 * time.Millisecond
 	streamTooBigEvery  = 5 * time.Second
 	streamPersistEvery = 2 * time.Second
-	// streamCaptureWait bounds the leader's wait for a frame copy: a
-	// task's scan period, at most.
+	// streamCaptureWait bounds the leader's wait for a frame copy: one
+	// scan's own time, at most.
 	streamCaptureWait = 5 * time.Second
+	// streamIdleAfter is how long the leader waits for the slow tasks'
+	// scans to copy their frames before it copies them between two scans
+	// (Runtime.CopyIdleTasks), and slow is a period over it: images go out
+	// at the stream's pace whatever the periods, well within the standby's
+	// wait for one (#2093).
+	streamIdleAfter = streamMinInterval
 )
 
 // pairStream is one member's state stream: the handler it serves as
@@ -576,10 +582,12 @@ const (
 )
 
 // capture asks every task for a frame copy and takes it once each has
-// made one, while this controller leads in term. A switchover of term
+// made one, while this controller leads in term. A slow task that has not
+// scanned within streamIdleAfter is copied between its scans. A switchover of term
 // stops the scans, so no copy comes: the final image does.
 func (s *pairStream) capture(ctx context.Context, term uint64, img *runtime.Image) int {
 	s.rt.RequestImage()
+	idle := time.Now().Add(streamIdleAfter)
 	deadline := time.Now().Add(streamCaptureWait)
 	for !s.rt.TakeImage(img) {
 		if s.rt.Switching() == term && !mutNaut("capture_ignores_switching") {
@@ -587,6 +595,9 @@ func (s *pairStream) capture(ctx context.Context, term uint64, img *runtime.Imag
 		}
 		if ctx.Err() != nil || !s.leads(term) || time.Now().After(deadline) {
 			return captureFailed
+		}
+		if !time.Now().Before(idle) && !mutNaut("stream_waits_for_slow_scans") {
+			s.rt.CopyIdleTasks(term, streamIdleAfter)
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
@@ -965,7 +976,7 @@ func (s *pairStream) takeoverFlush() (*runtime.HotImage, error) {
 	following := s.following()
 	// The one candidate: the shadow's newest image, taken before the
 	// carry's fsync so a slow disk does not age it (hot-max-age is judged
-	// at the election). It must be the image whose retain section the
+	// at the election: SinceElection, below). It must be the image whose retain section the
 	// file then takes.
 	hot := s.shadow.Take()
 	var took time.Duration
@@ -994,6 +1005,14 @@ func (s *pairStream) takeoverFlush() (*runtime.HotImage, error) {
 	if hot != nil && hot.Term != 0 {
 		hot.Retain = ret
 		hot.MaxAge = s.hotMaxAge
+		// This flush runs at the first scan slot after the election, up to
+		// the fastest task's period late (#2093).
+		if !mutNaut("hot_age_at_the_load") {
+			hot.SinceElection = s.m.q.Node().GateOpenFor()
+		}
+		if mutNaut("hot_age_from_the_load") {
+			hot.SinceElection = hot.Age
+		}
 		if hot.MaxAge < 0 {
 			hot.MaxAge = 3*s.m.o.Lease + 2*every
 		}

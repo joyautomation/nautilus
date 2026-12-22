@@ -52,7 +52,7 @@ func (r *Runtime) hotTakeover(h *HotImage, why string, had bool) bool {
 		slog.Info("runtime: cold takeover with no state image")
 		return false
 	}
-	rep.Image, rep.ImageAge = true, h.Age
+	rep.Image, rep.ImageAge = true, h.electionAge()
 	if c := hotColdOf(h, why); c != "" {
 		return cold(c)
 	}

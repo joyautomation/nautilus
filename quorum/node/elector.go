@@ -571,6 +571,9 @@ type gateState struct {
 	epoch uint64         // the last fencing token led under (only rises)
 	end   quorum.Instant // the lease end, on this node's clock (0: none)
 	open  bool           // healthy, not released, and leading when published
+	// opened is when the gate first opened in openedIn, a term.
+	opened   quorum.Instant
+	openedIn uint64
 }
 
 // New starts a controller's elector from its state file: its voter waits
@@ -867,6 +870,17 @@ func (e *Elector) SendGate() (bool, time.Duration, uint64) {
 // the runtime resumes.
 func (e *Elector) Term() uint64 { return e.gate.Load().epoch }
 
+// GateOpenFor is how long ago the write gate first opened in the current
+// term: this controller's election, whenever its scans then take over. 0
+// when it hasn't.
+func (e *Elector) GateOpenFor() time.Duration {
+	g := e.gate.Load()
+	if g.epoch == 0 || g.openedIn != g.epoch {
+		return 0
+	}
+	return max(e.now().Sub(g.opened), 0)
+}
+
 // IsTakeover reports whether the leadership this controller acquired
 // last is a takeover from its peer: any but this boot's first, and that
 // one too when its voter had seen the peer hold a lease before (#710 (b),
@@ -1153,7 +1167,7 @@ func (e *Elector) publish(now quorum.Instant) {
 	e.counted.Store(inc)
 	g := &gateState{}
 	if old := e.gate.Load(); old != nil {
-		g.epoch = old.epoch
+		g.epoch, g.opened, g.openedIn = old.epoch, old.opened, old.openedIn
 	}
 	if e.c.Leading(now) {
 		g.epoch, g.end = max(g.epoch, e.c.Term()), e.c.LeaseEnd()
@@ -1161,6 +1175,9 @@ func (e *Elector) publish(now quorum.Instant) {
 		if e.spare.Load() {
 			g.open = false
 		}
+	}
+	if g.open && g.openedIn != g.epoch {
+		g.opened, g.openedIn = now, g.epoch
 	}
 	e.gate.Store(g)
 }

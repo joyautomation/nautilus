@@ -410,8 +410,8 @@ needed; a manifest that has it still loads.)
 :::
 
 **What a takeover keeps.** The leader streams its state to the standby
-over the peer port: a full image at most every 100 ms, sent only while
-it leads. The standby keeps each image's retained part in its own retain
+over the peer port: a full image at most every 100 ms, however long the
+tasks' scan periods, sent only while it leads. The standby keeps each image's retained part in its own retain
 file, written every 2 seconds when it changed, and once more, with an
 fsync, at the start of its takeover. So the new leader starts with the
 old leader's:
@@ -527,7 +527,9 @@ takeover is a `failover` and raises the alarm, at a new pair's first start
 too. A controller that gives way during that brief start and dies before
 the other has taken over still reads as a yield, with no alarm.
 
-hot-max-age is judged on the image; each task's state is at most one of
+hot-max-age is judged on the image, at the election. The new leader
+starts at its first scan after that, so when every task has a long period
+it starts up to the shortest one later. Each task's state is at most one of
 its own scan periods older than the image. The journal entry and `GET /api/cluster`
 (`stream.takeoverOldestFrameMs`) give the oldest task state a hot
 takeover installed. A global block instance that gained its calling
