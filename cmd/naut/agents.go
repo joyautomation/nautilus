@@ -554,6 +554,15 @@ func agentsWrite(dir string, mode agentsMode) ([]string, error) {
 			return nil, err
 		}
 		lines = append(lines, line)
+		// The diff task's export, ignored whether tasks.json was written now
+		// or earlier.
+		line, err = logixIgnoreExport(dir)
+		if err != nil {
+			return nil, err
+		}
+		if line != "" {
+			lines = append(lines, line)
+		}
 	}
 	return lines, nil
 }
@@ -581,6 +590,35 @@ func logixTasksWrite(dir string) (string, error) {
 		return "", err
 	}
 	return logixTasksFile + ": written", nil
+}
+
+// logixExportIgnore keeps the diff task's export, a whole controller, out of
+// git. naut new's .gitignore has it (templates/gitignore.tmpl).
+const logixExportIgnore = "/.naut-controller.L5X"
+
+// logixIgnoreExport appends logixExportIgnore to the project's .gitignore,
+// creating the file if there is none. It returns no line when the file
+// already has it.
+func logixIgnoreExport(dir string) (string, error) {
+	p := filepath.Join(dir, ".gitignore")
+	old, _, err := readIfThere(p)
+	if err != nil {
+		return "", err
+	}
+	for _, l := range strings.Split(old, "\n") {
+		switch strings.TrimRight(l, " \t\r") {
+		case logixExportIgnore, strings.TrimPrefix(logixExportIgnore, "/"):
+			return "", nil
+		}
+	}
+	add := logixExportIgnore + "\n"
+	if old != "" && !strings.HasSuffix(old, "\n") {
+		add = "\n" + add
+	}
+	if err := os.WriteFile(p, []byte(old+eol(add, old)), 0o644); err != nil {
+		return "", err
+	}
+	return ".gitignore: added " + logixExportIgnore, nil
 }
 
 const agentsUsage = `naut agents [-check [-json]] [-append | -force] [-m manifest] [dir]
