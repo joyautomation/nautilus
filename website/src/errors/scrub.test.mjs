@@ -164,3 +164,15 @@ test("an engine stop is sent only as the page reported it, never as a stray reje
 	own.tags = { app: 'playground', kind: 'wasm-exit' };
 	assert.equal(scrubEvent(own, { base: BASE }).tags.kind, 'wasm-exit');
 });
+
+test('a crawler sends nothing; a visitor does', () => {
+	const crawler = 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36 (compatible; meta-webindexer/1.1 (+https://example.com/bot))';
+	assert.equal(scrubEvent(raw(), { base: BASE, userAgent: crawler }), null);
+	const fromHeader = raw();
+	fromHeader.request.headers['User-Agent'] = 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)';
+	assert.equal(scrubEvent(fromHeader, { base: BASE }), null);
+	// A phone maker with "bot" in its name, and the headless Chrome the browser tests send from.
+	for (const ua of ['Mozilla/5.0 (Linux; Android 13; CUBOT NOTE 30) Chrome/142.0.0.0 Mobile', 'Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/142.0.0.0']) {
+		assert.ok(scrubEvent(raw(), { base: BASE, userAgent: ua }), ua);
+	}
+});

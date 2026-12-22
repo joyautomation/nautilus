@@ -20,7 +20,8 @@ When a page or the [playground](/playground/) throws an uncaught JavaScript
 error, or the playground's engine fails to start or stops, your browser sends
 a short report to our own error-monitoring server
 at `errors.joyautomation.com` (GlitchTip), so we hear about breakage before
-you have to tell us. No third party receives it.
+you have to tell us. No third party receives it. Known crawlers (search and
+AI bots, by name) send nothing.
 
 **A report contains:**
 
