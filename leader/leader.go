@@ -149,8 +149,9 @@ type StreamStatus struct {
 	// FlushMs is the last takeover's flush of the newest image into the
 	// retain file (its fsync included): part of that takeover's time.
 	FlushMs float64 `json:"flushMs,omitempty"`
-	// TakeoverImageAgeMs is how old the newest image was at this
-	// controller's last takeover (its own clock): the retained values it
+	// TakeoverImageAgeMs is how old the newest image was when this
+	// controller's last takeover loaded it (its own clock), up to a scan
+	// period after the election that hot-max-age is judged at: the retained values it
 	// took over with are as of then. -1 when it had none (it never
 	// followed, or took over before its first image).
 	TakeoverImageAgeMs int64 `json:"takeoverImageAgeMs"`
@@ -162,8 +163,8 @@ type StreamStatus struct {
 	// switchover, failback, hand-back, yield or failover (#798 follow-up).
 	TakeoverCause string `json:"takeoverCause,omitempty"`
 	// TakeoverOldestFrameMs is, after a hot takeover, how old the oldest
-	// task's frame was at the install (a fast task's state can be older
-	// than the image by up to the slowest task's period).
+	// task's frame was at the install (a task's state can be older than
+	// the image by up to one of its own periods).
 	TakeoverOldestFrameMs int64 `json:"takeoverOldestFrameMs,omitempty"`
 	// TakeoverSinceLastStateMs is, at this controller's last takeover
 	// other than the pair's first start, the time from the newest state it

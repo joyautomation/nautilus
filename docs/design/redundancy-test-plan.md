@@ -214,9 +214,11 @@ case caught it. A mutation joins the nightly run in the PR that builds the rule 
 | the standby takes the leader's acks, shelves, flood or substitutes from an image (`stream_carries_log_intent`) | design §1 (the log owns them), §4.1 | S1a (#710) |
 | an image carries the inputs or outputs (`image_tags_carry_io`), only the tags a program writes and not an operator's (`image_tags_written_only`), a forced tag's forced value (`image_tag_forced_value`), or the retained tags twice (`image_tags_retained_twice`) | design §4.1, the carried tags | S2a (#710) |
 | a task's tags are copied when the image is taken, not with its frame at the end of the same scan (`image_tags_at_take`) | design §4.1, one instant | S2a (#710) |
+| a slow task's copy between scans waits for a running scan (`idle_copy_waits_for_the_scan`) or is made in the middle of one (`idle_copy_mid_scan`), is made of a task that has not scanned yet (`idle_copy_before_first_scan`), outside the stream's leadership (`idle_copy_not_leading`), or of a fast task too (`idle_copy_of_fast_tasks`); an image waits for the slowest task's scan (`stream_waits_for_slow_scans`) | design §4.1 | #2093 |
 | a task's image names no running source (`image_source_unhashed`); the shadow applies the tags of a leader that carries another set (`shadow_tags_layout_unchecked`) | I5, design §4.1 | S2a (#710) |
 | a leader sends its newest image format to a standby that reads only an older one (`stream_format_ignored`) | design §4.1, rolling update | S2a (#710) |
 | hot takeover with no image-age check, or with hot-max-age 0 (`hot_no_age_check`) | I5, design §4.2 | S2b (#710) |
+| the image's age is judged when the takeover loads, not at the election (`hot_age_at_the_load`), or counted from the load (`hot_age_from_the_load`) | design §4.2 | #2093 |
 | hot takeover on an image with a different build hash (`hot_build_unchecked`) | I5 | S2b (#710) |
 | hot takeover with a task running another source than the image's (`hot_source_unchecked`), or some tasks installed and the rest reset (`hot_partial_tasks`) | I5, design §4.2 | S2b (#710) |
 | a hot takeover installs the frames but not the carried tags (`hot_globals_not_carried`) | design §4.1, the carried tags | S2b (#710) |

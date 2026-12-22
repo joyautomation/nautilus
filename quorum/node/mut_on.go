@@ -140,6 +140,8 @@ var mutations = []string{
 	"leaderless_alarm_second_never_defers", // node: the second-named controller raises the no-leader alarm despite the first's fresh word that it pages it: paged twice (#1436)
 	"leaderless_alarm_stale_word",          // node: the second-named controller defers to the first's no-leader alarm word however old, and whether or not the first still answers: paged by nobody (#1436)
 	"leaderless_alarm_no_grace",            // node: the second-named controller raises the no-leader alarm at once, before the first's word can come: paged twice (#1436)
+	"gate_opened_at_reopen",                // the gate counts as open from its last opening in the term, not its first (#2093)
+	"gate_opened_of_first_term",            // the gate counts as open since the first term it opened in (#2093)
 	"leaderless_alarm_unlatched",           // node: a controller drops the no-leader alarm when the first's word comes back, so a flapping link pages again at each hand-off (#1436)
 	"leaderless_alarm_uncommissioned",      // node: an uncommissioned controller (a pair being set up) raises the no-leader alarm (#1436)
 	"leaderless_alarm_reach_any_relay",     // node: one witness reply naming a promise to the peer silences the no-leader alarm, so a duel across a cut link pages nobody (#1436, Fable)

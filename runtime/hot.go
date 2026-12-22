@@ -31,9 +31,15 @@ type HotImage struct {
 	Term, Seq uint64
 	// Build is the image's Image.Build.
 	Build string
-	// Age is how old the image was when it was taken (at the election
-	// edge), on this controller's clock: the time since it arrived.
+	// Age is how old the image was when the takeover took it, on this
+	// controller's clock: the time since it arrived.
 	Age time.Duration
+	// SinceElection is how long before that this controller's gate opened:
+	// the takeover is loaded at the first scan slot after it, up to the
+	// fastest task's period later. MaxAge is judged at the election (Age
+	// less this): nothing scanned or took a write since, so nothing the
+	// image lacks happened since. The pair sets it (#2093).
+	SinceElection time.Duration
 	// MaxAge is the oldest image that goes hot (redundancy.hot-max-age);
 	// 0 means never hot. The pair sets it.
 	MaxAge time.Duration
@@ -54,6 +60,9 @@ type HotImage struct {
 	tasks   map[string]hotTask
 	tags    *shadowTags
 }
+
+// electionAge is how old the image was when this controller was elected.
+func (h *HotImage) electionAge() time.Duration { return max(h.Age-h.SinceElection, 0) }
 
 // hotTask is one task's frame in a candidate, by value.
 type hotTask struct {
@@ -77,9 +86,9 @@ type TakeoverReport struct {
 	// ImageAge is the image's age at the election, -1 without one: what
 	// hot-max-age judged. OldestFrameAge is, on a hot takeover, how old
 	// the oldest task's frame was at the install, on the leader's clock
-	// carried over (a fast task copies its frame before a slow one has
-	// scanned): hot-max-age is judged on the image, and a fast task's
-	// state can be older by up to the slowest task's period.
+	// carried over (the tasks copy their frames one after another):
+	// hot-max-age is judged on the image, and a task's state can be older
+	// by up to one of its own periods.
 	ImageAge       time.Duration
 	OldestFrameAge time.Duration
 	// RetainFromImage: this controller's own retain store could not be

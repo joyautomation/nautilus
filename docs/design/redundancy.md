@@ -1553,8 +1553,8 @@ The leader streams **images** of its state to the standby (#710 S1; rulings 2026
     - A forced tag goes as its **actual** value: forces are not carried (§4.2).
     - A tag that holds a function block (an FB bound as a global, or a STRUCT or ARRAY of
       one) is not carried, nor a dt-tag (the runtime writes it each scan).
-    - An image waits for every task's scan, so a slow task paces the images: an operator's
-      write to a tag that task also writes reaches the standby with that task's next copy.
+    - A slow task does not pace the images: it is copied between its scans (below), so an
+      operator's write to a tag that task also writes reaches the standby with the next image.
     - The set is fixed when the runtime starts. Its **tags layout** (each tag's name and
       declared type, `ir.TagsLayout`) is in the image, and a standby applies the tags only
       when its own is the same, all or none.
@@ -1563,6 +1563,14 @@ The leader streams **images** of its state to the standby (#710 S1; rulings 2026
 - **Where the copy happens.** Each task copies its frame at the **end of its own scan**,
   once the stream asks (`Runtime.RequestImage`). The copy is values only, into a buffer it
   reuses, with no allocation, hashing or encoding in the scan (guard (a)).
+  - A task whose period is over the stream's interval (100 ms) and that has not scanned
+    within 100 ms of the request is copied by the stream's goroutine between two of its scans
+    (`Runtime.CopyIdleTasks`, #2093): waiting for its next scan would leave the standby
+    without an image for a whole period, longer than it waits for one. Never in the middle of
+    a scan (it takes the task's lock only if it is free, and such a scan makes the copy at its
+    end), never before the task's first scan after a cold start, and only while this
+    controller's takeover in the stream's term is done. A scan of that task that comes due
+    meanwhile waits for the copy.
   - The stream's goroutine collects the copies (`TakeImage`), adds the retain section, and
     encodes them.
   - So the frames of two tasks are not of one instant, as their scans never are.
@@ -1649,7 +1657,10 @@ until its lease ends, but none of its frames arrive. A standby that was in sync 
 with an image about `lease + campaign delay` old.
 
 **The bound.** A hot takeover happens when the image age is at most `hot-max-age` and the build
-hash matches.
+hash matches. The age is judged when this controller's gate opens for its term, not when the
+takeover loads: that is the first scan slot after it, up to the fastest task's period later
+(#2093). Nothing scans and no write is taken in between, so the image lacks nothing of it; the
+timers do count it.
 
 - **The worst image age at the election** is the sum of these terms (§4.5):
   - the old lease, `lease`;

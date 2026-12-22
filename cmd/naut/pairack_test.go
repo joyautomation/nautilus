@@ -49,7 +49,7 @@ func TestAckOfAnotherEpochOrAnUnsentImageRefused(t *testing.T) {
 }
 
 // Current is judged on sequence numbers, with a time cap from the
-// measured send-to-send time: an image every 600 ms (a slow task) whose
+// measured send-to-send time: an image every 600 ms (a long scan) whose
 // last acknowledgement came 700 ms ago is current, one image behind and
 // within the cap; two behind, or one out longer than the cap, is not.
 // current_time_based turns it red.
@@ -81,8 +81,7 @@ func TestCurrentIsJudgedOnSequences(t *testing.T) {
 }
 
 // slowPairProject is the hot pair's project with its chart task scanning
-// every 500 ms: a capture waits for the slowest task, so images go out
-// about that often.
+// every 500 ms: images go out faster than it scans (#2093).
 func slowPairProject(a, b, w string) fstest.MapFS {
 	fs := hotPairProject(a, b, w)
 	y := string(fs["nautilus.yaml"].Data)
@@ -91,10 +90,7 @@ func slowPairProject(a, b, w string) fstest.MapFS {
 	return fs
 }
 
-// A plain kill with a 500 ms task beside a 50 ms one still goes hot: the
-// standby is current by sequence though its acknowledgements come about
-// every 500 ms. current_time_based (current only within two 100 ms
-// stream intervals of the last acknowledgement) turns it red.
+// A plain kill with a 500 ms task beside a 50 ms one still goes hot.
 func TestPairHotTakeoverWithASlowTask(t *testing.T) {
 	testPairFiles = slowPairProject
 	t.Cleanup(func() { testPairFiles = nil })

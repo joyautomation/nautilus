@@ -125,6 +125,7 @@ func init() {
 //   - takeover_alarm_never: a takeover from the peer raises no takeover system alarm (nautilus.pair-takeover);
 //   - yield_at_start_alarmed: a yield that ends the pair's first, brief leadership raises the takeover alarm;
 //   - stream_tags_differ_as_tasks: a standby whose carried tags differ warns "tasks [] run another program here" instead of saying the tags differ (#1661);
+//   - hot_age_after_the_carry: the time since the election is read after the takeover's carry, so a slow disk makes an old image fresh (#2093);
 var mutOn = os.Getenv("QUORUM_MUT")
 
 func mutNaut(name string) bool { return name == mutOn }
