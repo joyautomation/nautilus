@@ -66,6 +66,15 @@ const (
 	streamCaptureWait = 5 * time.Second
 )
 
+// streamIdle is how long a standby waits for the next frame before it
+// calls the stream broken: twice the frame interval and two leases, a
+// second of slack, and streamCaptureWait, because the leader's next frame
+// waits for a task's scan-end copy (up to a whole task period) before it
+// is sent.
+func streamIdle(intervalMs int64, lease time.Duration) time.Duration {
+	return 2*time.Duration(intervalMs)*time.Millisecond + 2*lease + time.Second + streamCaptureWait
+}
+
 // pairStream is one member's state stream: the handler it serves as
 // leader and the follower it runs as standby.
 type pairStream struct {
@@ -778,10 +787,10 @@ func (s *pairStream) followOnce(ctx context.Context) error {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return fmt.Errorf("the peer answers %d: %s", resp.StatusCode, bytesTrim(b))
 	}
-	// A stream that goes quiet past twice its interval and a lease is
-	// broken (a peer that froze, a link that dropped without a reset).
+	// A stream that goes quiet past its idle bound is broken (a peer that
+	// froze, a link that dropped without a reset).
 	idle := func(intervalMs int64) time.Duration {
-		return 2*time.Duration(intervalMs)*time.Millisecond + 2*s.m.o.Lease + time.Second
+		return streamIdle(intervalMs, s.m.o.Lease)
 	}
 	watchdog := time.AfterFunc(idle(streamMinInterval.Milliseconds()), cancel)
 	defer watchdog.Stop()
