@@ -50,12 +50,29 @@ func TestCatchUpTakesEachPageAsItArrives(t *testing.T) {
 // its own (#1455: it gathered every page of every peer first). Cut off
 // mid-way it holds what it read, uncommitted, and is not synced; the next
 // try completes.
+//
+// It reads from its commit index, which may be behind its last entry: the
+// commit push is best effort, and a replica that stored a write after the
+// leader stopped waiting gets none. So the pages count from the commit.
 func TestLeaderCatchUpReadsTheChosenLogPageByPage(t *testing.T) {
+	t.Run("as pushed", func(t *testing.T) { leaderCatchUpByPage(t, false) })
+	t.Run("commit push lost", func(t *testing.T) { leaderCatchUpByPage(t, true) })
+}
+
+func leaderCatchUpByPage(t *testing.T, lostPush bool) {
 	tr := newTrio(t, withLimits(limits{chunkEntries: 8, chunkBytes: 1 << 20}))
 	mustSync(t, tr, 0)
+	if lostPush {
+		// W down, so B is needed for the majority and surely stores it.
+		tr.setDown(2, true)
+		tr.net.mu.Lock()
+		tr.net.dropPush[1] = true
+		tr.net.mu.Unlock()
+	}
 	if _, err := tr.propose(0, "first"); err != nil {
 		t.Fatal(err)
 	}
+	tr.setDown(2, false)
 	tr.setDown(1, true)
 	for k := range 40 {
 		if _, err := tr.propose(0, fmt.Sprint("a", k)); err != nil {
@@ -65,6 +82,9 @@ func TestLeaderCatchUpReadsTheChosenLogPageByPage(t *testing.T) {
 	tr.stop(0)
 	tr.setDown(1, false)
 	before, commitBefore := tr.nodes[1].LastSeq(), tr.nodes[1].Commit()
+	if lostPush && commitBefore >= before {
+		t.Fatalf("B at %d/%d, want its commit behind its last entry", before, commitBefore)
+	}
 	tr.lead(1)
 	tr.net.mu.Lock()
 	tr.net.cutAfter[2] = 2 // W answers B's first page and one more, then is cut off
@@ -73,8 +93,8 @@ func TestLeaderCatchUpReadsTheChosenLogPageByPage(t *testing.T) {
 		t.Fatal("a leader catch-up cut off mid-way succeeded")
 	}
 	b := tr.nodes[1]
-	if got := b.LastSeq(); got != before+16 {
-		t.Fatalf("B holds up to %d after two of W's pages, want %d", got, before+16)
+	if got := b.LastSeq(); got != commitBefore+16 {
+		t.Fatalf("B holds up to %d after two of W's pages, want %d (B was at %d, committed to %d)", got, commitBefore+16, before, commitBefore)
 	}
 	if b.Commit() != commitBefore || b.TermSynced() {
 		t.Fatalf("B committed to %d (was %d), term synced %v, before the last page", b.Commit(), commitBefore, b.TermSynced())
