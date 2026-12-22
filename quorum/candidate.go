@@ -1100,7 +1100,9 @@ func (c *Candidate) OnReply(now Instant, r Reply) {
 // out and a reachable controller wins first (design §3.1, one-way
 // partitions). Two, not one: the standby campaigns up to lease + ρ·lease +
 // lease/4 after the last renewal it saw, and a candidate back sooner would
-// win its voter again with a campaign it can't hear answered.
+// win its voter again with a campaign it can't hear answered. Package node
+// rests on the two leases too: a leader that yielded must not lead again
+// while its yield's word still counts (Elector.noteFromYield).
 // The back-off silences only the candidate; this node's voter keeps
 // answering.
 func (c *Candidate) expire(now Instant) {

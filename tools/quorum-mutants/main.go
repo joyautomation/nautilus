@@ -43,7 +43,7 @@ var table = []mutation{
 	{"no_backoff", []string{"TestCandidateBackOffAfterLapse", "TestTargetedOneWayLeaderBacksOff"}},
 	// Since the restart hold, TestTargetedOneWayLeaderSkewed's restarted
 	// controller campaigns a lease later and no longer reaches this path.
-	{"one_lease_backoff", []string{"TestCandidateBackOffAfterLapse", "TestTargetedOneWayLeaderBacksOff"}},
+	{"one_lease_backoff", []string{"TestCandidateBackOffAfterLapse", "TestAYielderCannotLeadAgainWithinItsWord", "TestTargetedOneWayLeaderBacksOff"}},
 	{"any_incarnation", []string{"TestCandidateWitnessIncarnation", "TestMustFailSecondWitnessCopy", "TestMustFailSwitchQuietPeriod", "TestSeeds"}},
 	{"any_sender", []string{"TestCandidateCountsOnlyItsVoters", "TestMustFailUnknownSender"}},
 	{"no_grantee_check", []string{"TestCandidateGranteeCheckedEvenOnANonceCollision", "TestMustFailGrantMeantForThePeer"}},

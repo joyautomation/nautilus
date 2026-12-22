@@ -56,6 +56,44 @@ func testYieldKnown(t *testing.T, long bool) {
 	}
 }
 
+// A yielder's shortest way back to leading is longer than its word
+// counts (resignWindow): otherwise a peer that yielded, led again unheard
+// and died would read as a yield, a real failover with a wrong name and
+// perhaps no alarm (noteFromYield). one_lease_backoff turns it red.
+func TestAYielderCannotLeadAgainWithinItsWord(t *testing.T) {
+	const lease = time.Second
+	c, err := quorum.NewCandidate(quorum.Config{Self: "a", Peer: "b", Witness: "w", Lease: lease, Rho: 0.01, Incarnation: 7, Nonce: 1}, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// lead answers a's campaign at once, its own voter's and the witness's
+	// grants a millisecond later.
+	lead := func(now quorum.Instant) quorum.Instant {
+		for ; now < quorum.Instant(time.Minute); now = now.Add(time.Millisecond) {
+			r := c.Tick(now, "", 0, true)
+			if r == nil {
+				continue
+			}
+			now = now.Add(time.Millisecond)
+			for _, v := range []quorum.NodeID{"a", "w"} {
+				c.OnReply(now, quorum.Reply{From: v, To: "a", Term: r.Term, Nonce: r.Nonce, ID: r.ID, Granted: true, Promised: r.Term, Incarnation: 7})
+			}
+			if !c.Leading(now) {
+				t.Fatal("two grants did not make a leader")
+			}
+			return now
+		}
+		t.Fatal("never campaigned")
+		return 0
+	}
+	lead(0)
+	// The yield: no renewal from here. The word goes until the lease ends.
+	end := c.LeaseEnd()
+	if back := lead(end).Sub(end); back <= resignWindow*lease {
+		t.Fatalf("a yielder leads again %v after its lease, within the %v its word counts", back, resignWindow*lease)
+	}
+}
+
 // A yield's word never names a later takeover: not once the peer led or
 // campaigned again, not when it is old, and not twice. Then the takeover
 // is a failover, which pages. yield_word_kept turns it red.

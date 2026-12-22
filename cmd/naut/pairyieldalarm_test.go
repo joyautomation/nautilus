@@ -32,7 +32,7 @@ func takeoverEntry(t *testing.T, jr *recJournal) any {
 func TestPairYieldThatEndsTheFirstStartRaisesNoAlarm(t *testing.T) {
 	testPairFiles = hotPairAlarmsProject
 	jr := &recJournal{}
-	led := make(chan time.Time, 1)
+	solo := make(chan time.Duration, 1) // how long b led
 	testPairCommissioning = func(r *pairRig) {
 		// a, which the commissioning vouches for, can't lead until b does.
 		ok := r.healthy("a")
@@ -43,17 +43,22 @@ func TestPairYieldThatEndsTheFirstStartRaisesNoAlarm(t *testing.T) {
 			for end := time.Now().Add(20 * time.Second); time.Now().Before(end) && !b.IsLeader(); {
 				time.Sleep(2 * time.Millisecond)
 			}
-			led <- time.Now()
+			led := time.Now()
 			ok.Store(true)
+			for end := led.Add(20 * time.Second); time.Now().Before(end) && b.IsLeader(); {
+				time.Sleep(2 * time.Millisecond)
+			}
+			solo <- time.Since(led)
 		}()
 	}
 	t.Cleanup(func() { testPairFiles, testPairCommissioning = nil, nil })
 	r := newPairRigFull(t, nil, nil)
 	cause := takeoverEntry(t, jr)
-	// The bound is 16 leases, at least 5 s: on a host too loaded to yield
-	// within it the alarm is right.
-	if d := time.Since(<-led); d > 16*pairLease {
-		t.Skipf("the first leadership and the rig took %s: not a brief start", d)
+	// The yield comes a second or two into b's leadership and the bound is
+	// 16 leases: only b's leadership counts, not the rig's own time. Past
+	// it the test fails rather than skip, so it never passes unproven.
+	if d := <-solo; d > 16*pairLease {
+		t.Fatalf("b led %s before it gave way: not the brief start this test is about", d)
 	}
 	if cause != causeYield {
 		t.Fatalf("a's first takeover is journalled as %v, want %q", cause, causeYield)

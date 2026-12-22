@@ -521,6 +521,12 @@ that ran the plant alone for longer and then gave way was taken over
 from, and that raises the alarm: "Redundancy: a took over from b by yield
 (b's operator log was unsynced), ...".
 
+The new leader calls a takeover a yield only when the old leader told it
+so. If that word is lost, or either controller runs an older build, the
+takeover is a `failover` and raises the alarm, at a new pair's first start
+too. A controller that gives way during that brief start and dies before
+the other has taken over still reads as a yield, with no alarm.
+
 hot-max-age is judged on the image; each task's state is at most one of
 its own scan periods older than the image. The journal entry and `GET /api/cluster`
 (`stream.takeoverOldestFrameMs`) give the oldest task state a hot

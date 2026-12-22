@@ -280,7 +280,19 @@ const (
 // from: the peer's yield only when its word is of its last leadership
 // known here and no older than resignWindow. In doubt it is a failover,
 // so a peer that yielded, led again and died is never called a yield.
-// Under mu.
+//
+// A leadership the peer took again unheard here (its link to this
+// controller cut, won with the witness) leaves w.term < term true: a term
+// says nothing of who held the ones between. Only time rules it out. The
+// peer sends the word until its lease ends, campaigns again no sooner
+// than two leases after that (quorum.Candidate.expire), and the witness's
+// promise to it must then run out, one lease more, before this controller
+// can win: past resignWindow (two leases), even for a word that took the
+// hello's whole timeout (half a lease) to arrive. A peer that restarted
+// has only its voter's restart wait (one lease) in place of the two, so
+// there the margin is its start-up time. Raise resignWindow, or shorten
+// the back-off, and this needs the exact term instead
+// (TestAYielderCannotLeadAgainWithinItsWord). Under mu.
 func (e *Elector) noteFromYield(now quorum.Instant, term uint64) {
 	w := e.peerYield
 	e.peerYield = yieldWord{} // one word names one leadership
