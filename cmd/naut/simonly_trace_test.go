@@ -198,6 +198,9 @@ func TestSimOnlyOpensOnlyTheProject(t *testing.T) {
 			case regexp.MustCompile(`^/proc/(self|\d+)/(maps|cgroup|mountinfo|cpuset)$`).MatchString(p), below("/sys/fs/cgroup", p), below("/sys/kernel/mm", p),
 				below("/sys/devices/system/cpu", p), p == os.Args[0]: // Go's runtime
 			case p == "/etc/machine-id": // a library of this test binary, and not of naut
+			// The race detector's own startup, before any of naut: an empty
+			// program built with -race opens these, and without it neither.
+			case raceEnabled && regexp.MustCompile(`^/proc/(self|\d+)/(cmdline|environ)$`).MatchString(p):
 			case below("/usr/share/zoneinfo", p), p == "/dev/null", p == "/etc/localtime", p == "/etc/ld.so.cache", regexp.MustCompile(`^(/usr)?/lib(64)?/.*\.so[.0-9]*$`).MatchString(p):
 			default:
 				if !slices.Contains(out, p) {
