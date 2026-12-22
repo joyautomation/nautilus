@@ -358,7 +358,8 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	// The audit journal's system alarm reads the server, which is built
 	// after the alarms (it serves them): srvRef is set once it exists.
 	var srvRef atomic.Pointer[server.Server]
-	sysAlarms := systemAlarms(proj, pair, &srvRef)
+	stalls := newScanStall(proj, rt) // nil without redundancy (#2096)
+	sysAlarms := append(systemAlarms(proj, pair, &srvRef), stalls.alarms()...)
 	proj.PushSend = pushChannel(&srvRef)
 	alarmStateDir, err := openAlarmContacts(proj, dir, os.Getenv, os.Stderr, proj.Runtime.Coordinator != nil)
 	if err != nil {
@@ -458,6 +459,11 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	if ioc != nil && el != nil && proj.Runtime.Retain != nil {
 		go ioc.Follow(ctx, proj.Runtime.Retain.Load, el.IsLeader)
 	}
+	var stallEng *alarm.Engine
+	if alarms != nil {
+		stallEng = alarms.Engine
+	}
+	go stalls.run(ctx, proj.Runtime.Coordinator, stallEng)
 	var dec decider
 	if el != nil {
 		dec = el

@@ -14,9 +14,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -316,6 +318,7 @@ type Elector struct {
 	// reported, "" while live: the transition is logged once each way.
 	health    Health
 	unhealthy string
+	conds     map[string]string // SetCondition's, by key
 
 	// term counts the leaderships this elector has held: it moves when it
 	// creates or takes the lease, or renews one whose transitions or
@@ -784,10 +787,29 @@ func (e *Elector) Status() Status {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	name, addr, _ := strings.Cut(e.holder, "|")
-	return Status{
+	st := Status{
 		Mode: e.mode, Pod: e.identity, Leader: name, LeaderAddr: addr,
 		IsLeader: e.leadingLocked(), Transitions: e.transitions,
 	}
+	for _, k := range slices.Sorted(maps.Keys(e.conds)) {
+		st.Warnings = append(st.Warnings, e.conds[k])
+	}
+	return st
+}
+
+// SetCondition shows msg in Status's warnings under key until it is set
+// again; "" clears it (as Quorum.SetCondition).
+func (e *Elector) SetCondition(key, msg string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if msg == "" {
+		delete(e.conds, key)
+		return
+	}
+	if e.conds == nil {
+		e.conds = map[string]string{}
+	}
+	e.conds[key] = msg
 }
 
 // ---- Lease API plumbing ----

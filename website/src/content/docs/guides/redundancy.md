@@ -163,7 +163,10 @@ never computes.
   the gate closes, as on any step-down. The scan clock is not zeroed on a
   resume, unlike a takeover, so the first scan's `dt` spans the stall.
   Only a lease another replica held in between makes the next opening a
-  takeover.
+  takeover. What that scan would have sent is not sent. When it keeps
+  happening, the alarm `nautilus.scan-stall` and a warning say so
+  ([Scan time and the lease](#scan-time-and-the-lease)); this lease's time is
+  fixed, so shorten the scan.
 - **A lease holder whose gate is closed answers its own API.** The lease
   still names it, so its leader address is its own: rather than forward a
   request to itself, it answers reads from its own store and refuses
@@ -652,6 +655,40 @@ no lapse, renewals took 4.3 ms and 8.0 ms at p99, and at the worst
 renewal about 720 ms of the lease was still left. The takeover's flush
 adds a few milliseconds of flash write (11 ms at p99 for a 2 kB retain
 file on that EPIC).
+
+<a id="scan-time-and-the-lease"></a>
+
+**Scan time and the lease.** A leader whose scan takes too long shuts its
+own write gate, so that a hung controller cannot hold off its standby. The
+limit for one scan is twice the task's period, but at least a quarter and at
+most half of the lease:
+
+| Task period | Limit at a 1 s lease | Limit at a 2 s lease |
+|---|---|---|
+| 100 ms | 250 ms | 500 ms |
+| 200 ms | 400 ms | 500 ms |
+| 1 s or more | 500 ms | 1 s |
+
+A task that starts a scan later than its slot by more than the limit counts
+too. Any task can shut the gate, not only the main one.
+
+The gate opens again when the scan ends, but what the main scan would have
+sent meanwhile is **not sent**. A program that is always this slow never
+drives its outputs, though it runs and its tags look normal. So the
+controller says so, from the second such scan within a minute (or within
+three of the task's periods, if that is longer) until as long passes
+without one:
+
+- the system alarm `nautilus.scan-stall` (high, class `system`), in a
+  project with an `alarms:` section. It names the task and the limit it
+  passed, and pages through the escalation policy that matches it;
+- the same line in the warnings of `/api/cluster` and `naut redundancy
+  status`, with or without alarms.
+
+One slow scan alone is only logged. To fix it, shorten the scan, or raise
+`redundancy.lease` and give the witness the same `--lease`; a takeover then
+takes longer (the table above). A single controller has neither the alarm
+nor the need: it sends its outputs when the slow scan ends.
 
 **What a lease tolerates.** The leader renews every quarter lease, a
 lease runs 99 % of its length from the send of the renewal that won it,

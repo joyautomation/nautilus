@@ -422,6 +422,8 @@ type Runtime struct {
 	// procsOnce applies the GOMAXPROCS rule once, at the first Run.
 	procsOnce sync.Once
 
+	stalls scanStalls // stalls that cost outputs (scanstall.go)
+
 	// obsMu guards onScan/obsNext independently of mainMu: OnScan may be
 	// called (registration or cancel) from any goroutine at any time,
 	// including while a scan is in flight. mainMu still serializes the
@@ -1687,6 +1689,9 @@ func (r *Runtime) Scan() { r.scanAt(time.Time{}) }
 // is not Run's scheduler), for the lateness sample.
 func (r *Runtime) scanAt(due time.Time) {
 	ok, edge := r.gateEdge()
+	if !ok && r.coord != nil && r.stalls.pending.Load() != nil && !r.coord.IsLeader() && !mutRuntime("stall_entry_gate_uncounted") {
+		r.outputsHeldShut() // another task's stall shut the gate (scanstall.go)
+	}
 	if !ok || !r.scanEnter() {
 		return
 	}
@@ -1847,6 +1852,7 @@ func (r *Runtime) scanAt(due time.Time) {
 	closed := false
 	if r.driver != nil && pushes && r.coord != nil && !r.coord.IsLeader() {
 		r.outSent.Store(false)
+		r.outputsHeldShut()
 	} else if r.holdScan() {
 		r.outSent.Store(false)
 	} else if r.driver != nil && pushes {

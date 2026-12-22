@@ -37,7 +37,14 @@ import "os"
 //     still holds its policy step's next one back 5 minutes;
 //   - safety_case_exact: only the class spelled "safety" pages on its own;
 //   - chatter_repeats_burst: a pinned clock that starts or moves late
-//     sends every due repeat of a level at once.
+//     sends every due repeat of a level at once;
+//   - owed_look_never: a look that found the gate shut is not made up, so
+//     a leader whose every scan shuts its gate pages nobody (#2096);
+//   - owed_look_any_term: a look owed in one term is made in the next,
+//     before that leadership has evaluated anything (#2096);
+//   - owed_look_ungated: a look is made up with the gate still shut: its
+//     sends are refused, and the look is spent (#2096);
+//   - send_ungated: a queued page leaves whatever the gate or the term says.
 var mutOn = os.Getenv("QUORUM_MUT")
 
 func mutEscalate(name string) bool { return name == mutOn }

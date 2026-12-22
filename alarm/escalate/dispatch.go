@@ -180,8 +180,13 @@ type Dispatcher struct {
 	failN    int
 	log      *slog.Logger
 
-	mu       sync.Mutex
-	last     time.Time // the last Tick that looked
+	mu   sync.Mutex
+	last time.Time // the last Tick that looked
+	// owed is a look a Tick could not make as the gate was shut, and the
+	// term it was asked in (LookOwed).
+	owed     atomic.Bool
+	owedNow  time.Time
+	owedTerm uint64
 	lastTerm uint64
 	termSeen bool
 	episodes map[string]*episode
@@ -356,7 +361,6 @@ func (d *Dispatcher) Tick(now time.Time) {
 	if d.closed || (!d.last.IsZero() && now.Sub(d.last) < d.every) {
 		return
 	}
-	d.last = now
 	var term uint64
 	if d.term != nil {
 		term = d.term()
@@ -367,8 +371,50 @@ func (d *Dispatcher) Tick(now time.Time) {
 		// failing alarm of its own.
 		d.fails = map[string]int{}
 		d.failing.Store(false)
+		d.owedNow, d.owedTerm = now, term
+		d.owed.Store(true)
 		return
 	}
+	d.look(now, term)
+}
+
+// LookOwed makes the look the last Tick could not, once the gate is open
+// again in the same term. A controller whose every scan is long enough to
+// shut its gate (#2096) finds it shut at each Tick, which comes at the end
+// of a scan: without this nothing would ever page. Call it from a timer,
+// off the scan; it is free while no look is owed.
+//
+// It never makes a leadership's first look for one that has not scanned:
+// only a Tick, which follows an evaluation, owes a look, and only the term
+// that Tick saw may make it. The send itself still asks the gate (mayAct).
+func (d *Dispatcher) LookOwed() {
+	if !d.owed.Load() || mutEscalate("owed_look_never") {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed || !d.owed.Load() {
+		return
+	}
+	var term uint64
+	if d.term != nil {
+		term = d.term()
+	}
+	if term != d.owedTerm && !mutEscalate("owed_look_any_term") {
+		d.owed.Store(false)
+		return
+	}
+	if d.gate != nil && !d.gate() && !mutEscalate("owed_look_ungated") {
+		return // still owed
+	}
+	d.look(d.owedNow, term)
+}
+
+// look is Tick's look at the engine's records, the gate found open in
+// term. Under mu.
+func (d *Dispatcher) look(now time.Time, term uint64) {
+	d.last = now
+	d.owed.Store(false)
 	firstLook := !d.termSeen || term != d.lastTerm
 	if firstLook {
 		// A new leadership: what an earlier one sent is not known here.
@@ -923,7 +969,7 @@ func pagesNow(r alarm.Record, stop string) bool {
 // mayAct is the gate, asked now: open, and still the leadership that
 // queued the send.
 func (d *Dispatcher) mayAct(term uint64) bool {
-	if d.gate == nil {
+	if d.gate == nil || mutEscalate("send_ungated") {
 		return true
 	}
 	return d.gate() && d.term() == term
