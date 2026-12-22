@@ -2073,8 +2073,13 @@ ld_branch_or_leg() {
   # and a click on one deletes that leg (#691: legs 3 → 2 → 3, and O looked
   # like it did nothing). So aim down the strip for a point the hit test
   # gives to this branch's own rails or OR tab: not a ✕, not an overlay.
+  # g_reveal looks at the box's centre, so a strip under the zoom controls
+  # (bottom left) passes it: then wheel the rung up, clear of them, and look
+  # again (#2034).
   g_reveal "($el).querySelector('rect.branch-hit')" || true
-  p=$(cdp point "(() => {
+  local i vx vy
+  for i in 1 2 3 4; do
+    p=$(cdp point "(() => {
     const g = ($el), r = g?.querySelector('rect.branch-hit'); if (!r) return null;
     const b = r.getBoundingClientRect(), x = b.left + b.width * (4 / r.width.baseVal.value);
     for (const fy of [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.18, 0.82]) {
@@ -2084,7 +2089,11 @@ ld_branch_or_leg() {
       if (hit && !hit.closest('.leg-del') && hit.closest('.branch-hit, .branch-tab')?.parentElement === g) return { x, y };
     }
     return null;
-  })()") || { g_err "no clear point on the rails of branch ${path:-first} of $rung"; return 1; }
+  })()") && break
+    read -r vx vy <<<"$(cdp vp)"
+    xdotool mousemove --window "$WIN" "$vx" "$vy"; xdotool click 5; sleep 0.5
+  done
+  [[ -n $p ]] || { g_err "no clear point on the rails of branch ${path:-first} of $rung"; return 1; }
   g_click $p
   wait_js "($el)?.classList.contains('selected')" 3 || { g_err "clicking its rails did not select the branch"; return 1; }
   g_key o
