@@ -109,6 +109,10 @@ func TestPairLeaderlessAlarmPagesOnce(t *testing.T) {
 	// (2) Both unhealthy: the leader stops renewing and neither
 	// campaigns. Up, talking, and no leader.
 	r.leader()
+	// What the scan engines paged while there was a leader is not the
+	// leaderless condition's: a new pair's first leader may yield at once,
+	// and the takeover alarm pages.
+	before := map[string]int{"a": r.pages(t, "a", "", false), "b": r.pages(t, "b", "", false)}
 	var sick atomic.Bool
 	sick.Store(true)
 	for _, n := range []string{"a", "b"} {
@@ -131,7 +135,7 @@ func TestPairLeaderlessAlarmPagesOnce(t *testing.T) {
 		if ll := r.nodes[n].m.q.Node().Status().Leaderless; ll == nil {
 			t.Fatalf("%s reports a leader with both unhealthy", n)
 		}
-		if p := r.pages(t, n, "", false); p != 0 {
+		if p := r.pages(t, n, "", false) - before[n]; p != 0 {
 			t.Errorf("%s's scan alarm engine sent %d pages with no leader", n, p)
 		}
 	}
