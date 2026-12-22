@@ -282,6 +282,9 @@ No task or command carries `--online`, `--download`, `--yes`, `--confirm` or a
 plan token. Sending stays a person's step, after reading the plan. A
 `tasks.json` you already have is never changed: `naut agents` says it kept it, and
 the three tasks are yours to copy from naut's `templates/agents/logix-tasks.json`.
+The diff task leaves the upload in `.naut-controller.L5X`, a whole controller, so
+`naut agents` also adds `/.naut-controller.L5X` to the project's `.gitignore` if
+it is not there.
 The project's AGENTS.md names the same chain.
 
 ### The Logix view, in your editor

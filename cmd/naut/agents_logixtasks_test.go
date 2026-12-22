@@ -93,3 +93,79 @@ func TestLogixDiffTaskExportIsIgnored(t *testing.T) {
 		t.Error("the new-project .gitignore must ignore .naut-controller.L5X")
 	}
 }
+
+// A project made before naut new ignored the diff task's export gets the line
+// from naut agents, once, with the rest of its .gitignore untouched.
+func TestAgentsIgnoresTheLogixExport(t *testing.T) {
+	const line = "/.naut-controller.L5X"
+	for _, tc := range []struct {
+		name, manifest string
+		before, after  string // "-" is no file
+		tasks          bool   // the project already has a tasks.json
+	}{
+		{"appends", logixManifest, "/bin/\n# mine\n", "/bin/\n# mine\n" + line + "\n", false},
+		{"tasks.json already there", logixManifest, "/bin/\n", "/bin/\n" + line + "\n", true},
+		{"no final newline", logixManifest, "/bin/", "/bin/\n" + line + "\n", false},
+		{"CRLF", logixManifest, "/bin/\r\n", "/bin/\r\n" + line + "\r\n", false},
+		{"empty", logixManifest, "", line + "\n", false},
+		{"already there", logixManifest, "a\r\n" + line + "\r\nb", "a\r\n" + line + "\r\nb", false},
+		{"there without the slash", logixManifest, ".naut-controller.L5X\n", ".naut-controller.L5X\n", false},
+		{"only a comment names it", logixManifest, "# " + line + "\n", "# " + line + "\n" + line + "\n", false},
+		{"no file", logixManifest, "-", line + "\n", false},
+		{"not Logix", "name: t\n", "/bin/\n", "/bin/\n", false},
+		{"not Logix, no file", "name: t\n", "-", "-", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			put := func(name, text string) {
+				p := filepath.Join(dir, name)
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			put("nautilus.yaml", tc.manifest)
+			put("main.st", "PROGRAM main\nEND_PROGRAM\n")
+			if tc.before != "-" {
+				put(".gitignore", tc.before)
+			}
+			if tc.tasks {
+				put(".vscode/tasks.json", "{}")
+			}
+			for run := 1; run <= 2; run++ {
+				report, err := agentsWrite(dir, agentsRefuse)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := "-"
+				if b, err := os.ReadFile(filepath.Join(dir, ".gitignore")); err == nil {
+					got = string(b)
+				}
+				if got != tc.after {
+					t.Fatalf("run %d: .gitignore = %q, want %q", run, got, tc.after)
+				}
+				said := strings.Contains(strings.Join(report, "\n"), ".gitignore: added")
+				if want := run == 1 && tc.before != tc.after; said != want {
+					t.Errorf("run %d: report %q, says added = %v, want %v", run, report, said, want)
+				}
+			}
+		})
+	}
+}
+
+// -check says nothing about .gitignore: a project without the line is fine.
+func TestAgentsCheckIgnoresGitignore(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(logixManifest), 0o644)
+	if _, err := agentsWrite(dir, agentsRefuse); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, ".gitignore")); err != nil {
+		t.Fatal(err)
+	}
+	if code := runAgents([]string{"-check", dir}); code != 0 {
+		t.Errorf("-check exit %d, want 0", code)
+	}
+}
