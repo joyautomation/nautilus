@@ -888,6 +888,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	}
 	banner += simBanner(addr, apiUp)
 	banner += schedBannerSuffix(settledSched(rt, 500*time.Millisecond))
+	flushPlain()
 	fmt.Println(wrapBanner(banner+" — Ctrl+C to stop", consoleWidth(os.Stdout)))
 	// READY=1 once a scan has completed or, as a replica, once the elector
 	// has decided this one is a standby, which does not scan. A pair
@@ -1367,6 +1368,12 @@ func runRun(args []string) int {
 	}
 	switch {
 	case *simOnly:
+		end, err := plainOutput()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "naut run: --sim-only cannot start:", err)
+			return 2
+		}
+		defer end()
 		code, done, ok := enterSimRun(fs, *manifest, *stateDir)
 		if !ok {
 			return code

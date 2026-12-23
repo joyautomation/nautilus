@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/joyautomation/nautilus/internal/walkroot"
 	"github.com/joyautomation/nautilus/logix/pragma"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -71,7 +72,11 @@ func runCheck(args []string) int {
 	code := runCheckBody(rest)
 	os.Stdout = realOut
 	if code != 2 {
-		chk.writeJSON(realOut, chk.target, chk.files)
+		var out io.Writer = realOut
+		if project.SimOnly() {
+			out = &plainText{w: realOut} // JSON escapes C0 only
+		}
+		chk.writeJSON(out, chk.target, chk.files)
 	}
 	return code
 }
@@ -94,6 +99,14 @@ func runCheckBody(args []string) int {
 	renderScreens = *render
 	renderExternalOrigins = *renderExternal
 	if *simOnly {
+		end, err := plainOutput()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "naut check: --sim-only cannot start:", err)
+			return 2
+		}
+		defer end()
+		chk.out = os.Stdout
+		defer func() { simPacksDone() }()
 		if code, ok := enterSimOnly(fset, *manifest); !ok {
 			return code
 		}

@@ -26,7 +26,7 @@ import (
 
 // consoleWidth is the terminal width of f, or 0 when f is not a terminal.
 func consoleWidth(f *os.File) int {
-	fd := int(f.Fd())
+	fd := int(realStream(f).Fd())
 	if !term.IsTerminal(fd) {
 		return 0
 	}

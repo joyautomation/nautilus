@@ -55,6 +55,9 @@ func buildHMI(proj *project.Project, dir string) (*hmibuild.Result, error) {
 	if opts.Shared, err = hmiShared(runEnv(hmiSharedEnv)); err != nil {
 		return nil, err
 	}
+	if opts.Packs, err = simPacks(abs); err != nil {
+		return nil, err
+	}
 	opts.Assets, opts.Areas = assetpages.For(proj.Plant, proj.Devices().DevicePoints(), proj.AssetSignals())
 	if proj.PWA != nil || proj.PWAIcon != nil {
 		opts.PWA = &hmibuild.PWA{Icon: proj.PWAIcon}

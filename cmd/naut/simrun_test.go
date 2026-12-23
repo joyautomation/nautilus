@@ -347,7 +347,8 @@ func TestSimRunLinksMadeAfterTheStart(t *testing.T) {
 	proj, out := filepath.Join(box, "proj"), filepath.Join(box, "out")
 	read := tripwire(t, filepath.Join(out, "pipe"))
 	simTree(t, out, map[string]string{"secret.html": simMarker, "dir/index.html": simMarker, "p.st": simMarker, "nautilus.yaml": simYAML + "# " + simMarker + "\n"})
-	simTree(t, proj, map[string]string{"nautilus.yaml": simYAML + "server: {hmi: web, online-edits: true}\n", "p.st": simST,
+	simTree(t, proj, map[string]string{"nautilus.yaml": simYAML + "server: {hmi: web, online-edits: true}\ndriver: {type: replay, manifest: replay.yaml}\n", "p.st": simST,
+		"replay.yaml":    "history: hist.json\ntags: [{name: Rec, series: s, type: Probe}]\n",
 		"web/index.html": "<p>home</p>", "web/a/index.html": "<p>a</p>"})
 	// A plain run would serve the files of a directory shared like this.
 	p := nautRun(t, proj, []string{hmiSharedEnv + "=" + out}, "--sim-only", ".")
@@ -411,8 +412,78 @@ func TestSimRunLinksMadeAfterTheStart(t *testing.T) {
 	if code, _, got := p.do("GET", "/", "", ""); code != 404 || strings.Contains(got, simMarker) {
 		t.Errorf("GET / with the directory a link out: %d %s", code, got)
 	}
+	// The recording of a replay driver, which looks for it again every 10 s:
+	// not there at the start, then one that is no recording, then a link.
+	hist := filepath.Join(proj, "hist.json")
+	says := func(what string) {
+		t.Helper()
+		for end := time.Now().Add(40 * time.Second); !strings.Contains(p.stderr(), what); time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("the replay driver never says %q:\n%s", what, p.stderr())
+			}
+		}
+	}
+	if err := os.WriteFile(hist, []byte("junk"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	says("invalid character 'j'") // so it does look again, and says what it read
+	if err := os.Remove(hist); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(out, "p.st"), hist); err != nil {
+		t.Fatal(err)
+	}
+	says("escapes from parent")
+	if said := p.stderr(); strings.Contains(said, simMarker) || strings.Contains(said, "invalid character 'M'") {
+		t.Errorf("the recording was read over a link out:\n%s", said)
+	}
 	if read() {
 		t.Error("the pipe outside was read")
+	}
+}
+
+// Without a cache directory of the user's, naut's own packages go where nobody
+// else can have put them first, and not under a fixed name in the shared one.
+func TestSimOnlyPacksWithoutACache(t *testing.T) {
+	box := t.TempDir()
+	proj, tmp, state := filepath.Join(box, "proj"), filepath.Join(box, "tmp"), filepath.Join(box, "state")
+	simTree(t, proj, map[string]string{"nautilus.yaml": simYAML + "server: {hmi: hmi}\n", "p.st": simST, "hmi/src/routes/+page.svelte": "<p>own page</p>\n"})
+	simTree(t, tmp, map[string]string{"keep": ""})
+	env := []string{"HOME=", "XDG_CACHE_HOME=", "NAUT_HMI_PACKS=", "TMPDIR=" + tmp}
+	left := func(when string) {
+		t.Helper()
+		if names, _ := filepath.Glob(filepath.Join(tmp, "*")); len(names) != 1 {
+			t.Errorf("%s: in the temporary directory: %v", when, names)
+		}
+	}
+	p := nautRun(t, proj, env, "--sim-only", "--state-dir", state, ".")
+	if !strings.Contains(p.banner, "hmi (hmi/, 1 page") {
+		t.Errorf("no screen was built: %s\n%s", p.banner, p.stderr())
+	}
+	if done, _ := filepath.Glob(filepath.Join(state, "nautilus", "hmi-packs", "*", ".complete")); len(done) != 1 {
+		t.Errorf("the packages are not in the state directory: %v", done)
+	}
+	left("naut run")
+	p.stop()
+	if r := nautIn(t, proj, env, "check", "--sim-only", "."); r.code != 0 {
+		t.Errorf("naut check: exit %d\n%s%s", r.code, r.out, r.errOut)
+	}
+	left("naut check")
+}
+
+// A state directory that others can open is used as it is, and said.
+func TestSimRunSaysTheStateIsOpenToOthers(t *testing.T) {
+	proj, state := t.TempDir(), t.TempDir()
+	simTree(t, proj, map[string]string{"nautilus.yaml": simYAML, "p.st": simST})
+	for mode, want := range map[os.FileMode]bool{0o700: false, 0o750: true, 0o701: true} {
+		if err := os.Chmod(state, mode); err != nil {
+			t.Fatal(err)
+		}
+		p := nautRun(t, proj, nil, "--sim-only", "--state-dir", state, ".")
+		if got := strings.Count(p.stderr(), "other users of this machine have access to"); got != map[bool]int{true: 1}[want] {
+			t.Errorf("mode %o: said %d times\n%s", mode, got, p.stderr())
+		}
+		p.stop()
 	}
 }
 

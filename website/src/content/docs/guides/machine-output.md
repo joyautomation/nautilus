@@ -235,16 +235,23 @@ effect: the next start looks at everything again.
 What a controller that stays up adds:
 
 - **You say where it listens**, with `NAUTILUS_ADDR`; `server.addr` is ignored. Without
-  it naut takes `127.0.0.1:8080`, or the next free port. With an address that other
+  it naut takes `localhost:8080`, or the next free port. With an address that other
   machines can reach, the banner says so.
 - **You say where its state is.** The retained values, the audit journal, the users
   and the notes are in `--state-dir`, whatever the project names. Without it they are
   in a temporary directory that only you can open, removed at the end; a run that was
   killed leaves it behind (`naut-sim-*`). The directory may not be in the project, or
   hold it. Use one for each project: the users and the retained values of one would
-  count in the other.
-- **Two things outside `DIR` are read, both yours to name**: the state directory, and
-  the certificate and key of `NAUTILUS_TLS_CERT` and `NAUTILUS_TLS_KEY`.
+  count in the other. A directory you keep also keeps a program that was edited
+  online, and the next start runs that one in place of the project's file until the
+  edit is rolled back. When other users of the machine have access to a directory
+  you named, naut says so.
+- **What is read outside `DIR` is yours or naut's own**: the state directory, the
+  certificate and key of `NAUTILUS_TLS_CERT` and `NAUTILUS_TLS_KEY`, and the HMI
+  packages that come with naut. Naut unpacks those once to `nautilus/hmi-packs` in
+  your cache directory, or in the state directory when you have none. (A check
+  without a cache directory uses a temporary one and removes it.) `HOME`,
+  `XDG_CACHE_HOME` and `TMPDIR` therefore count as they do for any program.
 - **Your environment is not the project's.** Of naut's variables only `NAUTILUS_ADDR`,
   `NAUTILUS_TLS_CERT`, `NAUTILUS_TLS_KEY`, `NAUTILUS_TOKEN`, `NAUTILUS_TOKEN_<NAME>`
   and `NAUTILUS_ALLOWED_HOSTS` count, the supervisor's (`NOTIFY_SOCKET` and the
@@ -260,7 +267,10 @@ What a controller that stays up adds:
   program can be edited online where `server.online-edits` allows it; the edit is in
   the retained state and not in the project's files.
 - **It says what it is.** Each replaced item is a line on stderr, the banner says
-  `sim-only`, and every HTTP response has the header `Naut-Sim-Only: 1`.
+  `sim-only`, and every response that naut's handlers give has the header `Naut-Sim-Only: 1`. (A
+  request that is not valid HTTP is answered before it gets to them.)
+- **Names in the project cannot steer your terminal**: naut leaves control characters
+  out of everything it prints in this mode, and `naut check --sim-only` does too.
 - A screen that is not judged in this mode is not shown: the built-in dashboard is at
   `/` instead, and stderr says why.
 

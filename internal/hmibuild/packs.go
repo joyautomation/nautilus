@@ -32,19 +32,20 @@ var (
 // packRoot unpacks the pack once into the user's cache (keyed by its
 // hash, so a new naut gets its own) and returns that directory: esbuild
 // resolves packages from real files, like any node_modules.
-// NAUT_HMI_PACKS names an unpacked one instead (developing the pack).
-func packRoot() (string, error) {
+// NAUT_HMI_PACKS names an unpacked one instead (developing the pack), and
+// noCache is Options.Packs.
+func packRoot(noCache string) (string, error) {
 	rootOnce.Do(func() {
 		if dir := os.Getenv("NAUT_HMI_PACKS"); dir != "" {
 			rootDir = dir
 			return
 		}
-		rootDir, rootErr = unpack()
+		rootDir, rootErr = unpack(noCache)
 	})
 	return rootDir, rootErr
 }
 
-func unpack() (string, error) {
+func unpack(noCache string) (string, error) {
 	packTGZ, err := packBytes()
 	if err != nil {
 		return "", err
@@ -55,7 +56,9 @@ func unpack() (string, error) {
 	sum := sha256.Sum256(packTGZ)
 	base, err := os.UserCacheDir()
 	if err != nil || base == "" {
-		base = os.TempDir()
+		if base = noCache; base == "" {
+			base = os.TempDir()
+		}
 	}
 	dir := filepath.Join(base, "nautilus", "hmi-packs", hex.EncodeToString(sum[:8]))
 	if _, err := os.Stat(filepath.Join(dir, ".complete")); err == nil {

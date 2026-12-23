@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 
@@ -49,8 +50,37 @@ func enterSimRun(fset *flag.FlagSet, manifest, stateDir string) (code int, done 
 		kept = ", removed at the end: --state-dir names one that stays"
 	}
 	fmt.Fprintf(os.Stderr, "sim-only: the controller's state is in %s%s\n", sd, kept)
+	if st, err := os.Stat(sd); err == nil && goruntime.GOOS != "windows" && st.Mode().Perm()&0o077 != 0 {
+		fmt.Fprintf(os.Stderr, "sim-only: warning: other users of this machine have access to %s (mode %04o); chmod 700 makes it yours alone\n", sd, st.Mode().Perm())
+	}
 	return 0, done, true
 }
+
+// simPacks is where a sim-only build unpacks naut's HMI packages when this
+// user has no cache directory: with the state, or for a check, which keeps
+// none, in a directory of its own until simPacksDone. Never under a fixed name
+// in the shared temporary directory, where somebody else can put them first.
+func simPacks(projectDir string) (string, error) {
+	if !project.SimOnly() || simStateDir != "" {
+		return simStateDir, nil
+	}
+	if c, err := os.UserCacheDir(); err == nil && c != "" {
+		return "", nil
+	}
+	if simPacksDir == "" {
+		dir, done, err := makeSimState("", projectDir)
+		if err != nil {
+			return "", err
+		}
+		simPacksDir, simPacksDone = dir, done
+	}
+	return simPacksDir, nil
+}
+
+var (
+	simPacksDir  string
+	simPacksDone = func() {}
+)
 
 // makeSimState makes the state directory and returns its real path. With no
 // name it is a new one that only this user can open, and done removes it.
