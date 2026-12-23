@@ -829,8 +829,18 @@ var Mutations = []string{
 	"retain_enum_any_value",        // runtime: a retained enumeration member loads by its number whatever the enumeration now is
 
 	// Takeover visibility (redundancy demo).
-	"takeover_led_at_start", // runtime: a takeover report's LedAt is the takeover's start, not when it was done
-	"takeover_alarm_never",  // naut: a takeover from the peer raises no takeover alarm
+	"takeover_led_at_start",      // runtime: a takeover report's LedAt is the takeover's start, not when it was done
+	"stall_counts_lead_loss",     // runtime: a main scan that finds the gate shut counts as a stall whatever shut it (#2096)
+	"stall_entry_gate_uncounted", // runtime: a slow side task that keeps main scans from starting is not counted as a stall (#2096)
+	"stall_one_raises",           // runtime: a single slow scan raises the scan-stall alarm (#2096)
+	"scan_stall_unwatched",       // naut: outputs a slow scan keeps from being sent raise no alarm and no warning (#2096)
+	"owed_look_never",            // escalate: a leader whose every scan shuts its gate pages nobody (#2096)
+	"owed_look_any_term",         // escalate: a look owed in one term is made in the next (#2096)
+	"owed_look_ungated",          // escalate: a look is made up, and spent, with the gate shut (#2096)
+	"shut_look_clears_fails",     // escalate: a gate shut by the leader's own scan ends the count of failed sends (#2096)
+	"shut_look_spends_interval",  // escalate: a look that found the gate shut holds the next one back (#2096)
+	"send_ungated",               // escalate: a queued page leaves whatever the gate or the term says (#2096)
+	"takeover_alarm_never",       // naut: a takeover from the peer raises no takeover alarm
 	// VAR_IN_OUT of a block type.
 	"inout_block_reported",      // runtime: a watch or Locals reports an in-out block pin as the callee's own state
 	"inout_block_retained",      // runtime: retain saves an in-out block pin's placeholder as the callee's state

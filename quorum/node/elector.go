@@ -863,6 +863,11 @@ func (e *Elector) SendGate() (bool, time.Duration, uint64) {
 	return true, left - e.o.NetDelay, g.epoch
 }
 
+// HoldsLease reports whether this controller holds the lease now, its write
+// gate open or not: true with IsLeader false is a gate shut for another
+// reason than losing the lead, such as a scan past its limit.
+func (e *Elector) HoldsLease() bool { return e.now() < e.gate.Load().end }
+
 // Term returns the last fencing token this controller led under: the term
 // its current or last lease was acquired in, stable across renewals, 0
 // before it first led. It only rises, as the Lease elector's does (the

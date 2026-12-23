@@ -721,6 +721,7 @@ type Alarms struct {
 	Pair *PairAlarms
 
 	cancel  func()
+	looks   chan struct{} // closed to stop lookOwed; nil when none runs
 	closers []io.Closer
 }
 
@@ -732,6 +733,10 @@ func (a *Alarms) Close() error {
 	if a.cancel != nil {
 		a.cancel()
 		a.cancel = nil
+	}
+	if a.looks != nil {
+		close(a.looks)
+		a.looks = nil
 	}
 	if a.Escalation != nil {
 		a.Escalation.Close()
@@ -939,6 +944,9 @@ func (p *Project) alarms(rt *runtime.Runtime, durable bool, log *slog.Logger, sy
 					"so a page queued under one leader could leave under the next; escalation needs a termed elector")
 			}
 			o.Gate, o.Term = p.WriteGate, t.Term
+			if h, ok := p.Runtime.Coordinator.(interface{ HoldsLease() bool }); ok {
+				o.Holds = h.HoldsLease
+			}
 		}
 		d, err := escalate.New(o)
 		if err != nil {
@@ -958,6 +966,10 @@ func (p *Project) alarms(rt *runtime.Runtime, durable bool, log *slog.Logger, sy
 		}
 		out.Pair = side
 	}
+	if out.Escalation != nil && p.WriteGate != nil {
+		out.looks = make(chan struct{})
+		go lookOwed(out.Escalation, out.looks)
+	}
 	// Evaluate after each main scan, not on a ticker: the store is
 	// consistent there, and a wall-clock ticker inside the engine would
 	// never fire against a stopped virtual clock. Escalation looks after
@@ -970,6 +982,25 @@ func (p *Project) alarms(rt *runtime.Runtime, durable bool, log *slog.Logger, sy
 		}
 	})
 	return out, nil
+}
+
+// lookOwedEvery is how often a gated dispatcher is asked for a look it
+// owes: well within the time a scan may run before it shuts the gate, a
+// quarter of the lease (from 200 ms) at least.
+const lookOwedEvery = 20 * time.Millisecond
+
+// lookOwed makes d's owed looks (escalate.Dispatcher.LookOwed) until stop.
+func lookOwed(d *escalate.Dispatcher, stop <-chan struct{}) {
+	t := time.NewTicker(lookOwedEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+			d.LookOwed()
+		}
+	}
 }
 
 // paging is how chattering and floods change escalation (#1249): a

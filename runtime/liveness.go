@@ -48,6 +48,7 @@ type loopLive struct {
 
 	seen   uint64
 	seenAt time.Time
+	stuck  bool // the last answer called it stuck (scanstall.go)
 }
 
 // begin and end bracket one scan: the count is odd between them. Two
@@ -135,13 +136,24 @@ func (r *Runtime) Liveness(now time.Time, max time.Duration) error {
 		return ErrStopped
 	}
 	var stuck []string
+	var fresh []StalledTask
+	var period time.Duration
+	flag := func(l *loopLive, b time.Duration, starved bool) {
+		if !l.stuck {
+			l.stuck = true
+			fresh = append(fresh, StalledTask{Name: l.name, Bound: b, Starved: starved})
+			if l.period > period {
+				period = l.period
+			}
+		}
+	}
 	for _, l := range lv.loops {
 		if l.exited.Load() {
 			continue // stopping, not stuck
 		}
 		v := l.edges.Load()
 		if v != l.seen || l.seenAt.IsZero() {
-			l.seen, l.seenAt = v, now
+			l.seen, l.seenAt, l.stuck = v, now, false
 			continue
 		}
 		b := StallBound(l.period, max)
@@ -154,6 +166,7 @@ func (r *Runtime) Liveness(now time.Time, max time.Duration) error {
 			// standby's gated ticks move the count like any scan.
 			if checkOverdue && now.Sub(l.seenAt) > l.period+b {
 				stuck = append(stuck, fmt.Sprintf("task %s: its next scan is overdue by more than %s", l.name, b))
+				flag(l, b, true)
 			}
 			continue
 		}
@@ -161,7 +174,11 @@ func (r *Runtime) Liveness(now time.Time, max time.Duration) error {
 			// No running duration in the text: the elector logs a change
 			// of answer, and this one must read the same every tick.
 			stuck = append(stuck, fmt.Sprintf("task %s: a scan has not finished within %s", l.name, b))
+			flag(l, b, false)
 		}
+	}
+	if r.coord != nil {
+		r.stalls.flag(now, fresh, period, len(stuck) > 0, len(fresh) > 0 && r.coord.IsLeader())
 	}
 	if len(stuck) > 0 {
 		return fmt.Errorf("runtime: scans are not completing: %s", strings.Join(stuck, "; "))
