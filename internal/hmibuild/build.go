@@ -20,6 +20,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -77,6 +78,15 @@ type Options struct {
 	// path or over a link, fails the build by name, and so does one in a .git
 	// (confined.go).
 	Confined bool
+	// OwnFiles refuses the same files, and otherwise builds all that a build
+	// without it does: an import() of a pattern, a directory whose
+	// package.json names its file. The bundler may still open a package.json
+	// above the project to find its way; nothing of one is shown. Project
+	// must be set. Confined implies it.
+	OwnFiles bool
+	// Shared are directories (absolute) outside the project whose files an
+	// OwnFiles build may use too. A Confined build has none.
+	Shared []string
 }
 
 // Result is a built app: its files, by slash path from the app's root.
@@ -119,7 +129,20 @@ func IsApp(dir string) bool {
 
 // Build builds the app. A failed build returns *Error.
 func Build(o Options) (*Result, error) {
-	if o.Confined {
+	if o.App != "" && linkedOut(o.App, func(p string) bool { return o.inside(p, "") }) {
+		return nil, outsideError((&builder{opts: o}).rel(o.App))
+	}
+	// Judged in the project itself.
+	if o.PWA != nil && o.PWA.IconFile != "" && linkedOut(filepath.Join(o.Project, filepath.FromSlash(o.PWA.IconFile)), func(p string) bool { return o.inside(p, "") }) {
+		return nil, outsideError(o.PWA.IconFile)
+	}
+	if o.ownFiles() {
+		if o.Title == "" { // the default is the directory's name, as it was given
+			o.Title = filepath.Base(o.Project)
+			if o.App != "" {
+				o.Title = filepath.Base(o.App)
+			}
+		}
 		// by its real path, as every file of it is found
 		for _, p := range []*string{&o.Project, &o.App} {
 			if real, err := filepath.EvalSymlinks(*p); err == nil && *p != "" {
@@ -146,7 +169,7 @@ func build(o Options) (*Result, error) {
 	b := &builder{opts: o, packs: root, comp: comp}
 	var app *appSource
 	if o.App != "" {
-		app, err = scanApp(o.App)
+		app, err = scanApp(o.App, b.inside)
 		if err == nil {
 			// the components page under the app's root layout, if it has one
 			proj := o.Project
@@ -159,19 +182,21 @@ func build(o Options) (*Result, error) {
 					root = []int{i}
 				}
 			}
-			app.addComponentsPage(proj, root)
+			app.addComponentsPage(proj, root, b.inside)
 		}
 	} else {
-		app, err = defaultApp(o.Project, o.Title, o.Assets, o.Areas, o.Checkout)
+		app, err = defaultApp(o.Project, o.Title, o.Assets, o.Areas, o.Checkout, b.inside)
 	}
 	if err != nil {
 		return nil, err
 	}
 	b.app = app
-	if o.Project != "" {
-		b.sidecars = sidecarPorts(o.Project)
-	} else {
-		b.sidecars = sidecarPorts(app.dir)
+	sidecarsIn := o.Project
+	if sidecarsIn == "" {
+		sidecarsIn = app.dir
+	}
+	if b.sidecars, err = sidecarPorts(sidecarsIn, b.inside); err != nil {
+		return nil, err
 	}
 	res, err := b.bundle()
 	if err != nil {
@@ -295,6 +320,9 @@ func (b *builder) plugins() []api.Plugin {
 	if b.opts.Confined {
 		return []api.Plugin{b.confine(), b.plugin()}
 	}
+	if b.opts.OwnFiles {
+		return []api.Plugin{b.own(), b.plugin()}
+	}
 	return []api.Plugin{b.plugin()}
 }
 
@@ -337,8 +365,10 @@ func (b *builder) plugin() api.Plugin {
 			r := pb.Resolve(a.Path, api.ResolveOptions{ResolveDir: b.packs, Kind: a.Kind, PluginData: "pack"})
 			return api.OnResolveResult{Path: r.Path, Errors: r.Errors, SideEffects: api.SideEffectsTrue}, nil
 		})
+		// The rest take only files.
+		//
 		// a screen: its components' sidecar ports go onto its equipment
-		pb.OnLoad(api.OnLoadOptions{Filter: `\.mimic\.json$`}, func(a api.OnLoadArgs) (api.OnLoadResult, error) {
+		pb.OnLoad(api.OnLoadOptions{Filter: `\.mimic\.json$`, Namespace: "file"}, func(a api.OnLoadArgs) (api.OnLoadResult, error) {
 			raw, err := os.ReadFile(a.Path)
 			if err != nil {
 				return api.OnLoadResult{}, err
@@ -352,14 +382,14 @@ func (b *builder) plugin() api.Plugin {
 			text := string(withSidecarPorts(raw, b.sidecars))
 			return api.OnLoadResult{Contents: &text, Loader: api.LoaderJSON, ResolveDir: filepath.Dir(a.Path)}, nil
 		})
-		pb.OnLoad(api.OnLoadOptions{Filter: `\.svelte$`}, func(a api.OnLoadArgs) (api.OnLoadResult, error) {
+		pb.OnLoad(api.OnLoadOptions{Filter: `\.svelte$`, Namespace: "file"}, func(a api.OnLoadArgs) (api.OnLoadResult, error) {
 			js, err := b.svelte(a.Path, false, false)
 			if err != nil {
 				return api.OnLoadResult{}, err
 			}
 			return api.OnLoadResult{Contents: &js, Loader: api.LoaderJS, ResolveDir: filepath.Dir(a.Path)}, nil
 		})
-		pb.OnLoad(api.OnLoadOptions{Filter: `\.svelte\.(js|ts)$`}, func(a api.OnLoadArgs) (api.OnLoadResult, error) {
+		pb.OnLoad(api.OnLoadOptions{Filter: `\.svelte\.(js|ts)$`, Namespace: "file"}, func(a api.OnLoadArgs) (api.OnLoadResult, error) {
 			js, err := b.svelte(a.Path, true, strings.HasSuffix(a.Path, ".ts"))
 			if err != nil {
 				return api.OnLoadResult{}, err
@@ -438,7 +468,7 @@ func (b *builder) bundle() (*Result, error) {
 	r := api.Build(opts)
 	if len(r.Errors) > 0 {
 		e := &Error{kinds: map[int]Kind{}}
-		for i, m := range r.Errors {
+		for _, m := range r.Errors {
 			text, kind := b.message(m), Wrong
 			if err, ok := m.Detail.(error); ok {
 				kind = kindOf(err)
@@ -447,7 +477,11 @@ func (b *builder) bundle() (*Result, error) {
 				text += " (in a package of the project's own node_modules: " + notJudgedText + ")"
 				kind = NotJudged
 			}
-			e.Messages, e.kinds[i] = append(e.Messages, text), kind
+			if i := slices.Index(e.Messages, text); i >= 0 && e.kinds[i] == kind {
+				continue // a pattern refused for each file it finds, a package.json read for each import
+			}
+			e.kinds[len(e.Messages)] = kind
+			e.Messages = append(e.Messages, text)
 		}
 		return nil, e
 	}
@@ -528,7 +562,10 @@ func (b *builder) message(m api.Message) string {
 	}
 	file := b.abs(m.Location.File)
 	if b.notOurs(file) {
-		return fmt.Sprintf("%s: the bundler reads this on its way to naut's packages and cannot use it; it is not the project's, so no more is said here", file)
+		return fmt.Sprintf("%s: the bundler reads this on its way to a package or a file and cannot use it; it is not the project's, so no more is said here", b.rel(file))
+	}
+	if l := m.Location; text == anImport+" "+outsideText && l.Length > 0 && l.Column+l.Length <= len(l.LineText) {
+		text = l.LineText[l.Column:l.Column+l.Length] + " " + outsideText // as the page has it
 	}
 	if at := strings.Index(text, " files: "); b.opts.Confined && at > 0 && strings.HasPrefix(text, "No loader is configured for ") {
 		// the bundler's own name for the file, from its working directory: say

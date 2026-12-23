@@ -660,7 +660,7 @@ func TestBuildsFromAssetsAloneWithAHomePage(t *testing.T) {
 func TestLayoutNavWrapsOnAPhone(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "p.mimic.json", `{"name":"P","equipment":[]}`)
-	a, err := defaultApp(dir, "t", nil, nil, false)
+	a, err := defaultApp(dir, "t", nil, nil, false, everywhere)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -676,7 +676,7 @@ func TestLayoutNavWrapsOnAPhone(t *testing.T) {
 func TestShellSeparatesTheControllerLinkFromTheField(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "p.mimic.json", `{"name":"P","equipment":[]}`)
-	a, err := defaultApp(dir, "t", nil, nil, false)
+	a, err := defaultApp(dir, "t", nil, nil, false, everywhere)
 	if err != nil {
 		t.Fatal(err)
 	}

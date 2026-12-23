@@ -39,7 +39,7 @@ func TestWalksThroughLinkedProjectDir(t *testing.T) {
 		}
 	})
 	t.Run("sidecarFiles", func(t *testing.T) {
-		if got := sidecarFiles(link); len(got) != 1 {
+		if got, _ := sidecarFiles(link, everywhere); len(got) != 1 {
 			t.Fatalf("got %v", got)
 		}
 	})

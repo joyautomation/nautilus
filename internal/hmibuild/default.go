@@ -81,7 +81,7 @@ type galleryComp struct {
 // all, the connection and the theme. A click on equipment with a panel
 // opens it beside the drawing (the kit's EquipmentPanel), and every
 // bound label carries a sparkline.
-func defaultApp(project, title string, extra, areas []json.RawMessage, checkout bool) (*appSource, error) {
+func defaultApp(project, title string, extra, areas []json.RawMessage, checkout bool, inside func(string) bool) (*appSource, error) {
 	mimics := Mimics(project)
 	mimics = schemesLast(mimics, areas)
 	if len(mimics) == 0 && len(extra) == 0 {
@@ -109,6 +109,9 @@ func defaultApp(project, title string, extra, areas []json.RawMessage, checkout 
 		}
 	}
 	for i, m := range mimics {
+		if !inside(filepath.Join(project, filepath.FromSlash(m))) {
+			return nil, outsideError(m)
+		}
 		raw, err := os.ReadFile(filepath.Join(project, filepath.FromSlash(m)))
 		if err != nil {
 			return nil, err
@@ -257,7 +260,7 @@ func defaultApp(project, title string, extra, areas []json.RawMessage, checkout 
 		}
 	}
 	if !takenSlug["components"] {
-		a.addComponentsPage(project, []int{0})
+		a.addComponentsPage(project, []int{0}, inside)
 	}
 	if title == "" {
 		title = filepath.Base(project)
@@ -722,11 +725,14 @@ const defaultHTML = `<!doctype html>
 // projectGallery is every component of the project's own that a screen
 // shows: each a mimic places (with the box the first to place it gives
 // it), then each with a {Name}.component.json, as an app's are.
-func projectGallery(project string) []*galleryComp {
+func projectGallery(project string, inside func(string) bool) []*galleryComp {
 	sources := componentSources(project)
 	var out []*galleryComp
 	at := map[string]*galleryComp{}
 	for _, m := range Mimics(project) {
+		if !inside(filepath.Join(project, filepath.FromSlash(m))) {
+			continue // a page that shows it is refused
+		}
 		raw, err := os.ReadFile(filepath.Join(project, filepath.FromSlash(m)))
 		if err != nil {
 			continue
@@ -761,7 +767,7 @@ func projectGallery(project string) []*galleryComp {
 			out = append(out, g)
 		}
 	}
-	sidecars := sidecarFiles(project)
+	sidecars, _ := sidecarFiles(project, inside) // build says what is refused
 	var declared []string
 	for name := range sidecars {
 		if at[name] == nil && !builtinEquipment[name] && len(sources[name]) > 0 {
@@ -784,13 +790,13 @@ func projectGallery(project string) []*galleryComp {
 // addComponentsPage adds ComponentsRoute to the app, under the layouts
 // given, when the project has components of its own to show and the app
 // has no page there already.
-func (a *appSource) addComponentsPage(project string, layouts []int) {
+func (a *appSource) addComponentsPage(project string, layouts []int, inside func(string) bool) {
 	for _, r := range a.routes {
 		if r.ID == ComponentsRoute {
 			return
 		}
 	}
-	gallery := projectGallery(project)
+	gallery := projectGallery(project, inside)
 	if len(gallery) == 0 {
 		return
 	}
@@ -798,7 +804,8 @@ func (a *appSource) addComponentsPage(project string, layouts []int) {
 	if a.virtual == nil {
 		a.virtual = map[string]vmod{}
 	}
-	a.virtual[pageMod] = vmod{kind: component, text: componentsPage(gallery, sidecarFiles(project))}
+	sidecars, _ := sidecarFiles(project, inside) // build says what is refused
+	a.virtual[pageMod] = vmod{kind: component, text: componentsPage(gallery, sidecars)}
 	r, _ := routeFor(ComponentsRoute[1:])
 	r.Page = pageMod
 	r.Layouts = layouts

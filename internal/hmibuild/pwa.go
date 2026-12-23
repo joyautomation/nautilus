@@ -25,6 +25,9 @@ type PWA struct {
 	// Icon is a square PNG, 512 pixels or more; nil draws one from
 	// ThemeColor.
 	Icon []byte
+	// IconFile is where Icon was read, a slash path from the project, "" for
+	// none: a build of the project's own files refuses a link out of it.
+	IconFile string
 }
 
 // DefaultTheme is the kit's dark background (theme.css --bg).

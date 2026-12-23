@@ -19,18 +19,27 @@ import (
 // file access, and follows whatever an import, a url(), a package.json or a
 // link says, so it finds and reads nothing of the project itself: confine
 // does, and refuses what it has no rule for.
+//
+// A build of the project's own files (Options.OwnFiles) refuses the same files
+// and still builds what the bundler alone can find: own judges what a page
+// names, and then every file the bundler is about to load.
 
-// inside reports whether p is in the project, or in naut's packages, after
-// every link on the way. What is not there yet is judged by the nearest
-// directory above it that is.
-func (b *builder) inside(p string) bool {
-	if !b.opts.Confined {
+// ownFiles reports whether the build refuses files outside the project.
+func (o Options) ownFiles() bool { return o.Confined || o.OwnFiles }
+
+// inside reports whether p is in the project, in naut's packages or in a
+// shared directory, after every link on the way. What is not there yet is
+// judged by the nearest directory above it that is.
+func (b *builder) inside(p string) bool { return b.opts.inside(p, b.packs) }
+
+func (o Options) inside(p, packs string) bool {
+	if !o.ownFiles() {
 		return true
 	}
 	for at := p; ; {
 		if _, err := os.Lstat(at); err == nil {
 			real, err := filepath.EvalSymlinks(at)
-			return err == nil && (within(b.opts.Project, real) && !inGit(b.opts.Project, real) || within(b.packs, real))
+			return err == nil && (o.holds(real) || within(packs, real))
 		} else if !errors.Is(err, fs.ErrNotExist) && !notADirectory(err) {
 			return false
 		}
@@ -40,6 +49,22 @@ func (b *builder) inside(p string) bool {
 		}
 		at = up
 	}
+}
+
+// holds reports whether the project, or a shared directory, has p, by its real
+// path and outside .git.
+func (o Options) holds(p string) bool {
+	dirs := []string{o.Project}
+	if !o.Confined {
+		dirs = append(dirs, o.Shared...)
+	}
+	return slices.ContainsFunc(dirs, func(d string) bool { return within(d, p) && !inGit(d, p) })
+}
+
+// linkedOut reports whether p is there and is refused.
+func linkedOut(p string, inside func(string) bool) bool {
+	_, err := os.Lstat(p)
+	return err == nil && !inside(p)
 }
 
 // inGit reports whether p, in dir, is in a .git: git's, and no source. The
@@ -70,13 +95,14 @@ func within(dir, p string) bool {
 }
 
 // Kind is what a message of an Error is about. The build sets it where it
-// makes the message, and only a confined build sets any but Wrong. It is never
-// read out of the text: a message quotes the project, which writes what it likes.
+// makes the message, and only one that refuses files outside the project sets
+// any but Wrong. It is never read out of the text: a message quotes the
+// project, which writes what it likes.
 type Kind int
 
 const (
 	Wrong     Kind = iota // a mistake in the project
-	Outside               // a confined build's refusal of a file outside the project
+	Outside               // the refusal of a file outside the project
 	NotJudged             // a confined build leaves it alone, a plain one may well build it: it says nothing about the screen
 )
 
@@ -104,6 +130,87 @@ func outsideProject(what string) error {
 	return &kinded{Outside, fmt.Sprintf("%q %s", what, outsideText)}
 }
 
+// outsideError is a build refused for one file of the project's by name.
+func outsideError(name string) *Error {
+	return &Error{Messages: []string{outsideProject(name).Error()}, kinds: map[int]Kind{0: Outside}}
+}
+
+// unnamedOutside refuses a file only found out when it is loaded. message puts
+// the import's own text in place of anImport.
+const anImport = "an import"
+
+func unnamedOutside() error { return &kinded{Outside, anImport + " " + outsideText} }
+
+// refuse is the refusal of what a page, or naut's own page around it, names.
+func (b *builder) refuse(a api.OnResolveArgs) error {
+	name := a.Path
+	if filepath.IsAbs(name) && within(b.opts.Project, name) {
+		name = b.rel(name) // a file naut found itself, or a glob did
+	}
+	if a.Namespace == "nx" {
+		return b.errorAt(a.Path, outsideProject(name)) // the project wrote no import to point at
+	}
+	return outsideProject(name)
+}
+
+// named is the path an import names, when it names one and not a package, a
+// module of naut's or an address. asked is false for what naut's own packages
+// import.
+func (b *builder) named(a api.OnResolveArgs) (p string, isPath, asked bool) {
+	p = filepath.FromSlash(a.Path)
+	switch {
+	case a.PluginData == "pack", a.Namespace == "file" && within(b.packs, a.Importer):
+		return "", false, false
+	case strings.HasPrefix(a.Path, "//"):
+		return "", false, true
+	case a.Path == "$lib" || strings.HasPrefix(a.Path, "$lib/"):
+		return filepath.Join(b.app.dir, "src", "lib", strings.TrimPrefix(p, "$lib")), true, true
+	case filepath.IsAbs(p):
+		return p, true, true
+	case strings.HasPrefix(p, ".") && a.ResolveDir != "":
+		return filepath.Join(a.ResolveDir, p), true, true
+	}
+	return "", false, true
+}
+
+// own is the first plugin of a build of the project's own files. It finds
+// nothing itself: it refuses what a page names outside the project, by that
+// name, and then any other file outside that the bundler comes to load.
+func (b *builder) own() api.Plugin {
+	return api.Plugin{Name: "nautilus-own-files", Setup: func(pb api.PluginBuild) {
+		pb.OnResolve(api.OnResolveOptions{Filter: `.*`}, func(a api.OnResolveArgs) (api.OnResolveResult, error) {
+			next := api.OnResolveResult{}
+			p, isPath, _ := b.named(a)
+			if !isPath {
+				return next, nil
+			}
+			if !b.inside(p) {
+				return next, b.refuse(a)
+			}
+			if file, _, _ := findFile(p, b.inside); file != "" && !b.inside(file) {
+				return next, b.refuse(a)
+			}
+			return next, nil
+		})
+		pb.OnLoad(api.OnLoadOptions{Filter: `.*`, Namespace: "file"}, func(a api.OnLoadArgs) (api.OnLoadResult, error) {
+			if !b.inside(a.Path) {
+				return api.OnLoadResult{}, unnamedOutside()
+			}
+			if within(b.packs, a.Path) || svelteFile.MatchString(a.Path) {
+				return api.OnLoadResult{}, nil // the second plugin looks at what it compiles
+			}
+			if _, script := scriptLoader(a.Path); script {
+				if raw, err := os.ReadFile(a.Path); err == nil {
+					if err := b.patternsOut(a.Path, string(raw)); err != nil {
+						return api.OnLoadResult{}, b.errorAt(a.Path, err)
+					}
+				}
+			}
+			return api.OnLoadResult{}, nil
+		})
+	}}
+}
+
 const notJudgedText = "this build does not judge the screen that needs it"
 
 func notJudged(format string, a ...any) error { return &kinded{NotJudged, fmt.Sprintf(format, a...)} }
@@ -119,27 +226,23 @@ func (b *builder) confine() api.Plugin {
 	return api.Plugin{Name: "nautilus-confined", Setup: func(pb api.PluginBuild) {
 		pb.OnResolve(api.OnResolveOptions{Filter: `.*`}, func(a api.OnResolveArgs) (api.OnResolveResult, error) {
 			next := api.OnResolveResult{} // the second plugin, and then the bundler's search
-			p := filepath.FromSlash(a.Path)
+			p, isPath, asked := b.named(a)
 			switch {
-			case a.PluginData == "pack", a.Namespace == "file" && within(b.packs, a.Importer):
+			case !asked:
 				return next, nil // in naut's packages, or between them
 			case strings.HasPrefix(a.Path, "nx:"), strings.HasPrefix(a.Path, "$app/"):
 				return next, nil // a module naut provides, or the second plugin's error
 			case strings.HasPrefix(a.Path, "//"), strings.HasPrefix(a.Path, "http://"), strings.HasPrefix(a.Path, "https://"),
 				a.Kind == api.ResolveCSSURLToken && (strings.HasPrefix(a.Path, "#") || strings.HasPrefix(a.Path, "data:")):
 				return api.OnResolveResult{Path: a.Path, External: true}, nil // the browser's, as the bundler has it
-			case a.Path == "$lib" || strings.HasPrefix(a.Path, "$lib/"):
-				p = filepath.Join(b.app.dir, "src", "lib", strings.TrimPrefix(p, "$lib"))
-			case filepath.IsAbs(p):
-			case strings.HasPrefix(p, ".") && a.ResolveDir != "":
-				p = filepath.Join(a.ResolveDir, p)
+			case isPath:
 			case packagePath.MatchString(a.Path) && path.Clean(a.Path) == a.Path:
 				return next, nil // a package: one of the closed set, or the second plugin's error
 			default:
 				return next, notJudged("%q is not a file of the project, $lib or a package by its name, and "+notJudgedText, a.Path)
 			}
 			if !b.inside(p) {
-				return next, outsideProject(a.Path)
+				return next, b.refuse(a)
 			}
 			file, suffix, byName := findFile(p, b.inside)
 			if _, err := os.Lstat(filepath.Join(p, "package.json")); err == nil && !byName {
@@ -149,13 +252,13 @@ func (b *builder) confine() api.Plugin {
 				return next, fmt.Errorf("could not find %q", a.Path)
 			}
 			if !b.inside(file) {
-				return next, outsideProject(a.Path)
+				return next, b.refuse(a)
 			}
 			return api.OnResolveResult{Path: file, Suffix: suffix}, nil
 		})
 		pb.OnLoad(api.OnLoadOptions{Filter: `.*`, Namespace: "file"}, func(a api.OnLoadArgs) (api.OnLoadResult, error) {
 			if !b.inside(a.Path) {
-				return api.OnLoadResult{}, outsideProject("an import")
+				return api.OnLoadResult{}, unnamedOutside()
 			}
 			if within(b.packs, a.Path) || strings.HasSuffix(a.Path, ".mimic.json") || svelteFile.MatchString(a.Path) {
 				return api.OnLoadResult{}, nil // the bundler, or the second plugin, reads it
@@ -184,27 +287,13 @@ var packagePath = regexp.MustCompile(`^[A-Za-z0-9@][A-Za-z0-9@._/-]*$`)
 // The bundler's own parser says which do not.
 func (b *builder) searches(file, text string) error {
 	if !b.opts.Confined {
+		return b.patternsOut(file, text)
+	}
+	loader, script := scriptLoader(file)
+	if !script {
 		return nil
 	}
-	loader := api.LoaderJS
-	switch ext := filepath.Ext(file); ext {
-	case "", ".js", ".mjs", ".cjs", ".svelte":
-	case ".jsx":
-		loader = api.LoaderJSX
-	case ".ts", ".mts", ".cts":
-		loader = api.LoaderTS
-	case ".tsx":
-		loader = api.LoaderTSX
-	default:
-		return nil // no script
-	}
-	if strings.HasSuffix(file, ".svelte.ts") {
-		loader = api.LoaderJS // compiled
-	}
-	// Only with a format does the parser look at require.
-	r := api.Transform(text, api.TransformOptions{Loader: loader, Format: api.FormatESModule, Target: bundleTarget, Define: bundleDefine,
-		MinifySyntax: b.opts.Minify, TsconfigRaw: "{}", LogLevel: api.LogLevelSilent, LogLimit: -1,
-		LogOverride: map[string]api.LogLevel{"unsupported-dynamic-import": api.LogLevelWarning, "unsupported-require-call": api.LogLevelWarning}})
+	r := b.parse(text, loader)
 	for i, m := range append(r.Errors, r.Warnings...) {
 		at := ""
 		if m.Location != nil && !strings.Contains(file, ".svelte") { // those are compiled: not the file's own lines
@@ -213,18 +302,90 @@ func (b *builder) searches(file, text string) error {
 		switch {
 		case i < len(r.Errors):
 			return fmt.Errorf("%s%s", at, m.Text)
-		case (m.ID == "unsupported-dynamic-import" || m.ID == "unsupported-require-call") && strings.Contains(m.Text, "not a string literal"):
+		case computed(m):
 			return notJudged("%simport() or require() of something that is not a plain string: "+notJudgedText+" (import.meta.glob finds files by a pattern)", at)
 		}
 	}
 	return nil
 }
 
-// notOurs reports whether a confined build must not say what is in a file: the
-// bundler looks for a package.json above naut's packages too, up to the root,
-// where the project has no say and the user's files are.
+// scriptLoader is how the bundler reads a file of the project that is a
+// script; a .svelte.ts is compiled by then.
+func scriptLoader(file string) (loader api.Loader, script bool) {
+	if strings.HasSuffix(file, ".svelte.ts") {
+		return api.LoaderJS, true
+	}
+	switch filepath.Ext(file) {
+	case "", ".js", ".mjs", ".cjs", ".svelte":
+		return api.LoaderJS, true
+	case ".jsx":
+		return api.LoaderJSX, true
+	case ".ts", ".mts", ".cts":
+		return api.LoaderTS, true
+	case ".tsx":
+		return api.LoaderTSX, true
+	}
+	return 0, false
+}
+
+// parse has the bundler's parser say which import() and require() of text are
+// not of a plain string (computed). Only with a format does it look at require.
+func (b *builder) parse(text string, loader api.Loader) api.TransformResult {
+	return api.Transform(text, api.TransformOptions{Loader: loader, Format: api.FormatESModule, Target: bundleTarget, Define: bundleDefine,
+		MinifySyntax: b.opts.Minify, TsconfigRaw: "{}", LogLevel: api.LogLevelSilent, LogLimit: -1,
+		LogOverride: map[string]api.LogLevel{"unsupported-dynamic-import": api.LogLevelWarning, "unsupported-require-call": api.LogLevelWarning}})
+}
+
+func computed(m api.Message) bool {
+	return (m.ID == "unsupported-dynamic-import" || m.ID == "unsupported-require-call") && strings.Contains(m.Text, "not a string literal")
+}
+
+// patternStart is the start of a computed import() or require() as the
+// bundler prints it, and the plain text its path begins with.
+var patternStart = regexp.MustCompile("(?s)^(?:import|require)\\((?:\\s|/\\*.*?\\*/|//[^\n]*\n)*[\"'`](\\.\\.?/[^\"'`$\\\\]*)")
+
+// patternsOut refuses a source that asks for files by a pattern which starts
+// outside the project. The bundler asks no plugin about a pattern, so it is
+// judged here, by the source; each file it finds is judged as it is loaded.
+func (b *builder) patternsOut(file, text string) error {
+	if !b.opts.OwnFiles {
+		return nil
+	}
+	loader, script := scriptLoader(file)
+	if !script {
+		return nil
+	}
+	r := b.parse(text, loader)
+	if len(r.Errors) > 0 || !slices.ContainsFunc(r.Warnings, computed) {
+		return nil // a mistake is the bundler's to report
+	}
+	// Once more, on what the parser printed: comments and escapes are gone, and
+	// each branch of a choice is an import of its own.
+	text = string(r.Code)
+	lines := strings.SplitAfter(text, "\n")
+	for _, m := range b.parse(text, api.LoaderJS).Warnings {
+		if !computed(m) || m.Location == nil || m.Location.Line > len(lines) {
+			continue
+		}
+		rest := strings.Join(lines[m.Location.Line-1:], "")
+		at := patternStart.FindStringSubmatch(rest[min(m.Location.Column, len(rest)):])
+		if at == nil {
+			continue
+		}
+		start := at[1][:strings.LastIndexByte(at[1], '/')+1]
+		if !b.inside(filepath.Join(filepath.Dir(file), filepath.FromSlash(start))) {
+			return outsideProject(start)
+		}
+	}
+	return nil
+}
+
+// notOurs reports whether the build must not say what is in a file: the
+// bundler looks for a package.json above the project and naut's packages too,
+// up to the root, where the project has no say and the user's files are, and
+// one in the project may be a link there.
 func (b *builder) notOurs(p string) bool {
-	return b.opts.Confined && filepath.IsAbs(p) && !within(b.opts.Project, p) && !within(b.packs, p)
+	return b.opts.ownFiles() && filepath.IsAbs(p) && (!b.opts.holds(p) && !within(b.packs, p) || linkedOut(p, b.inside))
 }
 
 // svelteFile is what the second plugin compiles.
