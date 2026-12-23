@@ -34,7 +34,7 @@ Exit 0 when there are no errors, 1 when there is at least one.
   "warnings": 0,
   "infos": 0,
   "render": "no-hmi",
-  "render_pages": 3,
+  "render_pages": 0,
   "render_skipped": [],
   "silenced": [],
   "diagnostics": [
