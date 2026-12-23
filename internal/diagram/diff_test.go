@@ -111,6 +111,8 @@ func TestDiff(t *testing.T) {
 
 		{"pin order", "f.ld", fb(pins), fb(swap(pins, "x : BOOL;\n  w : INT;", "w : INT;\n  x : BOOL;")),
 			[]string{"var x moved @F"}},
+		{"a program's inputs have no order", "p.ld", swap(base, "VAR\n", "VAR_INPUT\n"),
+			swap(swap(base, "VAR\n", "VAR_INPUT\n"), "a : BOOL;\n  b : BOOL;", "b : BOOL;\n  a : BOOL;"), nil},
 		{"pin type", "f.ld", fb(pins), fb(swap(pins, "w : INT", "w : DINT")), []string{"var w changed [type] @F"}},
 
 		{"rung inserted", "p.ld", base, swap(base, rungR, "  RUNG n\n    a ( c )\n"+rungR), []string{"rung n added"}},
@@ -124,7 +126,7 @@ func TestDiff(t *testing.T) {
 		{"unnamed edited", "p.ld", unnamed("a ( b )", "b ( c )"), unnamed("a ( b )", "/b ( c )"),
 			[]string{"rung #2 changed [elements]"}},
 		{"unnamed swapped", "p.ld", unnamed("a ( b )", "b ( c )"), unnamed("b ( c )", "a ( b )"), []string{"rung #2 moved"}},
-		{"edge contact moved down the file", "p.ld", unnamed("P(a) ( b )"), "\n\n" + unnamed("P(a) ( b )"), nil},
+		{"edge contact moved down the file", "p.ld", unnamed("+a ( b )"), "\n\n" + unnamed("+a ( b )"), nil},
 
 		{"free comment added", "p.ld", base, swap(base, rungS, "  // pumps\n"+rungS), []string{"comment pumps added"}},
 		{"free comment removed", "p.ld", swap(base, rungS, "  // pumps\n"+rungS), base, []string{"comment pumps removed"}},
@@ -188,6 +190,24 @@ func TestDiffVerbatimRung(t *testing.T) {
 	got := diffLines(t, "p.ld", rung("XIC(a)JSR(x,0);"), rung("XIC(a)JSR(y,0);"))
 	if fmt.Sprint(got) != "[rung r changed [verbatim]]" {
 		t.Errorf("%q", got)
+	}
+}
+
+// The statements of an FBD are compared in the order a scan runs them,
+// not the order they are written.
+func TestDiffFBDRunOrder(t *testing.T) {
+	// A call runs before the call that reads it, wherever it is written.
+	first := "  t1 : TON(IN := a, PT := T#1s)\n"
+	second := "  t2 : TON(IN := t1.Q, PT := T#1s)\n"
+	if got := diffLines(t, "d.fbd", fbdProg(first+second+"  x := t2.Q;"), fbdProg(second+first+"  x := t2.Q;")); len(got) != 0 {
+		t.Errorf("calls written the other way round: %q", got)
+	}
+	// Moving a statement into the network above runs it sooner.
+	got := diffLines(t, "d.fbd",
+		fbdProg("  NETWORK\n  x := a;\n  NETWORK\n  y := b;\n  z := a;"),
+		fbdProg("  NETWORK\n  x := a;\n  z := a;\n  NETWORK\n  y := b;"))
+	if len(got) != 1 || !strings.HasSuffix(got[0], " moved") {
+		t.Errorf("across networks: %q", got)
 	}
 }
 
