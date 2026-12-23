@@ -94,6 +94,7 @@ type browser struct {
 	next    int
 	pending map[int]chan message
 	events  map[string]func(message) // by session id
+	worlds  map[string]int           // by session id: naut's isolated world (world.go)
 	closed  chan struct{}
 	err     error
 }
@@ -296,8 +297,13 @@ func (b *browser) read() {
 				delete(b.pending, m.ID)
 				ch <- m
 			}
-		} else if f := b.events[m.SessionID]; f != nil {
-			f(m)
+		} else {
+			if m.Method == "Runtime.executionContextsCleared" {
+				delete(b.worlds, m.SessionID)
+			}
+			if f := b.events[m.SessionID]; f != nil {
+				f(m)
+			}
 		}
 		b.mu.Unlock()
 	}
