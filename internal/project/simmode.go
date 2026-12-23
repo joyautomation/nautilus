@@ -77,9 +77,9 @@ const (
 func (r SimReplaced) String() string {
 	switch r.Action {
 	case SimActionSimulated:
-		return fmt.Sprintf("driver %s (%s) is simulated: its inputs hold their init: values and its __Online tags read TRUE; its own settings are not checked here", r.Name, r.Type)
+		return fmt.Sprintf("driver %q (%s) is simulated: its inputs hold their init: values and its __Online tags read TRUE; its own settings are not checked here", r.Name, r.Type)
 	case SimActionOffline:
-		return fmt.Sprintf("channel %s (%s) reaches no peer: its READ and WRITE blocks report STATUS -2", r.Name, r.Type)
+		return fmt.Sprintf("channel %q (%s) reaches no peer: its READ and WRITE blocks report STATUS -2", r.Name, r.Type)
 	case SimActionState:
 		return r.Key + ": the path is not used: naut keeps this only where the person who starts it says"
 	}

@@ -269,8 +269,11 @@ What a controller that stays up adds:
 - **It says what it is.** Each replaced item is a line on stderr, the banner says
   `sim-only`, and every response that naut's handlers give has the header `Naut-Sim-Only: 1`. (A
   request that is not valid HTTP is answered before it gets to them.)
-- **Names in the project cannot steer your terminal**: naut leaves control characters
-  out of everything it prints in this mode, and `naut check --sim-only` does too.
+- **Names in the project cannot steer your terminal** or make a line of their own. What
+  naut prints of the project in this mode has line ends, control characters and marks that
+  turn text around as escapes (`\n`, `\x1b`, `\u202e`), so a message of several lines is one
+  line here. `naut check --sim-only` does the same; its `--json` has them as JSON escapes,
+  which a parser reads back as the text they were.
 - A screen that is not judged in this mode is not shown: the built-in dashboard is at
   `/` instead, and stderr says why.
 

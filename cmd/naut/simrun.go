@@ -29,19 +29,19 @@ var simStateDir string
 func enterSimRun(fset *flag.FlagSet, manifest, stateDir string) (code int, done func(), ok bool) {
 	dir, problems, err := openSimOnly(fset, manifest)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "naut run: --sim-only %v\n", err)
+		fprintf(os.Stderr, "naut run: --sim-only %v\n", err)
 		return 2, nil, false
 	}
 	for _, p := range problems {
-		fmt.Fprintf(os.Stderr, "naut run: %s: %s\n", filepath.Join(dir, filepath.FromSlash(p.File)), p.Msg)
+		fprintf(os.Stderr, "naut run: %s: %s\n", filepath.Join(dir, filepath.FromSlash(p.File)), p.Msg)
 	}
 	if len(problems) > 0 {
-		fmt.Fprintln(os.Stderr, "naut run: nothing was started: sim-only reads nothing from a project that leads out of itself")
+		fprintln(os.Stderr, "naut run: nothing was started: sim-only reads nothing from a project that leads out of itself")
 		return 1, nil, false
 	}
 	sd, done, err := makeSimState(stateDir, dir)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "naut run: --state-dir:", err)
+		fprintln(os.Stderr, "naut run: --state-dir:", err)
 		return 2, nil, false
 	}
 	simStateDir = sd
@@ -49,9 +49,9 @@ func enterSimRun(fset *flag.FlagSet, manifest, stateDir string) (code int, done 
 	if stateDir == "" {
 		kept = ", removed at the end: --state-dir names one that stays"
 	}
-	fmt.Fprintf(os.Stderr, "sim-only: the controller's state is in %s%s\n", sd, kept)
+	fprintf(os.Stderr, "sim-only: the controller's state is in %s%s\n", sd, kept)
 	if st, err := os.Stat(sd); err == nil && goruntime.GOOS != "windows" && st.Mode().Perm()&0o077 != 0 {
-		fmt.Fprintf(os.Stderr, "sim-only: warning: other users of this machine have access to %s (mode %04o); chmod 700 makes it yours alone\n", sd, st.Mode().Perm())
+		fprintf(os.Stderr, "sim-only: warning: other users of this machine have access to %s (mode %04o); chmod 700 makes it yours alone\n", sd, uint32(st.Mode().Perm()))
 	}
 	return 0, done, true
 }
@@ -193,7 +193,7 @@ func simProject(proj *project.Project, stderr io.Writer) {
 	a.Path = filepath.Join(simStateDir, "audit")
 	proj.Audit = &a
 	for _, r := range proj.SimReplaced {
-		fmt.Fprintln(stderr, "sim-only:", r)
+		fprintln(stderr, "sim-only:", r)
 	}
 }
 
@@ -210,7 +210,7 @@ func simAuth(sopts *server.Options, proj *project.Project, getenv func(string) s
 	}
 	for _, name := range missing {
 		r := project.SimReplaced{Key: "auth.service-tokens." + name, Action: project.SimActionOff}
-		fmt.Fprintf(stderr, "sim-only: %s: %s is not set\n", r, serviceTokenEnv(name))
+		fprintf(stderr, "sim-only: %s: %s is not set\n", r, serviceTokenEnv(name))
 	}
 	sopts.Auth, sopts.ServiceTokens = proj.Auth, secrets
 	return nil

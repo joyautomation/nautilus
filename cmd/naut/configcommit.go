@@ -62,7 +62,7 @@ func inGitWorktree(dir string) bool {
 	}
 	g, err := vcs.Open(dir, nil)
 	if err != nil && !vcs.NothingThere(err) {
-		fmt.Fprintln(os.Stderr, "naut: changes cannot be saved as commits:", err)
+		fprintln(os.Stderr, "naut: changes cannot be saved as commits:", err)
 	}
 	if err != nil {
 		return false

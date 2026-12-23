@@ -198,14 +198,14 @@ func emit(d Diag) {
 		chk.diags = append(chk.diags, cd)
 		return
 	}
-	fmt.Fprintln(chk.out, d.Text())
+	fprintln(chk.out, d.Text())
 }
 
 // say prints a line that is not a diagnostic (the per-file counts and the
 // summary): text mode only.
 func say(format string, a ...any) {
 	if !chk.json {
-		fmt.Fprint(chk.out, fmt.Sprintf(format, a...))
+		fprintf(chk.out, format, a...)
 	}
 }
 

@@ -76,7 +76,7 @@ func (h *consoleHandler) Handle(_ context.Context, r slog.Record) error {
 	if r.Level >= slog.LevelWarn {
 		words = append(words, r.Level.String())
 	}
-	words = append(words, strings.Fields(r.Message)...)
+	words = append(words, strings.Fields(inSim(r.Message))...)
 	words = append(words, h.attrs...)
 	r.Attrs(func(a slog.Attr) bool {
 		words = appendAttr(words, h.group, a)
@@ -126,6 +126,9 @@ func appendAttr(words []string, group string, a slog.Attr) []string {
 		return words
 	}
 	v := a.Value.String()
+	if s := inSim(v); s != v {
+		return append(words, group+a.Key+"="+strconv.Quote(v))
+	}
 	if v == "" || strings.ContainsAny(v, " \t\n\"=") {
 		v = strconv.Quote(v)
 	}

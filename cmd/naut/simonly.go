@@ -34,12 +34,12 @@ func enterSimOnly(fset *flag.FlagSet, manifest string) (code int, ok bool) {
 	render := false
 	fset.Visit(func(f *flag.Flag) { render = render || f.Name == "render" && f.Value.String() == "true" })
 	if render {
-		fmt.Fprintln(os.Stderr, "naut check: --sim-only starts no browser: leave --render out")
+		fprintln(os.Stderr, "naut check: --sim-only starts no browser: leave --render out")
 		return 2, false
 	}
 	dir, problems, err := openSimOnly(fset, manifest)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "naut check: --sim-only %v\n", err)
+		fprintf(os.Stderr, "naut check: --sim-only %v\n", err)
 		return 2, false
 	}
 	renderScreens = false

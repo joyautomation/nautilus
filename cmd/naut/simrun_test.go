@@ -300,7 +300,7 @@ drivers:
 	if strings.Contains(said+p.banner, simMarker) {
 		t.Errorf("a file from outside is in the output:\n%s", said)
 	}
-	for _, w := range []string{"driver a (eip) is simulated", "channel press (cip) reaches no peer", "redundancy has no effect", "server.addr has no effect", "tasks[0].cpu has no effect",
+	for _, w := range []string{"driver \"a\" (eip) is simulated", "channel \"press\" (cip) reaches no peer", "redundancy has no effect", "server.addr has no effect", "tasks[0].cpu has no effect",
 		"auth.service-tokens.ci has no effect: NAUTILUS_TOKEN_CI is not set"} {
 		if !strings.Contains(said, "sim-only: "+w) {
 			t.Errorf("not said: %s\n%s", w, said)

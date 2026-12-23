@@ -141,7 +141,7 @@ func buildHMIForRun(proj *project.Project, dir string, stderr io.Writer) string 
 	src := hmiSource(proj)
 	if src != "" {
 		if n := slowBoxNotice(hmiArch); n != "" {
-			fmt.Fprintln(stderr, n)
+			fprintln(stderr, n)
 		}
 	}
 	res, err := buildHMI(proj, dir)
@@ -150,7 +150,7 @@ func buildHMIForRun(proj *project.Project, dir string, stderr io.Writer) string 
 		if hmiNotJudged(err) {
 			why = "is not judged in sim-only"
 		}
-		fmt.Fprintf(stderr, "naut run: hmi: %s %s, so the built-in dashboard has \"/\":\n", src, why)
+		fprintf(stderr, "naut run: hmi: %s %s, so the built-in dashboard has \"/\":\n", src, why)
 		printBuildError(stderr, "  ", err)
 		if refusedOutside(err) {
 			proj.Server.HMINotice = "This project's screens are not shown: they use a file outside the project, and naut refused to build them. " +
@@ -252,7 +252,7 @@ func serveFinished(proj *project.Project, dir string, stderr io.Writer) {
 		}
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "naut run: %v\n", err)
+		fprintf(stderr, "naut run: %v\n", err)
 		proj.Server.HMINotice = "This project's screens are not shown: naut refused to serve them. " +
 			"This is the built-in dashboard. What naut printed when it started says why and what to do."
 		hmi = nil
@@ -279,24 +279,24 @@ func printBuildError(w io.Writer, indent string, err error) {
 	var be *hmibuild.Error
 	if errors.As(err, &be) {
 		for _, m := range be.Messages {
-			fmt.Fprintln(w, indent+m)
+			fprintln(w, indent+m)
 		}
 		if refusedOutside(err) && !project.SimOnly() {
-			fmt.Fprintln(w, indent+"to fix it: "+hmiSharedHint)
+			fprintln(w, indent+"to fix it: "+hmiSharedHint)
 		}
 		return
 	}
-	fmt.Fprintln(w, indent+err.Error())
+	fprintln(w, indent+err.Error())
 }
 
 func printBuildWarnings(w io.Writer, prefix string, warnings []string) {
 	const show = 5
 	for i, m := range warnings {
 		if i == show {
-			fmt.Fprintf(w, "%s(and %d more warnings: naut hmi build lists them)\n", prefix, len(warnings)-show)
+			fprintf(w, "%s(and %d more warnings: naut hmi build lists them)\n", prefix, len(warnings)-show)
 			return
 		}
-		fmt.Fprintln(w, prefix+"warning: "+m)
+		fprintln(w, prefix+"warning: "+m)
 	}
 }
 
@@ -338,45 +338,45 @@ func runHMI(args []string) int {
 	}
 	proj, err := project.Load(os.DirFS(dir), project.ManifestName)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "naut hmi build:", err)
+		fprintln(os.Stderr, "naut hmi build:", err)
 		return 1
 	}
 	src := hmiSource(proj)
 	if src == "" {
 		switch {
 		case proj.HMIDir != "":
-			fmt.Fprintf(os.Stderr, "naut hmi build: server.hmi (%s) is an HMI built elsewhere (no src/routes beside it); naut serves it as it is\n", proj.HMIDir)
+			fprintf(os.Stderr, "naut hmi build: server.hmi (%s) is an HMI built elsewhere (no src/routes beside it); naut serves it as it is\n", proj.HMIDir)
 		default:
-			fmt.Fprintln(os.Stderr, "naut hmi build: nothing to build: no server.hmi app, no *.mimic.json and no plant model equipment in the project")
+			fprintln(os.Stderr, "naut hmi build: nothing to build: no server.hmi app, no *.mimic.json and no plant model equipment in the project")
 		}
 		return 1
 	}
 	res, err := buildHMI(proj, dir)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "naut hmi build: %s didn't build:\n", src)
+		fprintf(os.Stderr, "naut hmi build: %s didn't build:\n", src)
 		printBuildError(os.Stderr, "  ", err)
 		return 1
 	}
 	for _, w := range res.Warnings {
-		fmt.Fprintln(os.Stderr, "warning: "+w)
+		fprintln(os.Stderr, "warning: "+w)
 	}
 	hidden := res.HiddenPages()
 	for _, h := range hidden {
-		fmt.Fprintln(os.Stderr, "error: "+hiddenPageText(h))
+		fprintln(os.Stderr, "error: "+hiddenPageText(h))
 	}
 	// What naut check says about the screens' bindings, controls and pipes,
 	// at the same level (#1568: check named a binding to an undeclared tag,
 	// this said 0 warnings).
 	_, merrs, mwarns := proj.CheckMimics(os.DirFS(dir), true)
 	for _, m := range merrs {
-		fmt.Fprintln(os.Stderr, "error: "+m)
+		fprintln(os.Stderr, "error: "+m)
 	}
 	for _, m := range mwarns {
-		fmt.Fprintln(os.Stderr, "warning: "+m)
+		fprintln(os.Stderr, "warning: "+m)
 	}
 	if *out != "" {
 		if err := writeBuiltFiles(*out, res.Files); err != nil {
-			fmt.Fprintln(os.Stderr, "naut hmi build:", err)
+			fprintln(os.Stderr, "naut hmi build:", err)
 			return 1
 		}
 	}
