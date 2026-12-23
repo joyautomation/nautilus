@@ -62,6 +62,7 @@ hmi/build-failed
 hmi/empty-package-json
 hmi/error
 hmi/not-rendered
+hmi/outside-project
 hmi/render-blocked
 hmi/render-error
 hmi/render-failed

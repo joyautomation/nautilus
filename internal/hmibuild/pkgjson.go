@@ -117,6 +117,9 @@ func withProjectPackageJSON(o Options, build func(Options) (*Result, error)) (*R
 	if dir == "" {
 		return build(o)
 	}
+	if linkedOut(filepath.Join(dir, "package.json"), func(p string) bool { return o.inside(p, "") }) {
+		return build(o) // not the project's to quote; the bundler's own word on it is not shown
+	}
 	switch state, msg := packageJSON(dir); state {
 	case "invalid":
 		return nil, &Error{Messages: []string{msg}}

@@ -49,11 +49,15 @@ func buildHMI(proj *project.Project, dir string) (*hmibuild.Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	opts := hmibuild.Options{Project: abs, Title: proj.Name, Minify: true, Checkout: proj.Checkout != nil, Confined: project.SimOnly()}
+	opts := hmibuild.Options{Project: abs, Title: proj.Name, Minify: true, Checkout: proj.Checkout != nil, OwnFiles: true, Confined: project.SimOnly()}
+	if opts.Shared, err = hmiShared(os.Getenv(hmiSharedEnv)); err != nil {
+		return nil, err
+	}
 	opts.Assets, opts.Areas = assetpages.For(proj.Plant, proj.Devices().DevicePoints(), proj.AssetSignals())
 	if proj.PWA != nil || proj.PWAIcon != nil {
 		opts.PWA = &hmibuild.PWA{Icon: proj.PWAIcon}
 		if c := proj.PWA; c != nil {
+			opts.PWA.IconFile = c.Icon
 			opts.PWA.Name, opts.PWA.ShortName, opts.PWA.ThemeColor = c.Name, c.ShortName, c.ThemeColor
 		}
 	}
@@ -61,6 +65,49 @@ func buildHMI(proj *project.Project, dir string) (*hmibuild.Result, error) {
 		opts.App = filepath.Join(abs, filepath.FromSlash(proj.HMIApp))
 	}
 	return hmibuild.Build(opts)
+}
+
+// hmiSharedEnv names directories outside the project whose files its screens
+// may use, for a repository where projects share code. The person who starts
+// naut sets it: the manifest has no key for it, since a project would then
+// give itself the permission. --sim-only ignores it.
+const hmiSharedEnv = "NAUT_HMI_SHARED"
+
+const hmiSharedHint = "move the file into the project, or name its directory in " + hmiSharedEnv + " when you start naut"
+
+// hmiShared is the directories v lists, as PATH does.
+func hmiShared(v string) ([]string, error) {
+	if project.SimOnly() {
+		return nil, nil
+	}
+	var out []string
+	for _, d := range filepath.SplitList(v) {
+		if d == "" {
+			continue
+		}
+		abs, err := filepath.Abs(d)
+		if err != nil {
+			return nil, err
+		}
+		if st, err := os.Stat(abs); err != nil || !st.IsDir() {
+			return nil, fmt.Errorf("%s: %s is not a directory", hmiSharedEnv, d)
+		}
+		out = append(out, abs)
+	}
+	return out, nil
+}
+
+// refusedOutside reports whether err refuses a file outside the project.
+func refusedOutside(err error) bool {
+	var be *hmibuild.Error
+	if errors.As(err, &be) {
+		for i := range be.Messages {
+			if be.Kind(i) == hmibuild.Outside {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // hmiArch is the architecture naut is running on (a variable so a test can say another).
@@ -96,6 +143,10 @@ func buildHMIForRun(proj *project.Project, dir string, stderr io.Writer) string 
 	if err != nil {
 		fmt.Fprintf(stderr, "naut run: hmi: %s didn't build, so the built-in dashboard has \"/\":\n", src)
 		printBuildError(stderr, "  ", err)
+		if refusedOutside(err) {
+			proj.Server.HMINotice = "This project's screens are not shown: they use a file outside the project, and naut refused to build them. " +
+				"This is the built-in dashboard. What naut printed when it started names the file and what to do."
+		}
 		return ""
 	}
 	if res == nil {
@@ -111,6 +162,9 @@ func printBuildError(w io.Writer, indent string, err error) {
 	if errors.As(err, &be) {
 		for _, m := range be.Messages {
 			fmt.Fprintln(w, indent+m)
+		}
+		if refusedOutside(err) && !project.SimOnly() {
+			fmt.Fprintln(w, indent+"to fix it: "+hmiSharedHint)
 		}
 		return
 	}

@@ -20,6 +20,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -77,6 +78,15 @@ type Options struct {
 	// path or over a link, fails the build by name, and so does one in a .git
 	// (confined.go).
 	Confined bool
+	// OwnFiles refuses the same files, and otherwise builds all that a build
+	// without it does: an import() of a pattern, a directory whose
+	// package.json names its file. The bundler may still open a package.json
+	// above the project to find its way; nothing of one is shown. Project
+	// must be set. Confined implies it.
+	OwnFiles bool
+	// Shared are directories (absolute) outside the project whose files an
+	// OwnFiles build may use too. A Confined build has none.
+	Shared []string
 }
 
 // Result is a built app: its files, by slash path from the app's root.
@@ -144,9 +154,15 @@ func build(o Options) (*Result, error) {
 		return nil, err
 	}
 	b := &builder{opts: o, packs: root, comp: comp}
+	if o.App != "" && !b.inside(o.App) {
+		return nil, outsideError(b.rel(o.App))
+	}
+	if o.PWA != nil && o.PWA.IconFile != "" && linkedOut(filepath.Join(o.Project, filepath.FromSlash(o.PWA.IconFile)), b.inside) {
+		return nil, outsideError(o.PWA.IconFile)
+	}
 	var app *appSource
 	if o.App != "" {
-		app, err = scanApp(o.App)
+		app, err = scanApp(o.App, b.inside)
 		if err == nil {
 			// the components page under the app's root layout, if it has one
 			proj := o.Project
@@ -159,19 +175,21 @@ func build(o Options) (*Result, error) {
 					root = []int{i}
 				}
 			}
-			app.addComponentsPage(proj, root)
+			app.addComponentsPage(proj, root, b.inside)
 		}
 	} else {
-		app, err = defaultApp(o.Project, o.Title, o.Assets, o.Areas, o.Checkout)
+		app, err = defaultApp(o.Project, o.Title, o.Assets, o.Areas, o.Checkout, b.inside)
 	}
 	if err != nil {
 		return nil, err
 	}
 	b.app = app
-	if o.Project != "" {
-		b.sidecars = sidecarPorts(o.Project)
-	} else {
-		b.sidecars = sidecarPorts(app.dir)
+	sidecarsIn := o.Project
+	if sidecarsIn == "" {
+		sidecarsIn = app.dir
+	}
+	if b.sidecars, err = sidecarPorts(sidecarsIn, b.inside); err != nil {
+		return nil, err
 	}
 	res, err := b.bundle()
 	if err != nil {
@@ -294,6 +312,9 @@ func (b *builder) svelteFile(file string, module, ts bool) (string, error) {
 func (b *builder) plugins() []api.Plugin {
 	if b.opts.Confined {
 		return []api.Plugin{b.confine(), b.plugin()}
+	}
+	if b.opts.OwnFiles {
+		return []api.Plugin{b.own(), b.plugin()}
 	}
 	return []api.Plugin{b.plugin()}
 }
@@ -438,16 +459,20 @@ func (b *builder) bundle() (*Result, error) {
 	r := api.Build(opts)
 	if len(r.Errors) > 0 {
 		e := &Error{kinds: map[int]Kind{}}
-		for i, m := range r.Errors {
+		for _, m := range r.Errors {
 			text, kind := b.message(m), Wrong
 			if err, ok := m.Detail.(error); ok {
 				kind = kindOf(err)
+			}
+			if kind == Outside && slices.Contains(e.Messages, text) {
+				continue // one import, a pattern, refused for each file it finds
 			}
 			if kind == Wrong && m.Location != nil && b.ofAPackage(b.abs(m.Location.File)) {
 				text += " (in a package of the project's own node_modules: " + notJudgedText + ")"
 				kind = NotJudged
 			}
-			e.Messages, e.kinds[i] = append(e.Messages, text), kind
+			e.kinds[len(e.Messages)] = kind
+			e.Messages = append(e.Messages, text)
 		}
 		return nil, e
 	}
@@ -528,7 +553,10 @@ func (b *builder) message(m api.Message) string {
 	}
 	file := b.abs(m.Location.File)
 	if b.notOurs(file) {
-		return fmt.Sprintf("%s: the bundler reads this on its way to naut's packages and cannot use it; it is not the project's, so no more is said here", file)
+		return fmt.Sprintf("%s: the bundler reads this on its way to a package or a file and cannot use it; it is not the project's, so no more is said here", b.rel(file))
+	}
+	if l := m.Location; text == anImport+" "+outsideText && l.Length > 0 && l.Column+l.Length <= len(l.LineText) {
+		text = l.LineText[l.Column:l.Column+l.Length] + " " + outsideText // as the page has it
 	}
 	if at := strings.Index(text, " files: "); b.opts.Confined && at > 0 && strings.HasPrefix(text, "No loader is configured for ") {
 		// the bundler's own name for the file, from its working directory: say

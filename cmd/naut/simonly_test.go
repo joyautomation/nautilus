@@ -33,8 +33,13 @@ func TestSimOnlyChild(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &args); err != nil {
 		t.Fatal(err)
 	}
-	if args[0] == "run" {
+	switch args[0] {
+	case "run":
 		os.Exit(runRun(args[1:]))
+	case "build":
+		os.Exit(runBuild(args[1:]))
+	case "hmi":
+		os.Exit(runHMI(args[1:]))
 	}
 	os.Exit(runCheck(args[1:]))
 }
@@ -184,7 +189,7 @@ func TestSimOnlyReadsNothingOutside(t *testing.T) {
 			"manifest/load", false},
 		"a manifest above": {"../nautilus.yaml", map[string]string{"sim.yaml": simYAML, "p.st": simST}, []string{"-m", "sim.yaml"}, "", true},
 		"a page's import": {"x.js", map[string]string{"nautilus.yaml": simYAML + "server: {hmi: hmi}\n", "p.st": simST,
-			"hmi/src/routes/+page.svelte": "<script>import x from '../../../../out/x.js'; console.log(x)</script>\n"}, nil, "sim/outside-project", true},
+			"hmi/src/routes/+page.svelte": "<script>import x from '../../../../out/x.js'; console.log(x)</script>\n"}, nil, "sim/outside-project", false}, // no check does (hmi_outside_test.go)
 		"a driver's password file": {"pw", map[string]string{"nautilus.yaml": simYAML + "drivers: [{type: siemens, name: plc, host: 192.0.2.1, username: u, password-file: 'OUT/pw', manifest: m.yaml}]\n", "p.st": simST,
 			"m.yaml": "tags: []\n"}, nil, "", true},
 	} {
@@ -570,9 +575,9 @@ func TestSimOnlyBundlerSearchesNothing(t *testing.T) {
 		"a package.json's main":      {script: `import x from "./d"; console.log(x)`, warn: notJudged, files: map[string]string{"hmi/src/routes/d/package.json": `{"main": "../../../../../out/nothere.js"}`}},
 		"a package.json's browser map": {script: `import x from "./x.js"; console.log(x)`,
 			files: map[string]string{"hmi/src/routes/x.js": "export default 1\n", "hmi/package.json": `{"browser": {"./src/routes/x.js": "../../out/x.js"}}`}},
-		"a link by a shorter name": {script: `import x from "../../node_modules/l"; console.log(x)`, err: "sim/outside-project",
+		"a link by a shorter name": {script: `import x from "../../node_modules/l"; console.log(x)`, err: "sim/outside-project", quiet: true,
 			files: map[string]string{"hmi/node_modules/l.js": "-> ../../../out/x.js"}},
-		"a link with a query": {script: `import x from "../../node_modules/l.js?v=1"; console.log(x)`, err: "sim/outside-project",
+		"a link with a query": {script: `import x from "../../node_modules/l.js?v=1"; console.log(x)`, err: "sim/outside-project", quiet: true,
 			files: map[string]string{"hmi/node_modules/l.js": "-> ../../../out/x.js"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -682,7 +687,11 @@ func TestSimOnlyAProjectCannotWriteItsOwnVerdict(t *testing.T) {
 			for f, text := range c.files {
 				simTree(t, proj, map[string]string{"hmi/src/routes/" + f: text})
 			}
-			if r := nautIn(t, proj, nil, "check", "--json", "--render=false", "."); r.code != 1 || r.ids("error") != "hmi/error" || r.ids("warning") != "" {
+			plain := "hmi/error"
+			if c.simOnly == "sim/outside-project" {
+				plain = "hmi/outside-project"
+			}
+			if r := nautIn(t, proj, nil, "check", "--json", "--render=false", "."); r.code != 1 || r.ids("error") != plain || r.ids("warning") != "" {
 				t.Errorf("plain: exit %d, errors %q, warnings %q\n%s%s", r.code, r.ids("error"), r.ids("warning"), r.out, r.errOut)
 			}
 			r := nautIn(t, proj, nil, "check", "--json", "--sim-only", ".")
@@ -704,13 +713,13 @@ func TestSimOnlyAProjectCannotWriteItsOwnVerdict(t *testing.T) {
 	}
 }
 
-// A page that imports from the project's own .git builds in a plain check, as
-// it always has; only sim-only refuses it.
-func TestSimOnlyAloneRefusesGitToAPage(t *testing.T) {
+// A page that imports from the project's own .git is refused in every check,
+// under the ID of the check that ran.
+func TestEveryCheckRefusesGitToAPage(t *testing.T) {
 	dir := t.TempDir()
 	simTree(t, dir, map[string]string{"nautilus.yaml": simYAML + "server: {hmi: hmi}\n", "p.st": simST, ".git/x.js": "export default 1\n",
 		"hmi/src/routes/+page.svelte": "<script>import x from '../../../.git/x.js'; console.log(x)</script>\n"})
-	if r := nautIn(t, dir, nil, "check", "--json", "--render=false", "."); r.code != 0 || r.ids("error") != "" {
+	if r := nautIn(t, dir, nil, "check", "--json", "--render=false", "."); r.code != 1 || r.ids("error") != "hmi/outside-project" || !strings.Contains(r.out, ".git/x.js") {
 		t.Errorf("plain: exit %d, errors %q\n%s%s", r.code, r.ids("error"), r.out, r.errOut)
 	}
 	r := nautIn(t, dir, nil, "check", "--json", "--sim-only", ".")

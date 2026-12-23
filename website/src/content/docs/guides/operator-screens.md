@@ -414,6 +414,37 @@ A screen imports Svelte, the HMI kit, the 3D kit
 (`@joyautomation/nautilus-hmi-3d`), three and Threlte (`@threlte/core`,
 `@threlte/extras`), which `naut` carries, and the project's own files.
 
+### Files outside the project
+
+The build of the screens reads only the project's files, in `naut check`,
+`naut run`, `naut build` and `naut hmi build` alike. An import, an
+`import.meta.glob`, a `url()`, a drawing, a `static/` file or any other
+file of the screens that lies outside the project (the folder with
+`nautilus.yaml` in it), or in its `.git`, is an error that names it
+(`hmi/outside-project`). A link that leads out counts as outside.
+
+Where projects of one repository share code, keep the shared files inside the
+project, or name their directory when you start naut:
+
+```sh
+NAUT_HMI_SHARED=../shared naut check .
+```
+
+`NAUT_HMI_SHARED` takes several directories, separated as in `PATH`, and a
+relative one is relative to where naut is started. It is for the person who
+starts naut to set, so `nautilus.yaml` has no key for it. Set it for `naut run`
+too, in its service file if it has one: without it naut serves the built-in
+dashboard in place of the screens, and says so there and where it prints. A
+controller made by `naut build` carries its screens built and needs nothing.
+For a project you did not write, use
+[`naut check --sim-only`](/guides/machine-output/#checking-a-project-you-do-not-trust),
+which ignores the variable.
+
+Upgrading: up to v0.24.0, screens could use files outside the project. A
+project whose screens do now fails `naut check` and `naut build`, and `naut run`
+serves the built-in dashboard until the files are moved or
+`NAUT_HMI_SHARED` names their directory.
+
 `naut check` checks every mimic against the project (each tag a binding,
 a label or a control names is declared, each pipe ends on a port its
 equipment has) and builds the screens; `naut hmi build` builds them alone,
