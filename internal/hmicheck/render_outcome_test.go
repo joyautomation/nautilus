@@ -198,6 +198,11 @@ func TestWrongPage(t *testing.T) {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
 	}
+	// On naut's own build, no router means something else answered (#2107).
+	got := wrongPage(probeResult{}, Page{ID: "/signin", Path: "/signin", Built: true})
+	if !strings.HasPrefix(got, "its address /signin does not open the screens") {
+		t.Errorf("built, no router: %q", got)
+	}
 }
 
 // An address of a route with a parameter opens that route, and only that one.

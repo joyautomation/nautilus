@@ -271,7 +271,7 @@ func renderServer(rt *runtime.Runtime, hmi fs.FS) *server.Server {
 func pagesOf(res *hmibuild.Result) []hmicheck.Page {
 	pages := make([]hmicheck.Page, len(res.Pages))
 	for i, id := range res.Pages {
-		pages[i] = hmicheck.Page{ID: id, Path: hmibuild.PagePath(id)}
+		pages[i] = hmicheck.Page{ID: id, Path: hmibuild.PagePath(id), Built: true}
 	}
 	return pages
 }
@@ -309,7 +309,9 @@ func renderHMI(file string, proj *project.Project, res *hmibuild.Result, pages [
 	rr, err := hmicheck.Render(ctx, path, "http://"+ln.Addr().String(), pages, renderExternalOrigins)
 	for _, f := range rr.Findings {
 		if f.Blocked {
-			if !quietBlocked { // check: disable: [hmi/render-blocked]
+			if quietBlocked { // check: disable: [hmi/render-blocked]
+				chk.silence("hmi/render-blocked", f.Page)
+			} else {
 				warns++
 				emit(hmiDiag(file, "hmi/render-blocked", sevWarning, f.String()))
 			}

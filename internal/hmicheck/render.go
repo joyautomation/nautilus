@@ -38,6 +38,10 @@ type Page struct {
 	// of "/assets/[id]"). It is given, never worked out from Path: "/[id]"
 	// fits "/pump station" too, and there it is the wrong page.
 	Route string
+	// Built: naut built the screen, so its router starts at every address
+	// that opens it. An address where it never did opened something else (a
+	// page naut's server answers itself, a static file): the wrong page.
+	Built bool
 }
 
 func (f Finding) String() string {
@@ -466,6 +470,11 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 	mu.Unlock()
 	if w := wrongPage(pr, pg); w != "" {
 		out = append(out, Finding{Page: page, View: v.name, Error: true, Wrong: true, Text: w})
+		if pr.Router == nil {
+			// Not the screens at all (naut's own sign-in or dashboard, a
+			// file): nothing seen there is the page's to fix.
+			return out, nil
+		}
 	}
 	if pr.Blank {
 		f(true, "the page is blank: no text, drawing or control shows")
@@ -610,14 +619,16 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 }
 
 // wrongPage says what the address opened when that was not the page: then
-// what was looked at says nothing about it. "" when it was, or when naut's
-// router is not there to tell.
+// what was looked at says nothing about it. "" when it was, or when the
+// screen is not naut's build, so there is no router to tell.
 func wrongPage(pr probeResult, pg Page) string {
 	r, want := pr.Router, pg.Route
 	if want == "" {
 		want = pg.ID
 	}
 	switch {
+	case r == nil && pg.Built:
+		return fmt.Sprintf("its address %s does not open the screens (naut's own server answers it, or a static file, or the screens' script never started), so the page was not checked and an operator can't open it: rename the page's folder", pg.Path)
 	case r == nil:
 		return ""
 	case r.Entered == nil:
