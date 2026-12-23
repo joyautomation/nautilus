@@ -463,6 +463,12 @@ device they are commanding.
 is a production feature of the controller, not a demo affordance, so every family gets the tab on
 every build.
 
+**A hung task.** A task that stops completing its scan stops writing its values, and they stay on
+screen looking live. Mount `<StuckBanner frame={rt.frame} />` at the top of your page: it names the
+task and the time. A task's locals can also wear the `STALE` badge:
+`<ValueText value={rt.frame?.locals?.Integral as number} {...rt.localStatus('main')} />`. You name the task,
+because the frame does not say which one a local belongs to.
+
 **Write-backs are gated on quality, not on existence.** The `footer` snippet receives `writable` —
 `false` when the value is stale, bad or unpublished, and *`true` while simulated*, because a
 simulated command is still a real command against the simulation. While `simulated`, the footer
@@ -717,6 +723,7 @@ reduced-motion via `data-motion`.
 | `Histogram` | `counts: number[]`, `bucketWidth`, `unit`, `height`, `color` |
 | `NumberField` | `label`, `unit`, `value`, `min`, `max`, `step`, `onsubmit(v)` |
 | `AlarmBanner` | `summary: AlarmSummary`, `now`, `onclick?`, `href?` |
+| `StuckBanner` | `frame` (the latest frame; draws only while `frame.stuck` lists a task) |
 | `AlarmSign` | `priority`, `color?` (the priority's role), `size?` (16), `hollow?` (back to normal, unacknowledged), `ink?` (mark and outline, `var(--surface)`), `title?` |
 | `AlarmTable` | `alarms: AlarmInstance[]`, `sites?`, `now`, `onack(ids,by)`, `onshelve(id,until,by)`, `onunshelve?(id,by)`, `shelveTimes?`, `operator?`, `onselect?(instance)`, `pageSize?`, `confirmAck?` |
 | `AckButton` | `alarms?: AlarmInstance[]`, `ids?` (`['*']` = ack all), `onack(ids,by)`, `label?`, `operator?`, `confirmAck?`, `variant?`, `size?`, `icon?`, `disabled?` |

@@ -15,7 +15,7 @@
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { theme, createAuth, ConfirmDialog, AlarmBanner, AckButton, StatusPill, ThemeSwitch, AccountChip, ReferralBanner } from '@joyautomation/nautilus-hmi';
+	import { theme, createAuth, ConfirmDialog, AlarmBanner, AckButton, StatusPill, ThemeSwitch, AccountChip, ReferralBanner, StuckBanner } from '@joyautomation/nautilus-hmi';
 	import AlarmsPanel from '$lib/AlarmsPanel.svelte';
 	import { rt, alarms } from '$lib/client.svelte';
 
@@ -70,6 +70,7 @@
 		</div>
 	</header>
 	<ReferralBanner />
+	<StuckBanner frame={rt.frame} />
 	<main class="view">
 		{@render children()}
 		<AlarmsPanel bind:open={alarmsOpen} />

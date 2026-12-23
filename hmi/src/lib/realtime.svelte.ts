@@ -13,7 +13,8 @@
 import { emptyDelta, mergeDelta, type DeltaState } from './delta.js';
 import { kitFetch, reportStreamFine, reportStreamTrouble } from './kitfetch.js';
 import { refusalMessage } from './auth.js';
-import type { Quality, TrendPoint } from './types.js';
+import { localStatus, type LocalStatus } from './stuck.js';
+import type { NautilusFrame, Quality, TrendPoint } from './types.js';
 
 export type { Quality, TrendPoint };
 
@@ -269,6 +270,14 @@ export class RealtimeClient<T = unknown> {
 	 */
 	isGood(tag: string): boolean {
 		return this.quality(tag) === 'good';
+	}
+
+	/**
+	 * What to pass `ValueText` for a local of `task`: `stale`, with its age,
+	 * while that task is not completing its scan. See `./stuck.ts`.
+	 */
+	localStatus(task = 'main'): LocalStatus {
+		return localStatus(this.frame as NautilusFrame | null, task);
 	}
 
 	/** Subscribe to frames. Returns an unsubscribe function. */
