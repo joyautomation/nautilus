@@ -30,6 +30,10 @@ import (
 // simSetYAML is simYAML with a tag that may be written.
 const simSetYAML = simYAML + "  - {name: Set, role: state, type: REAL, init: 1.0}\n"
 
+// backstopRefuseEnv has the child's kernel take no filter (backstop_linux_test.go):
+// what naut itself keeps from reaching out is then all there is.
+const backstopRefuseEnv = "NAUT_TEST_BACKSTOP_REFUSE"
+
 // simProc is naut run in a process of its own.
 type simProc struct {
 	t      *testing.T
@@ -173,7 +177,8 @@ func routes(t *testing.T) []string {
 }
 
 // A project with every section that could reach something, aimed at a
-// listener, at files outside and at stub programs, then every route fired.
+// listener, at files outside and at stub programs, then every route fired. The
+// kernel does not help: it would hide a connection that naut tried to make.
 func TestSimRunReachesNothing(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -224,7 +229,7 @@ drivers:
 `),
 	})
 	before := treeState(t, out) + treeState(t, proj) + treeState(t, cwd)
-	p := nautRun(t, cwd, []string{"PATH=" + bin, "SIM_DSN=postgres://u:p@" + at + "/d", "NAUTILUS_TOKEN=starter",
+	p := nautRun(t, cwd, []string{backstopRefuseEnv + "=1", "PATH=" + bin, "SIM_DSN=postgres://u:p@" + at + "/d", "NAUTILUS_TOKEN=starter",
 		"NAUTILUS_HISTORIAN_URL=http://" + at, "NAUTILUS_PEER_TOKEN=x", "NAUTILUS_NODE=a", "POD_NAME=x", "POD_IP=" + host, "NAUTILUS_OIDC_SECRET=x",
 		"KUBERNETES_SERVICE_HOST=" + host, hmiSharedEnv + "=" + out, "KUBERNETES_SERVICE_PORT=" + port,
 		"STATE_DIRECTORY=" + filepath.Join(box, "systemd"), "XDG_STATE_HOME=" + filepath.Join(box, "xdg")}, "--sim-only", "--state-dir", state, proj)
@@ -605,6 +610,53 @@ func TestSimHandlerKeepsTheResponseWriter(t *testing.T) {
 	simHeader(h).ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
 	if w.Header().Get(simOnlyHeader) != "1" {
 		t.Error("no header")
+	}
+}
+
+// The block is in what GET /api/state answers and in nothing else.
+func TestSimStateBlock(t *testing.T) {
+	for _, c := range []struct {
+		path, body, want string
+		code             int
+	}{
+		{"/api/state", `{"ts":1}`, `{"simOnly":{"kernelBackstop":"off","reason":"a \"b\""},"ts":1}`, 200},
+		{"/api/state", `{"error":"x"}`, `{"error":"x"}`, 401},
+		{"/api/state", "text", "text", 200},
+		{"/api/drivers", `{"ts":1}`, `{"ts":1}`, 200},
+	} {
+		w := httptest.NewRecorder()
+		h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if c.code != 200 {
+				w.WriteHeader(c.code)
+			}
+			for _, part := range []string{c.body[:3], c.body[3:]} {
+				if n, err := io.WriteString(w, part); n != len(part) || err != nil {
+					t.Errorf("wrote %d of %d, %v", n, len(part), err)
+				}
+			}
+		})
+		simStateBlock(h, &simOnlyState{KernelBackstop: backstopOff, Reason: `a "b"`}).ServeHTTP(w, httptest.NewRequest("GET", c.path, nil))
+		if w.Code != c.code || w.Body.String() != c.want {
+			t.Errorf("%s: %d %s, want %d %s", c.path, w.Code, w.Body, c.code, c.want)
+		}
+	}
+}
+
+// The port is taken, and with it the filter put on, before the project is
+// read: with both wrong, it is the port that naut speaks of.
+func TestSimRunListensBeforeItReads(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	proj := t.TempDir()
+	simTree(t, proj, map[string]string{"nautilus.yaml": "tasks: 7\n"})
+	for addr, want := range map[string]string{ln.Addr().String(): "is in use", "127.0.0.1:0": "nautilus.yaml"} {
+		r := nautIn(t, proj, []string{"NAUTILUS_ADDR=" + addr}, "run", "--sim-only", ".")
+		if r.code != 1 || !strings.Contains(r.errOut, want) || (want == "is in use" && strings.Contains(r.errOut, "nautilus.yaml")) {
+			t.Errorf("%s: exit %d, want %q:\n%s", addr, r.code, want, r.errOut)
+		}
 	}
 }
 

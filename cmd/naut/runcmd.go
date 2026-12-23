@@ -264,6 +264,16 @@ func runTLS(proj *project.Project, dir, addr string) tlsSpec {
 // looks; a built binary carries its history in the archive instead.
 func runProject(fsys fs.FS, manifest, label, dir string) int {
 	useConsoleLog()
+	apiLn, simAddr, err := simListen(dir) // sim-only's: the others bind below
+	if err != nil {
+		fprintln(os.Stderr, "naut run:", err)
+		return 1
+	}
+	defer func() {
+		if apiLn != nil {
+			apiLn.Close() // an early return; an orderly stop closes it first (below)
+		}
+	}()
 	proj, err := project.Load(fsys, manifest)
 	if err != nil {
 		fprintln(os.Stderr, "naut run:", err)
@@ -275,6 +285,9 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	addr := proj.Addr
 	if env := runEnv("NAUTILUS_ADDR"); env != "" {
 		addr = env
+	}
+	if project.SimOnly() {
+		addr = simAddr
 	}
 	tlsRun := runTLS(proj, dir, addr)
 	tlsSrc, err := tlsSource(tlsRun, dir, runEnv)
@@ -288,17 +301,13 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	// keeps a second instance of this controller (one started by hand next
 	// to the service, #968) from connecting to the same I/O. One that finds
 	// it held refuses to start, rather than running its I/O without an API.
-	apiLn, addr, err := bindAPI(addr, dir, proj.Redundancy != nil)
-	if err != nil {
-		fprintln(os.Stderr, "naut run:", err)
-		return 1
+	if !project.SimOnly() {
+		if apiLn, addr, err = bindAPI(addr, dir, proj.Redundancy != nil); err != nil {
+			fprintln(os.Stderr, "naut run:", err)
+			return 1
+		}
 	}
 	apiUp := apiLn != nil
-	defer func() {
-		if apiLn != nil {
-			apiLn.Close() // an early return; an orderly stop closes it first (below)
-		}
-	}()
 
 	// Redundancy and retained state wire in before the runtime compiles,
 	// so the first scan already answers to the elector and sees what the
