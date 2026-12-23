@@ -60,7 +60,7 @@ func TestScanStallWarnsWithoutAlarms(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Go(func() { rt.Run(ctx) })
 	wg.Go(func() { el.Run(ctx) })
-	wg.Go(func() { s.run(ctx, el, nil) })
+	wg.Go(func() { s.run(ctx, el) })
 	defer wg.Wait()
 	defer cancel()
 	pairWait(t, "the warning", 20*time.Second, func() bool {

@@ -33,6 +33,9 @@ type StalledTask struct {
 	// overdue by more than Bound; otherwise one scan ran longer than it.
 	Bound   time.Duration
 	Starved bool
+	// Window is how long without a stall ends a report: a minute, or three
+	// of the task's periods if longer.
+	Window time.Duration
 }
 
 type stall struct {
@@ -48,17 +51,33 @@ type scanStalls struct {
 	mu     sync.Mutex
 	last   *stall // the newest that cost outputs
 	raised bool
+
+	// The newest Liveness finding, whatever it cost (LastStuck).
+	stuckAt    time.Time
+	stuckTasks []StalledTask
 }
 
 // flag notes what one Liveness call found: fresh are the loops it flagged
 // for the first time, any whether some loop is stuck. Once none is, the
 // gate opens again and a stall that cost nothing is forgotten.
 func (s *scanStalls) flag(now time.Time, fresh []StalledTask, period time.Duration, any, leads bool) {
+	w := max(scanStallWindow, 3*period)
+	for i := range fresh {
+		fresh[i].Window = w
+	}
+	if any {
+		s.mu.Lock()
+		s.stuckAt = now
+		if len(fresh) > 0 {
+			s.stuckTasks = fresh
+		}
+		s.mu.Unlock()
+	}
 	switch {
 	case !any:
 		s.pending.Store(nil)
 	case len(fresh) > 0 && leads:
-		s.pending.Store(&stall{at: now, window: max(scanStallWindow, 3*period), tasks: fresh})
+		s.pending.Store(&stall{at: now, window: w, tasks: fresh})
 	}
 }
 
@@ -100,6 +119,20 @@ func (r *Runtime) ScanStalls(now time.Time) []StalledTask {
 		return nil
 	}
 	return slices.Clone(s.last.tasks)
+}
+
+// LastStuck is when Liveness last found a task stuck, and the tasks it
+// flagged then: whether or not the stall cost outputs, unlike ScanStalls,
+// so it also speaks for a project that has none (#2103). Zero and nil
+// before the first. The time is on the clock Liveness is asked on. Always
+// zero without a Coordinator.
+//
+// Experimental.
+func (r *Runtime) LastStuck() (at time.Time, tasks []StalledTask) {
+	s := &r.stalls
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stuckAt, slices.Clone(s.stuckTasks)
 }
 
 // outputsHeldShut notes a main scan that found the gate shut with outputs

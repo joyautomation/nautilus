@@ -1786,7 +1786,10 @@ type Project struct {
 	// PairAlarm, set by `naut run` on a pair member, is the no-leader
 	// alarm it raises on an engine of its own (#1436, alarms_pair.go).
 	PairAlarm *PairAlarm
-	checkout  any // the sheet, see CheckoutSheet
+	// LeadMovingAlarm, likewise, is the alarm it raises while slow scans
+	// keep taking the lead from it (#2103).
+	LeadMovingAlarm *PairAlarm
+	checkout        any // the sheet, see CheckoutSheet
 
 	// Retain/Redundancy carry the manifest's sections for `naut run`
 	// to wire; Load itself constructs nothing — check, build, and the LSP

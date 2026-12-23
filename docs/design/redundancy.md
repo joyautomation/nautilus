@@ -2451,6 +2451,27 @@ same driver contract as the simulator.
       report more than the grace before the first does (a staggered power-up with no
       leader), both page. Notifier failures and "no policy matches" are not in the word;
       both members share the configuration, so both are affected alike.
+  - **The lead-moving alarm** (#2103, `cmd/naut/pairleadmoving.go`). Scans of about 1.2 leases
+    or longer lose the lease before they end, so the lead moves on about every scan. The scan's
+    engine evaluates at the end of a scan and its dispatcher may only look in the term that
+    evaluated (`LookOwed`), so nothing pages: not `nautilus.scan-stall`, not a project alarm.
+    `nautilus.pair-lead-moving` (critical, class system) is a second `project.PairAlarm`, built
+    as the no-leader alarm is. A member raises it once slow scans have cost it the lease twice
+    within the stall's window (a minute, or three of the task's periods), and it ends a window
+    after the last such loss. A loss is a slow scan's when `Liveness` found a task stuck
+    (`runtime.LastStuck`) within a lease before it: a stuck scan stops the renewals. So a
+    switchover or a cut link counts for nothing, and neither does it matter whether the project
+    has outputs, which `nautilus.scan-stall` needs (it speaks of outputs not sent).
+    - It may page without the lead because it says nothing about the plant: it is judged from
+      this process's own scans and lease, never from field values. A project alarm has no such
+      excuse and stays unpaged there; the alarm's text says so.
+    - **Each member pages it**, once a spell and level: two pages, with no word in the hello and
+      so no tie, grace or stale word to get wrong. Repeats are the safe direction.
+    - **No dedup of other pages across terms** (0.9 to 1.1 leases, where each new leader pages
+      again). The takeover resend covers an occurrence the log carried; a leadership of one scan
+      is often over before its occurrences are committed, so the next one starts new ones, and
+      sent-state keyed on them would match nothing.
+    - A Kubernetes lease has no such alarm: there is no side engine off a pair.
   - The default lease is 1 s for the pair and the witness alike (it was 2 s): measured on
     loopback and in a 30-minute soak on two ARM controllers (#710; table in the guide). At 1 s
     a stalled leader's write gate closes after about 0.67 s (up to 0.92 s by where the stall
