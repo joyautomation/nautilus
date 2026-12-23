@@ -26,10 +26,12 @@ func TestRenderPageThatHangsAfterTheProbeFails(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte(`<!doctype html><html><head><meta name="viewport" content="width=device-width"></head><body>
+<h1>hello operator</h1><p>all fine here</p><div class="eq clickable">P-1</div>
 <script>
-const q = document.querySelectorAll.bind(document);
-document.querySelectorAll = (s) => { if (s === '[data-crossed]') setTimeout(() => { for(;;){} }, 0); return q(s); };
-</script><h1>hello operator</h1><p>all fine here</p></body></html>`))
+// naut's panel pass clicks the equipment, after the probe: a click is heard
+// by the page's own script
+document.querySelector('.eq').addEventListener('click', () => { for(;;){} });
+</script></body></html>`))
 	}))
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

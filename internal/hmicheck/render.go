@@ -320,6 +320,13 @@ type probeResult struct {
 	} `json:"router"` // nil: not naut's router
 }
 
+// routerJS reads the page naut's own router says the address opened (null:
+// not naut's router; entered null: no page has the address).
+const routerJS = `(() => {
+	const r = globalThis.__nautRouter;
+	return r && r.entered !== undefined ? { entered: r.entered, status: r.status } : null;
+})()`
+
 // SmallScale is the scale under which a drawing fitted to a desktop window
 // reads too small: the kit's 14 px text at 0.75 is 10.5 px.
 const SmallScale = 0.75
@@ -493,7 +500,11 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 		} `json:"exceptionDetails"`
 	}
 	expr := strings.NewReplacer("SETTLE_MS", fmt.Sprint(Settle.Milliseconds()), "DEVICE_WIDTH", fmt.Sprint(v.width)).Replace(probeJS)
-	if err := b.call(ctx, s, "Runtime.evaluate", map[string]any{"expression": expr, "awaitPromise": true, "returnByValue": true}, &res); err != nil {
+	world, err := b.worldOf(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	if err := b.call(ctx, s, "Runtime.evaluate", map[string]any{"expression": expr, "contextId": world, "awaitPromise": true, "returnByValue": true}, &res); err != nil {
 		return nil, err
 	}
 	if res.ExceptionDetails != nil {
@@ -501,6 +512,23 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 	}
 	var pr probeResult
 	if err := json.Unmarshal(res.Result.Value, &pr); err != nil {
+		return nil, fmt.Errorf("naut's page probe: %v", err)
+	}
+	// What naut's router says is a global of the page's own, so it is read
+	// there, and only now: the page had SETTLE to go on to another address.
+	var said struct {
+		Result           remoteObject `json:"result"`
+		ExceptionDetails *struct {
+			Text string `json:"text"`
+		} `json:"exceptionDetails"`
+	}
+	if err := b.call(ctx, s, "Runtime.evaluate", map[string]any{"expression": routerJS, "returnByValue": true}, &said); err != nil {
+		return nil, err
+	}
+	if said.ExceptionDetails != nil {
+		return nil, fmt.Errorf("naut's page probe failed: %s", said.ExceptionDetails.Text)
+	}
+	if err := json.Unmarshal(said.Result.Value, &pr.Router); err != nil {
 		return nil, fmt.Errorf("naut's page probe: %v", err)
 	}
 

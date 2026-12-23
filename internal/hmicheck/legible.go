@@ -207,7 +207,11 @@ func (b *browser) eval(ctx context.Context, s, expr string, into any) error {
 			Text string `json:"text"`
 		} `json:"exceptionDetails"`
 	}
-	if err := b.call(ctx, s, "Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": true}, &res); err != nil {
+	world, err := b.worldOf(ctx, s)
+	if err != nil {
+		return err
+	}
+	if err := b.call(ctx, s, "Runtime.evaluate", map[string]any{"expression": expr, "contextId": world, "returnByValue": true}, &res); err != nil {
 		return err
 	}
 	if res.ExceptionDetails != nil {
