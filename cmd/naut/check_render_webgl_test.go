@@ -18,7 +18,17 @@ func TestCheckRenderNoWebGLIsTheMachines(t *testing.T) {
 	if hmicheck.FindBrowser() == "" {
 		t.Skip("no Chrome, Chromium or Edge on this machine")
 	}
-	fx := writeFxProject(t, map[string]string{"+page.svelte": `<script module>
+	// Both pages have a HUD button: a placeholder or a list of errors drawn
+	// over it would be a warning of its own, and fail here.
+	fx := writeFxProject(t, map[string]string{"bad/+page.svelte": `<script lang="ts">
+	import { SceneView } from '@joyautomation/nautilus-hmi-3d';
+	const rt = { frame: null, connected: false, onFrame: () => () => {}, quality: () => 'good', isGood: () => true };
+	const doc = { version: 1, name: 'Pump room with a mistake in its scene', nodes: [{ id: 'x', kind: 'no-such-kind' }] };
+</script>
+<SceneView {doc} rt={rt as any}>
+	{#snippet hud()}<button>Look: lit</button>{/snippet}
+</SceneView>
+`, "+page.svelte": `<script module>
 	const get = HTMLCanvasElement.prototype.getContext;
 	HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
 		return kind.startsWith('webgl') ? null : get.call(this, kind, ...rest);
@@ -30,7 +40,9 @@ func TestCheckRenderNoWebGLIsTheMachines(t *testing.T) {
 	const doc = { version: 1, name: 'Pump room', nodes: [] };
 </script>
 <h1>Pump room screen</h1>
-<SceneView {doc} rt={rt as any} />
+<SceneView {doc} rt={rt as any}>
+	{#snippet hud()}<button>Look: lit</button>{/snippet}
+</SceneView>
 `})
 	var code int
 	out := captureStdout(t, func() int { code = runCheck([]string{"--json", fx}); return code })
