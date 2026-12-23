@@ -15,7 +15,7 @@
 	import { worstAlarmByAsset, alarmAsset } from '../alarms.js';
 	import { DEFAULT_PALETTE, paletteFromTheme, paperPalette, type Palette } from '../palette.js';
 	import { PerfSampler } from '../perf.svelte.js';
-	import { createRenderer } from '../renderer.js';
+	import { createRenderer, hasWebGL } from '../renderer.js';
 	import type { PlacedNode } from '../context.js';
 	import type { ViewState } from './view.js';
 	import Scene3D from './Scene3D.svelte';
@@ -111,6 +111,10 @@
 	let tags = $derived((rt.frame?.tags ?? {}) as Record<string, unknown>);
 	let byAsset = $derived(worstAlarmByAsset(alarms?.instances ?? []));
 
+	// Asked once, before <Canvas> would make its renderer: three throws where
+	// there is no context, and takes the rest of the page with it.
+	const webgl = hasWebGL();
+
 	let drawerOpen = $state(false);
 	// Every placed node with an id — document nodes and hand-written ones
 	// alike — announces itself here, which is what the drawer reads.
@@ -178,6 +182,11 @@
 				{/each}
 			</ul>
 		</div>
+	{:else if !webgl}
+		<!-- naut check reads the attribute (hmi/no-webgl) -->
+		<div class="no-webgl" role="alert" data-nx-no-webgl>
+			<b>{doc?.name ?? 'Scene'}: the 3D view needs WebGL, which this browser can't provide</b>
+		</div>
 	{:else}
 		<Canvas createRenderer={(canvas) => createRenderer(canvas, antialias)}>
 			<Scene3D
@@ -242,6 +251,12 @@
 		padding: 16px;
 		font: 14px system-ui, sans-serif;
 		color: var(--ink, #e8e6e1);
+	}
+	/* The page's own ink where there is no kit theme: readable on any ground. */
+	.no-webgl {
+		padding: 16px;
+		font: 14px system-ui, sans-serif;
+		color: var(--ink, inherit);
 	}
 	.errors code {
 		font-family: ui-monospace, monospace;

@@ -30,6 +30,7 @@ type Finding struct {
 	Blocked bool   // the page asked for another origin and was refused (hmi/render-blocked, a warning)
 	NoLoad  bool   // the page never finished loading (an hmi/render-error; the outcome is PageFailed, or Incomplete if the budget ended)
 	Wrong   bool   // the address opened no page, or another page (an hmi/render-error; the outcome is PageFailed)
+	NoWebGL bool   // no WebGL context for a 3D view: the machine, not the page (hmi/no-webgl)
 	Text    string
 }
 
@@ -312,8 +313,9 @@ type probeResult struct {
 		Text string `json:"text"`
 		Pipe string `json:"pipe"`
 	} `json:"through"`
-	Sideways int `json:"sideways"`
-	Width    int `json:"width"`
+	Sideways int  `json:"sideways"`
+	NoWebGL  bool `json:"noWebGL"` // the 3D kit drew its placeholder
+	Width    int  `json:"width"`
 	Router   *struct {
 		Entered *string `json:"entered"` // the route id the address opened; nil: none
 		Status  int     `json:"status"`
@@ -326,6 +328,10 @@ const routerJS = `(() => {
 	const r = globalThis.__nautRouter;
 	return r && r.entered !== undefined ? { entered: r.entered, status: r.status } : null;
 })()`
+
+// webglRefused is in what three throws when it gets no context, both ways it
+// says it.
+const webglRefused = "Error creating WebGL context"
 
 // SmallScale is the scale under which a drawing fitted to a desktop window
 // reads too small: the kit's 14 px text at 0.75 is 10.5 px.
@@ -537,7 +543,12 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 		out = append(out, Finding{Page: page, View: v.name, Error: isErr, Text: fmt.Sprintf(format, a...)})
 	}
 	mu.Lock()
+	refusedGL := "" // three's own line, when it could make no context
 	for _, t := range thrown {
+		if strings.Contains(t, webglRefused) {
+			refusedGL = t
+			continue
+		}
 		f(true, "throws: %s", t)
 	}
 	for i, h := range blocked {
@@ -555,6 +566,13 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 			// file): nothing seen there is the page's to fix.
 			return out, nil
 		}
+	}
+	if pr.NoWebGL || refusedGL != "" {
+		what := "the 3D view was not drawn"
+		if refusedGL != "" {
+			what = fmt.Sprintf("the page throws: %s", refusedGL)
+		}
+		out = append(out, Finding{Page: page, View: v.name, Error: true, NoWebGL: true, Text: "the browser naut renders with gave no WebGL context, which is this machine's doing (no GPU or software GL it can use): " + what})
 	}
 	if pr.Blank {
 		f(true, "the page is blank: no text, drawing or control shows")
