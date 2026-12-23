@@ -58,7 +58,13 @@
 # runs; deps = main's before it (253 packages): naut-wasm 5,079,076 in CI, +4,606
 # over the old limit (+11,821 for this change, +5,857 for #1933's project and
 # device rules, both measured locally); set to CI + 1%.
+# naut run --sim-only (#2135): the unpack fallback in internal/hmibuild/packs.go,
+# for a cache directory that cannot be written, which the screen builder links too;
+# deps = main: naut-wasm-hmi 3,865,666 in CI, +2,253 over the old limit (+4,032 for
+# this change; main was 1,779 under it). Moving the fallback to a native-only file
+# was tried and came out 926 bytes bigger gzipped (local). Set to CI + 1%
+# (naut-king OK, budget-only commit).
 #
 # One line per module: <target under ./cmd> <bytes>.
 naut-wasm 5129866
-naut-wasm-hmi 3863413
+naut-wasm-hmi 3904322
