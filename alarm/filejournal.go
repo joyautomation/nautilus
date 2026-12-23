@@ -1,3 +1,5 @@
+//go:build !js
+
 package alarm
 
 import (
@@ -133,19 +135,6 @@ func (j *FileJournal) pushLocked(e Event) {
 		j.since = time.Now()
 	}
 	j.q = append(j.q, e)
-}
-
-// JournalHealth is how a journal that writes behind the scan is doing.
-type JournalHealth struct {
-	Path string
-	// Failing: a write failed and none has succeeded since, or one has
-	// been in progress for 5 s, or the last one took that long; Since is
-	// from when, Err the failure, nil for a write that is only slow.
-	Failing bool
-	Since   time.Time
-	Err     error
-	Waiting int    // rows queued
-	Dropped uint64 // rows lost since the journal was opened
 }
 
 // Health says whether rows reach the file. It waits for no write.

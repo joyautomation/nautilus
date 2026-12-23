@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"os"
 	"regexp"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -1080,6 +1081,9 @@ func (p *Project) alarmSink() (alarm.Journal, io.Closer, error) {
 		path, err := projectPath(j.Path)
 		if err != nil {
 			return nil, nil, fmt.Errorf("alarms.journal.path: %w", err)
+		}
+		if goruntime.GOOS == "js" {
+			return nil, nil, nil // the ring alone (platformNotices says so)
 		}
 		f, err := alarm.NewFile(path)
 		if err != nil {

@@ -255,6 +255,19 @@ func bound(from, to time.Time) (lo, hi int64) {
 	return lo, hi
 }
 
+// JournalHealth is how a journal that writes behind the scan is doing.
+type JournalHealth struct {
+	Path string
+	// Failing: a write failed and none has succeeded since, or one has
+	// been in progress for 5 s, or the last one took that long; Since is
+	// from when, Err the failure, nil for a write that is only slow.
+	Failing bool
+	Since   time.Time
+	Err     error
+	Waiting int    // rows queued
+	Dropped uint64 // rows lost since the journal was opened
+}
+
 // ReadFileJournal reads a FileJournal's events read-only, oldest first:
 // the rotated generation (<path>.1), if any, then the live file. Unlike
 // NewFile it never creates anything, so a mistyped path is an error and
