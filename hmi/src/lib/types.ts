@@ -197,6 +197,14 @@ export interface NautilusFrame {
 	 */
 	checkoutForce?: CheckoutForce;
 	/**
+	 * The tasks that are not scanning now (a scan that does not end, or with
+	 * `late` one that does not start): present on every frame while there is
+	 * one, absent otherwise. Until a task here scans again, its locals and
+	 * every tag it writes are as they were at `sinceMs`, and with `main` the
+	 * inputs too, so show them as old. Mirrors server.StuckTask in Go.
+	 */
+	stuck?: { task: string; sinceMs: number; late?: boolean }[];
+	/**
 	 * Tags whose value is NOT to be trusted — only the non-good ones, so a
 	 * healthy controller omits the field entirely and an absent name means
 	 * `good`. A name here need not appear in `tags`: `notConnected` is

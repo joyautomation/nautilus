@@ -722,6 +722,8 @@ type Alarms struct {
 	// LeadMoving is its lead-moving alarm (#2103), built the same way.
 	LeadMoving *PairAlarms
 
+	now func() time.Time // the engine's clock
+
 	cancel  func()
 	looks   chan struct{} // closed to stop lookOwed; nil when none runs
 	closers []io.Closer
@@ -988,13 +990,26 @@ func (p *Project) alarms(rt *runtime.Runtime, durable bool, log *slog.Logger, sy
 	// never fire against a stopped virtual clock. Escalation looks after
 	// the evaluation, on the same clock.
 	d := out.Escalation
+	out.now = func() time.Time { return time.UnixMilli(tags.NowMs()) }
 	out.cancel = rt.OnScan(func(*runtime.Tags) {
 		eng.Evaluate()
 		if d != nil {
-			d.Tick(time.UnixMilli(tags.NowMs()))
+			d.Tick(out.now())
 		}
 	})
 	return out, nil
+}
+
+// EvaluateNow evaluates alarm id alone and looks whether anything is to be
+// paged, off the scan: while a scan does not end, nothing else does either
+// (#2098). Escalation of the alarms already raised goes on with it. It
+// takes the engine's and the dispatcher's locks and none of the runtime's.
+func (a *Alarms) EvaluateNow(id string) error {
+	err := a.Engine.EvaluateID(id)
+	if a.Escalation != nil {
+		a.Escalation.Tick(a.now())
+	}
+	return err
 }
 
 // lookOwedEvery is how often a gated dispatcher is asked for a look it

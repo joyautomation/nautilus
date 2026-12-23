@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -14,6 +16,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/joyautomation/nautilus/alarm"
 )
 
 // The heartbeat follows the last liveness verdict, and only a recent one.
@@ -128,7 +132,7 @@ func TestNautRunSystemdNotify(t *testing.T) {
 	}
 	bin := buildNautCLI(t, t.TempDir(), nil)
 
-	start := func(t *testing.T, sock *notifySocket) (*exec.Cmd, string, chan struct{}) {
+	start := func(t *testing.T, sock *notifySocket, watchdog time.Duration) (*exec.Cmd, string, chan struct{}) {
 		dir := t.TempDir()
 		addr := "127.0.0.1:0" // the banner names the port (nautrun_addr_test.go)
 		files := map[string]string{
@@ -141,6 +145,15 @@ tags:
   - { name: Count, role: state, init: 0 }
 server:
   addr: "` + addr + `"
+alarms:
+  oncall:
+    rosters:
+      - { id: ops, members: [alice] }
+  escalation:
+    - id: system
+      match: { class: system }
+      levels:
+        - { after: 0s, notify: [roster:ops], via: [log] }
 `,
 			"main.st": `PROGRAM Main
 VAR_EXTERNAL
@@ -173,9 +186,7 @@ END_PROGRAM
 				cmd.Env = append(cmd.Env, kv)
 			}
 		}
-		// WatchdogSec=1s: a heartbeat every 500 ms. Shorter than
-		// minWatchdog, so naut warns; it keeps the test short.
-		cmd.Env = append(cmd.Env, "NOTIFY_SOCKET="+sock.path, "WATCHDOG_USEC=1000000")
+		cmd.Env = append(cmd.Env, "NOTIFY_SOCKET="+sock.path, fmt.Sprintf("WATCHDOG_USEC=%d", watchdog.Microseconds()))
 		stdout, stderr := &lockedBuffer{}, &lockedBuffer{}
 		cmd.Stdout, cmd.Stderr = stdout, stderr
 		if err := cmd.Start(); err != nil {
@@ -194,9 +205,27 @@ END_PROGRAM
 		return cmd, addr, exited
 	}
 
+	// WatchdogSec=1s: a heartbeat every 500 ms. Shorter than minWatchdog,
+	// so naut warns; it keeps the test short.
+	const short = time.Second
+	hang := func(t *testing.T, addr string) time.Time {
+		t.Helper()
+		res, err := http.Post("http://"+addr+"/api/tags", "application/json",
+			bytes.NewBufferString(`{"name": "Hang", "value": true}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode/100 != 2 {
+			t.Fatalf("write Hang: %s", res.Status)
+		}
+		return time.Now()
+	}
+
 	t.Run("ready, heartbeat, stopping", func(t *testing.T) {
+		t.Parallel()
 		sock := newNotifySocket(t)
-		cmd, _, exited := start(t, sock)
+		cmd, _, exited := start(t, sock, short)
 		ready := sock.wait(t, "READY=1", 30*time.Second)
 		sock.wait(t, "WATCHDOG=1", 3*time.Second)
 		time.Sleep(2 * time.Second)
@@ -215,26 +244,63 @@ END_PROGRAM
 	})
 
 	t.Run("a hung scan withholds the heartbeat", func(t *testing.T) {
+		t.Parallel()
 		sock := newNotifySocket(t)
-		_, addr, _ := start(t, sock)
+		_, addr, _ := start(t, sock, short)
 		sock.wait(t, "READY=1", 30*time.Second)
 		sock.wait(t, "WATCHDOG=1", 3*time.Second)
-		res, err := http.Post("http://"+addr+"/api/tags", "application/json",
-			bytes.NewBufferString(`{"name": "Hang", "value": true}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		res.Body.Close()
-		if res.StatusCode/100 != 2 {
-			t.Fatalf("write Hang: %s", res.Status)
-		}
-		hung := time.Now()
+		hung := hang(t, addr)
 		// The stall is found a lease (4 s) or so after the scan began.
 		quiet := sock.wait(t, "STATUS=scans not live", 15*time.Second)
 		t.Logf("heartbeat withheld %v after the hang began", quiet.Sub(hung).Round(time.Millisecond))
 		time.Sleep(2 * time.Second)
 		if n := sock.count("WATCHDOG=1", quiet); n != 0 {
 			t.Fatalf("%d heartbeats after the scans stopped being live, want none", n)
+		}
+	})
+
+	// The hung scan's page has left before systemd can kill the process,
+	// whatever the heartbeat's phase: before half of WatchdogSec and the
+	// second it takes at least to see the hang, counted from its start, and
+	// so before WatchdogSec has passed since the last heartbeat (#2098).
+	// The mutant scan_hung_ignores_watchdog turns it red.
+	t.Run("a hung scan is paged before the kill", func(t *testing.T) {
+		t.Parallel()
+		sock := newNotifySocket(t)
+		_, addr, _ := start(t, sock, minWatchdog)
+		beat := sock.wait(t, "READY=1", 30*time.Second) // systemd's clock starts here
+		hung := hang(t, addr)
+		earliest := hung.Add(time.Second + minWatchdog/2)
+		var paged time.Time
+		for paged.IsZero() && time.Now().Before(hung.Add(20*time.Second)) {
+			time.Sleep(50 * time.Millisecond)
+			res, err := (&http.Client{Timeout: 2 * time.Second}).Get("http://" + addr + "/api/alarms/journal?kind=notify")
+			if err != nil {
+				t.Fatalf("the journal during the hang: %v", err)
+			}
+			var j struct {
+				Events []alarm.Event `json:"events"`
+			}
+			err = json.NewDecoder(res.Body).Decode(&j)
+			res.Body.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range j.Events {
+				if e.ID == ScanHungAlarmID && e.Kind == alarm.KindNotify && e.Result == alarm.NotifySent {
+					paged = e.Time()
+				}
+			}
+		}
+		for _, m := range sock.all() {
+			if strings.Contains(m.text, "WATCHDOG=1") {
+				beat = m.at
+			}
+		}
+		t.Logf("paged %v into the hang; killed from %v at the earliest, here at %v",
+			paged.Sub(hung).Round(time.Millisecond), earliest.Sub(hung), beat.Add(minWatchdog).Sub(hung).Round(time.Millisecond))
+		if paged.IsZero() || !paged.Before(earliest) || !paged.Before(beat.Add(minWatchdog)) {
+			t.Fatal("the page came too late, or not at all")
 		}
 	})
 }

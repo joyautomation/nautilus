@@ -1191,12 +1191,11 @@ func withBlocks(types map[string]*ir.Type, main *Program, tasks []*taskRun) map[
 		out[k] = t
 	}
 	add := func(p *Program) {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		if p.prog == nil {
+		prog := p.installed().prog
+		if prog == nil {
 			return
 		}
-		for _, def := range p.prog.UserFBs {
+		for _, def := range prog.UserFBs {
 			if _, _, ok := ir.Lookup(out, def.Name); !ok {
 				out[def.Name] = &ir.Type{Kind: ir.TypeFB, FB: def}
 			}

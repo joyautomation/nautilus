@@ -153,12 +153,18 @@ RestartSec=2
   [write gate](/guides/redundancy/#redundancy), about 2 to 4 s in. systemd then kills the process (`SIGABRT`, so the journal holds
   every goroutine's stack) and `Restart=` starts it again.
   `systemctl status` shows why, in its status line: `scans not live: …`.
+- **Somebody is paged first**, in a project with an `alarms:` section and
+  an escalation policy that matches it: the system alarm
+  [`nautilus.scan-hung`](/guides/alarms/#when-a-scan-hangs) is raised a
+  third of `WatchdogSec` into the hang. systemd kills the controller half of
+  `WatchdogSec` and a second into it at the earliest. A policy whose first
+  level waits longer than that pages nobody for a hang that a restart cures.
 - **How long to set.** At least 8 s; naut warns below that, where a
   scan that overruns and then finishes could get a healthy controller
   killed. Measured with 10 s: the kill came 10 s after the last
   heartbeat and the restart 1 s after that (`RestartSec=1`).
 - A retained value that hangs the scan comes back with the restart, so a
-  controller can restart in a loop. systemd's default start limit (five
+  controller can restart in a loop, and page once each round. systemd's default start limit (five
   starts in 10 s) never catches it, because each round takes the
   watchdog's 10 s and more. To stop after five rounds, widen the window
   in `[Unit]`: `StartLimitIntervalSec=5min` and `StartLimitBurst=5`.

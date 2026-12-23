@@ -5,6 +5,7 @@
 ### Added
 
 - **`TagMeta.instance`** (#1458): the `GET /api/meta` entry of an instance (a tag of a wired type) says what each member entry is (`kind`, `readback`, `event`), so a screen can put a command beside its read-back. Types only (`InstanceMeta`, `InstanceMemberMeta`); nothing in the kit reads it yet.
+- **`NautilusFrame.stuck`** (#2098): the controller's tasks that are not scanning now (`task`, `sinceMs`, `late`), so a screen can show their values as old. Types only; the kit does not grey anything by itself yet.
 
 ## 0.11.0 — 2026-11-27 (minor: additive, one type widening: `Quality` gains `'substituted'`; state colours change a little for contrast; sign-in needs one line in your root layout, below)
 

@@ -28,8 +28,7 @@ import (
 // inversion; #858), and is stuck too. Either way the bound is capped by
 // max, so a starved leader is flagged within max of its missed slot.
 //
-// All timing is in the caller's clock (the now it passes): the runtime
-// stamps nothing, so the elector's lease arithmetic and this check cannot
+// All timing of Liveness is in the caller's clock (the now it passes), so the elector's lease arithmetic and this check cannot
 // disagree, and a test drives both with the same synthetic times.
 
 // loopLive is one Run loop's scan-edge counter and the checker's memory of
@@ -39,6 +38,10 @@ type loopLive struct {
 	name   string
 	period time.Duration
 	edges  atomic.Uint64
+	// edgeAt is when edges last moved, on processNow's clock, stored just
+	// before it does: a reader that loads edges first never takes a new
+	// scan's age from an old edge (StuckScans).
+	edgeAt atomic.Int64
 	// exited: the loop returned (Run's context ended). Its count stays
 	// even and frozen from then on, which is an orderly stop, not a loop
 	// starved between scans: Run itself is still finishing (the saver's
@@ -52,9 +55,20 @@ type loopLive struct {
 }
 
 // begin and end bracket one scan: the count is odd between them. Two
-// atomic adds a scan, no allocation.
-func (l *loopLive) begin() { l.edges.Add(1) }
-func (l *loopLive) end()   { l.edges.Add(1) }
+// clock reads and four atomics a scan, no allocation.
+func (l *loopLive) begin() { l.edge() }
+func (l *loopLive) end()   { l.edge() }
+
+func (l *loopLive) edge() {
+	l.edgeAt.Store(int64(processNow()))
+	l.edges.Add(1)
+}
+
+// processStart anchors processNow: a monotonic clock, so a step of the
+// wall clock neither makes a scan look stuck nor hides one that is.
+var processStart = time.Now()
+
+func processNow() time.Duration { return time.Since(processStart) }
 
 // ErrStopped is what Liveness reports once Run has returned: an orderly
 // stop, not a hang. It wraps context.Canceled, so a caller that tells the
@@ -184,4 +198,57 @@ func (r *Runtime) Liveness(now time.Time, max time.Duration) error {
 		return fmt.Errorf("runtime: scans are not completing: %s", strings.Join(stuck, "; "))
 	}
 	return nil
+}
+
+// StuckScan is one task that is not scanning now (StuckScans).
+//
+// Experimental.
+type StuckScan struct {
+	Task string
+	// Since is when the scan that does not end began, or, with Late, when
+	// the next one was due.
+	Since time.Time
+	// Late: no scan is in progress, but the next is overdue (starved).
+	Late bool
+}
+
+// stuckBound is the longest a scan runs before StuckScans names it, the
+// write gate's own limit with its default lease (StallBound).
+const stuckBound = 2 * time.Second
+
+// StuckScans lists the tasks of Run that are not scanning now: one scan has
+// been in progress, or the next is overdue, for longer than least, and in
+// any case for longer than StallBound allows the task (1 to 2 s). Nil while
+// every task scans, before Run and after it. Until a task it lists scans
+// again, its locals, every tag it writes and, for the main task, the inputs
+// are as they were at Since or just before.
+//
+// It takes no lock and asks nothing of a scan, so it answers whatever a
+// scan is stuck in; unlike Liveness it keeps nothing, and any number of
+// callers may ask.
+//
+// Experimental.
+func (r *Runtime) StuckScans(least time.Duration) []StuckScan {
+	if r.live.state.Load() != runRunning {
+		return nil
+	}
+	var out []StuckScan
+	for _, l := range r.live.loops {
+		edges := l.edges.Load() // before edgeAt
+		if edges == 0 || l.exited.Load() {
+			continue
+		}
+		age := processNow() - time.Duration(l.edgeAt.Load())
+		late := edges&1 == 0
+		if late {
+			if !checkOverdue {
+				continue
+			}
+			age -= l.period
+		}
+		if age > max(least, StallBound(l.period, stuckBound)) {
+			out = append(out, StuckScan{Task: l.name, Since: time.Now().Add(-age), Late: late})
+		}
+	}
+	return out
 }

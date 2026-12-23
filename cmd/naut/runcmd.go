@@ -359,7 +359,13 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	// after the alarms (it serves them): srvRef is set once it exists.
 	var srvRef atomic.Pointer[server.Server]
 	stalls := newScanStall(proj, rt) // nil without redundancy (#2096)
+	var watchdog time.Duration
+	if sd != nil {
+		watchdog = watchdogInterval()
+	}
+	hung := newScanHung(proj, rt, scanHungAfter(watchdog)) // nil with redundancy (#2098)
 	sysAlarms := append(systemAlarms(proj, pair, &srvRef), stalls.alarms()...)
+	sysAlarms = append(sysAlarms, hung.alarms()...)
 	proj.PushSend = pushChannel(&srvRef)
 	alarmStateDir, err := openAlarmContacts(proj, dir, os.Getenv, os.Stderr, proj.Runtime.Coordinator != nil)
 	if err != nil {
@@ -460,6 +466,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		go ioc.Follow(ctx, proj.Runtime.Retain.Load, el.IsLeader)
 	}
 	go stalls.run(ctx, proj.Runtime.Coordinator)
+	go hung.run(ctx, alarms)
 	var dec decider
 	if el != nil {
 		dec = el

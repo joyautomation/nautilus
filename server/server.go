@@ -207,10 +207,36 @@ type Frame struct {
 	// driving an output (#719): the point, who, and the seconds left. Set by
 	// the checkout's FrameHook, so only a controller that wires it carries it.
 	CheckoutForce *CheckoutForceView `json:"checkoutForce,omitempty"`
+	// Stuck is the tasks that are not scanning now, present on every
+	// frame while there is one and absent otherwise (#2098). Until a task
+	// listed scans again, its locals and every tag it writes are as they
+	// were at SinceMs, and with the main task the inputs too: old values,
+	// not live ones.
+	Stuck []StuckTask `json:"stuck,omitempty"`
 	// Config is what runs against the manifest the controller booted
 	// from (live I/O configuration, #706): present when the controller
 	// has it, on /api/state and every full frame.
 	Config *IOConfigState `json:"config,omitempty"`
+}
+
+// StuckTask is one task on a frame's stuck list.
+//
+// Experimental.
+type StuckTask struct {
+	Task string `json:"task"` // "main" for the main task
+	// SinceMs is when the scan that does not end began, or, with Late,
+	// when the next one was due (epoch milliseconds).
+	SinceMs int64 `json:"sinceMs"`
+	Late    bool  `json:"late,omitempty"`
+}
+
+// stuckTasks is the frame's stuck list.
+func (s *Server) stuckTasks() []StuckTask {
+	var out []StuckTask
+	for _, t := range s.rt.StuckScans(0) {
+		out = append(out, StuckTask{Task: t.Task, SinceMs: t.Since.UnixMilli(), Late: t.Late})
+	}
+	return out
 }
 
 // Options tunes the server; zero values mean defaults.
@@ -969,6 +995,7 @@ func (s *Server) frame(pats []string) Frame {
 		Quality: filterQuality(qualityJSON(s.rt.Quality()), pats),
 		Drivers: s.driverStatus(now),
 		Forces:  s.rt.Tags().ForcedValues(),
+		Stuck:   s.stuckTasks(),
 	}
 	for _, h := range s.frameHooks {
 		h(s, &f)
