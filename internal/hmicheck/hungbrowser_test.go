@@ -4,11 +4,10 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
-
-	"os/exec"
 
 	"github.com/gorilla/websocket"
 )

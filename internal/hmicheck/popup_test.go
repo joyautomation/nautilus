@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -107,6 +108,17 @@ func TestRenderSaysAPopupToAnotherOrigin(t *testing.T) {
 	if n := conns.Load(); n != 0 {
 		t.Errorf("the other origin got %d connection(s)", n)
 	}
+
+	// with the block lifted there is nothing refused to say
+	lifted, err := Render(context.Background(), path, srv.URL, pagesAt("/direct"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range lifted.Findings {
+		if f.Blocked {
+			t.Errorf("with the block lifted nothing is said to be refused: %s", f)
+		}
+	}
 }
 
 // Whether a window may open at all is the browser's default, which can
@@ -117,7 +129,8 @@ func TestRenderBlockHoldsInAWindowThePageOpens(t *testing.T) {
 	if path == "" || runtime.GOOS == "windows" {
 		t.Skip("needs a browser and a shell")
 	}
-	real, err := filepath.Abs(path)
+	// NAUT_BROWSER may be a bare name or a path
+	real, err := exec.LookPath(path)
 	if err != nil {
 		t.Fatal(err)
 	}
