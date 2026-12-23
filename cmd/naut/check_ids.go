@@ -89,6 +89,7 @@ var checkIDs = []struct{ ID, Fix string }{
 	{"logix/pragma", "fix the key or value, or put the pragma on the declaration's line or the line directly above it"},
 	{"st/compile", ""},
 	{"st/external-write", ""},
+	{"st/generated-mark", "delete the (* @generated *) comment"},
 	{"st/instance-shadows-function", ""},
 	{"st/library-error", ""},
 	{"st/library-write", ""},

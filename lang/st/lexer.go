@@ -11,6 +11,8 @@ import (
 type Lexer struct {
 	// marked: a GeneratedMark comment precedes the next token.
 	marked bool
+	// marks: the offset of each GeneratedMark comment.
+	marks  []int
 	input  string
 	pos    int
 	line   int
@@ -165,7 +167,10 @@ func (l *Lexer) skipWhitespaceAndComments() {
 			l.line++
 			l.col = 1
 		} else if BlockCommentOpens(l.input, l.pos) {
-			l.marked = l.marked || strings.HasPrefix(l.input[l.pos:], GeneratedMark)
+			if strings.HasPrefix(l.input[l.pos:], GeneratedMark) {
+				l.marked = true
+				l.marks = append(l.marks, l.pos)
+			}
 			l.skipBlockComment()
 		} else if ch == '/' && l.peek(1) == '/' {
 			// Line comment // ...

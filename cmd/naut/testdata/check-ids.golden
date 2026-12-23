@@ -162,6 +162,7 @@ sparkplug/writable
 sparkplug/write-grant-missing
 st/compile
 st/external-write
+st/generated-mark
 st/instance-shadows-function
 st/library-error
 st/library-write

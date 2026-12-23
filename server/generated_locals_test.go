@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http/httptest"
 	"slices"
 	"testing"
@@ -69,6 +70,35 @@ END_PROGRAM`
 				names = append(names, n)
 			}
 			check("stream", names)
+		})
+	}
+}
+
+// A hand-written mark hides nothing (#2112), in ST or in a diagram's own VAR
+// block; the rung's own stored power stays hidden.
+func TestAHandWrittenGeneratedMarkHidesNothing(t *testing.T) {
+	const stSrc = `PROGRAM Main
+(* @generated *) VAR secret : BOOL; END_VAR
+END_PROGRAM`
+	const ladder = `PROGRAM Main
+VAR_EXTERNAL Y : BOOL; Lamp : BOOL; Horn : BOOL; END_VAR
+(* @generated *) VAR secret : BOOL; END_VAR
+LD
+  RUNG fan   /Lamp ( Lamp ) ( Horn )
+END_LD
+END_PROGRAM`
+	for name, src := range map[string]string{"st": stSrc, "ladder": ladder} {
+		t.Run(name, func(t *testing.T) {
+			rt, err := runtime.New(runtime.Options{Program: src,
+				Seed: nio.Values{"Y": false, "Lamp": false, "Horn": false}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rt.Scan()
+			got := slices.Sorted(maps.Keys(rt.AllLocals()))
+			if !slices.Equal(got, []string{"secret"}) {
+				t.Errorf("locals = %v, want [secret]", got)
+			}
 		})
 	}
 }
