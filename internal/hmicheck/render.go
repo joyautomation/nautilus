@@ -125,6 +125,10 @@ type looker interface {
 // Unless external, a page reaches nothing but base's own origin: a request to
 // any other host is refused and said (Finding.Blocked), and the browser's own
 // background traffic is off.
+//
+// Each look (a page at one size) has a browser context of its own and no
+// service worker answers its requests, so nothing a page stores or registers
+// changes what is seen of another (#2111).
 func Render(ctx context.Context, path, base string, pages []Page, external bool) (Result, error) {
 	own := ""
 	if !external {
@@ -306,13 +310,22 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 	page := pg.ID
 	ctx, cancel := context.WithTimeout(ctx, LoadTimeout+2*Settle) // a load, and a reload in the other theme
 	defer cancel()
+	// Each look has a browser context of its own: nothing one stores (service
+	// workers, caches, storage, cookies) or leaves running reaches the next
+	// (#2111). Disposing it closes its page and any the page opened.
+	var bc struct {
+		BrowserContextID string `json:"browserContextId"`
+	}
+	if err := b.call(ctx, "", "Target.createBrowserContext", nil, &bc); err != nil {
+		return nil, err
+	}
+	defer b.call(context.Background(), "", "Target.disposeBrowserContext", map[string]any{"browserContextId": bc.BrowserContextID}, nil)
 	var target struct {
 		TargetID string `json:"targetId"`
 	}
-	if err := b.call(ctx, "", "Target.createTarget", map[string]any{"url": "about:blank"}, &target); err != nil {
+	if err := b.call(ctx, "", "Target.createTarget", map[string]any{"url": "about:blank", "browserContextId": bc.BrowserContextID}, &target); err != nil {
 		return nil, err
 	}
-	defer b.call(context.Background(), "", "Target.closeTarget", map[string]any{"targetId": target.TargetID}, nil)
 	var att struct {
 		SessionID string `json:"sessionId"`
 	}
@@ -376,7 +389,7 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 			var p struct {
 				URL string `json:"url"`
 			}
-			if json.Unmarshal(m.Params, &p) == nil && !ownOrigin(b.own, p.URL) {
+			if json.Unmarshal(m.Params, &p) == nil && b.own != "" && !ownOrigin(b.own, p.URL) {
 				refuse(p.URL)
 			}
 		case "Runtime.exceptionThrown":
@@ -416,9 +429,11 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 		method string
 		params any
 	}
-	setup := []cmd{{"Page.enable", nil}, {"Runtime.enable", nil}}
+	// No service worker answers anything the page asks for: a worker it
+	// registers would otherwise answer its own reload for the other theme.
+	setup := []cmd{{"Page.enable", nil}, {"Runtime.enable", nil}, {"Network.enable", nil}, {"Network.setBypassServiceWorker", map[string]any{"bypass": true}}}
 	if b.own != "" {
-		setup = append(setup, cmd{"Network.enable", nil}, cmd{"Fetch.enable", map[string]any{"patterns": []map[string]string{{"urlPattern": "*"}}}})
+		setup = append(setup, cmd{"Fetch.enable", map[string]any{"patterns": []map[string]string{{"urlPattern": "*"}}}})
 	}
 	setup = append(setup,
 		cmd{"Emulation.setDeviceMetricsOverride", map[string]any{"width": v.width, "height": v.height, "deviceScaleFactor": 1, "mobile": v.mobile}},

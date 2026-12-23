@@ -1577,7 +1577,6 @@ closesessionrequest
 closesessionresponse
 closesocket
 closest
-closetarget
 closewrite
 closing
 closure
