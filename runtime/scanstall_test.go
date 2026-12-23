@@ -55,9 +55,8 @@ func slowMain(t *testing.T, rt *runtime.Runtime, d *holdDriver, lead *leadFlag, 
 	d.hold.Store(false)
 	eventually(t, "the slow scan to end", func() bool { return rt.Stats().Count > n })
 	if looked {
-		if err := rt.Liveness(at.Add(time.Millisecond), stallMax); err != nil {
-			t.Fatal(err)
-		}
+		// The count moves just before the loop's own mark does.
+		eventually(t, "the scans to read as live", func() bool { return rt.Liveness(at.Add(time.Millisecond), stallMax) == nil })
 	}
 	lead.lead.Store(true)
 	n = rt.Stats().Count
@@ -169,10 +168,7 @@ func TestASlowSideTaskIsAScanStall(t *testing.T) {
 		time.Sleep(20 * stallPeriod) // several main scans are refused
 		park.Store(false)
 		eventually(t, "the side task to go on", func() bool { return !parked.Load() })
-		time.Sleep(4 * stallPeriod)
-		if err := rt.Liveness(at.Add(time.Millisecond), stallMax); err != nil {
-			t.Fatal(err)
-		}
+		eventually(t, "the scans to read as live", func() bool { return rt.Liveness(at.Add(time.Millisecond), stallMax) == nil })
 		lead.lead.Store(true)
 		waitScans(t, rt, rt.Stats().Count+2)
 	}

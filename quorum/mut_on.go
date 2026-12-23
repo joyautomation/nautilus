@@ -837,6 +837,8 @@ var Mutations = []string{
 	"owed_look_never",            // escalate: a leader whose every scan shuts its gate pages nobody (#2096)
 	"owed_look_any_term",         // escalate: a look owed in one term is made in the next (#2096)
 	"owed_look_ungated",          // escalate: a look is made up, and spent, with the gate shut (#2096)
+	"shut_look_clears_fails",     // escalate: a gate shut by the leader's own scan ends the count of failed sends (#2096)
+	"shut_look_spends_interval",  // escalate: a look that found the gate shut holds the next one back (#2096)
 	"send_ungated",               // escalate: a queued page leaves whatever the gate or the term says (#2096)
 	"takeover_alarm_never",       // naut: a takeover from the peer raises no takeover alarm
 	// VAR_IN_OUT of a block type.

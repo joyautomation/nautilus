@@ -80,6 +80,12 @@ type Options struct {
 	// leadership starts every escalation's bookkeeping afresh.
 	Term func() uint64
 
+	// Holds reports whether this controller holds the lease now, its gate
+	// open or not (leader.Quorum.HoldsLease): a gate shut meanwhile, by a
+	// scan past its limit (#2096), is no loss of the lead, and the count of
+	// failed sends goes on. Nil: a shut gate ends the count.
+	Holds func() bool
+
 	// Every is how often Tick looks, on the engine's clock. Default 1s.
 	Every time.Duration
 	// Queue is each channel kind's send buffer. Default 256.
@@ -170,6 +176,7 @@ type Dispatcher struct {
 	channels map[string]Channel
 	gate     func() bool
 	term     func() uint64
+	holds    func() bool // nil: a shut gate is a lost lead
 	ackLink  func(Message, string) string
 	ackCode  func(Message, string) string
 	chatter  bool
@@ -241,7 +248,7 @@ func New(o Options) (*Dispatcher, error) {
 	}
 	d := &Dispatcher{
 		cfg: o.Config, eng: o.Engine, channels: o.Channels,
-		gate: o.Gate, term: o.Term, ackLink: o.AckLink, ackCode: o.AckCode,
+		gate: o.Gate, term: o.Term, holds: o.Holds, ackLink: o.AckLink, ackCode: o.AckCode,
 		every: o.Every, failN: o.FailAfter, log: o.Log,
 		chatter: o.Chatter, flood: o.Flood, home: strings.TrimRight(o.Home, "/"),
 		episodes:  map[string]*episode{},
@@ -366,11 +373,12 @@ func (d *Dispatcher) Tick(now time.Time) {
 		term = d.term()
 	}
 	if d.gate != nil && !d.gate() {
-		// A standby looks at nothing; its bookkeeping restarts when it
-		// leads. Its channels' failures were a leader's: it raises no
-		// failing alarm of its own.
-		d.fails = map[string]int{}
-		d.failing.Store(false)
+		// Not a look: d.last stays, so the next Tick makes it if no
+		// LookOwed does.
+		if mutEscalate("shut_look_spends_interval") {
+			d.last = now
+		}
+		d.gateShut()
 		d.owedNow, d.owedTerm = now, term
 		d.owed.Store(true)
 		return
@@ -405,9 +413,23 @@ func (d *Dispatcher) LookOwed() {
 		return
 	}
 	if d.gate != nil && !d.gate() && !mutEscalate("owed_look_ungated") {
-		return // still owed
+		d.gateShut() // the lease may have run out since the Tick
+		return       // still owed
 	}
 	d.look(d.owedNow, term)
+}
+
+// gateShut is a look that found the gate shut. A standby looks at nothing;
+// its bookkeeping restarts when it leads. Its channels' failures were a
+// leader's: it raises no failing alarm of its own. A controller that still
+// holds the lease is no standby: its own scan shut the gate, and the
+// failures count on. Under mu.
+func (d *Dispatcher) gateShut() {
+	if d.holds != nil && d.holds() && !mutEscalate("shut_look_clears_fails") {
+		return
+	}
+	clear(d.fails)
+	d.failing.Store(false)
 }
 
 // look is Tick's look at the engine's records, the gate found open in

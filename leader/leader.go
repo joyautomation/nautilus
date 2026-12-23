@@ -757,6 +757,7 @@ func (e *Elector) Release() {
 	_ = e.put(l)
 	e.mu.Lock()
 	e.isLeader = false
+	e.lastRenewOK = time.Time{} // given up, not only shut (HoldsLease)
 	e.mu.Unlock()
 }
 
@@ -770,6 +771,18 @@ func (e *Elector) IsLeader() bool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return e.leadingLocked()
+}
+
+// HoldsLease reports whether this replica holds the lease now, its gate
+// open or not: a leader whose scans run past their limit shuts it half a
+// lease after its last renew, and nobody can take the lease before it lapses.
+func (e *Elector) HoldsLease() bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if e.mode != "cluster" {
+		return e.isLeader
+	}
+	return e.holder == e.holderID && time.Since(e.lastRenewOK) <= e.duration
 }
 
 func (e *Elector) leadingLocked() bool {

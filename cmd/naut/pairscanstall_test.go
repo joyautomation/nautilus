@@ -57,7 +57,9 @@ func TestPairScanStallIsAlarmedAndPages(t *testing.T) {
 	t.Cleanup(func() { testPairFiles = nil })
 	d := slowDriver{read: &atomic.Int64{}, hot: &atomic.Bool{}, sent: &atomic.Int64{}}
 	r := newPairRigFull(t, func(_ string, p *project.Project) { p.Runtime.Driver = d }, nil)
-	r.leader()
+	first := r.leader()
+	terms := func() [2]uint64 { return [2]uint64{r.nodes["a"].m.q.Term(), r.nodes["b"].m.q.Term()} }
+	led := terms()
 	pairWait(t, "an output push while the scans are fast", 10*time.Second, func() bool { return d.sent.Load() > 0 })
 	for _, n := range []string{"a", "b"} {
 		if _, on := r.stallRecord(n); on || r.hasWarning(n, "outputs are not being sent") {
@@ -92,6 +94,13 @@ func TestPairScanStallIsAlarmedAndPages(t *testing.T) {
 	pairWait(t, "a page for the scan stall", 20*time.Second, func() bool { return paged(ScanStallAlarmID) > 0 })
 	d.hot.Store(true)
 	pairWait(t, "a page for the project's own alarm", 20*time.Second, func() bool { return paged("Hot") > 0 })
+
+	// Only the leader pages, and each alarm once. (On a loaded machine the
+	// lead may move meanwhile, and the next leader pages again.)
+	time.Sleep(pairLease)
+	if a, b := r.pages(t, first, "", false), r.pages(t, other(first), "", false); terms() == led && (a != 2 || b != 0) {
+		t.Errorf("%s led throughout: %d pages from it and %d from the standby, want 2 and 0", first, a, b)
+	}
 
 	// That controller stops: the other has the same slow scans, and says so
 	// itself. (r.leader waits for a steady leader, which these scans never

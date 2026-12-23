@@ -20,6 +20,9 @@ func TestLoopbackGateOpenForCountsFromTheElection(t *testing.T) {
 		t.Fatalf("a standby that never led: its gate has been open %v, want 0", d)
 	}
 	c.steady(old, 4)
+	if !e.HoldsLease() || c.elector(stand).HoldsLease() {
+		t.Fatal("the leader holds the lease, the standby does not")
+	}
 
 	// The gate closed and open again in one term. A slow machine may let
 	// the lease lapse meanwhile: then the term moved, and it is tried again.
@@ -29,6 +32,7 @@ func TestLoopbackGateOpenForCountsFromTheElection(t *testing.T) {
 		term, before, at := e.Term(), e.GateOpenFor(), time.Now()
 		c.ctl[old].sick.Store(true)
 		c.waitFor("the gate to close", leases(4), func() bool { return !e.IsLeader() })
+		held := e.HoldsLease()
 		c.ctl[old].sick.Store(false)
 		for end := time.Now().Add(leases(4)); !e.IsLeader() && time.Now().Before(end); {
 			time.Sleep(time.Millisecond)
@@ -41,6 +45,9 @@ func TestLoopbackGateOpenForCountsFromTheElection(t *testing.T) {
 			continue
 		}
 		same = true
+		if !held {
+			t.Fatal("its scans shut the gate and it led on in the same term, but it did not hold the lease meanwhile")
+		}
 		if d, want := e.GateOpenFor(), before+time.Since(at); d < want-200*time.Millisecond || d > want+200*time.Millisecond {
 			t.Fatalf("open %v after the gate opened again in term %d, want %v: from the first opening", d, term, want)
 		}

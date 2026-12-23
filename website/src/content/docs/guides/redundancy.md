@@ -681,9 +681,29 @@ without one:
 
 - the system alarm `nautilus.scan-stall` (high, class `system`), in a
   project with an `alarms:` section. It names the task and the limit it
-  passed, and pages through the escalation policy that matches it;
+  passed, and pages through the escalation policy that matches it, with
+  the limit below;
 - the same line in the warnings of `/api/cluster` and `naut redundancy
   status`, with or without alarms.
+
+**Do not count on a page when scans run for about a lease or longer.**
+This goes for every alarm of the project, not only this one. Measured on a
+pair with a 1 s lease and a driver whose read sleeps, 25 s at each length:
+
+| Every main scan takes | The lead | Pages |
+|---|---|---|
+| 0.7 to 0.8 of the lease | stays | one for each alarm |
+| 0.9 to 1.1 of the lease | moves back and forth | sent, and sent again by each new leader |
+| 1.2 of the lease or more | moves on about every scan | **none** |
+
+The alarm and the warning show in all three. A scan busy computing rather
+than waiting on a driver was not measured.
+
+- A task whose scans follow each other by more than a minute and by more
+  than three of its periods (a 70 s scan on a 1 s period) is not reported.
+- If two tasks stall in turn, the text names the one that stalled last.
+- On a Kubernetes lease, losing the lead just after a slow scan can count
+  as one more slow scan.
 
 One slow scan alone is only logged. To fix it, shorten the scan, or raise
 `redundancy.lease` and give the witness the same `--lease`; a takeover then

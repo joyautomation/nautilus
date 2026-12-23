@@ -944,6 +944,9 @@ func (p *Project) alarms(rt *runtime.Runtime, durable bool, log *slog.Logger, sy
 					"so a page queued under one leader could leave under the next; escalation needs a termed elector")
 			}
 			o.Gate, o.Term = p.WriteGate, t.Term
+			if h, ok := p.Runtime.Coordinator.(interface{ HoldsLease() bool }); ok {
+				o.Holds = h.HoldsLease
+			}
 		}
 		d, err := escalate.New(o)
 		if err != nil {

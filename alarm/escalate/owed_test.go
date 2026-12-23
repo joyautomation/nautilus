@@ -1,6 +1,8 @@
 package escalate
 
 import (
+	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -92,5 +94,56 @@ func TestAQueuedPageLeavesOnlyFromTheLeader(t *testing.T) {
 				t.Fatalf("sent %v: want only the page already leaving", got)
 			}
 		})
+	}
+}
+
+// The next Tick with the gate open looks at once, though less than Every
+// has passed since the one that found it shut: that one looked at nothing.
+// The pair's side dispatcher has no LookOwed timer and relies on it.
+func TestALookThatFoundTheGateShutSpendsNoInterval(t *testing.T) {
+	r := owe(t)
+	r.gate.Store(true)
+	r.advance(100 * time.Millisecond)
+	r.eng.Evaluate()
+	r.d.Tick(r.now)
+	r.d.Drain()
+	if got := r.sent(); len(got) != 2 {
+		t.Fatalf("sent %v a tenth of a second after the gate opened, want level 1", got)
+	}
+}
+
+// A leader whose every scan shuts its gate sends between them, and counts
+// what fails: the shut gate at each Tick ends the count only once the lease
+// is gone too.
+func TestFailingCountsOnWhileTheLeaseIsHeld(t *testing.T) {
+	var holds atomic.Bool
+	holds.Store(true)
+	r := newRigWith(t, true, func(o *Options) { o.Holds = holds.Load })
+	r.sms.SetErr(errors.New("provider down"))
+	r.set("TT1", true)
+	r.set("DR1", true)
+	for range 31 * 60 {
+		r.advance(time.Second)
+		r.gate.Store(false) // the scan ran past its limit
+		r.eng.Evaluate()
+		r.d.Tick(r.now)
+		r.gate.Store(true) // and ended
+		r.d.LookOwed()
+		r.d.Drain()
+	}
+	if !r.d.AnyFailing() {
+		t.Fatal("three sends in a row failed on a leader with slow scans, and Failing never rose")
+	}
+	r.gate.Store(false)
+	r.eng.Evaluate()
+	r.advance(time.Second)
+	r.d.Tick(r.now)
+	if !r.d.AnyFailing() {
+		t.Fatal("a shut gate ended the count though the lease is held")
+	}
+	holds.Store(false) // the lease runs out with the look still owed
+	r.d.LookOwed()
+	if r.d.AnyFailing() || len(r.d.Failing()) != 0 {
+		t.Fatal("a controller that lost the lease still reports a failing channel")
 	}
 }

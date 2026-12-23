@@ -44,6 +44,10 @@ import "os"
 //     before that leadership has evaluated anything (#2096);
 //   - owed_look_ungated: a look is made up with the gate still shut: its
 //     sends are refused, and the look is spent (#2096);
+//   - shut_look_clears_fails: a look that finds the gate shut ends the count
+//     of failed sends though this controller still holds the lease (#2096);
+//   - shut_look_spends_interval: it also counts as the interval's look, so
+//     the next Tick with the gate open waits out Every;
 //   - send_ungated: a queued page leaves whatever the gate or the term says.
 var mutOn = os.Getenv("QUORUM_MUT")
 
