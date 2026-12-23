@@ -64,7 +64,7 @@ func packageJSON(dir string) (state, msg string) {
 const maxShadowFile = 8 << 20
 
 // shadowProject copies dir without its package.json (and without .git,
-// node_modules and files over maxShadowFile) to a new temporary directory,
+// node_modules and files over maxShadowFile; links stay links) to a new temporary directory,
 // and returns it with the cleanup to call.
 func shadowProject(dir string) (string, func(), error) {
 	tmp, err := os.MkdirTemp("", "naut-hmi-*")
@@ -88,6 +88,10 @@ func shadowProject(dir string) (string, func(), error) {
 			}
 			return os.MkdirAll(filepath.Join(tmp, rel), 0o755)
 		}
+		if d.Type()&fs.ModeSymlink != 0 && rel != "package.json" && d.Name() != ".git" && d.Name() != "node_modules" {
+			copyLink(dir, tmp, rel)
+			return nil
+		}
 		if !d.Type().IsRegular() || (rel == "package.json") {
 			return nil
 		}
@@ -105,6 +109,21 @@ func shadowProject(dir string) (string, func(), error) {
 		return "", nil, err
 	}
 	return tmp, func() { os.RemoveAll(tmp) }, nil
+}
+
+// copyLink makes the link rel of dir in tmp too, so that the build judges it as
+// it does in the project: one to a place in the project leads to its copy, any
+// other to where it led. Where links cannot be made there is none.
+func copyLink(dir, tmp, rel string) {
+	to := filepath.Join(dir, rel) // a link to nothing still leads to nothing
+	if real, err := filepath.EvalSymlinks(to); err == nil {
+		to = real
+		if root, err := filepath.EvalSymlinks(dir); err == nil && within(root, real) {
+			in, _ := filepath.Rel(root, real)
+			to = filepath.Join(tmp, in)
+		}
+	}
+	_ = os.Symlink(to, filepath.Join(tmp, rel))
 }
 
 // withProjectPackageJSON runs build with a project whose package.json cannot

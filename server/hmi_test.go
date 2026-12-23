@@ -317,3 +317,25 @@ func TestHMIServesManifestAndWorker(t *testing.T) {
 		}
 	}
 }
+
+// A file the HMI's file system does not let naut serve is a 404, not a page of
+// the app's.
+func TestHMIRefusedFileIs404(t *testing.T) {
+	h := New(newTestRuntime(t), Options{HMI: refusingFS{testHMI()}}).Handler()
+	for p, want := range map[string]int{"/refused.txt": 404, "/refused.txt/": 404, "/_app/immutable/refused.txt": 404, "/some/page": 200} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", "http://localhost"+p, nil))
+		if rec.Code != want {
+			t.Errorf("GET %s = %d, want %d", p, rec.Code, want)
+		}
+	}
+}
+
+type refusingFS struct{ fs.FS }
+
+func (f refusingFS) Open(name string) (fs.File, error) {
+	if strings.Contains(name, "refused") {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+	}
+	return f.FS.Open(name)
+}

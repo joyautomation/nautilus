@@ -423,6 +423,14 @@ file of the screens that lies outside the project (the folder with
 This is a rule of the build: `naut check` also checks each drawing against the
 project's tags, and that part still reads a drawing that is a link out.
 
+A finished build that `naut` only serves (`server.hmi` names the output of your
+own npm build) follows the same rule: a link in it may lead to another place in
+the project. One that leads out of the project, or into `.git`, or to a key,
+a certificate store or an audit journal naut keeps in the project, is answered
+with 404 and named once in the log, and `naut build` fails and names it. If the
+folder itself is a link out of the project, `naut run` serves the built-in
+dashboard.
+
 Where projects of one repository share code, keep the shared files inside the
 project, or name their directory when you start naut:
 
@@ -443,7 +451,8 @@ which ignores the variable.
 Upgrading: up to v0.24.0, screens could use files outside the project. A
 project whose screens do now fails `naut check` and `naut build`, and `naut run`
 serves the built-in dashboard until the files are moved or
-`NAUT_HMI_SHARED` names their directory.
+`NAUT_HMI_SHARED` names their directory. The same goes for a finished build
+with links that lead out of the project.
 
 `naut check` checks every mimic against the project (each tag a binding,
 a label or a control names is declared, each pipe ends on a port its

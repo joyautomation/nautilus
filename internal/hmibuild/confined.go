@@ -1,9 +1,11 @@
 package hmibuild
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -208,7 +210,27 @@ func (b *builder) own() api.Plugin {
 			}
 			return api.OnLoadResult{}, nil
 		})
+		// A data: module has no directory, and the bundler searches for what a
+		// pattern in it means from where naut was started.
+		pb.OnLoad(api.OnLoadOptions{Filter: `^data:text/javascript[;,]`, Namespace: "dataurl"}, func(a api.OnLoadArgs) (api.OnLoadResult, error) {
+			if text, ok := dataText(a.Path); ok && slices.ContainsFunc(b.parse(text, api.LoaderJS).Warnings, computed) {
+				return api.OnLoadResult{}, errors.New("import() or require() in a data: module takes only a plain string: move the module into a file of the project")
+			}
+			return api.OnLoadResult{}, nil
+		})
 	}}
+}
+
+// dataText is what a data: address holds, as the bundler reads it; one it
+// cannot read is the bundler's to report.
+func dataText(address string) (string, bool) {
+	head, data, _ := strings.Cut(address, ",")
+	if strings.HasSuffix(head, ";base64") {
+		raw, err := base64.StdEncoding.DecodeString(data)
+		return string(raw), err == nil
+	}
+	text, err := url.PathUnescape(data)
+	return text, err == nil
 }
 
 const notJudgedText = "this build does not judge the screen that needs it"
@@ -332,17 +354,13 @@ func scriptLoader(file string) (loader api.Loader, script bool) {
 // not of a plain string (computed). Only with a format does it look at require.
 func (b *builder) parse(text string, loader api.Loader) api.TransformResult {
 	return api.Transform(text, api.TransformOptions{Loader: loader, Format: api.FormatESModule, Target: bundleTarget, Define: bundleDefine,
-		MinifySyntax: b.opts.Minify, TsconfigRaw: "{}", LogLevel: api.LogLevelSilent, LogLimit: -1,
+		MinifySyntax: b.opts.Minify, Charset: api.CharsetUTF8, TsconfigRaw: "{}", LogLevel: api.LogLevelSilent, LogLimit: -1,
 		LogOverride: map[string]api.LogLevel{"unsupported-dynamic-import": api.LogLevelWarning, "unsupported-require-call": api.LogLevelWarning}})
 }
 
 func computed(m api.Message) bool {
 	return (m.ID == "unsupported-dynamic-import" || m.ID == "unsupported-require-call") && strings.Contains(m.Text, "not a string literal")
 }
-
-// patternStart is the start of a computed import() or require() as the
-// bundler prints it, and the plain text its path begins with.
-var patternStart = regexp.MustCompile("(?s)^(?:import|require)\\((?:\\s|/\\*.*?\\*/|//[^\n]*\n)*[\"'`](\\.\\.?/[^\"'`$\\\\]*)")
 
 // patternsOut refuses a source that asks for files by a pattern which starts
 // outside the project. The bundler asks no plugin about a pattern, so it is
@@ -368,11 +386,17 @@ func (b *builder) patternsOut(file, text string) error {
 			continue
 		}
 		rest := strings.Join(lines[m.Location.Line-1:], "")
-		at := patternStart.FindStringSubmatch(rest[min(m.Location.Column, len(rest)):])
-		if at == nil {
-			continue
+		start, ok := patternStart(rest[min(m.Location.Column, len(rest)):])
+		if !ok {
+			return errors.New("import() or require() of a path this build cannot read: write it with plain characters")
 		}
-		start := at[1][:strings.LastIndexByte(at[1], '/')+1]
+		if !strings.HasPrefix(start, "./") && !strings.HasPrefix(start, "../") {
+			continue // the bundler searches for no other
+		}
+		if strings.Contains(start, `\`) {
+			return errors.New(`import() or require() of a path with a \ in it: write it with /`) // to the bundler it may be one
+		}
+		start = start[:strings.LastIndexByte(start, '/')+1]
 		if !b.inside(filepath.Join(filepath.Dir(file), filepath.FromSlash(start))) {
 			return outsideProject(start)
 		}

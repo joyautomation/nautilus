@@ -1751,8 +1751,13 @@ func (s *Server) handleHMI() http.Handler {
 			// as http.FileServer's own directory convention.
 			lookup = path.Join(lookup, "index.html")
 		}
-		if st, err := fs.Stat(s.hmi, lookup); err == nil && !st.IsDir() {
+		st, err := fs.Stat(s.hmi, lookup)
+		if err == nil && !st.IsDir() {
 			serve(w, r, lookup)
+			return
+		}
+		if errors.Is(err, fs.ErrPermission) {
+			http.NotFound(w, r) // there, and not served: no page of the app's
 			return
 		}
 		// SPA fallback: the bundle's own index.html answers unknown paths

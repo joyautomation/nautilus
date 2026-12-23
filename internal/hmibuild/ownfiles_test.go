@@ -2,11 +2,13 @@ package hmibuild
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"image"
 	"image/png"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -312,6 +314,18 @@ func TestOwnFilesRefusesAPatternThatStartsOutside(t *testing.T) {
 		"in a rune module":  {"x.svelte.ts", "import(`../../../../${location.hash as string}.nomatch`)", out},
 		"over a link":       {"", "import(`./l/${location.hash}.nomatch`)", `"./l/" is outside`},
 		"the second of two": {"", "import(`./d/${location.hash}.js`); import(`../../../../${location.hash}.nomatch`)", out},
+		"a dollar":          {"", "import(`./$x/../../../../../${location.hash}.nomatch`)", `"./$x/../../../../../" is outside`},
+		"a quote":           {"", `import("./d'/../../../../../" + location.hash + ".nomatch")`, `is outside`},
+		"a backtick":        {"", "import('./d`/../../../../../' + location.hash + '.nomatch')", `is outside`},
+		"an escape":         {"", "import(`./\\${x}\\`/../../../../../${location.hash}.nomatch`)", `is outside`},
+		"added in brackets": {"x.js", `import("./" + ("../../../../" + location.hash + ".nomatch"))`, out[1:]},
+		"in a template":     {"x.js", "import(`${'./'}${`../../../../${location.hash}`}`)", out[1:]},
+		"a backslash":       {"", `import("./d\\..\\" + location.hash)`, `with a \ in it`},
+		"not readable":      {"", "import(`./\\0/../../../../../${location.hash}`)", "cannot read"},
+		"a part of a call":  {"x.js", `import("./d/" + "../../../../../".concat(location.hash))`, ""},
+		"a last of two":     {"x.js", `import("./d/" + ("../../../../../", location.hash))`, ""},
+		"an address":        {"", "import(`https://example.com/$x/../${location.hash}`)", ""},
+		"quotes inside":     {"", "import(`./d/$'/../${location.hash}.js`)", ""},
 		"inside":            {"", "import(`./d/${location.hash}.js`)", ""},
 		"inside, up":        {"", "import(`../../../more/${location.hash}.js`)", ""},
 		"only a text":       {"", "import(`./d/${location.hash}.js`); console.log(\"import(`../../../../${x}`)\")", ""},
@@ -330,8 +344,59 @@ func TestOwnFilesRefusesAPatternThatStartsOutside(t *testing.T) {
 			continue
 		}
 		var be *Error
-		if _, err := Build(o); !errors.As(err, &be) || be.Kind(0) != Outside || !strings.Contains(be.Error(), c.says) {
+		if _, err := Build(o); !errors.As(err, &be) || (be.Kind(0) == Outside) != strings.Contains(c.says, "is outside") || !strings.Contains(be.Error(), c.says) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A pattern in a data module has no directory to start from.
+func TestOwnFilesRefusesAPatternInADataModule(t *testing.T) {
+	t.Parallel()
+	js := "import('./'+location.hash+'.nomatch')"
+	for spec, refused := range map[string]bool{
+		"data:text/javascript," + js: true,
+		"data:text/javascript;charset=utf-8," + strings.ReplaceAll(js, "(", "%28"):     true,
+		"data:text/javascript;base64," + base64.StdEncoding.EncodeToString([]byte(js)): true,
+		"data:text/javascript," + "console.log(r\\u0065quire('../'+location.hash))":    true,
+		"data:text/javascript,import('svelte'); console.log(1)":                        false,
+		"data:application/json," + `{"import('./'+x)": 1}`:                             false,
+	} {
+		box := ownTree(t, map[string]string{"proj/app/src/routes/+page.svelte": "<script>import * as x from " + strconv.Quote(spec) + "; console.log(x)</script>"})
+		_, err := Build(Options{Project: filepath.Join(box, "proj"), App: filepath.Join(box, "proj", "app"), OwnFiles: true})
+		if got := err != nil && strings.Contains(err.Error(), "in a data: module takes only a plain string"); got != refused || !refused && err != nil {
+			t.Errorf("%s: %v", spec, err)
+		}
+	}
+}
+
+// With an empty package.json the build runs on a copy, and a link is judged
+// there as it is without one.
+func TestOwnFilesJudgesLinksBesideAnEmptyPackageJSON(t *testing.T) {
+	t.Parallel()
+	const drawing = `{"name": "M", "equipment": []}`
+	for name, c := range map[string]struct {
+		link    string
+		refused bool
+	}{"out": {"../out.mimic.json", true}, "gone": {"../gone", true}, "into the project": {"docs/other.json", false}} {
+		files := map[string]string{"out.mimic.json": drawing, "proj/docs/other.json": drawing, "proj/m.mimic.json": drawing, "proj/s.mimic.json": "-> " + c.link}
+		var said []string
+		for _, empty := range []bool{false, true} {
+			if empty {
+				files["proj/package.json"] = ""
+			}
+			r, err := Build(Options{Project: filepath.Join(ownTree(t, files), "proj"), Title: "P", OwnFiles: true})
+			if (err != nil) != c.refused {
+				t.Errorf("%s, empty package.json %v: %v", name, empty, err)
+			}
+			if err != nil {
+				said = append(said, err.Error())
+			} else {
+				said = append(said, strings.Join(r.Pages, " "))
+			}
+		}
+		if said[0] != said[1] || !strings.Contains(said[0], "s") {
+			t.Errorf("%s: %q without the empty package.json, %q with it", name, said[0], said[1])
 		}
 	}
 }

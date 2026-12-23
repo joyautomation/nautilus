@@ -696,9 +696,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	// naut's own build of the HMI (an app with src/routes, or the default
 	// app from the mimics): served at "/", the dashboard moves to /_nautilus/
 	builtHMI := buildHMIForRun(proj, dir, os.Stderr)
-	if proj.Server.HMI != nil {
-		sopts.HMI = proj.Server.HMI
-	}
+	sopts.HMI = proj.Server.HMI // nil too, when naut refused to serve it
 	sopts.HMINotice = proj.Server.HMINotice
 	if msg := authNotice(proj); msg != "" {
 		fmt.Fprint(os.Stderr, msg)
@@ -1262,7 +1260,7 @@ func hmiBannerSuffix(proj *project.Project, addr, built string, stderr io.Writer
 				"(npm run build in %s) and restart to serve it\n",
 			proj.HMIDir, project.HMIBuildHint(proj.HMIDir))
 		return " — dashboard + tag API on http://" + addr
-	case proj.HMIDir != "" && proj.HMIApp == "": // an app naut builds and could not is not there
+	case proj.HMIDir != "" && proj.HMIApp == "" && proj.Server.HMINotice == "": // an app naut builds and could not is not there
 		return " — hmi (" + proj.HMIDir + ") + tag API on http://" + addr
 	default:
 		return " — dashboard + tag API on http://" + addr
@@ -1443,6 +1441,15 @@ func runBuild(args []string) int {
 			proj.HMIDir, project.HMIBuildHint(proj.HMIDir))
 	}
 	warnStaleHMI("naut build", os.DirFS(dir), proj, os.Stderr)
+	if refused, err := finishedLinksOut(proj, dir); err != nil || len(refused) > 0 {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "naut build:", err)
+		}
+		for _, msg := range refused {
+			fmt.Fprintln(os.Stderr, "naut build:", msg)
+		}
+		return 1
+	}
 	// naut builds the HMI itself and ships it built, so the controller
 	// serves it at boot (project.BuiltHMIDir) and never compiles: a screen
 	// that doesn't build fails the build, as a program that doesn't would.
@@ -1839,6 +1846,38 @@ func pemPrivateKey(raw []byte) bool {
 	return bytes.HasPrefix(bytes.TrimSpace(head), []byte("-----BEGIN")) && bytes.Contains(head, []byte("PRIVATE KEY-----"))
 }
 
+// privateIn reports what naut keeps for itself in the project root, by its real
+// path: a certificate store, a private key, the audit journal. It is never
+// packed into a controller nor served, a link to it neither.
+func privateIn(root string) func(real string) bool {
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
+	return func(real string) bool {
+		if name := filepath.Base(real); audit.IsJournalFile(name) || name == audit.LockName {
+			return true
+		}
+		for d := real; ; d = filepath.Dir(d) {
+			if isPKIStore(d) {
+				return true
+			}
+			if d == root || d == filepath.Dir(d) {
+				break
+			}
+		}
+		if st, err := os.Stat(real); err != nil || !st.Mode().IsRegular() {
+			return false
+		}
+		f, err := os.Open(real)
+		if err != nil {
+			return false
+		}
+		defer f.Close()
+		head, _ := io.ReadAll(io.LimitReader(f, 4096))
+		return pemPrivateKey(head)
+	}
+}
+
 // emitBinary appends dir's project (plus manifest/history markers) onto a
 // copy of the runner at self, writing the result to out. It returns the
 // archive's uncompressed byte total — runBuild's size warning threshold —
@@ -1891,6 +1930,7 @@ func emitBinary(self, dir, out, manifest string, history []byte, hmi map[string]
 			fixtures[abs] = true
 		}
 	}
+	private := privateIn(dir)
 	zw := zip.NewWriter(f)
 	err = walkroot.Dir(dir, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -1926,6 +1966,11 @@ func emitBinary(self, dir, out, manifest string, history []byte, hmi map[string]
 		// machine's record, never part of the program.
 		if audit.IsJournalFile(d.Name()) || d.Name() == audit.LockName {
 			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			if real, err := filepath.EvalSymlinks(p); err == nil && private(real) {
+				return nil // as the file itself does not
+			}
 		}
 		raw, err := os.ReadFile(p)
 		if err != nil {
