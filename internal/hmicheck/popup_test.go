@@ -19,7 +19,7 @@ import (
 
 // popupOrigins serves pages that each open a window one way, and counts what
 // reaches the other origin and which of its own addresses were asked for.
-func popupOrigins(t *testing.T) (srv *httptest.Server, other string, conns *atomic.Int32, asked func(string) bool, routes []string) {
+func popupOrigins(t *testing.T) (srv *httptest.Server, other string, conns *atomic.Int32, asked func(string) bool) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -46,6 +46,12 @@ func popupOrigins(t *testing.T) (srv *httptest.Server, other string, conns *atom
 		"/own":    `window.open('/popup-fetch', '_blank', 'noopener')`,
 		"/nested": `window.open('/popup-nest')`,
 	}
+	// and one page that does all of it, for a look at what gets out
+	var all []string
+	for _, script := range opens {
+		all = append(all, "{ "+script+" }")
+	}
+	opens["/all"] = strings.Join(all, "; ")
 	pages := map[string]string{
 		"/popup-fetch":  `<script>fetch('http://OTHER/data').catch(()=>{})</script>`,
 		"/popup-nest":   `<script>window.open('/popup-fetch?nested')</script>`,
@@ -53,7 +59,6 @@ func popupOrigins(t *testing.T) (srv *httptest.Server, other string, conns *atom
 	}
 	for route, script := range opens {
 		pages[route] = `<h1>screen</h1><script>addEventListener('load', () => { ` + script + ` })</script>`
-		routes = append(routes, route)
 	}
 	var mu sync.Mutex
 	seen := map[string]bool{}
@@ -70,7 +75,7 @@ func popupOrigins(t *testing.T) (srv *httptest.Server, other string, conns *atom
 		fmt.Fprint(w, `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><body>`+strings.ReplaceAll(body, "OTHER", other))
 	}))
 	t.Cleanup(srv.Close)
-	return srv, other, conns, func(uri string) bool { mu.Lock(); defer mu.Unlock(); return seen[uri] }, routes
+	return srv, other, conns, func(uri string) bool { mu.Lock(); defer mu.Unlock(); return seen[uri] }
 }
 
 func popupRender(t *testing.T, path, base string, routes []string) Result {
@@ -93,7 +98,7 @@ func TestRenderSaysAPopupToAnotherOrigin(t *testing.T) {
 	if path == "" {
 		t.Skip("no Chrome, Chromium or Edge on this machine")
 	}
-	srv, other, conns, _, _ := popupOrigins(t)
+	srv, other, conns, _ := popupOrigins(t)
 	routes := []string{"/direct", "/link", "/form"}
 	res := popupRender(t, path, srv.URL, routes)
 	for _, route := range routes {
@@ -138,8 +143,8 @@ func TestRenderBlockHoldsInAWindowThePageOpens(t *testing.T) {
 	if err := os.WriteFile(forced, []byte("#!/bin/sh\nexec '"+real+"' --disable-popup-blocking \"$@\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	srv, _, conns, asked, routes := popupOrigins(t)
-	popupRender(t, forced, srv.URL, routes)
+	srv, _, conns, asked := popupOrigins(t)
+	popupRender(t, forced, srv.URL, []string{"/all"})
 	// the windows did open, so the count below means something
 	for _, uri := range []string{"/popup-socket", "/popup-fetch", "/popup-nest", "/popup-fetch?nested"} {
 		if !asked(uri) {
