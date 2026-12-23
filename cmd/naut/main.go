@@ -159,6 +159,9 @@ Usage:
   naut diagram model <f>
                           The LD/FBD/SFC model of a unit as one JSON object
                           (for other tools; "naut diagram help").
+  naut diagram diff <base> <head>
+                          What changed between two sources of a diagram, as
+                          one JSON object.
   naut sfc check <f>  Parse a .sfc file and run its structural checks
                           (early — see "naut sfc" for details).
   naut report         A problem report to send us: naut check, refusal

@@ -1,0 +1,239 @@
+package diagram
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// lines is the items of a diff, one "kind key change [fields] @pou" each.
+func diffLines(t *testing.T, file, base, head string) []string {
+	t.Helper()
+	res, code := Diff(DiffSource{File: file, Src: base}, DiffSource{File: file, Src: head})
+	if code != 0 {
+		t.Fatalf("exit %d: %s %+v", code, res.Side, res.Error)
+	}
+	if res.Changed != (len(res.Items) > 0) {
+		t.Errorf("changed = %v with %d items", res.Changed, len(res.Items))
+	}
+	out := []string{}
+	for _, i := range res.Items {
+		s := i.Kind + " " + i.Key + " " + i.Change
+		if len(i.Fields) > 0 {
+			s += " [" + strings.Join(i.Fields, ",") + "]"
+		}
+		if i.Pou != "" {
+			s += " @" + i.Pou
+		}
+		out = append(out, s)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func ldProg(vars, rungs string) string {
+	return "PROGRAM P\nVAR\n" + vars + "\nEND_VAR\nLD\n" + rungs + "\nEND_LD\nEND_PROGRAM\n"
+}
+
+const (
+	ldVars = "  a : BOOL;\n  b : BOOL;\n  c : BOOL;\n  t1 : TON;"
+	rungR  = "  RUNG r\n    a ( b )"
+	rungS  = "  RUNG s\n    b ( c )"
+	rungT  = "  RUNG t\n    c ( a )"
+)
+
+func block(kind, pins, body string) string {
+	head := kind + " F"
+	if kind == "FUNCTION" {
+		head += " : BOOL"
+	}
+	return head + "\n" + pins + "\n" + body + "\nEND_" + kind + "\n"
+}
+
+const fbLD = "LD\n  RUNG q\n    x ( y )\nEND_LD"
+
+func sfcProg(body string) string {
+	return "PROGRAM S\nVAR\n  go : BOOL;\n  done : BOOL;\nEND_VAR\nSFC\n" + body + "\nEND_SFC\nEND_PROGRAM\n"
+}
+
+const (
+	sA   = "  INITIAL_STEP A:\n    Fill(N);\n  END_STEP\n"
+	sB   = "  STEP B:\n  END_STEP\n"
+	sC   = "  STEP C:\n  END_STEP\n"
+	tAB  = "  TRANSITION T1 FROM A TO B := go; END_TRANSITION\n"
+	tAC  = "  TRANSITION T2 FROM A TO C := done; END_TRANSITION\n"
+	tBA  = "  TRANSITION FROM B TO A := done; END_TRANSITION\n"
+	act  = "  ACTION Fill:\n    done := go;\n  END_ACTION\n"
+	sfc0 = sA + sB + sC + tAB + tAC + tBA + act
+)
+
+func fbdProg(body string) string {
+	return "PROGRAM D\nVAR\n  a : BOOL;\n  b : BOOL;\n  x : BOOL;\n  y : BOOL;\n  z : BOOL;\nEND_VAR\nFBD\n" + body + "\nEND_FBD\nEND_PROGRAM\n"
+}
+
+func TestDiff(t *testing.T) {
+	base := ldProg(ldVars, rungR+"\n"+rungS+"\n"+rungT)
+	swap := func(src, old, new string) string {
+		if !strings.Contains(src, old) {
+			t.Fatalf("%q not in %q", old, src)
+		}
+		return strings.Replace(src, old, new, 1)
+	}
+	fb := func(pins string) string { return block("FUNCTION_BLOCK", pins, fbLD) }
+	pins := "VAR_INPUT\n  x : BOOL;\n  w : INT;\nEND_VAR\nVAR_OUTPUT\n  y : BOOL;\nEND_VAR"
+	stUnit := block("FUNCTION", "VAR_INPUT\n  x : BOOL;\nEND_VAR", "F := x; // why\n")
+	unnamed := func(rungs ...string) string {
+		var b strings.Builder
+		for _, r := range rungs {
+			b.WriteString("  RUNG\n    " + r + "\n")
+		}
+		return ldProg(ldVars, b.String())
+	}
+	d0 := fbdProg("  x := AND(a, b);\n  y := a;\n  z := b;")
+
+	for _, c := range []struct {
+		name, file, base, head string
+		want                   []string
+	}{
+		{"same", "p.ld", base, base, nil},
+		{"positions, comments, case and spacing", "p.ld", base,
+			swap(swap("(* about *)\n\n"+base, "a : BOOL;", "A  :  bool; (* why *)"), "a ( b )", "A   ( B )"), nil},
+
+		{"var type", "p.ld", base, swap(base, "c : BOOL", "c : INT"), []string{"var C changed [type]"}},
+		{"var init", "p.ld", base, swap(base, "c : BOOL;", "c : BOOL := TRUE;"), []string{"var C changed [init]"}},
+		{"var retain", "p.ld", base, swap(base, "VAR\n", "VAR RETAIN\n"),
+			[]string{"var A changed [section]", "var B changed [section]", "var C changed [section]", "var T1 changed [section]"}},
+		{"var address", "p.ld", base, swap(base, "c : BOOL", "c AT %QX0.0 : BOOL"), []string{"var C changed [declaration]"}},
+		{"var added", "p.ld", base, swap(base, "c : BOOL;", "c : BOOL;\n  d : BOOL;"), []string{"var D added"}},
+		{"var removed", "p.ld", base, swap(base, "  t1 : TON;", ""), []string{"var T1 removed"}},
+		{"var order outside a block", "p.ld", base, swap(base, "a : BOOL;\n  b : BOOL;", "b : BOOL;\n  a : BOOL;"), nil},
+
+		{"pin order", "f.ld", fb(pins), fb(swap(pins, "x : BOOL;\n  w : INT;", "w : INT;\n  x : BOOL;")),
+			[]string{"var X moved @F"}},
+		{"pin type", "f.ld", fb(pins), fb(swap(pins, "w : INT", "w : DINT")), []string{"var W changed [type] @F"}},
+
+		{"rung inserted", "p.ld", base, swap(base, rungR, "  RUNG n\n    a ( c )\n"+rungR), []string{"rung n added"}},
+		{"rung removed", "p.ld", base, swap(base, rungS+"\n", ""), []string{"rung s removed"}},
+		{"rung element", "p.ld", base, swap(base, "a ( b )", "/a ( b )"), []string{"rung r changed [elements]"}},
+		{"rung coil", "p.ld", base, swap(base, "a ( b )", "a ( S b )"), []string{"rung r changed [coils]"}},
+		{"rung comment", "p.ld", base, swap(base, "RUNG r", "RUNG r (* seal *)"), []string{"rung r changed [comment]"}},
+		{"rung order", "p.ld", base, ldProg(ldVars, rungT+"\n"+rungR+"\n"+rungS), []string{"rung t moved"}},
+		{"unnamed inserted above two", "p.ld", unnamed("a ( b )", "b ( c )"), unnamed("c ( a )", "a ( b )", "b ( c )"),
+			[]string{"rung #1 added"}},
+		{"unnamed edited", "p.ld", unnamed("a ( b )", "b ( c )"), unnamed("a ( b )", "/b ( c )"),
+			[]string{"rung #2 changed [elements]"}},
+		{"unnamed swapped", "p.ld", unnamed("a ( b )", "b ( c )"), unnamed("b ( c )", "a ( b )"), []string{"rung #2 moved"}},
+		{"edge contact moved down the file", "p.ld", unnamed("P(a) ( b )"), "\n\n" + unnamed("P(a) ( b )"), nil},
+
+		{"free comment added", "p.ld", base, swap(base, rungS, "  // pumps\n"+rungS), []string{"comment pumps added"}},
+		{"free comment removed", "p.ld", swap(base, rungS, "  // pumps\n"+rungS), base, []string{"comment pumps removed"}},
+
+		{"undrawn body", "p.ld", base + stUnit, base + swap(stUnit, "F := x;", "F := NOT x;"),
+			[]string{"unit F changed [body]"}},
+		{"undrawn comment and spacing", "p.ld", base + stUnit, base + swap(stUnit, "F := x; // why", "F   :=   x; (* because *)"), nil},
+		{"string after slashes", "p.ld", base + block("FUNCTION", "", "s := 'http://a';"),
+			base + block("FUNCTION", "", "s := 'http://b';"), []string{"unit F changed [body]"}},
+		{"return type", "p.ld", base + stUnit, base + swap(stUnit, "F : BOOL", "F : INT"), []string{"unit F changed [body]"}},
+		{"type declaration", "p.ld", "TYPE E : (ONE, TWO); END_TYPE\n" + base, "TYPE E : (TWO, ONE); END_TYPE\n" + base,
+			[]string{"unit  changed [declarations]"}},
+		{"unit order", "f.ld", base + fb(pins), fb(pins) + base, []string{"unit P moved"}},
+
+		{"sfc same", "s.sfc", sfcProg(sfc0), sfcProg(sfc0), nil},
+		{"sfc step order is nothing", "s.sfc", sfcProg(sfc0), sfcProg(sA + sC + sB + tAB + tAC + tBA + act), nil},
+		{"sfc priority", "s.sfc", sfcProg(sfc0), sfcProg(sA + sB + sC + tAC + tAB + tBA + act), []string{"transition T1 moved"}},
+		{"sfc condition", "s.sfc", sfcProg(sfc0), sfcProg(swap(sfc0, ":= go;", ":= NOT go;")),
+			[]string{"transition T1 changed [cond]"}},
+		{"sfc association", "s.sfc", sfcProg(sfc0), sfcProg(swap(sfc0, "Fill(N)", "Fill(S)")), []string{"step A changed [actions]"}},
+		{"sfc action body", "s.sfc", sfcProg(sfc0), sfcProg(swap(sfc0, "done := go;", "done := NOT go;")),
+			[]string{"action Fill changed [body]"}},
+		{"sfc step added", "s.sfc", sfcProg(sfc0), sfcProg(swap(sfc0, sC, sC+"  STEP D:\n  END_STEP\n")), []string{"step D added"}},
+		{"sfc comment", "s.sfc", sfcProg(sfc0), sfcProg("  // start\n" + sfc0), []string{"comment start added"}},
+
+		{"sfc initial step", "s.sfc", sfcProg(sfc0),
+			sfcProg(swap(swap(sfc0, "INITIAL_STEP A:", "STEP A:"), "  STEP B:", "  INITIAL_STEP B:")),
+			[]string{"step A changed [initial]", "step B changed [initial]"}},
+		{"sfc step attribute", "s.sfc", sfcProg(sfc0), sfcProg(swap(sfc0, "STEP B:", "STEP B (MAXTIME := T#5s):")),
+			[]string{"step B changed [attrs]"}},
+		{"sfc target", "s.sfc", sfcProg(sfc0), sfcProg(swap(sfc0, "FROM A TO B", "FROM A TO C")),
+			[]string{"transition T1 changed [to]"}},
+		{"sfc source", "s.sfc", sfcProg(sfc0), sfcProg(swap(sfc0, "T1 FROM A", "T1 FROM C")),
+			[]string{"transition T1 changed [from]"}},
+
+		{"fbd same", "d.fbd", d0, d0, nil},
+		{"fbd statement order", "d.fbd", d0, fbdProg("  x := AND(a, b);\n  z := b;\n  y := a;"), []string{"node c:y moved"}},
+		{"fbd comment", "d.fbd", d0, swap(d0, "FBD\n", "FBD\n  // note\n"), []string{"comment note added"}},
+		{"fbd network title", "d.fbd", fbdProg("  NETWORK 'one'\n  x := a;"), fbdProg("  NETWORK 'two'\n  x := a;"),
+			[]string{"comment one removed", "comment two added"}},
+		{"fbd network order", "d.fbd", fbdProg("  NETWORK\n  x := a;\n  NETWORK\n  y := b;"),
+			fbdProg("  NETWORK\n  y := b;\n  NETWORK\n  x := a;"), []string{"node c:x moved"}},
+		{"fbd call written after its reader", "d.fbd", fbdProg("  t : TON(IN := a, PT := T#1s)\n  x := t.Q;"),
+			fbdProg("  x := t.Q;\n  t : TON(IN := a, PT := T#1s)"), nil},
+	} {
+		want := c.want
+		if want == nil {
+			want = []string{}
+		}
+		if got := diffLines(t, c.file, c.base, c.head); fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("%s:\n got %q\nwant %q", c.name, got, want)
+		}
+	}
+}
+
+// A rung kept as another tool's text is compared by that text.
+func TestDiffVerbatimRung(t *testing.T) {
+	rung := func(text string) string {
+		return ldProg(ldVars, "  RUNG r (* @logix verbatim text: '"+text+"', operands: 'a', reason: 'x' *)")
+	}
+	got := diffLines(t, "p.ld", rung("XIC(a)JSR(x,0);"), rung("XIC(a)JSR(y,0);"))
+	if fmt.Sprint(got) != "[rung r changed [verbatim]]" {
+		t.Errorf("%q", got)
+	}
+}
+
+// An FBD edit is told by its nodes and wires.
+func TestDiffFBDWires(t *testing.T) {
+	d0 := fbdProg("  x := AND(a, b);")
+	got := diffLines(t, "d.fbd", d0, fbdProg("  x := AND(a, NOT b);"))
+	if len(got) != 1 || !strings.HasPrefix(got[0], "edge ") || !strings.HasSuffix(got[0], "changed [negated]") {
+		t.Errorf("negation: %q", got)
+	}
+	fb := func(typ, out string) string {
+		return fbdProg("  t : " + typ + "(IN := a, PT := T#1s)\n" + out)
+	}
+	// A block's type.
+	got = diffLines(t, "d.fbd", fb("TON", "  x := t.Q;"), fb("TOF", "  x := t.Q;"))
+	if fmt.Sprint(got) != "[node f:t changed [type]]" {
+		t.Errorf("block type: %q", got)
+	}
+	// The name a wire gives the signal between the same two pins.
+	got = diffLines(t, "d.fbd", fb("TON", "  x := t.Q;"), fb("TON", "  w = t.Q\n  x := w;"))
+	if !slices.Contains(got, "edge f:t.Q -> c:x changed [wire]") {
+		t.Errorf("wire: %q", got)
+	}
+	got = diffLines(t, "d.fbd", d0, fbdProg("  x := OR(a, b);"))
+	if len(got) != 1 || !strings.HasPrefix(got[0], "node ") || !strings.HasSuffix(got[0], "changed [label]") {
+		t.Errorf("operator: %q", got)
+	}
+}
+
+func TestDiffSides(t *testing.T) {
+	ld := ldProg(ldVars, rungR)
+	// A file that does not exist on one side.
+	res, code := Diff(DiffSource{}, DiffSource{File: "p.ld", Src: ld})
+	if code != 0 || res.Lang != "ld" || !slices.ContainsFunc(res.Items, func(i DiffItem) bool { return i.Kind == "rung" && i.Change == "added" }) {
+		t.Errorf("added file: %d %+v", code, res)
+	}
+	res, code = Diff(DiffSource{File: "p.ld", Src: ld}, DiffSource{})
+	if code != 0 || !slices.ContainsFunc(res.Items, func(i DiffItem) bool { return i.Kind == "unit" && i.Change == "removed" }) {
+		t.Errorf("removed file: %d %+v", code, res)
+	}
+	res, code = Diff(DiffSource{File: "p.ld", Src: ld}, DiffSource{File: "p.ld", Src: "PROGRAM P\nLD\n  nonsense\nEND_LD\nEND_PROGRAM\n"})
+	if code != 1 || res.Side != "head" || res.Error == nil || res.Error.Code != "parse" || res.Changed {
+		t.Errorf("parse error: %d %+v", code, res)
+	}
+	res, code = Diff(DiffSource{File: "p.ld", Src: ld}, DiffSource{File: "d.fbd", Src: fbdProg("  x := a;")})
+	if code != 1 || res.Error == nil || res.Error.Code != "language_mismatch" {
+		t.Errorf("two languages: %d %+v", code, res)
+	}
+}

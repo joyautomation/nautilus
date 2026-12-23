@@ -100,30 +100,20 @@ func fail(file, lang, code, msg string) Envelope {
 	return Envelope{Schema: ModelSchema, File: file, Lang: lang, Error: e}
 }
 
-// ModelOf answers `naut diagram model` for src, read from file ("" when it
-// came from stdin). at is the file the source belongs to (its project's
-// libraries are in scope for a user block's pins); "" for none. The second
-// result is the CLI exit code: 0 a model, 1 the unit has no usable diagram.
-//
-// The model is the one `naut <lang> graph` builds, with the parts that
-// change with the project around the file left out (the manifest's tags, the
-// whole block catalogue): an LD model keeps only the catalogue entries its
-// rungs use, an FBD node already carries its own pins. So two commits that
-// differ only elsewhere in the project give equal models for a unit.
-func ModelOf(file, src, at string) (Envelope, int) {
-	want := extLang[strings.ToLower(filepath.Ext(file))]
-	if want == "" && at != "" {
-		want = extLang[strings.ToLower(filepath.Ext(at))]
-	}
+// unit is one PROGRAM, FUNCTION_BLOCK or FUNCTION of a source: its lines
+// and the diagram bodies directly inside it.
+type unit struct {
+	name, kind string
+	line, end  int
+	bodies     map[string]int
+}
+
+// scanUnits lists src's units in source order, and counts its diagram
+// bodies by language.
+func scanUnits(src string) ([]*unit, map[string]int) {
 	counts := map[string]int{}
-	type unit struct {
-		name, kind string
-		line, end  int
-		bodies     map[string]int
-	}
 	var units []*unit
 	var stack []*unit // units still open: a block may sit inside a PROGRAM
-	src = strings.TrimPrefix(src, "\ufeff")
 	lines := stripComments(src)
 	for i, l := range lines {
 		if m := bodyRe.FindStringSubmatch(l); m != nil {
@@ -141,6 +131,26 @@ func ModelOf(file, src, at string) (Envelope, int) {
 			stack = stack[:len(stack)-1]
 		}
 	}
+	return units, counts
+}
+
+// ModelOf answers `naut diagram model` for src, read from file ("" when it
+// came from stdin). at is the file the source belongs to (its project's
+// libraries are in scope for a user block's pins); "" for none. The second
+// result is the CLI exit code: 0 a model, 1 the unit has no usable diagram.
+//
+// The model is the one `naut <lang> graph` builds, with the parts that
+// change with the project around the file left out (the manifest's tags, the
+// whole block catalogue): an LD model keeps only the catalogue entries its
+// rungs use, an FBD node already carries its own pins. So two commits that
+// differ only elsewhere in the project give equal models for a unit.
+func ModelOf(file, src, at string) (Envelope, int) {
+	want := extLang[strings.ToLower(filepath.Ext(file))]
+	if want == "" && at != "" {
+		want = extLang[strings.ToLower(filepath.Ext(at))]
+	}
+	src = strings.TrimPrefix(src, "\ufeff")
+	units, counts := scanUnits(src)
 	var langs []string
 	for _, k := range []string{"ld", "fbd", "sfc"} {
 		if counts[k] > 0 {
