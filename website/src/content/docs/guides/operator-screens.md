@@ -462,5 +462,7 @@ no app and no mimic of the project's) is built but not rendered: nothing
 on it is the project's to lay out.
 `naut check` waits up to two minutes for the browser to start;
 `NAUT_BROWSER_START_TIMEOUT` (`5m`, `90s`) changes that on a slow machine.
+The whole render of a project's screens gets 3 minutes;
+`NAUT_RENDER_TIMEOUT` (`10m`) changes that.
 Without a browser, `naut check` says the screen wasn't rendered and
 carries on.

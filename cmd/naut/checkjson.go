@@ -38,6 +38,10 @@ type checkReport struct {
 	Warnings int    `json:"warnings"`
 	Infos    int    `json:"infos"`
 	Render   string `json:"render"`
+	// RenderReason says why, only while render is "no-browser".
+	RenderReason string `json:"render_reason,omitempty"`
+	// RenderPages counts the screens' pages the browser opened.
+	RenderPages int `json:"render_pages"`
 	// RenderSkipped lists the screens that were not looked at while render is
 	// "incomplete" (or "failed"): page and a stable reason word.
 	RenderSkipped []checkSkip `json:"render_skipped"`
@@ -138,6 +142,8 @@ type checkSink struct {
 	files   int
 	render  string // the JSON's "render": renderDone, renderOff, ...
 	skipped []checkSkip
+	reason  string        // the first reason given for renderNoBrowser
+	pages   int           // pages opened, over all projects
 	sim     *checkSimOnly // nil without --sim-only
 
 	silenced []checkSilenced
@@ -154,6 +160,14 @@ func (s *checkSink) setRender(v string) {
 	if renderRank[v] > renderRank[s.render] {
 		s.render = v
 	}
+}
+
+// noBrowser records that a project's screens were not looked at, and why.
+func (s *checkSink) noBrowser(reason string) {
+	if s.reason == "" {
+		s.reason = reason
+	}
+	s.setRender(renderNoBrowser)
 }
 
 // skip records a screen that was not looked at, and makes render "incomplete"
@@ -230,9 +244,12 @@ func dw(file, id, msg string) { emit(Diag{File: file, Sev: sevWarning, ID: id, M
 func de(file, id, msg string) { emit(Diag{File: file, Sev: sevError, ID: id, Msg: msg}) }
 
 func (s *checkSink) report(target string, files int) checkReport {
-	r := checkReport{Schema: checkJSONSchema, Target: target, Files: files, Render: s.render, RenderSkipped: s.skipped, Silenced: s.silenced, SimOnly: s.sim, Diagnostics: s.diags}
+	r := checkReport{Schema: checkJSONSchema, Target: target, Files: files, Render: s.render, RenderPages: s.pages, RenderSkipped: s.skipped, Silenced: s.silenced, SimOnly: s.sim, Diagnostics: s.diags}
 	if r.Render == "" {
 		r.Render = renderNoHMI
+	}
+	if r.Render == renderNoBrowser {
+		r.RenderReason = s.reason
 	}
 	if r.RenderSkipped == nil {
 		r.RenderSkipped = []checkSkip{}

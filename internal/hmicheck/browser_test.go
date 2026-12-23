@@ -161,3 +161,32 @@ func TestBrowserAllowsSoftwareWebGL(t *testing.T) {
 		}
 	}
 }
+
+// naut never starts a browser with its sandbox off (#2124): a page naut
+// renders is a project's code.
+func TestBrowserArgsNeverTurnTheSandboxOff(t *testing.T) {
+	for _, own := range []string{"", "127.0.0.1:1234"} {
+		for _, a := range browserArgs("/p", own) {
+			if strings.Contains(a, "sandbox") {
+				t.Errorf("own=%q: the browser's command line has %s", own, a)
+			}
+		}
+	}
+}
+
+func TestRenderTimeoutEnv(t *testing.T) {
+	t.Setenv(RenderTimeoutEnv, "")
+	if d, err := RenderTimeout(); err != nil || d != 3*time.Minute {
+		t.Errorf("unset: %v %v, want 3m", d, err)
+	}
+	t.Setenv(RenderTimeoutEnv, "10m")
+	if d, err := RenderTimeout(); err != nil || d != 10*time.Minute {
+		t.Errorf("10m: %v %v", d, err)
+	}
+	for _, bad := range []string{"10", "-1m", "0s"} {
+		t.Setenv(RenderTimeoutEnv, bad)
+		if _, err := RenderTimeout(); err == nil || !strings.Contains(err.Error(), RenderTimeoutEnv) {
+			t.Errorf("%q: %v, want an error naming the variable", bad, err)
+		}
+	}
+}
