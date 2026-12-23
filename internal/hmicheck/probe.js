@@ -3,7 +3,7 @@
 (async () => {
 	await document.fonts.ready;
 	await new Promise((r) => setTimeout(r, SETTLE_MS));
-	const out = { blank: false, pipes: [], unrouted: [], crossed: [], outside: [], mimics: [], drawings: [], fold: null, sideways: 0, width: DEVICE_WIDTH };
+	const out = { blank: false, pipes: [], unrouted: [], crossed: [], outside: [], mimics: [], drawings: [], fold: null, sideways: 0, width: DEVICE_WIDTH, noWebGL: false };
 
 	// Blank: nothing a person would see — no text, no drawing, no control.
 	const shows = (el) => {
@@ -17,6 +17,9 @@
 		const leafText = el.children.length === 0 && (el.textContent || '').trim() !== '';
 		return (leafText || el.matches('svg,canvas,img,input,button,select,textarea,video')) && shows(el);
 	});
+
+	// The 3D kit's placeholder where it could make no WebGL context.
+	out.noWebGL = !!document.querySelector('[data-nx-no-webgl]');
 
 	// Pipes the kit's <Mimic> couldn't draw (it lists them on its root).
 	for (const el of document.querySelectorAll('[data-broken-pipes]')) {

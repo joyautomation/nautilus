@@ -101,6 +101,11 @@ Exit 0 when there are no errors, 1 when there is at least one.
   no service worker answers it, so no storage, cookie, cache or worker of one
   page reaches another. Pages of one check do share the render server's tag
   state (a tag one page sets is still set for the next).
+- A 3D view the browser can give no WebGL context is the error `hmi/no-webgl`,
+  once per page: the fault is the machine's (no GPU or software GL the
+  browser can use), not the page's. The 3D kit's `SceneView` says so in place of
+  the view, so the rest of the page is still looked at. A page that makes a
+  three.js renderer itself and lets it throw gets the same ID, with three's line.
 - A page that hangs or crashes the browser, before or after it answers naut's
   probe, is an `hmi/render-failed` error, after naut has tried again in a fresh
   browser and checked that a blank page loads. If a blank page fails too, the
@@ -139,8 +144,8 @@ writable `/tmp` for its profile; on a machine that restricts user namespaces
 (an AppArmor profile), Chrome's own sandbox may need `--no-sandbox`, which is
 safe only inside a sandbox like this one. (Tried on a lift-station example:
 the render ran to `done`, but a 3D screen could not get its WebGL context in
-that sandbox and said so as `hmi/render-error`; give the sandbox the GPU or
-software-GL files it needs, or accept that for 3D screens.)
+that sandbox; give the sandbox the GPU or software-GL files it needs, or accept
+that for 3D screens.)
 
 ### Checking a project you do not trust
 

@@ -2,7 +2,13 @@
 //
 //	npm test
 import { describe, expect, it } from './harness.js';
-import { isSoftwareRenderer, redrawOnRestore, rendererOptions } from '../src/lib/renderer.js';
+import { hasWebGL, isSoftwareRenderer, redrawOnRestore, rendererOptions } from '../src/lib/renderer.js';
+
+describe('hasWebGL', () => {
+	it('is true where there is no document to ask', () => {
+		expect(hasWebGL()).toBe(true);
+	});
+});
 
 describe('isSoftwareRenderer', () => {
 	it('knows the software GLs a headless browser and a GPU-less PC use', () => {

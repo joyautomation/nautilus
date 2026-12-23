@@ -61,6 +61,7 @@ fbd/transpile
 hmi/build-failed
 hmi/empty-package-json
 hmi/error
+hmi/no-webgl
 hmi/not-rendered
 hmi/outside-project
 hmi/render-blocked

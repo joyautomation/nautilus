@@ -501,6 +501,9 @@ func renderHMI(file string, proj *project.Project, res *hmibuild.Result, pages [
 		if f.Failed {
 			errs++
 			emit(hmiDiag(file, "hmi/render-failed", sevError, f.String()))
+		} else if f.NoWebGL {
+			errs++
+			emit(hmiDiag(file, "hmi/no-webgl", sevError, f.String()))
 		} else if f.Error {
 			errs++
 			emit(hmiDiag(file, "hmi/render-error", sevError, f.String()))

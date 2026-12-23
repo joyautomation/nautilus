@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+**Fixed.** Where the browser can make no WebGL context, `SceneView` says so in
+place of the view instead of throwing, so the rest of the page works (and
+`naut check` reports it as `hmi/no-webgl`).
 **Changed.** On a browser that paints WebGL on the CPU (SwiftShader, llvmpipe:
 a headless check, a panel PC with no graphics driver), `SceneView` draws
 without multisampling: a scene of a few hundred thousand triangles took

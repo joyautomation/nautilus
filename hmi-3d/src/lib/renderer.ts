@@ -28,6 +28,19 @@ export function glRendererName(): string {
 	return name;
 }
 
+/**
+ * Whether a WebGL 2 context (what three needs) can be made here: no GPU, a
+ * driver the browser blocks, or WebGL turned off leave none. True where there
+ * is no document to ask. Asked each time, not remembered like softwareGL: a GPU
+ * that comes back after a reset is found by the next view.
+ */
+export function hasWebGL(): boolean {
+	if (typeof document === 'undefined') return true;
+	const gl = document.createElement('canvas').getContext('webgl2');
+	gl?.getExtension('WEBGL_lose_context')?.loseContext();
+	return !!gl;
+}
+
 let software: boolean | undefined;
 /** Whether this browser paints WebGL on the CPU (asked once). */
 export function softwareGL(): boolean {

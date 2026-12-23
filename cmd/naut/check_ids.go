@@ -38,6 +38,7 @@ var checkIDs = []struct{ ID, Fix string }{
 	{"fbd/transpile", ""},
 	{"hmi/build-failed", ""},
 	{"hmi/error", ""},
+	{"hmi/no-webgl", "give the machine that renders a GPU or the software GL its browser uses; the page is not at fault"},
 	{"hmi/not-rendered", ""},
 	{"hmi/empty-package-json", ""},
 	{"hmi/outside-project", hmiSharedHint},
