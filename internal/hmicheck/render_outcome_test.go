@@ -183,6 +183,7 @@ func TestWrongPage(t *testing.T) {
 		{"the page, then a throw", `{"entered":"/a","status":500}`, ""}, // said as "throws"
 		{"no page", `{"entered":null,"status":404}`, "its address opens \"Not found\""},
 		{"another page", `{"entered":"/(x)/a","status":200}`, "its address opens screen /(x)/a instead"},
+		{"an address of a route with a parameter", `{"entered":"/[id]","status":200}`, ""},
 		{"sent on to nowhere", `{"entered":"/a","status":404}`, "it goes on to an address no page has"},
 	} {
 		var pr probeResult

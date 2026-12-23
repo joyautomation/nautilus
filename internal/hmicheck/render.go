@@ -605,7 +605,9 @@ func (b *browser) look(ctx context.Context, url, page string, v view) ([]Finding
 
 // wrongPage says what the address opened when that was not the page: then
 // what was looked at says nothing about it. "" when it was, or when naut's
-// router is not there to tell.
+// router is not there to tell. A page may be given as an address of a route
+// with a parameter (/assets/T1, of /assets/[id]): that route is its page. It
+// can't hide a folder's own page, which the router tries first (sortRoutes).
 func wrongPage(pr probeResult, page string) string {
 	r := pr.Router
 	switch {
@@ -613,7 +615,7 @@ func wrongPage(pr probeResult, page string) string {
 		return ""
 	case r.Entered == nil:
 		return "its address opens \"Not found\", so the page was not checked and an operator can't open it"
-	case *r.Entered != page:
+	case *r.Entered != page && !strings.Contains(*r.Entered, "["):
 		return fmt.Sprintf("its address opens screen %s instead, so the page was not checked and an operator can't open it: two folders have the same address (a (group) is not part of it); rename one", *r.Entered)
 	case r.Status == 404:
 		return "it goes on to an address no page has, and shows \"Not found\""
