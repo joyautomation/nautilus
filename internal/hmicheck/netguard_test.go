@@ -89,7 +89,7 @@ func TestRenderRefusesAnotherOrigin(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	res, err := Render(ctx, path, srv.URL, []string{"/fetch", "/socket", "/rtc"}, false)
+	res, err := Render(ctx, path, srv.URL, pagesAt("/fetch", "/socket", "/rtc"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestRenderRefusesAnotherOrigin(t *testing.T) {
 
 	// the same pages with the block lifted do reach it: the count above is real
 	conns.Store(0)
-	if _, err := Render(ctx, path, srv.URL, []string{"/fetch", "/rtc"}, true); err != nil {
+	if _, err := Render(ctx, path, srv.URL, pagesAt("/fetch", "/rtc"), true); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(time.Second)
@@ -136,7 +136,7 @@ func TestRenderRefusesAnotherOrigin(t *testing.T) {
 	}
 
 	// a page that asks for many hosts is capped: 10 named, the rest in one line
-	res, err = Render(ctx, path, srv.URL, []string{"/many"}, false)
+	res, err = Render(ctx, path, srv.URL, pagesAt("/many"), false)
 	if err != nil {
 		t.Fatal(err)
 	}

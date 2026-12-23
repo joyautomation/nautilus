@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,6 +75,65 @@ func TestCheckRenderDoneIncompleteAndFailedAtTheCLI(t *testing.T) {
 	}
 	if code != 1 || r.Render != renderFailed || !failed {
 		t.Errorf("a page that hangs: code=%d render=%q %+v", code, r.Render, r.Diagnostics)
+	}
+}
+
+// A page is opened at its own address whatever its folder is called, so what
+// it throws is seen (#2101): names the address has to encode, and pages in a
+// (group). A page whose address opens another one is an error, never done.
+// Runs in the rig job, like the one above.
+func TestCheckRenderOpensEveryFolderName(t *testing.T) {
+	if testing.Short() {
+		t.Skip("renders in a browser")
+	}
+	if hmicheck.FindBrowser() == "" {
+		t.Skip("no Chrome, Chromium or Edge on this machine")
+	}
+	oldS := hmicheck.Settle
+	hmicheck.Settle = 300 * time.Millisecond
+	defer func() { hmicheck.Settle = oldS }()
+	run := func(routes map[string]string) (int, checkReport) {
+		var code int
+		dir := writeFxProject(t, routes)
+		out := captureStdout(t, func() int { code = runCheck([]string{"--json", dir}); return code })
+		var r checkReport
+		if err := json.Unmarshal([]byte(out), &r); err != nil {
+			t.Fatalf("not JSON (exit %d): %v\n%s", code, err, out)
+		}
+		return code, r
+	}
+	const fine = "<h1>hello operator</h1><p>all fine here</p>"
+	names := []string{"pump station", "ü", "a%b", "h#y", "q?x", "f:", "g(h)", "(ops)/pumps"}
+	works, throws := map[string]string{"+page.svelte": fine}, map[string]string{"+page.svelte": fine}
+	for i, n := range names {
+		works[n+"/+page.svelte"] = fine
+		throws[n+"/+page.svelte"] = fmt.Sprintf("<script>throw new Error('page%d threw')</script>", i)
+	}
+	// an address as a person writes it, which the browser leaves unencoded
+	works["link/+page.svelte"] = "<script>import { goto } from '$app/navigation'; goto('/f:');</script>"
+	if code, r := run(works); code != 0 || r.Render != renderDone {
+		t.Errorf("pages that work: code=%d render=%q %+v", code, r.Render, r.Diagnostics)
+	}
+	code, r := run(throws)
+	if code != 1 {
+		t.Errorf("pages that throw: code=%d", code)
+	}
+	for i, n := range names {
+		found := false
+		for _, d := range r.Diagnostics {
+			found = found || d.ID == "hmi/render-error" && strings.Contains(d.Message, "screen /"+n+" ") && strings.Contains(d.Message, fmt.Sprintf("page%d threw", i))
+		}
+		if !found {
+			t.Errorf("/%s throws and the check doesn't say so: %+v", n, r.Diagnostics)
+		}
+	}
+	code, r = run(map[string]string{"+page.svelte": fine, "(a)/x/+page.svelte": fine, "(b)/x/+page.svelte": fine})
+	said := false
+	for _, d := range r.Diagnostics {
+		said = said || strings.Contains(d.Message, "screen /(b)/x ") && strings.Contains(d.Message, "opens screen /(a)/x instead")
+	}
+	if code != 1 || r.Render != renderFailed || !said {
+		t.Errorf("two folders at one address: code=%d render=%q %+v", code, r.Render, r.Diagnostics)
 	}
 }
 

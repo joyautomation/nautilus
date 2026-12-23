@@ -407,6 +407,8 @@ serves them at `/`, with the engineering dashboard moved to `/_nautilus/`:
   the same folder also builds with SvelteKit and npm. Go is the only
   backend, so there are no `+server.js` or `+page.server.js` files: a page
   reads the controller through the [tag API](/guides/http-api/).
+  A folder may have any name: `src/routes/pump station/` is
+  `/pump%20station`. A `(group)` folder is not part of the address.
 
 A screen imports Svelte, the HMI kit, the 3D kit
 (`@joyautomation/nautilus-hmi-3d`), three and Threlte (`@threlte/core`,
@@ -428,6 +430,8 @@ page of the built screen at desktop and phone size and reports what a
 person would see wrong:
 
 - a page that throws, or comes up blank (an error);
+- a page its own address does not open: two folders with the same address,
+  or none found there (an error);
 - a pipe that draws nothing, naming the end that isn't there (an error);
 - a shape drawn far outside its own drawing, usually a coordinate passed
   as text (`y="130"`, so `y + 8` is `"1308"`) (a warning);
@@ -439,6 +443,12 @@ person would see wrong:
   the light theme and the dark one for a page on the kit's theme; or
   drawn under 9 px (a warning);
 - a page that scrolls sideways on a 390 px phone (a warning).
+
+Upgrading: up to v0.24.0, `naut check` did not open a page in a `(group)`
+folder, or one whose folder name has a space, a non-ASCII letter, `%`, `#`
+or `?`: it looked at "Not found" and reported no error. It opens them now,
+so a project with such pages may see errors for the first time. They are
+real: an operator would see the same.
 
 The screen is served from naut's own server over the project's runtime
 without scanning it: no driver starts, no write reaches anything, and

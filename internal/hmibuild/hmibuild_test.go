@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/dop251/goja"
 )
 
 func repo(t *testing.T) string {
@@ -307,10 +309,78 @@ func TestRoutes(t *testing.T) {
 		"(ops)/pumps":     `^/pumps/?$`,
 		"docs/[...rest]":  `^/docs(?:/(.*))?/?$`,
 		"site/[[filter]]": `^/site(?:/([^/]+))?/?$`,
+		"pump station/ü":  `^/pump%20station/%C3%BC/?$`,
+		"a%b":             `^/a%25b/?$`,
+		"g(h)":            `^/g\(h\)/?$`,
 	} {
 		r, err := routeFor(dir)
 		if err != nil || r.Pattern != want {
 			t.Errorf("routeFor(%q) = %q, %v; want %q", dir, r.Pattern, err, want)
+		}
+	}
+}
+
+// The router's side of a path and the build's side of a folder name meet in
+// one form (#2101): each folder's page opens at the address a browser makes of
+// it, at PagePath, and at the other spellings of the same address.
+func TestAPathMatchesItsFolderHoweverItIsSpelled(t *testing.T) {
+	vm := goja.New()
+	if _, err := vm.RunString(routerPathJS + `
+		function match(pattern, path) {
+			const m = canonical(path).match(new RegExp(pattern));
+			return m ? m.slice(1).map((s) => decoded(s) ?? s).join('|') + '.' : 'no page';
+		}`); err != nil {
+		t.Fatal(err)
+	}
+	match, _ := goja.AssertFunction(vm.Get("match"))
+	open := func(dir, path string) string {
+		t.Helper()
+		r, err := routeFor(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := match(goja.Undefined(), vm.ToValue(r.Pattern), vm.ToValue(path))
+		if err != nil {
+			t.Fatalf("%q at %q: %v", dir, path, err)
+		}
+		return v.String()
+	}
+	for _, c := range []struct {
+		dir, page string
+		also      []string
+	}{
+		{"pump station", "/pump%20station", nil},
+		{"ü", "/%C3%BC", []string{"/%c3%bc", "/%C3%BC/"}},
+		{"a%b", "/a%25b", []string{"/a%b"}},
+		{"h#y", "/h%23y", nil},
+		{"q?x", "/q%3Fx", []string{"/q%3fx"}},
+		{"f:", "/f%3A", []string{"/f:"}},
+		{"g(h)", "/g(h)", []string{"/g%28h%29"}},
+		{"a+b@c&d=e,f;g$", "/a%2Bb%40c%26d%3De%2Cf%3Bg%24", []string{"/a+b@c&d=e,f;g$"}},
+		{"(ops)/pumps", "/pumps", nil},
+		{"(ops)", "/", nil},
+		{"", "/", nil},
+	} {
+		if got := PagePath("/" + c.dir); got != c.page {
+			t.Errorf("PagePath(%q) = %q, want %q", "/"+c.dir, got, c.page)
+		}
+		for _, p := range append(c.also, c.page) {
+			if got := open(c.dir, p); got != "." {
+				t.Errorf("folder %q at %q: %s", c.dir, p, got)
+			}
+		}
+	}
+	for _, c := range []struct{ dir, path, want string }{
+		{"rack/[id]", "/rack/A%2F1", "A/1."}, // an encoded slash stays in its segment
+		{"rack/[id]", "/rack/p%20%C3%BC+:", "p ü+:."},
+		{"rack/[id]", "/rack/100%", "100%."},
+		{"rack/[id]", "/rack/%FF", "%FF."}, // not UTF-8: as typed, and no throw
+		{"rack/[id]", "/rack/A/1", "no page"},
+		{"docs/[...rest]", "/docs/a/b%20c", "a/b c."},
+		{"pump station", "/pump-station", "no page"},
+	} {
+		if got := open(c.dir, c.path); got != c.want {
+			t.Errorf("%q at %q = %q, want %q", c.dir, c.path, got, c.want)
 		}
 	}
 }

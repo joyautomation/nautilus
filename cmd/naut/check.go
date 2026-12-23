@@ -1723,7 +1723,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 				chk.setRender(renderOff)
 				emit(Diag{File: loc.file, Sev: sevInfo, Implicit: true, ID: "hmi/not-rendered", Msg: "hmi: not rendered: every page is generated from plant.yaml (no app, no mimic), and nothing in them is the project's to lay out"})
 			default:
-				e, w := renderHMI(loc.file, proj, res, checkDisables(dir, manifestName, project.RenderBlockedRule))
+				e, w := renderHMI(loc.file, proj, res, pagesOf(res), checkDisables(dir, manifestName, project.RenderBlockedRule))
 				errs += e
 				warns += w
 			}

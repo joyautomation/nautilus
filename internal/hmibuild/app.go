@@ -38,7 +38,7 @@ type appSource struct {
 
 type route struct {
 	ID       string   // SvelteKit's route id: "/", "/3d", "/rack/[id]"
-	Pattern  string   // a JS RegExp source matching the path after the base
+	Pattern  string   // a JS RegExp source matching the path after the base, each segment encoded (encodeSegment)
 	Params   []string // in the order the pattern captures them
 	Page     string   // +page.svelte (absolute), or a nx: module
 	PageLoad string   // +page.ts / +page.js, or ""
@@ -166,8 +166,8 @@ func routeFor(dirRel string) (route, error) {
 	for _, seg := range strings.Split(dirRel, "/") {
 		switch {
 		case seg == "":
-		case strings.HasPrefix(seg, "(") && strings.HasSuffix(seg, ")"):
-			// a group: not part of the URL
+		case isGroup(seg):
+			// not part of the URL
 		case strings.HasPrefix(seg, "[[") && strings.HasSuffix(seg, "]]"):
 			r.Params = append(r.Params, seg[2:len(seg)-2])
 			re.WriteString(`(?:/([^/]+))?`)
@@ -180,11 +180,50 @@ func routeFor(dirRel string) (route, error) {
 		case strings.ContainsAny(seg, "[]"):
 			return r, &Error{Messages: []string{fmt.Sprintf("src/routes/%s: a segment that mixes text and [params] isn't supported by naut's build; give the param a segment of its own", dirRel)}}
 		default:
-			re.WriteString("/" + regexp.QuoteMeta(seg))
+			re.WriteString("/" + regexp.QuoteMeta(encodeSegment(seg)))
 		}
 	}
 	r.Pattern = "^" + re.String() + "/?$"
 	return r, nil
+}
+
+// isGroup: a (group) directory holds pages and layouts, and is no part of
+// their URL.
+func isGroup(seg string) bool {
+	return strings.HasPrefix(seg, "(") && strings.HasSuffix(seg, ")")
+}
+
+// encodeSegment is a directory name as the router compares it: what
+// JavaScript's encodeURIComponent makes of it (url.PathEscape leaves other
+// characters alone). The router brings the browser's path to the same form
+// (routerPathJS), so "pump station", "ü" and "a%b" match their own pages.
+func encodeSegment(seg string) string {
+	var b strings.Builder
+	for i := 0; i < len(seg); i++ {
+		c := seg[i]
+		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("-_.!~*'()", c) >= 0 {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}
+
+// PagePath is the URL path that opens the page with this route id: no
+// (group) directories, each other name encoded. A route with a [param] has
+// no one path; its brackets come out encoded.
+func PagePath(id string) string {
+	var b strings.Builder
+	for _, seg := range strings.Split(id, "/") {
+		if seg != "" && !isGroup(seg) {
+			b.WriteString("/" + encodeSegment(seg))
+		}
+	}
+	if b.Len() == 0 {
+		return "/"
+	}
+	return b.String()
 }
 
 // sortRoutes puts static segments before params and rest params last, so
@@ -304,6 +343,19 @@ const statusSvelte = `<script>
 </div>
 `
 
+// routerPathJS brings a path the browser or a person wrote to the one form
+// the routes' patterns are in, segment by segment (a %2F stays inside its
+// segment). A "%" that starts no escape is itself; a segment that is not
+// UTF-8 stays as typed.
+const routerPathJS = `
+function decoded(s) {
+	try { return decodeURIComponent(s.replace(/%(?![0-9A-Fa-f]{2})/g, '%25')); } catch (e) { return null; }
+}
+function canonical(path) {
+	return path.split('/').map((s) => { const d = decoded(s); return d === null ? s : encodeURIComponent(d); }).join('/');
+}
+`
+
 // The router: SvelteKit's routes/, client-side. The base is where the app
 // is served from (naut run: "/"; the playground: its view path), read from
 // <meta name="nx-base">.
@@ -327,13 +379,18 @@ async function comp(loader) {
 const listeners = { before: new Set(), after: new Set() };
 export const hooks = listeners;
 let seq = 0;
+` + routerPathJS + `
+// For naut check: the page the address opened (null: none), and the status now.
+const seen = { entered: undefined, get status() { return nav.status; } };
+globalThis.__nautRouter = seen;
 async function show(url, kind = 'goto') {
 	const mine = ++seq;
-	const path = url.pathname.slice(base.length) || '/';
+	const path = canonical(url.pathname.slice(base.length) || '/');
 	for (const r of routes) {
 		const m = path.match(r.re);
 		if (!m) continue;
-		const params = Object.fromEntries(r.params.map((p, i) => [p, m[i + 1] === undefined ? '' : decodeURIComponent(m[i + 1])]));
+		if (kind === 'enter') seen.entered = r.id;
+		const params = Object.fromEntries(r.params.map((p, i) => [p, m[i + 1] === undefined ? '' : (decoded(m[i + 1]) ?? m[i + 1])]));
 		try {
 			const chain = r.layouts.map((i) => layouts[i]);
 			const found = await Promise.all([...chain.map((l) => comp(l.component)), comp(r.page)]);
@@ -362,9 +419,10 @@ async function show(url, kind = 'goto') {
 		for (const f of listeners.after) f({ from: null, to: { url, route: { id: r.id }, params }, type: kind });
 		return;
 	}
+	if (kind === 'enter') seen.entered = null;
 	if (mine !== seq) return;
 	const root = layouts.length && routes.some((r) => r.layouts[0] === 0) ? [await comp(layouts[0].component)] : [];
-	Object.assign(nav, { comps: [...root, Status], datas: [...root.map(() => ({})), { status: 404, message: 'Not found: ' + path }], url, route: { id: null }, params: {}, data: {}, status: 404, error: { message: 'Not found' } });
+	Object.assign(nav, { comps: [...root, Status], datas: [...root.map(() => ({})), { status: 404, message: 'Not found: ' + (decoded(path) ?? path) }], url, route: { id: null }, params: {}, data: {}, status: 404, error: { message: 'Not found' } });
 }
 export async function goto(href, opts = {}) {
 	const u = new URL(href, location.href);

@@ -23,7 +23,21 @@ type Finding struct {
 	Failed  bool   // the page failed the browser twice (hmi/render-failed), not a finding about its content
 	Blocked bool   // the page asked for another origin and was refused (hmi/render-blocked, a warning)
 	NoLoad  bool   // the page never finished loading (an hmi/render-error; the outcome is PageFailed, or Incomplete if the budget ended)
+	Wrong   bool   // the address opened no page, or another page (an hmi/render-error; the outcome is PageFailed)
 	Text    string
+}
+
+// Page is a page to open: its route id, which names it in what is said, and
+// the path that opens it. They differ for a folder name the address has to
+// encode, and for one in a (group).
+type Page struct {
+	ID   string // "/pump station", "/(ops)/pumps"
+	Path string // "/pump%20station", "/pumps"
+	// Route is the route id Path must open. Empty: ID, as for every folder.
+	// Set it only for an address of a route with a parameter ("/assets/T1",
+	// of "/assets/[id]"). It is given, never worked out from Path: "/[id]"
+	// fits "/pump station" too, and there it is the wrong page.
+	Route string
 }
 
 func (f Finding) String() string {
@@ -63,8 +77,9 @@ const (
 	// project's. Nothing is said against the project.
 	MachineFailed
 	// PageFailed: the browser works on a blank page but a page of the
-	// project fails twice (it hangs or crashes the browser). The findings
-	// name it (Finding.Failed).
+	// project fails twice (it hangs or crashes the browser), never finishes
+	// loading, or is not what its address opens. The findings name it
+	// (Finding.Failed, NoLoad, Wrong).
 	PageFailed
 )
 
@@ -90,7 +105,7 @@ type Result struct {
 
 // looker is the browser as render uses it: look at a page, shut down.
 type looker interface {
-	look(ctx context.Context, url, page string, v view) ([]Finding, error)
+	look(ctx context.Context, url string, pg Page, v view) ([]Finding, error)
 	close()
 }
 
@@ -106,7 +121,7 @@ type looker interface {
 // Unless external, a page reaches nothing but base's own origin: a request to
 // any other host is refused and said (Finding.Blocked), and the browser's own
 // background traffic is off.
-func Render(ctx context.Context, path, base string, pages []string, external bool) (Result, error) {
+func Render(ctx context.Context, path, base string, pages []Page, external bool) (Result, error) {
 	own := ""
 	if !external {
 		if u, err := neturl.Parse(base); err == nil {
@@ -116,11 +131,12 @@ func Render(ctx context.Context, path, base string, pages []string, external boo
 	return renderWith(ctx, func() (looker, error) { return launch(ctx, path, own) }, base, pages)
 }
 
-func renderWith(ctx context.Context, open func() (looker, error), base string, pages []string) (Result, error) {
+func renderWith(ctx context.Context, open func() (looker, error), base string, pages []Page) (Result, error) {
 	var res Result
 	// budgetOut gives up on the pages from i on: the time ran out.
 	budgetOut := func(i int) (Result, error) {
-		for _, p := range pages[i:] {
+		for _, pg := range pages[i:] {
+			p := pg.ID
 			if strings.Contains(p, "[") {
 				res.Skipped = append(res.Skipped, Skip{p, SkipRouteParameter})
 				continue
@@ -142,7 +158,8 @@ func renderWith(ctx context.Context, open func() (looker, error), base string, p
 		return res, err
 	}
 	defer func() { b.close() }()
-	for i, p := range pages {
+	for i, pg := range pages {
+		p := pg.ID
 		if strings.Contains(p, "[") {
 			res.Skipped = append(res.Skipped, Skip{p, SkipRouteParameter})
 			if res.Outcome == Done {
@@ -156,7 +173,7 @@ func renderWith(ctx context.Context, open func() (looker, error), base string, p
 		// the same finding at both sizes is said once, for both
 		at := map[string]int{}
 		for _, v := range views {
-			fs, err := b.look(ctx, base+p, p, v)
+			fs, err := b.look(ctx, base+pg.Path, pg, v)
 			if err != nil {
 				if ctx.Err() != nil {
 					return budgetOut(i)
@@ -174,14 +191,14 @@ func renderWith(ctx context.Context, open func() (looker, error), base string, p
 					return res, oerr
 				}
 				b = nb
-				if _, cerr := b.look(ctx, "about:blank", "(blank)", v); cerr != nil {
+				if _, cerr := b.look(ctx, "about:blank", Page{ID: "(blank)"}, v); cerr != nil {
 					if ctx.Err() != nil {
 						return budgetOut(i)
 					}
 					res.Outcome = MachineFailed
 					return res, fmt.Errorf("the browser fails on a blank page too: %w", cerr)
 				}
-				if fs, err = b.look(ctx, base+p, p, v); err != nil {
+				if fs, err = b.look(ctx, base+pg.Path, pg, v); err != nil {
 					if ctx.Err() != nil {
 						return budgetOut(i)
 					}
@@ -200,6 +217,9 @@ func renderWith(ctx context.Context, open func() (looker, error), base string, p
 						res.Outcome = PageFailed
 					}
 				}
+				if f.Wrong && res.Outcome != MachineFailed {
+					res.Outcome = PageFailed
+				}
 				if j, ok := at[f.Text]; ok {
 					res.Findings[j].View += " and " + f.View
 					continue
@@ -215,7 +235,7 @@ func renderWith(ctx context.Context, open func() (looker, error), base string, p
 // closedLooker stands in while a browser is being replaced.
 type closedLooker struct{}
 
-func (*closedLooker) look(context.Context, string, string, view) ([]Finding, error) {
+func (*closedLooker) look(context.Context, string, Page, view) ([]Finding, error) {
 	return nil, errors.New("browser closed")
 }
 func (*closedLooker) close() {}
@@ -268,13 +288,18 @@ type probeResult struct {
 	} `json:"through"`
 	Sideways int `json:"sideways"`
 	Width    int `json:"width"`
+	Router   *struct {
+		Entered *string `json:"entered"` // the route id the address opened; nil: none
+		Status  int     `json:"status"`
+	} `json:"router"` // nil: not naut's router
 }
 
 // SmallScale is the scale under which a drawing fitted to a desktop window
 // reads too small: the kit's 14 px text at 0.75 is 10.5 px.
 const SmallScale = 0.75
 
-func (b *browser) look(ctx context.Context, url, page string, v view) ([]Finding, error) {
+func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Finding, error) {
+	page := pg.ID
 	ctx, cancel := context.WithTimeout(ctx, LoadTimeout+2*Settle) // a load, and a reload in the other theme
 	defer cancel()
 	var target struct {
@@ -439,6 +464,9 @@ func (b *browser) look(ctx context.Context, url, page string, v view) ([]Finding
 		out = append(out, Finding{Page: page, View: v.name, Blocked: true, Text: fmt.Sprintf("the page asked for host %q and was refused: the render lets a page reach only its own origin (naut check --render-external lifts that)", h)})
 	}
 	mu.Unlock()
+	if w := wrongPage(pr, pg); w != "" {
+		out = append(out, Finding{Page: page, View: v.name, Error: true, Wrong: true, Text: w})
+	}
 	if pr.Blank {
 		f(true, "the page is blank: no text, drawing or control shows")
 	}
@@ -579,6 +607,27 @@ func (b *browser) look(ctx context.Context, url, page string, v view) ([]Finding
 		f(false, "scrolls sideways on a %d px wide phone: the page is %d px too wide", pr.Width, pr.Sideways)
 	}
 	return out, nil
+}
+
+// wrongPage says what the address opened when that was not the page: then
+// what was looked at says nothing about it. "" when it was, or when naut's
+// router is not there to tell.
+func wrongPage(pr probeResult, pg Page) string {
+	r, want := pr.Router, pg.Route
+	if want == "" {
+		want = pg.ID
+	}
+	switch {
+	case r == nil:
+		return ""
+	case r.Entered == nil:
+		return "its address opens \"Not found\", so the page was not checked and an operator can't open it"
+	case *r.Entered != want:
+		return fmt.Sprintf("its address opens screen %s instead, so the page was not checked and an operator can't open it (two folders have the same address if they differ only by a (group): rename one)", *r.Entered)
+	case r.Status == 404:
+		return "it goes on to an address no page has, and shows \"Not found\""
+	}
+	return ""
 }
 
 func isAre(n int) string {

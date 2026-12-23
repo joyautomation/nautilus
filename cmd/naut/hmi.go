@@ -267,11 +267,20 @@ func renderServer(rt *runtime.Runtime, hmi fs.FS) *server.Server {
 	return server.New(rt, server.Options{HMI: hmi})
 }
 
+// pagesOf is every page of a built screen, each at its own address.
+func pagesOf(res *hmibuild.Result) []hmicheck.Page {
+	pages := make([]hmicheck.Page, len(res.Pages))
+	for i, id := range res.Pages {
+		pages[i] = hmicheck.Page{ID: id, Path: hmibuild.PagePath(id)}
+	}
+	return pages
+}
+
 // renderHMI serves the built screen from naut's own server over a runtime
 // that never scans (no driver, no write reaches anything; every tag at
-// its initial value) and looks at each page in the machine's browser, at
+// its initial value) and looks at each of pages (pagesOf) in the machine's browser, at
 // desktop and phone size. No browser is a note, not a failure.
-func renderHMI(file string, proj *project.Project, res *hmibuild.Result, quietBlocked bool) (errs, warns int) {
+func renderHMI(file string, proj *project.Project, res *hmibuild.Result, pages []hmicheck.Page, quietBlocked bool) (errs, warns int) {
 	path := hmicheck.FindBrowser()
 	if path == "" {
 		chk.setRender(renderNoBrowser)
@@ -297,7 +306,7 @@ func renderHMI(file string, proj *project.Project, res *hmibuild.Result, quietBl
 	go hs.Serve(ln)
 	defer hs.Close()
 	t0 := time.Now()
-	rr, err := hmicheck.Render(ctx, path, "http://"+ln.Addr().String(), res.Pages, renderExternalOrigins)
+	rr, err := hmicheck.Render(ctx, path, "http://"+ln.Addr().String(), pages, renderExternalOrigins)
 	for _, f := range rr.Findings {
 		if f.Blocked {
 			if !quietBlocked { // check: disable: [hmi/render-blocked]
@@ -335,7 +344,7 @@ func renderHMI(file string, proj *project.Project, res *hmibuild.Result, quietBl
 		emit(Diag{File: file, Sev: sevInfo, Implicit: true, ID: "hmi/not-rendered", Msg: fmt.Sprintf("hmi: not rendered: %s: %v", filepath.Base(path), err)})
 		return errs, warns
 	}
-	say("%s: hmi: rendered %s at desktop and phone size in %s: %s\n", file, plural(len(res.Pages), "page"),
+	say("%s: hmi: rendered %s at desktop and phone size in %s: %s\n", file, plural(len(pages), "page"),
 		time.Since(t0).Round(100*time.Millisecond), plural(errs, "error")+", "+plural(warns, "warning"))
 	return errs, warns
 }

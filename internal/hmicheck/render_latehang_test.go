@@ -34,7 +34,7 @@ document.querySelectorAll = (s) => { if (s === '[data-crossed]') setTimeout(() =
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	res, err := Render(ctx, path, srv.URL, []string{"/"}, false)
+	res, err := Render(ctx, path, srv.URL, pagesAt("/"), false)
 	if err != nil || res.Outcome != PageFailed || len(res.Findings) == 0 || !res.Findings[0].Failed {
 		t.Errorf("outcome %v err %v findings %+v, want PageFailed with a Failed finding", res.Outcome, err, res.Findings)
 	}
