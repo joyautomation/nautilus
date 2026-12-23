@@ -422,6 +422,8 @@ The build of the screens reads only the project's files, in `naut check`,
 file of the screens that lies outside the project (the folder with
 `nautilus.yaml` in it), or in its `.git`, is an error that names it
 (`hmi/outside-project`). A link that leads out counts as outside.
+This is a rule of the build: `naut check` also checks each drawing against the
+project's tags, and that part still reads a drawing that is a link out.
 
 Where projects of one repository share code, keep the shared files inside the
 project, or name their directory when you start naut:

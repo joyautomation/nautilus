@@ -71,6 +71,9 @@ func shadowProject(dir string) (string, func(), error) {
 	if err != nil {
 		return "", nil, err
 	}
+	if real, err := filepath.EvalSymlinks(tmp); err == nil {
+		tmp = real // as the bundler names the files in it
+	}
 	err = walkroot.Dir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil

@@ -129,7 +129,20 @@ func IsApp(dir string) bool {
 
 // Build builds the app. A failed build returns *Error.
 func Build(o Options) (*Result, error) {
-	if o.Confined {
+	if o.App != "" && linkedOut(o.App, func(p string) bool { return o.inside(p, "") }) {
+		return nil, outsideError((&builder{opts: o}).rel(o.App))
+	}
+	// Here, and not on the copy a build may run on: Icon is already read.
+	if o.PWA != nil && o.PWA.IconFile != "" && linkedOut(filepath.Join(o.Project, filepath.FromSlash(o.PWA.IconFile)), func(p string) bool { return o.inside(p, "") }) {
+		return nil, outsideError(o.PWA.IconFile)
+	}
+	if o.ownFiles() {
+		if o.Title == "" { // the default is the directory's name, as it was given
+			o.Title = filepath.Base(o.Project)
+			if o.App != "" {
+				o.Title = filepath.Base(o.App)
+			}
+		}
 		// by its real path, as every file of it is found
 		for _, p := range []*string{&o.Project, &o.App} {
 			if real, err := filepath.EvalSymlinks(*p); err == nil && *p != "" {
@@ -154,12 +167,6 @@ func build(o Options) (*Result, error) {
 		return nil, err
 	}
 	b := &builder{opts: o, packs: root, comp: comp}
-	if o.App != "" && !b.inside(o.App) {
-		return nil, outsideError(b.rel(o.App))
-	}
-	if o.PWA != nil && o.PWA.IconFile != "" && linkedOut(filepath.Join(o.Project, filepath.FromSlash(o.PWA.IconFile)), b.inside) {
-		return nil, outsideError(o.PWA.IconFile)
-	}
 	var app *appSource
 	if o.App != "" {
 		app, err = scanApp(o.App, b.inside)
@@ -358,8 +365,11 @@ func (b *builder) plugin() api.Plugin {
 			r := pb.Resolve(a.Path, api.ResolveOptions{ResolveDir: b.packs, Kind: a.Kind, PluginData: "pack"})
 			return api.OnResolveResult{Path: r.Path, Errors: r.Errors, SideEffects: api.SideEffectsTrue}, nil
 		})
+		// The rest read a.Path from the disk, so they take only what is a file:
+		// a data: URL can end in .svelte too.
+		//
 		// a screen: its components' sidecar ports go onto its equipment
-		pb.OnLoad(api.OnLoadOptions{Filter: `\.mimic\.json$`}, func(a api.OnLoadArgs) (api.OnLoadResult, error) {
+		pb.OnLoad(api.OnLoadOptions{Filter: `\.mimic\.json$`, Namespace: "file"}, func(a api.OnLoadArgs) (api.OnLoadResult, error) {
 			raw, err := os.ReadFile(a.Path)
 			if err != nil {
 				return api.OnLoadResult{}, err
@@ -373,14 +383,14 @@ func (b *builder) plugin() api.Plugin {
 			text := string(withSidecarPorts(raw, b.sidecars))
 			return api.OnLoadResult{Contents: &text, Loader: api.LoaderJSON, ResolveDir: filepath.Dir(a.Path)}, nil
 		})
-		pb.OnLoad(api.OnLoadOptions{Filter: `\.svelte$`}, func(a api.OnLoadArgs) (api.OnLoadResult, error) {
+		pb.OnLoad(api.OnLoadOptions{Filter: `\.svelte$`, Namespace: "file"}, func(a api.OnLoadArgs) (api.OnLoadResult, error) {
 			js, err := b.svelte(a.Path, false, false)
 			if err != nil {
 				return api.OnLoadResult{}, err
 			}
 			return api.OnLoadResult{Contents: &js, Loader: api.LoaderJS, ResolveDir: filepath.Dir(a.Path)}, nil
 		})
-		pb.OnLoad(api.OnLoadOptions{Filter: `\.svelte\.(js|ts)$`}, func(a api.OnLoadArgs) (api.OnLoadResult, error) {
+		pb.OnLoad(api.OnLoadOptions{Filter: `\.svelte\.(js|ts)$`, Namespace: "file"}, func(a api.OnLoadArgs) (api.OnLoadResult, error) {
 			js, err := b.svelte(a.Path, true, strings.HasSuffix(a.Path, ".ts"))
 			if err != nil {
 				return api.OnLoadResult{}, err
@@ -464,12 +474,12 @@ func (b *builder) bundle() (*Result, error) {
 			if err, ok := m.Detail.(error); ok {
 				kind = kindOf(err)
 			}
-			if kind == Outside && slices.Contains(e.Messages, text) {
-				continue // one import, a pattern, refused for each file it finds
-			}
 			if kind == Wrong && m.Location != nil && b.ofAPackage(b.abs(m.Location.File)) {
 				text += " (in a package of the project's own node_modules: " + notJudgedText + ")"
 				kind = NotJudged
+			}
+			if i := slices.Index(e.Messages, text); i >= 0 && e.kinds[i] == kind {
+				continue // a pattern refused for each file it finds, a package.json read for each import
 			}
 			e.kinds[len(e.Messages)] = kind
 			e.Messages = append(e.Messages, text)

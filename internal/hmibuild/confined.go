@@ -197,6 +197,16 @@ func (b *builder) own() api.Plugin {
 			if !b.inside(a.Path) {
 				return api.OnLoadResult{}, unnamedOutside()
 			}
+			if within(b.packs, a.Path) || svelteFile.MatchString(a.Path) {
+				return api.OnLoadResult{}, nil // the second plugin looks at what it compiles
+			}
+			if _, script := scriptLoader(a.Path); script {
+				if raw, err := os.ReadFile(a.Path); err == nil {
+					if err := b.patternsOut(a.Path, string(raw)); err != nil {
+						return api.OnLoadResult{}, b.errorAt(a.Path, err)
+					}
+				}
+			}
 			return api.OnLoadResult{}, nil
 		})
 	}}
@@ -278,27 +288,13 @@ var packagePath = regexp.MustCompile(`^[A-Za-z0-9@][A-Za-z0-9@._/-]*$`)
 // The bundler's own parser says which do not.
 func (b *builder) searches(file, text string) error {
 	if !b.opts.Confined {
+		return b.patternsOut(file, text)
+	}
+	loader, script := scriptLoader(file)
+	if !script {
 		return nil
 	}
-	loader := api.LoaderJS
-	switch ext := filepath.Ext(file); ext {
-	case "", ".js", ".mjs", ".cjs", ".svelte":
-	case ".jsx":
-		loader = api.LoaderJSX
-	case ".ts", ".mts", ".cts":
-		loader = api.LoaderTS
-	case ".tsx":
-		loader = api.LoaderTSX
-	default:
-		return nil // no script
-	}
-	if strings.HasSuffix(file, ".svelte.ts") {
-		loader = api.LoaderJS // compiled
-	}
-	// Only with a format does the parser look at require.
-	r := api.Transform(text, api.TransformOptions{Loader: loader, Format: api.FormatESModule, Target: bundleTarget, Define: bundleDefine,
-		MinifySyntax: b.opts.Minify, TsconfigRaw: "{}", LogLevel: api.LogLevelSilent, LogLimit: -1,
-		LogOverride: map[string]api.LogLevel{"unsupported-dynamic-import": api.LogLevelWarning, "unsupported-require-call": api.LogLevelWarning}})
+	r := b.parse(text, loader)
 	for i, m := range append(r.Errors, r.Warnings...) {
 		at := ""
 		if m.Location != nil && !strings.Contains(file, ".svelte") { // those are compiled: not the file's own lines
@@ -307,8 +303,80 @@ func (b *builder) searches(file, text string) error {
 		switch {
 		case i < len(r.Errors):
 			return fmt.Errorf("%s%s", at, m.Text)
-		case (m.ID == "unsupported-dynamic-import" || m.ID == "unsupported-require-call") && strings.Contains(m.Text, "not a string literal"):
+		case computed(m):
 			return notJudged("%simport() or require() of something that is not a plain string: "+notJudgedText+" (import.meta.glob finds files by a pattern)", at)
+		}
+	}
+	return nil
+}
+
+// scriptLoader is how the bundler reads a file of the project that is a
+// script; a .svelte.ts is compiled by then.
+func scriptLoader(file string) (loader api.Loader, script bool) {
+	if strings.HasSuffix(file, ".svelte.ts") {
+		return api.LoaderJS, true
+	}
+	switch filepath.Ext(file) {
+	case "", ".js", ".mjs", ".cjs", ".svelte":
+		return api.LoaderJS, true
+	case ".jsx":
+		return api.LoaderJSX, true
+	case ".ts", ".mts", ".cts":
+		return api.LoaderTS, true
+	case ".tsx":
+		return api.LoaderTSX, true
+	}
+	return 0, false
+}
+
+// parse has the bundler's parser say which import() and require() of text are
+// not of a plain string (computed). Only with a format does it look at require.
+func (b *builder) parse(text string, loader api.Loader) api.TransformResult {
+	return api.Transform(text, api.TransformOptions{Loader: loader, Format: api.FormatESModule, Target: bundleTarget, Define: bundleDefine,
+		MinifySyntax: b.opts.Minify, TsconfigRaw: "{}", LogLevel: api.LogLevelSilent, LogLimit: -1,
+		LogOverride: map[string]api.LogLevel{"unsupported-dynamic-import": api.LogLevelWarning, "unsupported-require-call": api.LogLevelWarning}})
+}
+
+func computed(m api.Message) bool {
+	return (m.ID == "unsupported-dynamic-import" || m.ID == "unsupported-require-call") && strings.Contains(m.Text, "not a string literal")
+}
+
+// patternStart is the start of a computed import() or require() as the
+// bundler prints it, and the plain text its path begins with.
+var patternStart = regexp.MustCompile("(?s)^(?:import|require)\\((?:\\s|/\\*.*?\\*/|//[^\n]*\n)*[\"'`](\\.\\.?/[^\"'`$\\\\]*)")
+
+// patternsOut refuses a source that asks for files by a pattern which starts
+// outside the project: import("../../x/" + name). The bundler asks no plugin
+// about a pattern and lists every directory below its start. What such a
+// pattern finds is refused as it is loaded; this is so that nothing is listed.
+func (b *builder) patternsOut(file, text string) error {
+	if !b.opts.OwnFiles {
+		return nil
+	}
+	loader, script := scriptLoader(file)
+	if !script {
+		return nil
+	}
+	r := b.parse(text, loader)
+	if len(r.Errors) > 0 || !slices.ContainsFunc(r.Warnings, computed) {
+		return nil // a mistake is the bundler's to report
+	}
+	// Once more, on what the parser printed: comments and escapes are gone, and
+	// each branch of a choice is an import of its own.
+	text = string(r.Code)
+	lines := strings.SplitAfter(text, "\n")
+	for _, m := range b.parse(text, api.LoaderJS).Warnings {
+		if !computed(m) || m.Location == nil || m.Location.Line > len(lines) {
+			continue
+		}
+		rest := strings.Join(lines[m.Location.Line-1:], "")
+		at := patternStart.FindStringSubmatch(rest[min(m.Location.Column, len(rest)):])
+		if at == nil {
+			continue
+		}
+		start := at[1][:strings.LastIndexByte(at[1], '/')+1]
+		if !b.inside(filepath.Join(filepath.Dir(file), filepath.FromSlash(start))) {
+			return outsideProject(start)
 		}
 	}
 	return nil

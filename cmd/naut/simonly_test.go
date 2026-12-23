@@ -548,21 +548,22 @@ func TestSimOnlyBundlerSearchesNothing(t *testing.T) {
 		warn   string // the IDs of sim-only's warnings
 		err    string // and of its errors
 		quiet  bool   // the plain check goes nowhere either: it must not start to
+		shared bool   // nor does it here, but it does where that directory is shared
 	}{
-		"a pattern":                              {script: `import("../../../../out/" + location.hash)`, warn: notJudged},
-		"a template":                             {script: "import(`../../../../out/${location.hash}`)", warn: notJudged},
-		"a pattern in a choice":                  {script: `import(location.port ? "svelte" : "../../../../out/" + location.hash)`, warn: notJudged},
-		"a pattern with a comment and an escape": {script: `import /* ( */ ( /* "x" */ "\u002e./../../../out/" + location.hash)`, warn: notJudged},
+		"a pattern":                              {script: `import("../../../../out/" + location.hash)`, warn: notJudged, shared: true},
+		"a template":                             {script: "import(`../../../../out/${location.hash}`)", warn: notJudged, shared: true},
+		"a pattern in a choice":                  {script: `import(location.port ? "svelte" : "../../../../out/" + location.hash)`, warn: notJudged, shared: true},
+		"a pattern with a comment and an escape": {script: `import /* ( */ ( /* "x" */ "\u002e./../../../out/" + location.hash)`, warn: notJudged, shared: true},
 		"a pattern with a constant":              {script: `const d = "../../../../out/"; import(d + location.hash)`, warn: notJudged, quiet: true},
-		"a pattern in require":                   {script: `console.log(r\u0065quire("../../../../out/" + location.hash))`, warn: notJudged},
-		"a pattern in markup":                    {script: `</script><button onclick={() => import("../../../../out/" + location.hash)}>x</button><script module>`, warn: notJudged},
-		"a pattern in a script": {script: `import "./x.js"`, warn: notJudged,
+		"a pattern in require":                   {script: `console.log(r\u0065quire("../../../../out/" + location.hash))`, warn: notJudged, shared: true},
+		"a pattern in markup":                    {script: `</script><button onclick={() => import("../../../../out/" + location.hash)}>x</button><script module>`, warn: notJudged, shared: true},
+		"a pattern in a script": {script: `import "./x.js"`, warn: notJudged, shared: true,
 			files: map[string]string{"hmi/src/routes/x.js": `import("../../../../out/" + location.hash)`}},
-		"a pattern in TypeScript": {script: `import "./x"`, warn: notJudged,
+		"a pattern in TypeScript": {script: `import "./x"`, warn: notJudged, shared: true,
 			files: map[string]string{"hmi/src/routes/x.ts": `import(("../../../../out/" as string) + location.hash)`}},
-		"a pattern in a file with no extension": {script: `import "./x"`, warn: notJudged,
+		"a pattern in a file with no extension": {script: `import "./x"`, warn: notJudged, shared: true,
 			files: map[string]string{"hmi/src/routes/x": `import("../../../../out/" + location.hash)`}},
-		"a pattern in a rune module": {script: `import "./x.svelte.ts"`, warn: notJudged,
+		"a pattern in a rune module": {script: `import "./x.svelte.ts"`, warn: notJudged, shared: true,
 			files: map[string]string{"hmi/src/routes/x.svelte.ts": `export const f = () => import("../../../../out/" + location.hash)`}},
 		"a module in a data: URL": {script: `import "data:text/javascript,import('./a/out/'+location.hash)"`, warn: notJudged},
 		"a style sheet in a data: URL": {script: `import "./x.css"`, warn: notJudged, quiet: true,
@@ -615,8 +616,17 @@ func TestSimOnlyBundlerSearchesNothing(t *testing.T) {
 				t.Errorf("exit %d, errors %q, want %q; warnings %q, want %q\n%s%s", r.code, r.ids("error"), c.err, r.ids("warning"), c.warn, r.out, r.errOut)
 			}
 			r = nautIn(t, box, nil, "check", "--json", "--render=false", proj)
-			if at := touched(); (len(at) == 0) != c.quiet {
+			if at := touched(); (len(at) == 0) != (c.quiet || c.shared) {
 				t.Errorf("the plain check read %v\n%s%s", at, r.out, r.errOut)
+			}
+			if c.shared {
+				if got := r.ids("error"); got != "hmi/outside-project" {
+					t.Errorf("the plain check: errors %q\n%s%s", got, r.out, r.errOut)
+				}
+				nautIn(t, box, []string{hmiSharedEnv + "=" + filepath.Join(up, "out")}, "check", "--json", "--render=false", proj)
+				if len(touched()) == 0 {
+					t.Error("shared, nothing was read either, so this shows nothing")
+				}
 			}
 			if strings.Contains(r.out, "sim/") {
 				t.Errorf("the plain check refuses something:\n%s", r.out)

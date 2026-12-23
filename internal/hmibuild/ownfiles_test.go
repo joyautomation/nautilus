@@ -193,3 +193,148 @@ func TestOwnFilesQuotesNoPackageJSONFromOutside(t *testing.T) {
 		}
 	}
 }
+
+// buildErr is the messages of a build that must fail.
+func buildErr(t *testing.T, o Options) *Error {
+	t.Helper()
+	var be *Error
+	if _, err := Build(o); !errors.As(err, &be) {
+		t.Fatalf("the build says %v", err)
+	}
+	return be
+}
+
+// A data: URL is no file, whatever it ends in: not one by that name in the
+// directory naut is started in either, where a link can stand.
+func TestADataURLIsNoFile(t *testing.T) {
+	const marker = "MARKER_FROM_OUTSIDE"
+	box := ownTree(t, map[string]string{
+		"out.svelte": "<p>" + marker + "</p>", "out.json": `{"name": "` + marker + `", "equipment": []}`, "out.js": "export default '" + marker + "'",
+		"proj/data:text/javascript,x.svelte":       "-> ../../out.svelte",
+		"proj/data:text/javascript,x.svelte.js":    "-> ../../out.js",
+		"proj/data:application/json,x.mimic.json":  "-> ../../out.json",
+		"proj/data:text/javascript,/keep":          "",
+		"proj/app/src/routes/+page.svelte":         "",
+		"proj/app/src/routes/unused/x.svelte":      "",
+		"proj/app/src/routes/unused/x.mimic.json":  "{}",
+		"proj/app/src/routes/unused/x.svelte.js":   "",
+		"proj/app/src/routes/unused/deep/x.svelte": "",
+	})
+	t.Chdir(filepath.Join(box, "proj"))
+	for _, spec := range []string{"data:text/javascript,x.svelte", "data:text/javascript,x.svelte.js", "data:application/json,x.mimic.json", "data:text/javascript,/../../../out.svelte"} {
+		if _, err := os.Stat(spec); err != nil {
+			t.Fatal("no such file, so this shows nothing:", err)
+		}
+		page := "<script>import * as x from '" + spec + "'; console.log(x)</script>"
+		if err := os.WriteFile("app/src/routes/+page.svelte", []byte(page), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		r, err := Build(Options{Project: filepath.Join(box, "proj"), App: filepath.Join(box, "proj", "app"), OwnFiles: true})
+		if err == nil && built(r, marker) || err != nil && strings.Contains(err.Error(), marker) {
+			t.Errorf("%s: the build has the file (error %v)", spec, err)
+		}
+	}
+}
+
+// With an empty package.json the build runs on a copy of the project, which
+// has no links: the icon is judged where it is.
+func TestOwnFilesJudgesTheIconBesideAnEmptyPackageJSON(t *testing.T) {
+	t.Parallel()
+	var icon bytes.Buffer
+	if err := png.Encode(&icon, image.NewGray(image.Rect(0, 0, 512, 512))); err != nil {
+		t.Fatal(err)
+	}
+	box := ownTree(t, map[string]string{"proj/m.mimic.json": `{"name": "M", "equipment": []}`, "proj/package.json": "",
+		"out.png": icon.String(), "proj/icon.png": "-> ../out.png", "proj/mine.png": icon.String()})
+	o := Options{Project: filepath.Join(box, "proj"), OwnFiles: true, PWA: &PWA{Icon: icon.Bytes(), IconFile: "icon.png"}}
+	if be := buildErr(t, o); be.Kind(0) != Outside || !strings.Contains(be.Error(), `"icon.png" is outside`) {
+		t.Errorf("%v", be)
+	}
+	o.PWA.IconFile = "mine.png"
+	if _, err := Build(o); err != nil {
+		t.Errorf("its own icon: %v", err)
+	}
+}
+
+// A project reached over a link has its messages as one that is not: its
+// files are its own, with their lines, and an import out of it is named.
+func TestOwnFilesOfALinkedProject(t *testing.T) {
+	t.Parallel()
+	box := ownTree(t, map[string]string{
+		"real/app/src/routes/+page.svelte": "<script>import './a.js'; import x from '../../../../out.js'; console.log(x)</script>",
+		"real/app/src/routes/a.js":         "export default = = 'A'", "out.js": "export default 1", "link": "-> real",
+		"plant/m.mimic.json": `{"name": "M", "equipment": []}`, "current": "-> plant",
+	})
+	of := func(dir string) string {
+		return strings.Join(buildErr(t, Options{Project: filepath.Join(box, dir), App: filepath.Join(box, dir, "app"), OwnFiles: true}).Messages, "\n")
+	}
+	real, link := of("real"), of("link")
+	if real != link {
+		t.Errorf("over the link:\n%s\nand not:\n%s", link, real)
+	}
+	for _, want := range []string{`app/src/routes/a.js:1:16: Unexpected "="`, `"../../../../out.js" is outside`} {
+		if !strings.Contains(link, want) {
+			t.Errorf("no %q in:\n%s", want, link)
+		}
+	}
+	// and without a title it goes by the name it was given
+	r, err := Build(Options{Project: filepath.Join(box, "current"), OwnFiles: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(r.Files["index.html"]); !strings.Contains(got, "<title>current</title>") {
+		t.Errorf("its title: %s", got)
+	}
+}
+
+// One broken package.json is read for every import, and said once.
+func TestOneMistakeIsSaidOnce(t *testing.T) {
+	t.Parallel()
+	box := ownTree(t, map[string]string{"bad.json": "no", "proj/app/package.json": "-> ../../bad.json",
+		"proj/app/src/routes/+page.svelte": "<script>import './a.js'; import './b.js'; import './c.js'</script>",
+		"proj/app/src/routes/a.js":         "", "proj/app/src/routes/b.js": "", "proj/app/src/routes/c.js": ""})
+	be := buildErr(t, Options{Project: filepath.Join(box, "proj"), App: filepath.Join(box, "proj", "app"), OwnFiles: true})
+	if len(be.Messages) != 1 {
+		t.Errorf("%d messages:\n%s", len(be.Messages), strings.Join(be.Messages, "\n"))
+	}
+}
+
+// A pattern that starts outside the project is refused as it is written, also
+// when it finds nothing: the bundler would list all that is below its start.
+func TestOwnFilesRefusesAPatternThatStartsOutside(t *testing.T) {
+	t.Parallel()
+	const out = `"../../../../" is outside`
+	for name, c := range map[string]struct{ file, script, says string }{
+		"a template":        {"", "import(`../../../../${location.hash}.nomatch`)", out},
+		"added":             {"", `import("../../../../" + location.hash + ".nomatch")`, out},
+		"a comment":         {"", `import /* ( */ ( /* @vite-ignore */ "\u002e./../../../" + location.hash + ".nomatch")`, out},
+		"a choice":          {"", `import(location.port ? "svelte" : "../../../../" + location.hash + ".nomatch")`, out},
+		"require":           {"", `console.log(r\u0065quire("../../../../" + location.hash + ".nomatch"))`, out},
+		"in a script":       {"x.js", "import(`../../../../${location.hash}.nomatch`)", out},
+		"in TypeScript":     {"x.ts", `import(("../../../../" as string) + location.hash + ".nomatch")`, out},
+		"in a rune module":  {"x.svelte.ts", "import(`../../../../${location.hash as string}.nomatch`)", out},
+		"over a link":       {"", "import(`./l/${location.hash}.nomatch`)", `"./l/" is outside`},
+		"the second of two": {"", "import(`./d/${location.hash}.js`); import(`../../../../${location.hash}.nomatch`)", out},
+		"inside":            {"", "import(`./d/${location.hash}.js`)", ""},
+		"inside, up":        {"", "import(`../../../more/${location.hash}.js`)", ""},
+		"only a text":       {"", "import(`./d/${location.hash}.js`); console.log(\"import(`../../../../${x}`)\")", ""},
+	} {
+		page, files := c.script, map[string]string{"proj/app/src/routes/d/a.js": "export default 1", "proj/more/a.js": "export default 1", "out/y": "", "proj/app/src/routes/l": "-> ../../../../out"}
+		if c.file != "" {
+			page, files["proj/app/src/routes/"+c.file] = "import './"+c.file+"'", c.script
+		}
+		files["proj/app/src/routes/+page.svelte"] = "<script>" + page + "</script>"
+		box := ownTree(t, files)
+		o := Options{Project: filepath.Join(box, "proj"), App: filepath.Join(box, "proj", "app"), OwnFiles: true, Minify: true}
+		if c.says == "" {
+			if _, err := Build(o); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+			continue
+		}
+		var be *Error
+		if _, err := Build(o); !errors.As(err, &be) || be.Kind(0) != Outside || !strings.Contains(be.Error(), c.says) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
