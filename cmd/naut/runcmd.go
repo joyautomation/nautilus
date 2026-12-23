@@ -1888,6 +1888,20 @@ func privateIn(root string) func(real string) bool {
 	}
 }
 
+// absResolved is p's absolute path with every link followed, those of the
+// working directory a relative p starts from included.
+func absResolved(p string) (string, error) {
+	if !filepath.IsAbs(p) {
+		wd, err := os.Getwd() // may name the directory by way of a link
+		if err != nil {
+			return "", err
+		}
+		// Not filepath.Join: a ".." is followed from where the links lead.
+		p = wd + string(filepath.Separator) + p
+	}
+	return filepath.EvalSymlinks(p)
+}
+
 // emitBinary appends dir's project (plus manifest/history markers) onto a
 // copy of the runner at self, writing the result to out. It returns the
 // archive's uncompressed byte total — runBuild's size warning threshold —
@@ -1941,6 +1955,10 @@ func emitBinary(self, dir, out, manifest string, history []byte, hmi map[string]
 		}
 	}
 	private := privateIn(dir)
+	root, err := absResolved(dir)
+	if err != nil {
+		return 0, err
+	}
 	zw := zip.NewWriter(f)
 	err = walkroot.Dir(dir, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -1977,9 +1995,16 @@ func emitBinary(self, dir, out, manifest string, history []byte, hmi map[string]
 		if audit.IsJournalFile(d.Name()) || d.Name() == audit.LockName {
 			return nil
 		}
+		// outside is where a link that leads out of the project goes.
+		var outside string
 		if d.Type()&os.ModeSymlink != 0 {
 			if real, err := filepath.EvalSymlinks(p); err == nil && private(real) {
 				return nil // as the file itself does not
+			}
+			if real, err := filepath.EvalSymlinks(filepath.Join(root, rel)); err == nil {
+				if in, err := filepath.Rel(root, real); err != nil || !filepath.IsLocal(in) {
+					outside = real
+				}
 			}
 		}
 		raw, err := os.ReadFile(p)
@@ -1988,6 +2013,10 @@ func emitBinary(self, dir, out, manifest string, history []byte, hmi map[string]
 		}
 		if pemPrivateKey(raw) {
 			return nil // a key (an OPC UA client's pki-dir in the project, say) never ships
+		}
+		// Shared code linked in ships, and whoever builds is told.
+		if outside != "" {
+			fmt.Fprintf(os.Stderr, "naut build: packing %q, a link to %q outside the project\n", rel, outside)
 		}
 		w, err := zw.Create(rel)
 		if err != nil {
