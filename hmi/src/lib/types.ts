@@ -199,11 +199,13 @@ export interface NautilusFrame {
 	/**
 	 * The tasks that are not scanning now (a scan that does not end, or with
 	 * `late` one that does not start): present on every frame while there is
-	 * one, absent otherwise. Until a task here scans again, its locals and
-	 * every tag it writes are as they were at `sinceMs`, and with `main` the
-	 * inputs too, so show them as old. Mirrors server.StuckTask in Go.
+	 * one, absent otherwise. Until a task here scans again, every tag it
+	 * writes is as it was at `sinceMs`, and with `main` the inputs too. Its
+	 * locals are as they were at `localsMs`, the last time anybody read them,
+	 * which can be long before; absent when nobody had, and then they are left
+	 * out. So show them all as old. Mirrors server.StuckTask in Go.
 	 */
-	stuck?: { task: string; sinceMs: number; late?: boolean }[];
+	stuck?: { task: string; sinceMs: number; late?: boolean; localsMs?: number }[];
 	/**
 	 * Tags whose value is NOT to be trusted — only the non-good ones, so a
 	 * healthy controller omits the field entirely and an absent name means

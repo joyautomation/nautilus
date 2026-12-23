@@ -267,7 +267,7 @@ func TestScanHungIsAlarmedPagedAndShown(t *testing.T) {
 			var st server.Frame
 			get("/api/state", &st)
 			shown := func(f server.Frame) bool {
-				return len(f.Stuck) == 1 && f.Stuck[0].Task == c.task && f.Stuck[0].SinceMs > 0 && f.Alarms != nil && f.Alarms.Active == 1
+				return len(f.Stuck) == 1 && f.Stuck[0].Task == c.task && f.Stuck[0].SinceMs > 0 && f.Stuck[0].LocalsMs > 0 && f.Alarms != nil && f.Alarms.Active == 1
 			}
 			if !shown(st) {
 				t.Errorf("/api/state: stuck %+v, alarms %+v", st.Stuck, st.Alarms)
@@ -355,6 +355,48 @@ func hungRig(t *testing.T, files fstest.MapFS, h *scanHang) (*runtime.Runtime, *
 		alarms.Close()
 	})
 	return rt, alarms
+}
+
+// A controller that was frozen and resumed (SIGSTOP, a paused VM) sees its
+// loops overdue for one look, before they have run again. That is no hang
+// and pages nobody; the same seen twice is one. The mutant
+// scan_hung_one_look turns it red.
+func TestAFrozenControllerIsNotHung(t *testing.T) {
+	t.Parallel()
+	proj, err := project.Load(hungProject(""), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := runtime.New(proj.Runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var looks atomic.Int64
+	var hangs atomic.Bool
+	hung := newScanHung(proj, rt, time.Second)
+	hung.stuck = func(time.Duration) []runtime.StuckScan {
+		if n := looks.Add(1); hangs.Load() || n%3 == 0 { // a freeze every third look
+			return []runtime.StuckScan{{Task: "main", Late: true}}
+		}
+		return nil
+	}
+	alarms, err := startAlarms(proj, rt, hung.alarms()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Go(func() { hung.run(ctx, alarms) })
+	defer func() { cancel(); wg.Wait(); alarms.Close() }()
+	pairWait(t, "ten looks", 10*time.Second, func() bool { return looks.Load() > 10 })
+	if n := len(levels(t, alarms, ScanHungAlarmID)); n != 0 {
+		t.Fatalf("%d pages for freezes", n)
+	}
+	if r, _ := alarms.Engine.Lookup(ScanHungAlarmID); r.Occurrence != "" || r.Cond {
+		t.Fatalf("raised by a freeze: %+v", r)
+	}
+	hangs.Store(true)
+	pairWait(t, "a hang's page", 10*time.Second, func() bool { return len(levels(t, alarms, ScanHungAlarmID)) == 1 })
 }
 
 // levels is the levels alarm id was paged at, oldest first.

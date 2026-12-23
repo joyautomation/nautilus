@@ -285,8 +285,6 @@ func (s *Server) broadcast() {
 		// gated, so "absent" means "nothing forced" on every kind of
 		// stream. Nil (omitted) costs one length check when nothing is.
 		Forces: tags.ForcedValues(),
-		// Never gated either: absent means every task scans.
-		Stuck: s.stuckTasks(),
 		// What runs against the manifest rides every frame while the
 		// controller has it: a few entries, and a dashboard's banner must
 		// not wait for a resync to show (or clear) a drift.
@@ -339,6 +337,8 @@ func (s *Server) broadcast() {
 	}
 
 	locals := s.allLocals()
+	// Never gated either: absent means every task scans.
+	base.Stuck = s.stuckTasks()
 	var fullTags map[string]any
 	if needFull {
 		fullTags = s.tagsFrame()

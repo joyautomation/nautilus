@@ -40,6 +40,13 @@ type SFCInfo struct {
 	POU         string           `json:"pou"`
 	Steps       []SFCStepInfo    `json:"steps"`
 	Transitions []SFCTransitInfo `json:"transitions"`
+	// AsOfMs is set while the program's scan in progress does not end: the
+	// steps and transitions are as they were then (epoch milliseconds),
+	// the last time anybody read them, not live.
+	AsOfMs int64 `json:"asOfMs,omitempty"`
+	// Unknown: as AsOfMs, but nobody had read them. Which steps are active
+	// is not known, and every Active and Enabled is false.
+	Unknown bool `json:"unknown,omitempty"`
 }
 
 // SFCStepInfo is one step and whether it is active right now.
@@ -127,12 +134,18 @@ func (p *Program) SFC() (SFCInfo, error) {
 		return SFCInfo{}, err
 	}
 	on := map[string]bool{}
-	for name, v := range p.Locals() {
+	locals, at, old := p.readLocals()
+	for name, v := range locals {
 		if b, ok := v.(bool); ok && b {
 			on[strings.ToUpper(name)] = true
 		}
 	}
 	info := SFCInfo{POU: chart.Name}
+	if old && at.IsZero() {
+		info.Unknown = true
+	} else if old {
+		info.AsOfMs = at.UnixMilli()
+	}
 	active := map[string]bool{}
 	for _, s := range chart.Steps {
 		a := on[strings.ToUpper(stepSlot(s.Name))]

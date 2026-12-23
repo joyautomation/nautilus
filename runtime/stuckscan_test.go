@@ -326,3 +326,59 @@ func TestLocalsCopyEndsWithItsProgram(t *testing.T) {
 		t.Errorf("locals %v, want none before the new program was read", l)
 	}
 }
+
+// Locals read long before a hang are answered during it with their own time,
+// not the hang's (#2098): nobody reads them in between, and the scans go on.
+// The mutant locals_age_unsaid turns it red.
+func TestLocalsOfAHungProgramAreDated(t *testing.T) {
+	hang := newLogicHang()
+	rt, err := New(Options{Program: tonProgram, Driver: &callDriver{}, Outputs: []string{"Out"},
+		Seed: nio.Values{"Out": int64(0)}, Scan: 5 * time.Millisecond, Clock: hang})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runUntilEnd(t, rt, hang.release)
+	eventually(t, "a scan", func() bool { return rt.Program().Status().Scans > 0 })
+	read := rt.AllLocals()["n"]
+	readAt := time.Now()
+	time.Sleep(time.Second)
+	hang.armed.Store(true)
+	<-hang.hung
+	hungAt := time.Now()
+	if n := rt.AllLocals()["n"]; n != read {
+		t.Fatalf("n %v, want the last read, %v", n, read)
+	}
+	eventually(t, "main among the stuck", func() bool { return len(rt.StuckScans(0)) == 1 })
+	s := rt.StuckScans(0)[0]
+	if s.LocalsAt.Sub(readAt).Abs() > 300*time.Millisecond || s.Since.Sub(hungAt).Abs() > 300*time.Millisecond {
+		t.Errorf("locals of %v, hung since %v; read at %v, hung at %v", s.LocalsAt, s.Since, readAt, hungAt)
+	}
+}
+
+// A chart read during a scan that does not end says as of when it is, or
+// that it is not known: no step active would be a claim of its own.
+func TestSFCOfAHungProgramIsDated(t *testing.T) {
+	rt := newChart(t)
+	p := rt.Program()
+	chart := func(what string, active, dated, unknown bool) {
+		t.Helper()
+		info, err := p.SFC()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Steps[0].Active != active || info.Unknown != unknown || (info.AsOfMs != 0) != dated ||
+			(dated && info.AsOfMs != p.valuesAt.UnixMilli()) {
+			t.Errorf("%s: %+v", what, info)
+		}
+	}
+	rt.Scan()
+	p.mu.Lock() // the scan in progress
+	p.runs.Add(1)
+	chart("never read", false, false, true)
+	p.mu.Unlock()
+	chart("between scans", true, false, false)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.runs.Add(1)
+	chart("read before", true, true, false)
+}

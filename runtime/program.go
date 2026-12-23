@@ -88,13 +88,15 @@ type Program struct {
 
 	// What the API reads without mu (programreads.go): the installed
 	// program, the scan count and the last error, and the locals' last
-	// copy. runs counts Run calls begun; localsWant asks the scan in
+	// copy. runs counts Run calls begun; valuesAt, under mu, is when the
+	// frame's values were left as they are; localsWant asks the scan in
 	// progress for a copy; waitedOut is the run a reader gave up on.
 	facts      atomic.Pointer[progFacts]
 	pubScans   atomic.Uint64
 	pubErr     atomic.Pointer[string]
 	runs       atomic.Uint64
-	lastLocals atomic.Pointer[map[string]any]
+	valuesAt   time.Time
+	lastLocals atomic.Pointer[localsCopy]
 	localsWant atomic.Bool
 	waitedOut  atomic.Uint64
 
@@ -446,7 +448,13 @@ func (p *Program) Run(tags *Tags) error {
 	// The commit ends the scan for outside writes. One with nothing to land
 	// returns early and a panic in the logic skips it, and a view left open
 	// would collect marks for ever.
-	defer p.view.scanning.Store(false)
+	defer func() {
+		p.view.scanning.Store(false)
+		p.valuesAt = time.Now()
+		if p.localsWant.Load() {
+			p.copyLocalsLocked()
+		}
+	}()
 	p.view.firstScan = !p.ran
 	p.view.latchRed(p.tookOver, p.tookOverHot)
 	err := ir.Run(p.prog, p.frame, p.view)
@@ -457,9 +465,6 @@ func (p *Program) Run(tags *Tags) error {
 	p.view.commit()
 	if p.img.want.Load() {
 		p.captureLocked(tags)
-	}
-	if p.localsWant.Load() {
-		p.copyLocalsLocked()
 	}
 	if err != nil {
 		p.lastErr = err.Error()

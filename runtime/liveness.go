@@ -210,6 +210,10 @@ type StuckScan struct {
 	Since time.Time
 	// Late: no scan is in progress, but the next is overdue (starved).
 	Late bool
+	// LocalsAt is when the task's locals were as Program.Locals answers
+	// them: before Since by as long as nobody read them. Zero when nobody
+	// has, and it answers none.
+	LocalsAt time.Time
 }
 
 // stuckBound is the longest a scan runs before StuckScans names it, the
@@ -220,8 +224,8 @@ const stuckBound = 2 * time.Second
 // been in progress, or the next is overdue, for longer than least, and in
 // any case for longer than StallBound allows the task (1 to 2 s). Nil while
 // every task scans, before Run and after it. Until a task it lists scans
-// again, its locals, every tag it writes and, for the main task, the inputs
-// are as they were at Since or just before.
+// again, every tag it writes and, for the main task, the inputs are as they
+// were at Since or just before, and its locals as they were at LocalsAt.
 //
 // It takes no lock and asks nothing of a scan, so it answers whatever a
 // scan is stuck in; unlike Liveness it keeps nothing, and any number of
@@ -247,7 +251,14 @@ func (r *Runtime) StuckScans(least time.Duration) []StuckScan {
 			age -= l.period
 		}
 		if age > max(least, StallBound(l.period, stuckBound)) {
-			out = append(out, StuckScan{Task: l.name, Since: time.Now().Add(-age), Late: late})
+			s := StuckScan{Task: l.name, Since: time.Now().Add(-age), Late: late}
+			if c := r.TaskProgram(l.name).lastLocals.Load(); c != nil {
+				s.LocalsAt = c.at
+				if mutRuntime("locals_age_unsaid") {
+					s.LocalsAt = s.Since
+				}
+			}
+			out = append(out, s)
 		}
 	}
 	return out

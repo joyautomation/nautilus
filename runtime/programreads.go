@@ -29,6 +29,7 @@ type progFacts struct {
 // publishLocked publishes the program as now installed. Under p.mu, at the
 // end of every install.
 func (p *Program) publishLocked() {
+	p.valuesAt = time.Now()
 	p.facts.Store(&progFacts{source: p.source, prog: p.prog, compiledAt: p.compiledAt, canRollback: p.prevProg != nil})
 	p.publishStatusLocked()
 }
@@ -54,19 +55,35 @@ func (p *Program) installed() progFacts {
 // localsWait is how long Locals waits for a scan in progress to end.
 const localsWait = 100 * time.Millisecond
 
+// localsCopy is a program's locals as they were at a time: the end of the
+// scan that left them, or the install. A copy is made when somebody reads,
+// so with no reader it is older than the last scan, by any amount.
+type localsCopy struct {
+	vals map[string]any
+	at   time.Time
+}
+
 // Locals returns the current values of the program's retained VAR slots.
 // It waits for a scan in progress, but not for one that does not end:
-// after a tenth of a second it answers the values as of the last scan that
-// did, or none if none was read since the last install. A reader learns
-// that a scan is stuck, and since when, from Runtime.StuckScans.
+// after a tenth of a second it answers the values as last read, which are
+// older than the scan in progress by as long as nobody read them, or none
+// if none was read since the last install. A reader learns that a scan is
+// stuck, since when, and how old the locals are from Runtime.StuckScans.
 func (p *Program) Locals() map[string]any {
+	m, _, _ := p.readLocals()
+	return m
+}
+
+// readLocals is Locals. old says that a scan in progress did not end, and
+// that the values are a copy's, as they were at at: zero with no copy.
+func (p *Program) readLocals() (vals map[string]any, at time.Time, old bool) {
 	if mutRuntime("locals_wait_for_the_scan") {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		return maps.Clone(p.copyLocalsLocked())
+		return maps.Clone(p.copyLocalsLocked()), time.Time{}, false
 	}
 	if m, ok := p.tryLocals(); ok {
-		return m
+		return m, time.Time{}, false
 	}
 	// The scan in progress leaves a copy at its end, so a reader that
 	// always comes during one is a scan behind at most.
@@ -78,15 +95,16 @@ func (p *Program) Locals() map[string]any {
 		for deadline := time.Now().Add(localsWait); time.Now().Before(deadline); {
 			time.Sleep(time.Millisecond)
 			if m, ok := p.tryLocals(); ok {
-				return m
+				return m, time.Time{}, false
 			}
 		}
 		p.waitedOut.Store(run)
 	}
-	if m := p.lastLocals.Load(); m != nil {
-		return maps.Clone(*m)
+	c := p.lastLocals.Load()
+	if c == nil {
+		return map[string]any{}, time.Time{}, true
 	}
-	return map[string]any{}
+	return maps.Clone(c.vals), c.at, true
 }
 
 // tryLocals is Locals when no scan is in progress.
@@ -107,6 +125,6 @@ func (p *Program) copyLocalsLocked() map[string]any {
 		}
 	}
 	p.localsWant.Store(false)
-	p.lastLocals.Store(&out)
+	p.lastLocals.Store(&localsCopy{vals: out, at: p.valuesAt})
 	return out
 }

@@ -958,6 +958,8 @@ A controller without `redundancy:` raises one alarm for this by itself,
   [`WatchdogSec`](/guides/deployment/#without-a-cluster-systemd) if that is
   less, so that the page leaves before systemd restarts the controller. A
   scan that takes that long and then ends raises it too.
+  A controller that was paused and resumed (a VM snapshot, `SIGSTOP`) does
+  not.
 - **Which task:** its text names it. Any task counts, not only the main one;
   with the main one the text adds that the project's alarms are not
   evaluated.

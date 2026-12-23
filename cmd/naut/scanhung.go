@@ -49,7 +49,7 @@ const (
 // the engine's and the dispatcher's locks are taken in a scan only while
 // it evaluates the alarms.
 type scanHung struct {
-	rt    *runtime.Runtime
+	stuck func(least time.Duration) []runtime.StuckScan // Runtime.StuckScans
 	after time.Duration
 	up    atomic.Bool
 }
@@ -59,7 +59,7 @@ func newScanHung(proj *project.Project, rt *runtime.Runtime, after time.Duration
 	if proj.Runtime.Coordinator != nil || mutNaut("scan_hung_none") {
 		return nil
 	}
-	return &scanHung{rt: rt, after: after}
+	return &scanHung{stuck: rt.StuckScans, after: after}
 }
 
 func (s *scanHung) alarms() []project.SystemAlarm {
@@ -88,6 +88,7 @@ func (s *scanHung) run(ctx context.Context, alarms *project.Alarms) {
 	defer t.Stop()
 	var last time.Time
 	was, wasMain := "", false
+	next, nextAt := "", time.Time{} // seen once
 	failed := false
 	evaluate := func() {
 		if err := alarms.EvaluateNow(ScanHungAlarmID); err != nil && !failed {
@@ -101,14 +102,28 @@ func (s *scanHung) run(ctx context.Context, alarms *project.Alarms) {
 			return
 		case <-t.C:
 		}
-		stuck := s.rt.StuckScans(s.after)
+		stuck := s.stuck(s.after)
 		msg, mainHung := scanHungText(stuck)
 		if msg == was {
+			next = ""
 			if msg != "" && time.Since(last) >= scanHungTick && !mutNaut("scan_hung_looks_once") {
 				last = time.Now()
 				evaluate()
 			}
 			continue
+		}
+		// Resumed after a freeze (SIGSTOP, a paused container or VM), every
+		// loop looks overdue until it has run, so a hang must still be there
+		// when they have had the time to: at the next look, but one that did
+		// not come at once, as a ticker's first two do then.
+		if msg != "" && !mutNaut("scan_hung_one_look") {
+			if msg != next {
+				next, nextAt = msg, time.Now()
+				continue
+			}
+			if time.Since(nextAt) < scanHungEvery/2 {
+				continue
+			}
 		}
 		if was != "" && mainHung && !wasMain && !mutNaut("scan_hung_main_unsaid") {
 			// Another task hung first and was paged; that the alarms have

@@ -209,9 +209,9 @@ type Frame struct {
 	CheckoutForce *CheckoutForceView `json:"checkoutForce,omitempty"`
 	// Stuck is the tasks that are not scanning now, present on every
 	// frame while there is one and absent otherwise (#2098). Until a task
-	// listed scans again, its locals and every tag it writes are as they
-	// were at SinceMs, and with the main task the inputs too: old values,
-	// not live ones.
+	// listed scans again, every tag it writes is as it was at SinceMs, and
+	// with the main task the inputs too, and its locals are as they were
+	// at LocalsMs: old values, not live ones.
 	Stuck []StuckTask `json:"stuck,omitempty"`
 	// Config is what runs against the manifest the controller booted
 	// from (live I/O configuration, #706): present when the controller
@@ -228,13 +228,22 @@ type StuckTask struct {
 	// when the next one was due (epoch milliseconds).
 	SinceMs int64 `json:"sinceMs"`
 	Late    bool  `json:"late,omitempty"`
+	// LocalsMs is when the task's locals were as the frame has them (epoch
+	// milliseconds): the last time anybody read them, which can be long
+	// before SinceMs. Absent when nobody had, and they are left out.
+	LocalsMs int64 `json:"localsMs,omitempty"`
 }
 
-// stuckTasks is the frame's stuck list.
+// stuckTasks is the frame's stuck list. Asked after the frame's locals, so
+// that LocalsMs is of those.
 func (s *Server) stuckTasks() []StuckTask {
 	var out []StuckTask
 	for _, t := range s.rt.StuckScans(0) {
-		out = append(out, StuckTask{Task: t.Task, SinceMs: t.Since.UnixMilli(), Late: t.Late})
+		s := StuckTask{Task: t.Task, SinceMs: t.Since.UnixMilli(), Late: t.Late}
+		if !t.LocalsAt.IsZero() {
+			s.LocalsMs = t.LocalsAt.UnixMilli()
+		}
+		out = append(out, s)
 	}
 	return out
 }

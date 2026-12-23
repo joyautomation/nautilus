@@ -313,7 +313,7 @@ curl -s 'localhost:8080/api/state?tags=P101,Level'
 | `quality` | when any tag is not good | Tag name → `stale`, `bad`, `notConnected` or `substituted`. Absent means every tag is good. See [quality](/guides/tag-model/#what-a-value-is-worth-quality) |
 | `alarms` | when the project has `alarms:` | Counts only. See [Alarms](/guides/alarms/#the-api) |
 | `forces` | while anything is forced | Forced address → forced value |
-| `stuck` | while a task is not scanning | A list of `{ "task": "main", "sinceMs": 1793686140332 }`: the task's scan has not ended since `sinceMs`, or with `"late": true` its next scan has been due since then. Listed after 1 to 2 s, by the task's period. **Until it scans again, show its values as old:** its `locals` and every tag it writes are as they were then, and for `main` the inputs too. `locals` that nobody had read before are left out. Absent means every task scans. See [When a scan hangs](/guides/alarms/#when-a-scan-hangs) |
+| `stuck` | while a task is not scanning | A list of `{ "task": "main", "sinceMs": 1793686140332 }`: the task's scan has not ended since `sinceMs`, or with `"late": true` its next scan has been due since then. Listed after 1 to 2 s, by the task's period. **Until it scans again, show its values as old:** every tag it writes is as it was then, and for `main` the inputs too. Its `locals` are as they were at `"localsMs"`, the last time anybody read them: just before the hang with an HMI open, and as long before as nobody looked without one. With no `localsMs` nobody had, and they are left out. Absent means every task scans. See [When a scan hangs](/guides/alarms/#when-a-scan-hangs) |
 | `config` | on `naut run` and built controllers | What I/O configuration runs: `source` is `manifest`, or `applied` with the drivers and devices that differ listed under `differs`; `notKept` when it would not survive a restart; `discarded` for a kept change the last restart or takeover did not bring back. See [Live I/O configuration](#live-io-configuration) |
 
 | Status | When |
@@ -941,7 +941,7 @@ what they do and how a transition is named.
 
 | Call | Body |
 | --- | --- |
-| `GET /api/sfc` | none. Answers `{"charts":[…]}`: each chart's steps (`active`) and transitions (`enabled`). `{"charts":[]}` when no SFC program runs |
+| `GET /api/sfc` | none. Answers `{"charts":[…]}`: each chart's steps (`active`) and transitions (`enabled`). `{"charts":[]}` when no SFC program runs. A chart whose scan [hangs](/guides/alarms/#when-a-scan-hangs) has `"asOfMs"`: it is as it was then, the last time anybody read it. If nobody had, it has `"unknown": true` instead, and every `active` and `enabled` is `false` |
 | `POST /api/sfc/step` | `{"step": "Fill", "pou": "Batch"}`. `pou` only when two charts share the step name |
 | `POST /api/sfc/transition` | `{"transition": "Start", "pou": "Batch"}`. Same rule for `pou` |
 
