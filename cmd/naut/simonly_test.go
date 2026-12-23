@@ -565,7 +565,7 @@ func TestSimOnlyBundlerSearchesNothing(t *testing.T) {
 			files: map[string]string{"hmi/src/routes/x": `import("../../../../out/" + location.hash)`}},
 		"a pattern in a rune module": {script: `import "./x.svelte.ts"`, warn: notJudged, shared: true,
 			files: map[string]string{"hmi/src/routes/x.svelte.ts": `export const f = () => import("../../../../out/" + location.hash)`}},
-		"a module in a data: URL": {script: `import "data:text/javascript,import('./a/out/'+location.hash)"`, warn: notJudged},
+		"a module in a data: URL": {script: `import "data:text/javascript,import('./a/out/'+location.hash)"`, warn: notJudged, quiet: true},
 		"a style sheet in a data: URL": {script: `import "./x.css"`, warn: notJudged, quiet: true,
 			files: map[string]string{"hmi/src/routes/x.css": `@import "data:text/css,@import '../../../../out/x.css';";`}},
 		"a # import": {script: `import x from "#x"; console.log(x)`, warn: notJudged,

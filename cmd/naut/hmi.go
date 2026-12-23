@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	goruntime "runtime"
 	"sort"
@@ -150,11 +152,105 @@ func buildHMIForRun(proj *project.Project, dir string, stderr io.Writer) string 
 		return ""
 	}
 	if res == nil {
+		serveFinished(proj, dir, stderr)
 		return ""
 	}
 	proj.Server.HMI = res.FS()
 	printBuildWarnings(stderr, "naut run: hmi: ", res.Warnings)
 	return fmt.Sprintf("hmi (%s, %s, built in %s)", src, plural(len(res.Pages), "page"), res.Took.Round(100*time.Millisecond))
+}
+
+// finishedHMI is the finished build of the screens the project has, as naut may
+// serve it (hmibuild.Finished), and its directory in the project; nil when it
+// has none.
+func finishedHMI(proj *project.Project, dir string, refused func(name string, why hmibuild.Refusal)) (fs.FS, string, error) {
+	if proj.Server.HMI == nil {
+		return nil, "", nil
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	shared, err := hmiShared(os.Getenv(hmiSharedEnv))
+	if err != nil {
+		return nil, "", err
+	}
+	in := proj.HMIDir
+	if _, err := os.Stat(filepath.Join(abs, filepath.FromSlash(project.BuiltHMIDir), "index.html")); err == nil {
+		in = project.BuiltHMIDir // as project.Load has it
+	}
+	return hmibuild.Finished(abs, filepath.Join(abs, filepath.FromSlash(in)), shared, privateIn(abs), refused), in, nil
+}
+
+// finishedRefused says that a file of a finished build is not served.
+func finishedRefused(in, name string, why hmibuild.Refusal) string {
+	fix := "remove it"
+	if why == hmibuild.LeadsOut {
+		fix = hmiSharedHint
+	}
+	return fmt.Sprintf("hmi: %s is not served: %s; to fix it: %s", path.Join(in, name), why, fix)
+}
+
+// finishedLinksOut says which links of server.hmi's finished build naut run
+// would not serve: naut build refuses them too.
+func finishedLinksOut(proj *project.Project, dir string) (refused []string, err error) {
+	if proj.HMIDir == "" || proj.HMIMissing || proj.HMIApp != "" {
+		return nil, nil
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	shared, err := hmiShared(os.Getenv(hmiSharedEnv))
+	if err != nil {
+		return nil, err
+	}
+	at := filepath.Join(abs, filepath.FromSlash(proj.HMIDir))
+	hmi := hmibuild.Finished(abs, at, shared, privateIn(abs), func(name string, why hmibuild.Refusal) {
+		refused = append(refused, finishedRefused(proj.HMIDir, name, why))
+	})
+	err = fs.WalkDir(hmi, ".", func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case errors.Is(err, fs.ErrPermission) && p == ".":
+			return nil // in refused
+		case err != nil:
+			return err
+		case d.IsDir() && p != "." && (embedSkipDirs[d.Name()] || isPKIStore(filepath.Join(at, filepath.FromSlash(p)))):
+			return fs.SkipDir // naut build packs nothing of it
+		case d.Type()&fs.ModeSymlink != 0:
+			if f, err := hmi.Open(p); err == nil {
+				f.Close()
+			}
+		}
+		return nil
+	})
+	return refused, err
+}
+
+// serveFinished has naut run serve a finished build within the project. One
+// that is somewhere else altogether leaves "/" to the built-in dashboard.
+func serveFinished(proj *project.Project, dir string, stderr io.Writer) {
+	var in string
+	var whole hmibuild.Refusal
+	hmi, in, err := finishedHMI(proj, dir, func(name string, why hmibuild.Refusal) {
+		if name == "." {
+			whole = why // said below
+			return
+		}
+		slog.Warn(finishedRefused(in, name, why))
+	})
+	if err == nil && hmi != nil {
+		if _, serr := fs.Stat(hmi, "."); errors.Is(serr, fs.ErrPermission) {
+			err = errors.New(finishedRefused(in, ".", whole))
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "naut run: %v\n", err)
+		proj.Server.HMINotice = "This project's screens are not shown: naut refused to serve them. " +
+			"This is the built-in dashboard. What naut printed when it started says why and what to do."
+		hmi = nil
+	}
+	proj.Server.HMI = hmi
 }
 
 func printBuildError(w io.Writer, indent string, err error) {
