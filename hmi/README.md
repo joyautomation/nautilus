@@ -466,7 +466,7 @@ every build.
 **A hung task.** A task that stops completing its scan stops writing its values, and they stay on
 screen looking live. Mount `<StuckBanner frame={rt.frame} />` at the top of your page: it names the
 task and the time. A task's locals can also wear the `STALE` badge:
-`<ValueText value={rt.frame?.locals?.Integral} {...rt.localStatus('main')} />`. You name the task,
+`<ValueText value={rt.frame?.locals?.Integral as number} {...rt.localStatus('main')} />`. You name the task,
 because the frame does not say which one a local belongs to.
 
 **Write-backs are gated on quality, not on existence.** The `footer` snippet receives `writable` —

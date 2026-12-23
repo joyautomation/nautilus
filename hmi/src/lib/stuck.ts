@@ -13,7 +13,10 @@ export function clockTime(ms: number): string {
 /** One banner line per stuck task; empty when every task scans. */
 export function stuckLines(stuck: NautilusFrame['stuck']): string[] {
 	return (stuck ?? []).map(
-		(t) => `Task ${t.task} is not completing its scan since ${clockTime(t.sinceMs)}: values it writes are not updating`
+		(t) =>
+			`Task ${t.task} is not completing its scan since ${clockTime(t.sinceMs)}: values it writes are not updating` +
+			// The main task also reads the inputs and evaluates the alarms.
+			(t.task === 'main' ? ', and neither are inputs and project alarms' : '')
 	);
 }
 
@@ -29,7 +32,7 @@ export interface LocalStatus {
  * local belongs to, so the caller does.
  *
  * ```svelte
- * <ValueText value={rt.frame?.locals?.Integral} {...rt.localStatus('main')} />
+ * <ValueText value={rt.frame?.locals?.Integral as number} {...rt.localStatus('main')} />
  * ```
  *
  * The age counts from `localsMs`, when the locals were read, and not from

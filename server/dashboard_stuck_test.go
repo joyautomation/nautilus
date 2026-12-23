@@ -20,6 +20,10 @@ func TestDashboardSaysATaskIsStuck(t *testing.T) {
 	if i < 0 || j < i {
 		t.Fatal("index.html has no begin:stuck / end:stuck region")
 	}
+	// The stub above stands in for this element; without it render() throws.
+	if !strings.Contains(page, `id="stuck-warn"`) {
+		t.Fatal("index.html has no stuck-warn element")
+	}
 	js := `
 const el = { textContent: "", style: { display: "none" } };
 const $ = () => el;
@@ -31,7 +35,7 @@ const check = (what, got, want) => {
 const since = new Date(2026, 11, 22, 9, 5, 7).getTime();
 renderStuck([{ task: "main", sinceMs: since }, { task: "slow", sinceMs: since, late: true }]);
 const line = (n) => "Task " + n + " is not completing its scan since 09:05:07: values it writes are not updating";
-check("stuck text", el.textContent, line("main") + "\n" + line("slow"));
+check("stuck text", el.textContent, line("main") + ", and neither are inputs and project alarms\n" + line("slow"));
 check("stuck shown", el.style.display, "");
 renderStuck(undefined);
 check("cleared text", el.textContent, "");

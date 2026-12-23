@@ -12,7 +12,7 @@ describe('the stuck-task banner', () => {
 	it('names each task and the time its scan hung', () => {
 		expect(clockTime(since)).toBe('09:05:07');
 		expect(stuckLines([hung, { task: 'slow', sinceMs: since, late: true }])).toEqual([
-			'Task main is not completing its scan since 09:05:07: values it writes are not updating',
+			'Task main is not completing its scan since 09:05:07: values it writes are not updating, and neither are inputs and project alarms',
 			'Task slow is not completing its scan since 09:05:07: values it writes are not updating'
 		]);
 	});
