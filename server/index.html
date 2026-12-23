@@ -382,6 +382,7 @@
       #io-config { margin-top: 6px; font-weight: 600; color: var(--crit); }
       #cluster-warn { margin: 0 0 1rem; padding: 0.6rem 0.8rem; border: 1px solid var(--crit); border-radius: 6px; font-weight: 600; color: var(--crit); }
       #cluster-warn p { margin: 0; }
+      #stuck-warn { margin: 0 0 1rem; padding: 0.6rem 0.8rem; border: 1px solid var(--warn); border-radius: 6px; font-weight: 600; white-space: pre-line; }
 
       /* ── field-driver status cards ────────────────────────────────────── */
       .drivers { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 0.7rem; margin-top: 0.75rem; }
@@ -534,6 +535,7 @@
       </header>
       <p class="tagline">Your control logic is running. This page is served by the built-in tag API.</p>
       <div id="cluster-warn" role="alert" style="display:none"></div>
+      <div id="stuck-warn" role="alert" style="display:none"></div>
 
       <section>
         <h2>Scan diagnostics</h2>
@@ -1228,8 +1230,25 @@
         renderScan(frame.scan);
         renderDrivers(frame.drivers ?? []);
         renderConfig(frame.config);
+        renderStuck(frame.stuck);
         renderTable();
       }
+
+      // begin:stuck
+      // A task that is not completing its scan (#2098) stops writing its
+      // values, and they stay on screen looking live.
+      function renderStuck(stuck) {
+        const el = $("stuck-warn");
+        const clock = (ms) => {
+          const d = new Date(ms);
+          return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+        };
+        el.textContent = (stuck ?? [])
+          .map((t) => `Task ${t.task} is not completing its scan since ${clock(t.sinceMs)}: values it writes are not updating`)
+          .join("\n");
+        el.style.display = stuck?.length ? "" : "none";
+      }
+      // end:stuck
 
       // What runs against the manifest (live I/O configuration, #706).
       function renderConfig(c) {

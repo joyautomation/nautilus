@@ -5,7 +5,8 @@
 ### Added
 
 - **`TagMeta.instance`** (#1458): the `GET /api/meta` entry of an instance (a tag of a wired type) says what each member entry is (`kind`, `readback`, `event`), so a screen can put a command beside its read-back. Types only (`InstanceMeta`, `InstanceMemberMeta`); nothing in the kit reads it yet.
-- **`NautilusFrame.stuck`** (#2098): the controller's tasks that are not scanning now (`task`, `sinceMs`, `late`, `localsMs`), so a screen can show their values as old. Types only; the kit does not grey anything by itself yet.
+- **`NautilusFrame.stuck`** (#2098): the controller's tasks that are not scanning now (`task`, `sinceMs`, `late`, `localsMs`), so a screen can show their values as old. 
+- **A hung task no longer looks live** (#2098): `<StuckBanner frame={rt.frame} />` says which task is not completing its scan and since when, and goes when the frame stops listing it. Put it at the top of your page. For a task's locals, `rt.localStatus(task)` gives `ValueText` the `STALE` badge and the values' age (also `localStatus`, `stuckLines`, `clockTime`). The frame does not say which task a local or tag belongs to, so you name the task, and tags are not greyed.
 
 ## 0.11.0 — 2026-11-27 (minor: additive, one type widening: `Quality` gains `'substituted'`; state colours change a little for contrast; sign-in needs one line in your root layout, below)
 

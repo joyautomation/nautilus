@@ -106,6 +106,11 @@ export {
 	driversDown
 } from './quality.js';
 export type { ValueStatus, StatusMeta, StatusInput, FormatOptions, FormattedValue } from './quality.js';
+// A task that is not completing its scan (`frame.stuck`): a page banner, and
+// the STALE indication for that task's locals.
+export { default as StuckBanner } from './components/StuckBanner.svelte';
+export { stuckLines, localStatus, clockTime } from './stuck.js';
+export type { LocalStatus } from './stuck.js';
 export { default as DriverStatusCard } from './components/DriverStatusCard.svelte';
 export { default as DriverStatusPanel } from './components/DriverStatusPanel.svelte';
 

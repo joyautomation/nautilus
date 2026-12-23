@@ -463,6 +463,12 @@ device they are commanding.
 is a production feature of the controller, not a demo affordance, so every family gets the tab on
 every build.
 
+**A hung task.** A task that stops completing its scan stops writing its values, and they stay on
+screen looking live. Mount `<StuckBanner frame={rt.frame} />` at the top of your page: it names the
+task and the time. A task's locals can also wear the `STALE` badge:
+`<ValueText value={rt.frame?.locals?.Integral} {...rt.localStatus('main')} />`. You name the task,
+because the frame does not say which one a local belongs to.
+
 **Write-backs are gated on quality, not on existence.** The `footer` snippet receives `writable` —
 `false` when the value is stale, bad or unpublished, and *`true` while simulated*, because a
 simulated command is still a real command against the simulation. While `simulated`, the footer
