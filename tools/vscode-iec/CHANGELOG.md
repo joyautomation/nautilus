@@ -7,10 +7,10 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Fixed
 
-- Ladder and SFC diffs match rungs and transitions by the diagram model's `key` when it has one, so
-  an insert no longer marks everything below it as changed, and equal rung names in two blocks stay
-  apart (#2122).
-- A read-only SFC no longer shows its edit toolbar (#2122).
+- The diagram viewer takes what a host sends it from `naut diagram model`: ladder and SFC diffs
+  match rungs and transitions by `key`, and a read-only SFC shows no edit toolbar. The extension's
+  own diffs use `naut ld graph` and `naut sfc graph`, which carry no keys, and match as before
+  (#2122).
 
 ## [0.21.5] - 2026-12-21
 
