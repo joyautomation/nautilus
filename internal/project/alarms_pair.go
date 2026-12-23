@@ -2,7 +2,7 @@ package project
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -12,27 +12,37 @@ import (
 	"github.com/joyautomation/nautilus/alarm/escalate"
 )
 
-// PairAlarm is the alarm a pair member raises while it sees no leader
-// (#1436). A pair with no leader scans nothing, so the alarm engine, which
-// evaluates after each scan, evaluates nothing and pages nobody. This one
-// alarm is evaluated apart: on an engine holding only it, on a timer of
-// its own, the same on either member whatever its role. Its condition
-// comes from the elector (quorum/node LeaderlessAlarm), which decides
-// which member raises it so that it pages once.
+// PairAlarm is an alarm a pair member raises about the pair itself, when
+// the scan's alarm engine can page nobody. It is evaluated apart: on an
+// engine holding only it, on a timer of its own, the same on either member
+// whatever its role. There are two:
+//
+//   - The no-leader alarm (#1436): a pair with no leader scans nothing, so
+//     the scan's engine evaluates nothing. Its condition comes from the
+//     elector (quorum/node LeaderlessAlarm), which decides which member
+//     raises it so that it pages once.
+//   - The lead-moving alarm (#2103): scans so long that the lead moves on
+//     about every one, so the lease is gone when a scan ends and its
+//     alarms are evaluated. Each member judges its own scans and lease,
+//     and pages for itself.
+//
+// Neither claims anything about the plant, which is why it may page
+// without the lead: it is judged from this process's own record, never
+// from field values.
 type PairAlarm struct {
 	Def alarm.Def
 	// Active says whether this member raises it now; Episode names the
-	// spell with no leader, so a page queued in one never leaves in the
+	// spell, so a page queued in one never leaves in the
 	// next and each spell's escalation starts afresh. Both lock-free:
 	// Active is the dispatcher's gate too, asked before every send.
 	Active  func() bool
 	Episode func() uint64
 }
 
-// PairAlarmEvery is how often a pair member evaluates its no-leader alarm.
+// PairAlarmEvery is how often a pair member evaluates each PairAlarm.
 var PairAlarmEvery = time.Second
 
-// PairAlarms is a pair member's no-leader alarm engine, its dispatcher
+// PairAlarms is one PairAlarm's engine, its dispatcher
 // (nil without alarms.escalation) and the timer that evaluates them.
 type PairAlarms struct {
 	Engine     *alarm.Engine
@@ -77,15 +87,14 @@ func (c pairChannel) Send(ctx context.Context, m escalate.Message) error {
 	return err
 }
 
-// pairAlarms builds p.PairAlarm's engine over the same durable journal
+// pairAlarms builds pa's engine over the same durable journal
 // sink (nil: the ring alone), the manifest's notifiers and, with esc, the
 // same channels, and starts its timer. Its pages carry no ack link or
-// reply code: nobody can act on a pair with no leader, and the alarm ends
-// itself when a leader is seen.
-func (p *Project) pairAlarms(sink alarm.Journal, notify []alarm.Notifier, esc *escalate.Config, chans map[string]escalate.Channel, log *slog.Logger) (*PairAlarms, error) {
-	pa := p.PairAlarm
+// reply code: the acknowledgements belong to the leader's engine, and the
+// alarm ends itself with its condition.
+func (p *Project) pairAlarms(pa *PairAlarm, sink alarm.Journal, notify []alarm.Notifier, esc *escalate.Config, chans map[string]escalate.Channel, log *slog.Logger) (*PairAlarms, error) {
 	if pa.Active == nil || pa.Episode == nil {
-		return nil, errors.New("alarms: the pair's no-leader alarm needs its condition and its episode")
+		return nil, fmt.Errorf("alarms: the pair's own alarm %s needs its condition and its episode", pa.Def.ID)
 	}
 	def := pa.Def
 	def.AckRequired = false

@@ -206,6 +206,7 @@ func TestRedundancyWithoutPeersIsTheLease(t *testing.T) {
 type pairNode struct {
 	eng    *alarm.Engine    // nil without alarms
 	al     *server.AlarmLog // nil without alarms
+	alarms *project.Alarms  // nil without alarms
 	m      *pairMember
 	rt     *runtime.Runtime
 	cancel context.CancelFunc
@@ -287,7 +288,7 @@ func startPairNodeFull(t *testing.T, files fstest.MapFS, env map[string]string, 
 	m.setupFailback(rt, proj.Redundancy)
 	var eng *alarm.Engine
 	stalls := newScanStall(proj, rt) // as runProject does (#2096)
-	alarms, err := startPairAlarms(proj, rt, m, stalls.alarms()...)
+	alarms, err := startPairAlarms(proj, rt, m, stalls, stalls.alarms()...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,8 +318,8 @@ func startPairNodeFull(t *testing.T, files fstest.MapFS, env map[string]string, 
 		rt.SetIO(ioc)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	go stalls.run(ctx, m.q, eng)
-	n := &pairNode{m: m, rt: rt, cancel: cancel, done: make(chan struct{}), eng: eng, al: al}
+	go stalls.run(ctx, m.q)
+	n := &pairNode{m: m, rt: rt, cancel: cancel, done: make(chan struct{}), eng: eng, al: al, alarms: alarms}
 	// The Sparkplug edge node, when the project has one, as runProject
 	// wires it under redundancy (#798).
 	stopSP := func() {}

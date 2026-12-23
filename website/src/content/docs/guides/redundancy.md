@@ -681,23 +681,38 @@ without one:
 
 - the system alarm `nautilus.scan-stall` (high, class `system`), in a
   project with an `alarms:` section. It names the task and the limit it
-  passed, and pages through the escalation policy that matches it, with
-  the limit below;
+  passed, and pages through the escalation policy that matches it, but
+  not when scans outlast the lease (below);
 - the same line in the warnings of `/api/cluster` and `naut redundancy
   status`, with or without alarms.
 
-**Do not count on a page when scans run for about a lease or longer.**
-This goes for every alarm of the project, not only this one. Measured on a
-pair with a 1 s lease and a driver whose read sleeps, 25 s at each length:
+**When scans run for about a lease or longer, do not count on the
+project's own alarms to page.** The lead then moves between the controllers
+on about every scan, and a page may only leave from the leadership that saw
+the alarm. A pair pages one more alarm for this:
+`nautilus.pair-lead-moving` (critical, class `system`), in a project with an
+`alarms:` section, through the escalation policy that matches it.
 
-| Every main scan takes | The lead | Pages |
-|---|---|---|
-| 0.7 to 0.8 of the lease | stays | one for each alarm |
-| 0.9 to 1.1 of the lease | moves back and forth | sent, and sent again by each new leader |
-| 1.2 of the lease or more | moves on about every scan | **none** |
+- **Both controllers page it**, each once for every level: expect two pages.
+- A controller raises it when its scans are reported as above and it has
+  lost the lease twice within a minute (or within three of the task's
+  periods, if that is longer). It ends when as long passes without another
+  loss.
+- **Nobody acknowledges it.** It is not in the HMI's alarm list; the same
+  line is in the warnings of `/api/cluster` and `naut redundancy status`.
+- A pair on a Kubernetes lease has no such alarm.
 
-The alarm and the warning show in all three. A scan busy computing rather
-than waiting on a driver was not measured.
+Measured on a pair with a 1 s lease, 25 s at each length:
+
+| Every main scan takes | The lead | `pair-lead-moving` pages | Pages for any other alarm |
+|---|---|---|---|
+| 0.7 of the lease | stays | none | one for each alarm |
+| 0.9 of the lease | moved 3 times | one in the 25 s | sent, and sent again by the next leader |
+| 1.0 to 1.1 of the lease | moves on about every scan | one from each controller | sent again and again (6 to 15 for one alarm) |
+| 1.2 of the lease or more (to 1.6) | moves on about every scan | one from each controller | **none** |
+
+A scan busy computing gave the same picture as one waiting on a driver
+(0.7, 1.0 and 1.3 of the lease).
 
 - A task whose scans follow each other by more than a minute and by more
   than three of its periods (a 70 s scan on a 1 s period) is not reported.
@@ -1312,7 +1327,7 @@ on a device with no communication watchdog keeps its last value.
 
 **The no-leader alarm.** With no leader neither controller scans, so the
 alarm engine evaluates none of the project's alarms and pages nobody.
-One alarm is the exception: `nautilus.pair-leaderless` (critical, class
+One alarm is the exception here: `nautilus.pair-leaderless` (critical, class
 `system`), in a project with an `alarms:` section. A controller raises
 it four leases after it last saw a leader, and it pages through the
 escalation policy that matches it.

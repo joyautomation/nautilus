@@ -88,7 +88,7 @@ func TestScanStallRaisesAtTheSecondAndClears(t *testing.T) {
 	t2 := t1.Add(59 * time.Second)
 	slowMain(t, rt, d, lead, t2, true)
 	got := rt.ScanStalls(t2.Add(time.Minute))
-	if len(got) != 1 || got[0] != (runtime.StalledTask{Name: runtime.MainTaskName, Bound: stallBound}) {
+	if len(got) != 1 || got[0] != (runtime.StalledTask{Name: runtime.MainTaskName, Bound: stallBound, Window: time.Minute}) {
 		t.Fatalf("two slow scans within a window: %+v, want main with its own bound %s", got, stallBound)
 	}
 	if got := rt.ScanStalls(t2.Add(time.Minute + time.Millisecond)); got != nil {
@@ -179,7 +179,7 @@ func TestASlowSideTaskIsAScanStall(t *testing.T) {
 	}
 	stall(t0.Add(time.Second))
 	got := rt.ScanStalls(t0.Add(time.Second))
-	if len(got) != 1 || got[0] != (runtime.StalledTask{Name: "side", Bound: stallBound, Starved: true}) {
+	if len(got) != 1 || got[0] != (runtime.StalledTask{Name: "side", Bound: stallBound, Starved: true, Window: time.Minute}) {
 		t.Fatalf("a side task that stalls twice: %+v", got)
 	}
 }

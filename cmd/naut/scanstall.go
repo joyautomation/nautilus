@@ -28,6 +28,10 @@ type scanStall struct {
 	rt     *runtime.Runtime
 	advice string
 	raised atomic.Bool
+	moving *leadMoving // a pair's lead-moving alarm (#2103); nil off a pair
+	// eng and side are the engines whose alarms run names: the scan's, and
+	// the lead-moving alarm's own. Nil without an alarms: section.
+	eng, side *alarm.Engine
 }
 
 func newScanStall(proj *project.Project, rt *runtime.Runtime) *scanStall {
@@ -36,6 +40,7 @@ func newScanStall(proj *project.Project, rt *runtime.Runtime) *scanStall {
 	}
 	s := &scanStall{rt: rt, advice: "Shorten the scan (a Kubernetes lease's time is fixed)"}
 	if proj.Redundancy.Pair() {
+		s.moving = &leadMoving{}
 		s.advice = fmt.Sprintf("Shorten the scan or raise redundancy.lease, now %s (the witness takes the same --lease)", proj.Redundancy.LeaseTime())
 	}
 	return s
@@ -58,22 +63,54 @@ func (s *scanStall) alarms() []project.SystemAlarm {
 	}}
 }
 
-// run keeps the warning and the alarm until ctx ends. eng is nil without
-// an alarms: section.
-func (s *scanStall) run(ctx context.Context, el runtime.Coordinator, eng *alarm.Engine) {
+// use takes the engines of alarms, nil without an alarms: section. Call it
+// before run.
+func (s *scanStall) use(alarms *project.Alarms) {
+	if s == nil || alarms == nil {
+		return
+	}
+	s.eng = alarms.Engine
+	if alarms.LeadMoving != nil {
+		s.side = alarms.LeadMoving.Engine
+	}
+}
+
+// run keeps the warnings and the alarms until ctx ends.
+func (s *scanStall) run(ctx context.Context, el runtime.Coordinator) {
 	if s == nil {
 		return
 	}
+	lease, _ := el.(interface {
+		HoldsLease() bool
+		Term() uint64
+	})
 	cond, _ := el.(interface{ SetCondition(key, msg string) })
 	t := time.NewTicker(scanStallEvery)
 	defer t.Stop()
-	was := ""
+	was, wasMoving := "", ""
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case now := <-t.C:
-			msg := s.text(s.rt.ScanStalls(now))
+			tasks := s.rt.ScanStalls(now)
+			if s.moving != nil && lease != nil {
+				msg := ""
+				if s.moving.moves.look(now, lease.HoldsLease(), lease.Term(), tasks) {
+					msg = s.movingText(tasks)
+				}
+				if msg != wasMoving {
+					wasMoving = msg
+					if cond != nil {
+						cond.SetCondition("lead-moving", msg)
+					}
+					if s.side != nil && msg != "" {
+						_ = s.side.Rename(PairLeadMovingAlarmID, msg) // before it is raised
+					}
+					s.moving.set(msg != "")
+				}
+			}
+			msg := s.text(tasks)
 			if msg == was {
 				continue
 			}
@@ -81,8 +118,8 @@ func (s *scanStall) run(ctx context.Context, el runtime.Coordinator, eng *alarm.
 			if cond != nil {
 				cond.SetCondition("scan-stall", msg)
 			}
-			if eng != nil && msg != "" {
-				_ = eng.Rename(ScanStallAlarmID, msg) // before it is raised
+			if s.eng != nil && msg != "" {
+				_ = s.eng.Rename(ScanStallAlarmID, msg) // before it is raised
 			}
 			s.raised.Store(msg != "")
 		}
@@ -95,6 +132,17 @@ func (s *scanStall) text(tasks []runtime.StalledTask) string {
 	if len(tasks) == 0 {
 		return ""
 	}
+	return "Redundancy: outputs are not being sent: " + stallWhat(tasks) + ", which shuts this controller's write gate. " + s.advice
+}
+
+// movingText is the lead-moving alarm's text (#2103).
+func (s *scanStall) movingText(tasks []runtime.StalledTask) string {
+	return "Redundancy: scans take too long for the lease, so the lead keeps moving between the controllers: " +
+		"outputs may not be sent, and the project's other alarms may not be paged. On this controller " + stallWhat(tasks) + ". " + s.advice
+}
+
+// stallWhat says which tasks stalled, and by what limit.
+func stallWhat(tasks []runtime.StalledTask) string {
 	var what []string
 	for _, t := range tasks {
 		if t.Starved {
@@ -103,5 +151,5 @@ func (s *scanStall) text(tasks []runtime.StalledTask) string {
 			what = append(what, fmt.Sprintf("a scan of task %s took longer than %s", t.Name, t.Bound))
 		}
 	}
-	return "Redundancy: outputs are not being sent: " + strings.Join(what, ", ") + ", which shuts this controller's write gate. " + s.advice
+	return strings.Join(what, ", ")
 }

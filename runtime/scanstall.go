@@ -33,6 +33,8 @@ type StalledTask struct {
 	// overdue by more than Bound; otherwise one scan ran longer than it.
 	Bound   time.Duration
 	Starved bool
+	// Window is how long without a stall ends the report (ScanStalls).
+	Window time.Duration
 }
 
 type stall struct {
@@ -58,7 +60,11 @@ func (s *scanStalls) flag(now time.Time, fresh []StalledTask, period time.Durati
 	case !any:
 		s.pending.Store(nil)
 	case len(fresh) > 0 && leads:
-		s.pending.Store(&stall{at: now, window: max(scanStallWindow, 3*period), tasks: fresh})
+		w := max(scanStallWindow, 3*period)
+		for i := range fresh {
+			fresh[i].Window = w
+		}
+		s.pending.Store(&stall{at: now, window: w, tasks: fresh})
 	}
 }
 

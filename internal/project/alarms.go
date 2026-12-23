@@ -719,6 +719,8 @@ type Alarms struct {
 	// Pair is the pair member's no-leader alarm (#1436, alarms_pair.go):
 	// its own engine and dispatcher, nil off a pair or off `naut run`.
 	Pair *PairAlarms
+	// LeadMoving is its lead-moving alarm (#2103), built the same way.
+	LeadMoving *PairAlarms
 
 	cancel  func()
 	looks   chan struct{} // closed to stop lookOwed; nil when none runs
@@ -745,6 +747,10 @@ func (a *Alarms) Close() error {
 	if a.Pair != nil {
 		errs = append(errs, a.Pair.close())
 		a.Pair = nil
+	}
+	if a.LeadMoving != nil {
+		errs = append(errs, a.LeadMoving.close())
+		a.LeadMoving = nil
 	}
 	if a.Engine != nil {
 		errs = append(errs, a.Engine.Close())
@@ -956,15 +962,22 @@ func (p *Project) alarms(rt *runtime.Runtime, durable bool, log *slog.Logger, sy
 		disp.Store(d)
 		out.Escalation = d
 	}
-	if durable && p.PairAlarm != nil {
+	for _, side := range []struct {
+		alarm *PairAlarm
+		to    **PairAlarms
+	}{{p.PairAlarm, &out.Pair}, {p.LeadMovingAlarm, &out.LeadMoving}} {
+		if !durable || side.alarm == nil {
+			continue
+		}
 		// Its own engine, never the scan's: a pair with no leader scans
-		// nothing. The same journal sink, notifiers and channels.
-		side, err := p.pairAlarms(sink, manifestNotify, esc, chans, log)
+		// nothing, and one whose lead moves on every scan pages nothing.
+		// The same journal sink, notifiers and channels.
+		pa, err := p.pairAlarms(side.alarm, sink, manifestNotify, esc, chans, log)
 		if err != nil {
 			out.Close()
 			return nil, err
 		}
-		out.Pair = side
+		*side.to = pa
 	}
 	if out.Escalation != nil && p.WriteGate != nil {
 		out.looks = make(chan struct{})
