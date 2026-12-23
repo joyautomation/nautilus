@@ -723,6 +723,7 @@ reduced-motion via `data-motion`.
 | `Histogram` | `counts: number[]`, `bucketWidth`, `unit`, `height`, `color` |
 | `NumberField` | `label`, `unit`, `value`, `min`, `max`, `step`, `onsubmit(v)` |
 | `AlarmBanner` | `summary: AlarmSummary`, `now`, `onclick?`, `href?` |
+| `StuckBanner` | `frame` (the latest frame; draws only while `frame.stuck` lists a task) |
 | `AlarmSign` | `priority`, `color?` (the priority's role), `size?` (16), `hollow?` (back to normal, unacknowledged), `ink?` (mark and outline, `var(--surface)`), `title?` |
 | `AlarmTable` | `alarms: AlarmInstance[]`, `sites?`, `now`, `onack(ids,by)`, `onshelve(id,until,by)`, `onunshelve?(id,by)`, `shelveTimes?`, `operator?`, `onselect?(instance)`, `pageSize?`, `confirmAck?` |
 | `AckButton` | `alarms?: AlarmInstance[]`, `ids?` (`['*']` = ack all), `onack(ids,by)`, `label?`, `operator?`, `confirmAck?`, `variant?`, `size?`, `icon?`, `disabled?` |

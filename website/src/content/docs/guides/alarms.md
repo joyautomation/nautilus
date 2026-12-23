@@ -970,8 +970,8 @@ blocks. While the **main** scan hangs, inputs are not read and the project's
 alarms are not evaluated: none is raised and none clears, even if another
 task keeps changing the tags they watch.
 
-The built-in dashboard names the task and the time while this lasts. On your
-own HMI, mount the kit's `<StuckBanner frame={rt.frame} />`; without it the
+The built-in dashboard and default screens name the task and the time while
+this lasts. On your own HMI, mount the kit's `<StuckBanner frame={rt.frame} />`; without it the
 last values stay on screen looking live.
 
 A controller without `redundancy:` raises one alarm for this by itself,

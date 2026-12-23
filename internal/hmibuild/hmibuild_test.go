@@ -101,6 +101,10 @@ func TestBuildsTheDefaultAppFromMimics(t *testing.T) {
 			t.Errorf("the built default app lacks %q: the flood banner or chatter badge is not mounted", want)
 		}
 	}
+	// a hung task is said on every screen (#2098)
+	if !strings.Contains(js.String(), "is not completing its scan") {
+		t.Errorf("the built default app lacks the stuck-task banner")
+	}
 	for _, want := range []string{"Sign out", "/api/parameters", "/api/config", "needs the config permission"} {
 		if !strings.Contains(js.String(), want) {
 			t.Errorf("the built default app lacks %q", want)

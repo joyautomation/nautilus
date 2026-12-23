@@ -349,7 +349,7 @@ const defaultLayout = `<script>
 	import '@joyautomation/nautilus-hmi/theme.css';
 	import '@joyautomation/nautilus-hmi/fonts.css';
 	import { onMount } from 'svelte';
-	import { theme, ConfirmDialog, AlarmBanner, FloodBanner, AckButton, StatusPill, ThemeSwitch, AccountChip, ReferralBanner, driversDown, createAuth%s } from '@joyautomation/nautilus-hmi';
+	import { theme, ConfirmDialog, AlarmBanner, FloodBanner, AckButton, StatusPill, ThemeSwitch, AccountChip, ReferralBanner, StuckBanner, driversDown, createAuth%s } from '@joyautomation/nautilus-hmi';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { rt, alarms } from 'nx:default/client';
@@ -416,6 +416,7 @@ const defaultLayout = `<script>
 			<ThemeSwitch />
 		</div>
 	</header>
+	<StuckBanner frame={rt.frame} />
 	{#if alarms.supported && alarms.flood && !(alarmsHref && page.url.pathname === resolve(alarmsHref))}
 		<div class="nx-flood"><FloodBanner flood={alarms.flood} {now} journalHref={alarmsHref ? resolve(alarmsHref) + page.url.search : undefined} /></div>
 	{/if}
