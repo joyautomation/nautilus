@@ -837,6 +837,8 @@ var Mutations = []string{
 	"locals_wait_for_the_scan",   // runtime: the API's read of a program's locals waits for its scan, for ever if it hangs (#2098)
 	"scan_hung_none",             // naut: a scan that never ends raises no alarm (#2098)
 	"scan_hung_ignores_watchdog", // naut: the hung scan's alarm comes 10 s in, after systemd's kill (#2098)
+	"scan_hung_looks_once",       // naut: during a hang no alarm already up escalates (#2098)
+	"scan_hung_main_unsaid",      // naut: a main scan that hangs after another task's pages nobody (#2098)
 	"lead_moving_none",           // naut: a pair whose lead moves on every scan pages nobody (#2103)
 	"lead_moving_one_loss",       // naut: one lost lease counts as a moving lead (#2103)
 	"lead_moving_never_ends",     // naut: the lead-moving alarm stays up when the lead stays (#2103)

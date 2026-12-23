@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -87,6 +88,13 @@ func (s *scanHung) run(ctx context.Context, alarms *project.Alarms) {
 	defer t.Stop()
 	var last time.Time
 	was, wasMain := "", false
+	failed := false
+	evaluate := func() {
+		if err := alarms.EvaluateNow(ScanHungAlarmID); err != nil && !failed {
+			failed = true
+			slog.Error("the hung scan's alarm cannot be evaluated", "err", err)
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -94,26 +102,26 @@ func (s *scanHung) run(ctx context.Context, alarms *project.Alarms) {
 		case <-t.C:
 		}
 		stuck := s.rt.StuckScans(s.after)
-		msg, main := scanHungText(stuck)
+		msg, mainHung := scanHungText(stuck)
 		if msg == was {
-			if msg != "" && time.Since(last) >= scanHungTick {
+			if msg != "" && time.Since(last) >= scanHungTick && !mutNaut("scan_hung_looks_once") {
 				last = time.Now()
-				_ = alarms.EvaluateNow(ScanHungAlarmID)
+				evaluate()
 			}
 			continue
 		}
-		if was != "" && main && !wasMain {
+		if was != "" && mainHung && !wasMain && !mutNaut("scan_hung_main_unsaid") {
 			// Another task hung first and was paged; that the alarms have
 			// stopped as well is news: an occurrence of its own.
 			s.up.Store(false)
-			_ = alarms.EvaluateNow(ScanHungAlarmID)
+			evaluate()
 		}
 		if msg != "" {
 			_ = alarms.Engine.Rename(ScanHungAlarmID, msg) // before it is raised
 		}
 		s.up.Store(msg != "")
-		was, wasMain, last = msg, main, time.Now()
-		_ = alarms.EvaluateNow(ScanHungAlarmID)
+		was, wasMain, last = msg, mainHung, time.Now()
+		evaluate()
 	}
 }
 
@@ -124,9 +132,9 @@ func scanHungText(stuck []runtime.StuckScan) (string, bool) {
 		return "", false
 	}
 	var what []string
-	main := false
+	mainHung := false
 	for _, t := range stuck {
-		main = main || t.Task == runtime.MainTaskName
+		mainHung = mainHung || t.Task == runtime.MainTaskName
 		if t.Late {
 			what = append(what, fmt.Sprintf("task %s does not start its scans", t.Task))
 		} else {
@@ -134,7 +142,7 @@ func scanHungText(stuck []runtime.StuckScan) (string, bool) {
 		}
 	}
 	msg := "Controller hung: " + strings.Join(what, ", ") + "."
-	if main {
+	if mainHung {
 		return msg + " Inputs are not read, outputs are not written, and the project's alarms are not evaluated until it does. Restart the controller", true
 	}
 	return msg + " Its logic is not running, and what it writes keeps its last values. Restart the controller", false

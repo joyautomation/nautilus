@@ -6,7 +6,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
 	goruntime "runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +21,7 @@ import (
 	"github.com/joyautomation/nautilus/alarm"
 	"github.com/joyautomation/nautilus/internal/project"
 	nio "github.com/joyautomation/nautilus/io"
+	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/leader"
 	"github.com/joyautomation/nautilus/runtime"
 	"github.com/joyautomation/nautilus/server"
@@ -221,6 +226,15 @@ func TestScanHungIsAlarmedPagedAndShown(t *testing.T) {
 				var v any
 				get(p, &v)
 			}
+			// And every other read the server has, whatever it answers.
+			for _, p := range getRoutes(t) {
+				res, err := cl.Get(web.URL + p)
+				if err != nil {
+					t.Errorf("GET %s while the scan hangs: %v", p, err)
+					continue
+				}
+				res.Body.Close()
+			}
 			lookup := func() alarm.Record { r, _ := alarms.Engine.Lookup(ScanHungAlarmID); return r }
 			pairWait(t, "the alarm", 10*time.Second, func() bool { return lookup().Cond })
 			if r := lookup(); !strings.Contains(r.Name, "a scan of task "+c.task+" does not end") || r.Priority != alarm.Critical ||
@@ -277,5 +291,125 @@ func TestScanHungIsAlarmedPagedAndShown(t *testing.T) {
 				t.Errorf("%d pages for one hang, want 1", n)
 			}
 		})
+	}
+}
+
+// getRoutes is every GET route the server package registers, a path
+// parameter filled in, but for the streams, which do not end.
+func getRoutes(t *testing.T) []string {
+	t.Helper()
+	files, err := filepath.Glob("../../server/*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range regexp.MustCompile(`HandleFunc\("GET ([^"]+)"`).FindAllStringSubmatch(string(b), -1) {
+			if p := regexp.MustCompile(`\{[^}]*\}`).ReplaceAllString(m[1], "x"); !strings.Contains(p, "stream") {
+				out = append(out, p)
+			}
+		}
+	}
+	if len(out) < 20 {
+		t.Fatalf("only %d GET routes found: %v", len(out), out)
+	}
+	return out
+}
+
+// hungRig runs a hungProject with its alarms and the hung-scan alarm.
+func hungRig(t *testing.T, files fstest.MapFS, h *scanHang) (*runtime.Runtime, *project.Alarms) {
+	t.Helper()
+	proj, err := project.Load(files, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj.Runtime.Driver, proj.Runtime.Clock = h, h
+	rt, err := runtime.New(proj.Runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hung := newScanHung(proj, rt, 1200*time.Millisecond)
+	alarms, err := startAlarms(proj, rt, hung.alarms()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Go(func() { rt.Run(ctx) })
+	wg.Go(func() { hung.run(ctx, alarms) })
+	t.Cleanup(func() {
+		select {
+		case <-h.gate:
+		default:
+			close(h.gate)
+		}
+		cancel()
+		wg.Wait()
+		alarms.Close()
+	})
+	return rt, alarms
+}
+
+// levels is the levels alarm id was paged at, oldest first.
+func levels(t *testing.T, a *project.Alarms, id string) (out []int) {
+	t.Helper()
+	evs, err := a.Engine.Journal(time.Time{}, time.Time{}, alarm.Filter{Kinds: []string{alarm.KindNotify}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range slices.Backward(evs) {
+		if e.ID == id {
+			out = append(out, e.Level)
+		}
+	}
+	return out
+}
+
+// An alarm that was up before the hang goes on to its next level during
+// it: the scan's own looks have stopped, the hung-scan alarm's go on.
+func TestAlarmsEscalateWhileAScanHangs(t *testing.T) {
+	t.Parallel()
+	files := hungProject("")
+	y := string(files["nautilus.yaml"].Data)
+	files["nautilus.yaml"].Data = []byte(y + "        - { after: 4s, notify: [roster:ops], via: [log] }\n")
+	h := &scanHang{at: "read", hung: make(chan struct{}), gate: make(chan struct{})}
+	rt, alarms := hungRig(t, files, h)
+	if err := rt.Tags().WriteGlobal("Hot", ir.BoolVal(true)); err != nil {
+		t.Fatal(err)
+	}
+	pairWait(t, "Hot's first page", 10*time.Second, func() bool { return len(levels(t, alarms, "Hot")) == 1 })
+	h.armed.Store(true)
+	<-h.hung
+	pairWait(t, "Hot's second level during the hang", 10*time.Second, func() bool { return slices.Equal(levels(t, alarms, "Hot"), []int{1, 2}) })
+}
+
+// Another task hangs first and is paged; when the main scan hangs too, the
+// alarms have stopped, which that page did not say: it is paged as well.
+func TestAMainHangAfterAnotherTasksIsPaged(t *testing.T) {
+	t.Parallel()
+	h := &scanHang{at: "logic", hung: make(chan struct{}), gate: make(chan struct{})}
+	rt, alarms := hungRig(t, hungProject("Side"), h)
+	h.armed.Store(true)
+	<-h.hung
+	pairWait(t, "the side task's page", 10*time.Second, func() bool { return len(levels(t, alarms, ScanHungAlarmID)) == 1 })
+	name := func() string { r, _ := alarms.Engine.Lookup(ScanHungAlarmID); return r.Name }
+	if strings.Contains(name(), "task main") {
+		t.Fatalf("main is said to hang already: %q", name())
+	}
+	first := func() string { r, _ := alarms.Engine.Lookup(ScanHungAlarmID); return r.Occurrence }()
+
+	stop := make(chan struct{}) // the main scan now hangs, in an observer of its end
+	defer close(stop)
+	rt.OnScan(func(*runtime.Tags) { <-stop })
+	pairWait(t, "the main task's page", 10*time.Second, func() bool { return len(levels(t, alarms, ScanHungAlarmID)) == 2 })
+	if r, _ := alarms.Engine.Lookup(ScanHungAlarmID); !strings.Contains(r.Name, "task main does not end") || r.Occurrence == first {
+		t.Errorf("the alarm: %q, occurrence %s (the side task's was %s)", r.Name, r.Occurrence, first)
 	}
 }

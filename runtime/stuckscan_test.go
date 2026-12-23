@@ -171,6 +171,23 @@ func TestNoReaderWaitsForAHungProgram(t *testing.T) {
 		within(t, what, fn)
 	}
 
+	within(t, "every reader at once", func() {
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				p.Locals()
+				p.Status()
+				rt.TagTypes()
+				rt.LocalTypes()
+				rt.Types()
+				rt.GlobalUses()
+				rt.ReadBeforeWrite()
+				p.BindingConflicts()
+				p.InstanceCalls()
+			})
+		}
+		wg.Wait()
+	})
 	eventually(t, "the main task among the stuck", func() bool { return len(rt.StuckScans(0)) == 1 })
 	got := rt.StuckScans(0)[0]
 	if got.Task != MainTaskName || got.Late || got.Since.Sub(began).Abs() > 200*time.Millisecond {
