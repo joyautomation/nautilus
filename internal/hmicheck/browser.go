@@ -69,6 +69,19 @@ func FindBrowser() string {
 	return ""
 }
 
+// tidyTimeout is how long the browser gets to answer a command that only
+// tidies up: one that has stopped answering mustn't hang the check. A var so
+// a test can lower it.
+var tidyTimeout = 5 * time.Second
+
+// tidy sends a command whose answer changes nothing, and gives up on it
+// after tidyTimeout.
+func (b *browser) tidy(method string, params any) {
+	ctx, cancel := context.WithTimeout(context.Background(), tidyTimeout)
+	defer cancel()
+	_ = b.call(ctx, "", method, params, nil)
+}
+
 // browser is one headless browser and its DevTools connection.
 type browser struct {
 	cmd     *exec.Cmd
@@ -332,7 +345,7 @@ func (b *browser) on(session string, f func(message)) {
 
 func (b *browser) close() {
 	if b.ws != nil {
-		_ = b.call(context.Background(), "", "Browser.close", nil, nil)
+		b.tidy("Browser.close", nil)
 		b.ws.Close()
 	}
 	if b.cmd.Process != nil {

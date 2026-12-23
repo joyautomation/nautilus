@@ -319,7 +319,7 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 	if err := b.call(ctx, "", "Target.createBrowserContext", nil, &bc); err != nil {
 		return nil, err
 	}
-	defer b.call(context.Background(), "", "Target.disposeBrowserContext", map[string]any{"browserContextId": bc.BrowserContextID}, nil)
+	defer b.tidy("Target.disposeBrowserContext", map[string]any{"browserContextId": bc.BrowserContextID})
 	var target struct {
 		TargetID string `json:"targetId"`
 	}
@@ -383,6 +383,15 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 				method, args = "Fetch.failRequest", map[string]any{"requestId": p.RequestID, "errorReason": "BlockedByClient"}
 			}
 			go b.call(context.Background(), s, method, args, nil)
+		case "Page.windowOpen":
+			// A window the page asks to open. The browser's flags hold in any
+			// window, so nothing gets out; this says what was tried.
+			var p struct {
+				URL string `json:"url"`
+			}
+			if json.Unmarshal(m.Params, &p) == nil && b.own != "" && !ownOrigin(b.own, p.URL) {
+				refuse(p.URL)
+			}
 		case "Network.webSocketCreated":
 			// Fetch does not see a WebSocket; the browser's flags refuse it,
 			// and this says so.

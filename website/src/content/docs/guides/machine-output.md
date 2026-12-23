@@ -81,7 +81,8 @@ Exit 0 when there are no errors, 1 when there is at least one.
   connection, is refused and said as the warning `hmi/render-blocked`, once per
   host and page (the first 10 hosts, then one line for the rest), naming the
   host (a `file:` or `ftp:` URL, which has none, by its scheme) and never the
-  URL. A worker's own requests are refused too but not said. The browser's own
+  URL. A worker's own requests are refused too but not said, and so are those
+  of a window the page opens; asking to open one on another origin is said. The browser's own
   background traffic (component updates, Safe Browsing, metrics) is off,
   whatever else is set. `--render-external` lifts the block on the page's
   requests, for a screen that needs a CDN or a font host; `check: disable: [hmi/render-blocked]` in
