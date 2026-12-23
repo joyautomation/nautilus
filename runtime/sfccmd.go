@@ -40,6 +40,13 @@ type SFCInfo struct {
 	POU         string           `json:"pou"`
 	Steps       []SFCStepInfo    `json:"steps"`
 	Transitions []SFCTransitInfo `json:"transitions"`
+	// AsOfMs is set while the program's scan in progress does not end: the
+	// steps and transitions are as they were then (epoch milliseconds),
+	// the last time anybody read them, not live.
+	AsOfMs int64 `json:"asOfMs,omitempty"`
+	// Unknown: as AsOfMs, but nobody had read them. Which steps are active
+	// is not known, and every Active and Enabled is false.
+	Unknown bool `json:"unknown,omitempty"`
 }
 
 // SFCStepInfo is one step and whether it is active right now.
@@ -63,12 +70,17 @@ type SFCTransitInfo struct {
 
 // sfcChart parses the program's running source as a chart, or reports that
 // it is not one. Caller holds p.mu.
-func (p *Program) sfcChartLocked() (*sfc.Program, error) {
-	if Language(p.source) != "sfc" {
-		return nil, fmt.Errorf("program %s is not an SFC chart", POUOf(p.source))
+func (p *Program) sfcChartLocked() (*sfc.Program, error) { return sfcChart(p.source) }
+
+func sfcChart(source string) (*sfc.Program, error) {
+	if Language(source) != "sfc" {
+		return nil, fmt.Errorf("program %s is not an SFC chart", POUOf(source))
 	}
-	return sfc.Parse(p.source)
+	return sfc.Parse(source)
 }
+
+// stepSlot is the name of a step's activity variable.
+func stepSlot(step string) string { return "_S_" + step + "_X" }
 
 // transitionIDs mirrors the transpiler's ID assignment (declared name, else
 // t<line>, de-duplicated with _2, _3…), so an ID the editor computed from the
@@ -93,7 +105,7 @@ func transitionIDs(chart *sfc.Program) []string {
 
 // stepSlot finds the frame slot of a step's activity flag. Caller holds p.mu.
 func (p *Program) stepSlotLocked(step string) (int, bool) {
-	want := "_S_" + step + "_X"
+	want := stepSlot(step)
 	for i, s := range p.prog.Slots {
 		if s.Kind == ir.VarLocal && strings.EqualFold(s.Name, want) && i < len(p.frame.Slots) {
 			return i, true
@@ -115,19 +127,28 @@ func canonStep(chart *sfc.Program, name string) (*sfc.Step, bool) {
 // SFC reports the program's chart with live activity, or an error when the
 // program is not SFC.
 func (p *Program) SFC() (SFCInfo, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	chart, err := p.sfcChartLocked()
+	// Off the locals, a step's activity among them: during a scan that does
+	// not end, as they last were (Locals).
+	chart, err := sfcChart(p.installed().source)
 	if err != nil {
 		return SFCInfo{}, err
 	}
+	on := map[string]bool{}
+	locals, at, old := p.readLocals()
+	for name, v := range locals {
+		if b, ok := v.(bool); ok && b {
+			on[strings.ToUpper(name)] = true
+		}
+	}
 	info := SFCInfo{POU: chart.Name}
+	if old && at.IsZero() {
+		info.Unknown = true
+	} else if old {
+		info.AsOfMs = at.UnixMilli()
+	}
 	active := map[string]bool{}
 	for _, s := range chart.Steps {
-		a := false
-		if i, ok := p.stepSlotLocked(s.Name); ok {
-			a = p.frame.Slots[i].B
-		}
+		a := on[strings.ToUpper(stepSlot(s.Name))]
 		active[strings.ToUpper(s.Name)] = a
 		info.Steps = append(info.Steps, SFCStepInfo{Name: s.Name, Initial: s.Initial, Active: a})
 	}

@@ -86,6 +86,20 @@ type Program struct {
 	carry    *carrySet
 	carryIdx []int
 
+	// What the API reads without mu (programreads.go): the installed
+	// program, the scan count and the last error, and the locals' last
+	// copy. runs counts Run calls begun; valuesAt, under mu, is when the
+	// frame's values were left as they are; localsWant asks the scan in
+	// progress for a copy; waitedOut is the run a reader gave up on.
+	facts      atomic.Pointer[progFacts]
+	pubScans   atomic.Uint64
+	pubErr     atomic.Pointer[string]
+	runs       atomic.Uint64
+	valuesAt   time.Time
+	lastLocals atomic.Pointer[localsCopy]
+	localsWant atomic.Bool
+	waitedOut  atomic.Uint64
+
 	// img is the frame copy a pair's state stream asks for (image.go):
 	// taken at the end of a scan, outside of it encoded.
 	img imageCap
@@ -371,6 +385,8 @@ func (p *Program) installLocked(e edit, warm bool) []string {
 	p.setWrittenLocked(e.written)
 	p.source, p.compiledAt, p.scans, p.lastErr = e.src, time.Now(), 0, ""
 	p.tookOver, p.tookOverHot = false, false // an edit's first scan is not a takeover's
+	p.lastLocals.Store(nil)                  // another program's
+	p.publishLocked()
 	return resets
 }
 
@@ -385,6 +401,7 @@ func (p *Program) resetsLocked(e edit) []string {
 func (p *Program) noteErr(err error) {
 	p.mu.Lock()
 	p.lastErr = err.Error()
+	p.publishStatusLocked()
 	p.mu.Unlock()
 }
 
@@ -397,9 +414,7 @@ func POUOf(src string) string { return stproject.POU(src) }
 // source has none. Programs in a resource are addressed by this name for
 // online edits — it's the identity that survives recomposition.
 func (p *Program) POU() string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return POUOf(p.source)
+	return POUOf(p.installed().source)
 }
 
 // Run executes one scan of the program against the tag store: the
@@ -409,6 +424,7 @@ func (p *Program) POU() string {
 func (p *Program) Run(tags *Tags) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.runs.Add(1)
 	if p.view == nil || p.view.store != tags {
 		if p.view != nil {
 			p.view.store.dropView(p.view)
@@ -432,7 +448,13 @@ func (p *Program) Run(tags *Tags) error {
 	// The commit ends the scan for outside writes. One with nothing to land
 	// returns early and a panic in the logic skips it, and a view left open
 	// would collect marks for ever.
-	defer p.view.scanning.Store(false)
+	defer func() {
+		p.view.scanning.Store(false)
+		p.valuesAt = time.Now()
+		if p.localsWant.Load() {
+			p.copyLocalsLocked()
+		}
+	}()
 	p.view.firstScan = !p.ran
 	p.view.latchRed(p.tookOver, p.tookOverHot)
 	err := ir.Run(p.prog, p.frame, p.view)
@@ -446,9 +468,11 @@ func (p *Program) Run(tags *Tags) error {
 	}
 	if err != nil {
 		p.lastErr = err.Error()
+		p.publishStatusLocked()
 		return err
 	}
 	p.scans++
+	p.publishStatusLocked()
 	return nil
 }
 
@@ -565,22 +589,20 @@ func (p *Program) Rollback() (SwapReport, error) {
 	p.prevSource, p.prevProg, p.prevFrame = "", nil, nil
 	p.compiledAt, p.scans, p.lastErr = time.Now(), 0, ""
 	p.tookOver, p.tookOverHot = false, false
+	p.lastLocals.Store(nil)
+	p.publishLocked()
 	return SwapReport{Hash: sourceHash(p.source)}, nil
 }
 
 // Hash identifies the running source (first 12 hex chars of its SHA-256).
 func (p *Program) Hash() string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return sourceHash(p.source)
+	return sourceHash(p.installed().source)
 }
 
 // Dirty reports whether the running source differs from what the binary
 // booted with — an online edit is in progress.
 func (p *Program) Dirty() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.source != p.bootSource
+	return p.installed().source != p.bootSource
 }
 
 // BootHash identifies the source the deployed binary embeds — the program
@@ -588,16 +610,12 @@ func (p *Program) Dirty() bool {
 // edited source, so a restart can tell a restart of the same build (swap
 // the edit back in) from a deploy of a different one (the deploy wins).
 func (p *Program) BootHash() string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	return sourceHash(p.bootSource)
 }
 
 // CanRollback reports whether a previous program is available.
 func (p *Program) CanRollback() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.prevProg != nil
+	return p.installed().canRollback
 }
 
 func sourceHash(src string) string {
@@ -626,26 +644,15 @@ func (p *Program) ResetFrame() {
 	}
 }
 
-// Locals returns the current values of the program's retained VAR slots.
-func (p *Program) Locals() map[string]any {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	out := map[string]any{}
-	for i, s := range p.prog.Slots {
-		if s.Kind == ir.VarLocal && i < len(p.frame.Slots) {
-			out[s.Name] = plain(p.frame.Slots[i])
-		}
-	}
-	return out
-}
-
 // watchedLocals is Locals without the variables a diagram transpiler named
 // itself: what a watch surface lists.
 func (p *Program) watchedLocals() map[string]any {
 	out := p.Locals()
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for _, s := range p.prog.Slots {
+	prog := p.installed().prog
+	if prog == nil {
+		return out
+	}
+	for _, s := range prog.Slots {
 		if s.Generated {
 			delete(out, s.Name)
 		}
@@ -671,24 +678,22 @@ func (p *Program) watchedLocals() map[string]any {
 // with no seed exists in no snapshot, yet the program declares its type and
 // a test may well assert on it.
 func (p *Program) Globals() map[string]*ir.Type {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.prog == nil {
+	prog := p.installed().prog
+	if prog == nil {
 		return nil
 	}
-	return p.prog.GlobalsDeep()
+	return prog.GlobalsDeep()
 }
 
 // InstanceCalls lists the global block instances this program calls, by
 // the name it calls them, sorted. One program calls each (checkBindings);
 // the scan steps a private working copy of each (globalinst.go).
 func (p *Program) InstanceCalls() []string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.prog == nil {
+	prog := p.installed().prog
+	if prog == nil {
 		return nil
 	}
-	return sortedCalls(p.prog)
+	return sortedCalls(prog)
 }
 
 // instanceDefs is the block each global instance the program calls is
@@ -718,24 +723,22 @@ func sortedCalls(prog *ir.Program) []string {
 // BindingConflicts reports each tag two of this program's POUs declare
 // with different shapes — see ir.Program.BindingConflicts.
 func (p *Program) BindingConflicts() []ir.BindingConflict {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.prog == nil {
+	prog := p.installed().prog
+	if prog == nil {
 		return nil
 	}
-	return p.prog.BindingConflicts()
+	return prog.BindingConflicts()
 }
 
 // Types reports every TYPE this program's sources declare, resolved. A
 // manifest tag naming a UDT resolves against this.
 func (p *Program) Types() map[string]*ir.Type {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.prog == nil {
+	prog := p.installed().prog
+	if prog == nil {
 		return nil
 	}
-	out := make(map[string]*ir.Type, len(p.prog.Types))
-	for name, t := range p.prog.Types {
+	out := make(map[string]*ir.Type, len(prog.Types))
+	for name, t := range prog.Types {
 		out[name] = t
 	}
 	return out
@@ -747,12 +750,11 @@ func (p *Program) Types() map[string]*ir.Type {
 // Globals, this includes reads/writes performed through an instantiated
 // FUNCTION_BLOCK's own VAR_EXTERNAL, nested FB-in-FB included.
 func (p *Program) GlobalUses() ir.GlobalUse {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.prog == nil {
+	prog := p.installed().prog
+	if prog == nil {
 		return ir.GlobalUse{Read: map[string]bool{}, Written: map[string]bool{}}
 	}
-	return p.prog.GlobalUses()
+	return prog.GlobalUses()
 }
 
 // writtenKeys returns the ir.NameKey of every global this program writes
@@ -822,18 +824,15 @@ func writtenOf(prog *ir.Program) *map[string]bool {
 // ReadBeforeWrite lists the globals one scan of this program can read
 // before it writes them itself (ir.Program.ReadBeforeWrite).
 func (p *Program) ReadBeforeWrite() map[string]ir.ReadFirst {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.prog == nil {
+	prog := p.installed().prog
+	if prog == nil {
 		return map[string]ir.ReadFirst{}
 	}
-	return p.prog.ReadBeforeWrite()
+	return prog.ReadBeforeWrite()
 }
 
 func (p *Program) Source() string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.source
+	return p.installed().source
 }
 
 // Status describes the program for an HMI.
@@ -844,7 +843,9 @@ type Status struct {
 }
 
 func (p *Program) Status() Status {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return Status{CompiledAt: p.compiledAt.UnixMilli(), Scans: p.scans, Error: p.lastErr}
+	st := Status{CompiledAt: p.installed().compiledAt.UnixMilli(), Scans: p.pubScans.Load()}
+	if e := p.pubErr.Load(); e != nil {
+		st.Error = *e
+	}
+	return st
 }

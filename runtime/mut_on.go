@@ -168,6 +168,10 @@ import "os"
 //   - stall_entry_gate_uncounted: a stall that only refuses main scans at
 //     their start (a slow side task) is not counted (#2096).
 //   - stall_one_raises: one stall is reported, not two (#2096).
+//   - locals_wait_for_the_scan: Locals takes the program's lock, as it did,
+//     so a scan that hangs hangs its readers (#2098).
+//   - locals_age_unsaid: StuckScans dates the locals of a hung task at the
+//     hang's start, however long before they were read (#2098).
 var mutOn = os.Getenv("QUORUM_MUT")
 
 func mutRuntime(name string) bool { return name == mutOn }

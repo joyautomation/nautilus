@@ -942,3 +942,41 @@ Evaluation happens once per main scan, on the runtime's post-scan hook —
 inside the scan lock, after outputs are written, when the tag store is
 consistent and nothing else can be scanning. A standby skips `Scan()`
 entirely, so a standby never evaluates: correct by construction.
+
+### When a scan hangs
+
+A scan can fail to end: a `FOR` loop over a huge range, or a driver call that
+blocks. While the **main** scan hangs, inputs are not read and the project's
+alarms are not evaluated: none is raised and none clears, even if another
+task keeps changing the tags they watch.
+
+A controller without `redundancy:` raises one alarm for this by itself,
+`nautilus.scan-hung` (critical, class `system`), in a project with an
+`alarms:` section:
+
+- **When:** 10 s into the hang, or a third of systemd's
+  [`WatchdogSec`](/guides/deployment/#without-a-cluster-systemd) if that is
+  less, so that the page leaves before systemd restarts the controller. A
+  scan that takes that long and then ends raises it too.
+  A controller that was paused and resumed (a VM snapshot, `SIGSTOP`) does
+  not.
+- **Which task:** its text names it. Any task counts, not only the main one;
+  with the main one the text adds that the project's alarms are not
+  evaluated.
+- **Where:** in the alarm list and on the HMI, and to whoever the matching
+  escalation policy names. Nobody acknowledges it: it ends when the task
+  scans again.
+- **Alarms that were already up** go on escalating during the hang, once
+  `nautilus.scan-hung` is raised.
+- **After a restart** a hang that comes back pages again, once each time.
+- **On a redundant pair or a Kubernetes lease** there is no such alarm: a
+  hung leader hands over to the standby, which evaluates the alarms from
+  then on, and the failover has alarms of its own
+  ([Redundancy](/guides/redundancy/#redundancy)).
+
+The API and the HMI's stream keep answering, and say which values are old:
+see [`stuck`](/guides/http-api/#get-apistate).
+
+**One limit:** with `journal: { sink: file }`, a disk that stops answering
+blocks the scan while it writes an alarm's row, and the alarm engine with it.
+That hang raises no alarm. systemd's watchdog still restarts the controller.

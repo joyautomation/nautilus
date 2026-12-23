@@ -301,8 +301,33 @@ func (e *Engine) Evaluate() {
 	}
 }
 
+// EvaluateID evaluates alarm id alone, off the scan: for a system alarm
+// about the scan itself, raised while no scan ends to call Evaluate
+// (#2098). Only the condition is read, through Options.Read: a definition
+// with an enable, a suppress-when or an on-delay is refused, as they need
+// the pass that only Evaluate makes.
+func (e *Engine) EvaluateID(id string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	i, ok := e.byID[id]
+	if !ok {
+		return fmt.Errorf("%w %q", ErrNoAlarm, id)
+	}
+	in := &e.inst[i]
+	if in.def.Enable != "" || in.def.SuppressWhen != "" || in.def.OnDelay > 0 {
+		return fmt.Errorf("alarm %s: an enable, a suppress-when or an on-delay cannot be evaluated alone", id)
+	}
+	v, ok := e.read(in.def.Tag)
+	raw, isBool := truth(v)
+	if !ok || !isBool {
+		return fmt.Errorf("alarm %s: no condition to read at %s", id, in.def.Tag)
+	}
+	e.judge(i, raw, e.now())
+	return nil
+}
+
 func (e *Engine) evalOne(i int, now time.Time) {
-	in, d := &e.inst[i], &e.det[i]
+	in := &e.inst[i]
 	in.warn = warnNone
 	// An operator's out of service first: it holds whatever the field says.
 	if o, ok := e.oos[in.eqKey]; ok {
@@ -371,7 +396,13 @@ func (e *Engine) evalOne(i int, now time.Time) {
 		e.suppress(in, now, in.def.Tag+" is not a BOOL")
 		return
 	}
+	e.judge(i, raw, now)
+}
 
+// judge runs the transitions of alarm i on a reading of its condition, and
+// emits what changed. Under e.mu.
+func (e *Engine) judge(i int, raw bool, now time.Time) {
+	in, d := &e.inst[i], &e.det[i]
 	if in.state == Suppressed {
 		// A condition that read true before the suppression and reads true
 		// now has stood: re-baseline it. One that read false (or was

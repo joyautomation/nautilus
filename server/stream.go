@@ -337,6 +337,8 @@ func (s *Server) broadcast() {
 	}
 
 	locals := s.allLocals()
+	// Never gated either: absent means every task scans.
+	base.Stuck = s.stuckTasks()
 	var fullTags map[string]any
 	if needFull {
 		fullTags = s.tagsFrame()

@@ -54,12 +54,11 @@ func (r *Runtime) LocalTypes() map[string]*ir.Type {
 
 // localTypes adds this program's locals (the slots Locals streams) to out.
 func (p *Program) localTypes(out map[string]*ir.Type) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.prog == nil {
+	prog := p.installed().prog
+	if prog == nil {
 		return
 	}
-	for _, s := range p.prog.Slots {
+	for _, s := range prog.Slots {
 		if s.Kind == ir.VarLocal && s.Type != nil && !s.Generated {
 			out[s.Name] = s.Type
 		}
