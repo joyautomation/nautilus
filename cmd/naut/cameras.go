@@ -36,7 +36,7 @@ func cameraOptions(proj *project.Project, dir string, rt *runtime.Runtime, leads
 		}
 		s, err := oncall.ReadSecrets(oncall.SecretsPath(sd))
 		if err != nil {
-			fmt.Fprintf(stderr, "naut run: cameras: the secrets file cannot be read: %v\n", err)
+			fprintf(stderr, "naut run: cameras: the secrets file cannot be read: %v\n", err)
 			return "", false
 		}
 		v, ok := s.Secrets[name]
@@ -72,7 +72,7 @@ func cameraOptions(proj *project.Project, dir string, rt *runtime.Runtime, leads
 	if wantSnaps {
 		sd, err := controllerStateDir("the camera snapshots", proj.AuthStateDir, proj.Name, dir, dir != "", getenv)
 		if err != nil {
-			fmt.Fprintf(stderr, "naut run: cameras: alarm pictures are off: %v\n", err)
+			fprintf(stderr, "naut run: cameras: alarm pictures are off: %v\n", err)
 		} else {
 			o := camera.SnapOptions{}
 			if p := proj.CameraSnapshots; p != nil {
@@ -80,7 +80,7 @@ func cameraOptions(proj *project.Project, dir string, rt *runtime.Runtime, leads
 			}
 			st, err := camera.OpenSnapStore(filepath.Join(sd, SnapshotsDir), o)
 			if err != nil {
-				fmt.Fprintf(stderr, "naut run: cameras: alarm pictures are off: %v\n", err)
+				fprintf(stderr, "naut run: cameras: alarm pictures are off: %v\n", err)
 			} else {
 				co.Snaps, co.Leads = st, leads
 				closeFn = func() { co.Stop(); st.Close() }

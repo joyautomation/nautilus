@@ -84,17 +84,17 @@ func sayOIDC(ctx context.Context, c *oidc.Client, srv *server.Server, tls bool, 
 		if tls {
 			scheme = "https"
 		}
-		fmt.Fprintf(w, "auth: OIDC sign-in at %s: register the redirect URI %s://<the address you open the controller at>%s with the provider (set auth.oidc.redirect-url, or name the host in NAUTILUS_ALLOWED_HOSTS, to fix it)\n", c.Issuer(), scheme, project.OIDCCallbackPath)
+		fprintf(w, "auth: OIDC sign-in at %s: register the redirect URI %s://<the address you open the controller at>%s with the provider (set auth.oidc.redirect-url, or name the host in NAUTILUS_ALLOWED_HOSTS, to fix it)\n", c.Issuer(), scheme, project.OIDCCallbackPath)
 	default:
 		for _, u := range uris {
-			fmt.Fprintf(w, "auth: OIDC sign-in at %s: register the redirect URI %s with the provider\n", c.Issuer(), u)
+			fprintf(w, "auth: OIDC sign-in at %s: register the redirect URI %s with the provider\n", c.Issuer(), u)
 		}
 	}
 	go func() {
 		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
 		if err := c.Check(cctx); err != nil {
-			fmt.Fprintf(w, "auth: WARNING: %v; OIDC sign-in retries at each attempt, and local users still sign in with a password\n", err)
+			fprintf(w, "auth: WARNING: %v; OIDC sign-in retries at each attempt, and local users still sign in with a password\n", err)
 		}
 	}()
 }

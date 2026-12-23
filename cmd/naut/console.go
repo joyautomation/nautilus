@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/term"
+
+	"github.com/joyautomation/nautilus/internal/project"
 )
 
 // On a terminal, `naut run` logs for the person watching it: the time of
@@ -26,7 +28,7 @@ import (
 
 // consoleWidth is the terminal width of f, or 0 when f is not a terminal.
 func consoleWidth(f *os.File) int {
-	fd := int(f.Fd())
+	fd := int(realStream(f).Fd())
 	if !term.IsTerminal(fd) {
 		return 0
 	}
@@ -76,7 +78,7 @@ func (h *consoleHandler) Handle(_ context.Context, r slog.Record) error {
 	if r.Level >= slog.LevelWarn {
 		words = append(words, r.Level.String())
 	}
-	words = append(words, strings.Fields(r.Message)...)
+	words = append(words, strings.Fields(inSim(r.Message))...)
 	words = append(words, h.attrs...)
 	r.Attrs(func(a slog.Attr) bool {
 		words = appendAttr(words, h.group, a)
@@ -126,6 +128,9 @@ func appendAttr(words []string, group string, a slog.Attr) []string {
 		return words
 	}
 	v := a.Value.String()
+	if s := inSim(v); s != v {
+		return append(words, group+a.Key+"="+strconv.Quote(v))
+	}
 	if v == "" || strings.ContainsAny(v, " \t\n\"=") {
 		v = strconv.Quote(v)
 	}
@@ -158,14 +163,17 @@ func wrapWords(words []string, width, indent int) string {
 	return b.String()
 }
 
-// wrapBanner breaks runProject's banner between its " — " sections when it
-// is wider than width, continuation lines indented two spaces. width 0
-// leaves it as it is.
-func wrapBanner(banner string, width int) string {
-	if width <= 0 || utf8.RuneCountInString(banner) <= width {
+// wrapBanner is runProject's banner, its parts with " — " between them. When it
+// is wider than width it is broken between them, continuation lines indented two
+// spaces. width 0 leaves it on one line. In sim-only a line starts only with
+// words of naut's.
+func wrapBanner(parts []string, width int) string {
+	for i := range parts {
+		parts[i] = inSim(parts[i])
+	}
+	if banner := strings.Join(parts, " — "); width <= 0 || utf8.RuneCountInString(banner) <= width {
 		return banner
 	}
-	parts := strings.Split(banner, " — ")
 	var b strings.Builder
 	col := 0
 	for i, p := range parts {
@@ -180,7 +188,7 @@ func wrapBanner(banner string, width int) string {
 		}
 		// a part longer than the line (a URL with its label) wraps at
 		// its own spaces rather than mid-word
-		for j, w := range strings.Split(p, " ") {
+		for j, w := range bannerWords(p) {
 			n := utf8.RuneCountInString(w)
 			if j > 0 {
 				if col+1+n > width {
@@ -196,4 +204,29 @@ func wrapBanner(banner string, width int) string {
 		}
 	}
 	return b.String()
+}
+
+// bannerWords is what the banner's line may be broken between. In sim-only what
+// is the project's is in quotes (quotedInSim), and one word with what naut
+// writes before it: broken there, a name with spaces would start a line.
+func bannerWords(part string) []string {
+	if !project.SimOnly() {
+		return strings.Split(part, " ")
+	}
+	var words []string
+	start, quoted := 0, false
+	for i := 0; i < len(part); i++ {
+		switch part[i] {
+		case '\\':
+			i++ // what it escapes ends no quotes
+		case '"':
+			quoted = !quoted
+		case ' ':
+			if !quoted && !strings.HasPrefix(part[i+1:], `"`) {
+				words = append(words, part[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(words, part[start:])
 }

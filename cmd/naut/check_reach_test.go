@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -122,8 +123,8 @@ func reachList(t *testing.T, kind string) map[string]string {
 			continue
 		}
 		f := strings.Fields(l)
-		if len(f) < 3 || len(f) > 3 && f[0] != "network" || f[0] != "process" && f[0] != "network" {
-			t.Fatalf("check-reach.txt: want \"process|network path reason [names]\", got %q", l)
+		if len(f) < 3 || len(f) > 3 && f[0] == "process" || !slices.Contains([]string{"process", "network", "env"}, f[0]) {
+			t.Fatalf("check-reach.txt: want \"process|network|env path reason [names]\", got %q", l)
 		}
 		if f[0] == kind {
 			listed[f[1]] = strings.Join(f[2:], " ")

@@ -16,7 +16,7 @@ import (
 // files. Any other is fs.ErrPermission, and so is all of it when dir itself
 // leads out of the project, and a file that private, given its real path, says
 // is naut's own. refused is told once of each file or link that is, by its
-// path in dir ("." for dir itself).
+// path in dir ("." for dir itself). A named pipe or a device is refused too.
 //
 // Every file is judged as it is opened: a build may be replaced while it is
 // served. One swapped between the two, by a process that writes in the project
@@ -32,6 +32,7 @@ const (
 	LeadsOut  Refusal = "it leads out of the project, or into .git"
 	ToNothing Refusal = "it is a link that leads to nothing"
 	Private   Refusal = "it is one of naut's own keys or audit files"
+	NotAFile  Refusal = "it is not a regular file"
 )
 
 type finished struct {
@@ -81,6 +82,10 @@ func (f *finished) Open(name string) (fs.File, error) {
 				return refuse(at, why)
 			}
 		}
+	}
+	// Opening a named pipe would not return until somebody writes to it.
+	if st, err := os.Stat(filepath.Join(base, rel)); err == nil && !st.IsDir() && !st.Mode().IsRegular() {
+		return refuse(name, NotAFile)
 	}
 	// By the real path, under a root that no link leaves.
 	file, err := os.OpenInRoot(base, rel)

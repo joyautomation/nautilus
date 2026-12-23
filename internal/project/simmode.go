@@ -77,9 +77,9 @@ const (
 func (r SimReplaced) String() string {
 	switch r.Action {
 	case SimActionSimulated:
-		return fmt.Sprintf("driver %s (%s) is simulated: its inputs hold their init: values and its __Online tags read TRUE; its own settings are not checked here", r.Name, r.Type)
+		return fmt.Sprintf("driver %q (%s) is simulated: its inputs hold their init: values and its __Online tags read TRUE; its own settings are not checked here", r.Name, r.Type)
 	case SimActionOffline:
-		return fmt.Sprintf("channel %s (%s) reaches no peer: its READ and WRITE blocks report STATUS -2", r.Name, r.Type)
+		return fmt.Sprintf("channel %q (%s) reaches no peer: its READ and WRITE blocks report STATUS -2", r.Name, r.Type)
 	case SimActionState:
 		return r.Key + ": the path is not used: naut keeps this only where the person who starts it says"
 	}
@@ -310,6 +310,11 @@ func (f simFS) path(op, name string) (string, error) {
 	if simSkips(full) {
 		return "", &fs.PathError{Op: op, Path: name, Err: simOutside("in node_modules or .git, which sim-only does not read")}
 	}
+	// The walk at the start let in directories and regular files only; naut
+	// run reads for longer, and opening a named pipe would not return.
+	if st, err := fs.Stat(f.fsys, full); err == nil && !st.IsDir() && !st.Mode().IsRegular() {
+		return "", &fs.PathError{Op: op, Path: name, Err: simOutside("not a regular file")}
+	}
 	return full, nil
 }
 
@@ -519,6 +524,10 @@ func simBuildDriver(d DriverConfig) (drv nio.Driver, handled bool, err error) {
 	}
 	return newSimulated(d), true, nil
 }
+
+// errSimLiveIO: a live I/O change reads the manifest's drivers anew, as they
+// are in the file, and connects to them.
+var errSimLiveIO = errors.New("sim-only has no real I/O to change")
 
 // simReplaced is everything of the project that is something else now.
 func simReplaced(m *Manifest, drivers []nio.NamedDriver) []SimReplaced {

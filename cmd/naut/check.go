@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/joyautomation/nautilus/internal/walkroot"
 	"github.com/joyautomation/nautilus/logix/pragma"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -71,7 +72,11 @@ func runCheck(args []string) int {
 	code := runCheckBody(rest)
 	os.Stdout = realOut
 	if code != 2 {
-		chk.writeJSON(realOut, chk.target, chk.files)
+		var out io.Writer = realOut
+		if project.SimOnly() {
+			out = plainJSON{realOut}
+		}
+		chk.writeJSON(out, chk.target, chk.files)
 	}
 	return code
 }
@@ -88,12 +93,20 @@ func runCheckBody(args []string) int {
 		return 2
 	}
 	if late := lateSimOnly(fset.Args()); late != "" {
-		fmt.Fprintf(os.Stderr, "naut check: %s after the path has no effect: write it before (naut check --sim-only DIR)\n", late)
+		fprintf(os.Stderr, "naut check: %s after the path has no effect: write it before (naut check --sim-only DIR)\n", late)
 		return 2
 	}
 	renderScreens = *render
 	renderExternalOrigins = *renderExternal
 	if *simOnly {
+		end, err := plainOutput()
+		if err != nil {
+			fprintln(os.Stderr, "naut check: --sim-only cannot start:", err)
+			return 2
+		}
+		defer end()
+		chk.out = os.Stdout
+		defer func() { simPacksDone() }()
 		if code, ok := enterSimOnly(fset, *manifest); !ok {
 			return code
 		}
@@ -101,7 +114,7 @@ func runCheckBody(args []string) int {
 	defer func() { chk.target = *target }()
 	checkVerbose = *verbose
 	if *target != "" && *target != "logix" && *target != "siemens" {
-		fmt.Fprintf(os.Stderr, "naut check: unknown target %q (the targets are: logix, siemens)\n", *target)
+		fprintf(os.Stderr, "naut check: unknown target %q (the targets are: logix, siemens)\n", *target)
 		return 2
 	}
 	paths0 := fset.Args()
@@ -131,7 +144,7 @@ func runCheckBody(args []string) int {
 	// OBs), so its rules need the manifest.
 	if *target == "siemens" {
 		if _, ok := manifestDir(paths, *manifest); !ok {
-			fmt.Fprintf(os.Stderr, "naut check: --target siemens checks a project: run it on the directory that holds %s\n", manifestLabel(*manifest))
+			fprintf(os.Stderr, "naut check: --target siemens checks a project: run it on the directory that holds %s\n", manifestLabel(*manifest))
 			return 2
 		}
 	}
@@ -143,7 +156,7 @@ func runCheckBody(args []string) int {
 	for _, p := range paths {
 		info, err := os.Stat(p)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "naut check:", err)
+			fprintln(os.Stderr, "naut check:", err)
 			return 2
 		}
 		if !info.IsDir() {
@@ -177,7 +190,7 @@ func runCheckBody(args []string) int {
 			return nil
 		})
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "naut check:", err)
+			fprintln(os.Stderr, "naut check:", err)
 			return 2
 		}
 	}
@@ -306,11 +319,11 @@ func runCheckBody(args []string) int {
 		// project's whole problem, and check is the CI gate. Only a tree
 		// with no manifest may be clean for having no sources.
 		if !hasPrimary {
-			fmt.Fprintln(os.Stderr, "naut check: no .st, .fbd, .ld, or .sfc files found")
+			fprintln(os.Stderr, "naut check: no .st, .fbd, .ld, or .sfc files found")
 			return 0
 		}
 		if _, err := project.ReadManifest(project.DirFS(primary), *manifest); err != nil {
-			fmt.Fprintln(os.Stderr, "naut check:", err)
+			fprintln(os.Stderr, "naut check:", err)
 			emitManifestErr(newManifestLoc(primary, *manifest), err)
 			return 1
 		}
@@ -413,7 +426,7 @@ func runCheckBody(args []string) int {
 		}
 		src, err := os.ReadFile(f)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "naut check:", err)
+			fprintln(os.Stderr, "naut check:", err)
 			return 2
 		}
 		source := string(src)

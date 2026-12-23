@@ -221,6 +221,68 @@ other, and a tree that somebody changes while the check runs is not the tree it
 looked at. It is a rule inside naut and not a sandbox of the operating system;
 it also sets no limit on time or memory.
 
+### Running a project you do not trust
+
+`naut run --sim-only [--state-dir STATE] DIR` starts the controller under the same
+rules: the project is looked at first, nothing is started when a link leads out of
+it, and everything in the section above holds for as long as it runs. A file that
+naut reads later, such as a page it serves, is judged when it is read, so a link
+made after the start leads nowhere, and a special file (a named pipe) among the
+pages answers 404. What is left is a change in the instant between the look and
+the read. Later changes to `nautilus.yaml` have no
+effect: the next start looks at everything again.
+
+What a controller that stays up adds:
+
+- **You say where it listens**, with `NAUTILUS_ADDR`; `server.addr` is ignored. Without
+  it naut takes `localhost:8080`, or the next free port. With an address that other
+  machines can reach, the banner says so.
+- **You say where its state is.** The retained values, the audit journal, the users
+  and the notes are in `--state-dir`, whatever the project names. Without it they are
+  in a temporary directory that only you can open, removed at the end; a run that was
+  killed leaves it behind (`naut-sim-*`). The directory may not be in the project, or
+  hold it. Use one for each project: the users and the retained values of one would
+  count in the other. A directory you keep also keeps a program that was edited
+  online, and the next start runs that one in place of the project's file until the
+  edit is rolled back. When other users of the machine have access to a directory
+  you named, naut says so.
+- **What is read outside `DIR` is yours or naut's own**: the state directory, the
+  certificate and key of `NAUTILUS_TLS_CERT` and `NAUTILUS_TLS_KEY`, and the HMI
+  packages that come with naut. Naut unpacks those once to `nautilus/hmi-packs` in
+  your cache directory, or in the state directory when you have none or it cannot be
+  written. (A check then uses a temporary one and removes it.) `HOME`,
+  `XDG_CACHE_HOME` and `TMPDIR` therefore count as they do for any program.
+- **Your environment is not the project's.** Of naut's variables only `NAUTILUS_ADDR`,
+  `NAUTILUS_TLS_CERT`, `NAUTILUS_TLS_KEY`, `NAUTILUS_TOKEN`, `NAUTILUS_TOKEN_<NAME>`
+  and `NAUTILUS_ALLOWED_HOSTS` count, the supervisor's (`NOTIFY_SOCKET` and the
+  watchdog's), and those for naut itself: `NAUT_HMI_PACKS`, and the limits
+  `GOMAXPROCS` and `NAUTILUS_RT_LIMIT_MS`. `NAUT_HMI_SHARED` does not.
+- **Sign-in stays on.** A service token of the project whose `NAUTILUS_TOKEN_<NAME>` you
+  have not set lets nobody in and is listed. To add a person, run
+  `naut users --state-dir STATE add NAME` from a directory outside the project: this
+  command reads the `nautilus.yaml` of the directory it is run in, or of `--project`,
+  and follows links there.
+- **The project is not written**, and git is not run: there is no program history,
+  `activate` finds no commit, and changes to the I/O configuration answer 503. The
+  program can be edited online where `server.online-edits` allows it; the edit is in
+  the retained state and not in the project's files.
+- **It says what it is.** Each replaced item is a line on stderr, the banner says
+  `sim-only`, and every response that naut's handlers give has the header `Naut-Sim-Only: 1`. (A
+  request that is not valid HTTP is answered before it gets to them.)
+- **Names in the project cannot steer your terminal** or make a line of their own. What
+  naut prints of the project in this mode has line ends, control characters and marks that
+  turn text around as escapes (`\n`, `\x1b`, `\u202e`), so a message of several lines is one
+  line here. A line that is longer than your terminal is wide still runs on in the next
+  row; in the banner the project's names are in quotes, and naut breaks none of them.
+  `naut check --sim-only` does the same; its `--json` has them as JSON escapes,
+  which a parser reads back as the text they were.
+- A screen that is not judged in this mode is not shown: the built-in dashboard is at
+  `/` instead, and stderr says why.
+
+It is not a sandbox of the operating system. It sets no limit on processor time, on
+memory or on the disk space the state takes, and the project's pages run their
+JavaScript in the browser of whoever opens them.
+
 ### A clean check means the named files were read
 
 When a `nautilus.yaml` is in scope, `naut check` always checks it, even when

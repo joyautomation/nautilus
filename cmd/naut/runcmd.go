@@ -120,7 +120,7 @@ func awaitDecision(ctx context.Context, el decider, timeout time.Duration) bool 
 	case <-ctx.Done():
 		return false
 	case <-t.C:
-		fmt.Fprintln(os.Stderr, "naut run: redundancy: no leadership decision after", timeout, "- starting as a standby")
+		fprintln(os.Stderr, "naut run: redundancy: no leadership decision after", timeout, "- starting as a standby")
 		return false
 	}
 }
@@ -266,19 +266,20 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	useConsoleLog()
 	proj, err := project.Load(fsys, manifest)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "naut run:", err)
+		fprintln(os.Stderr, "naut run:", err)
 		return 1
 	}
+	simProject(proj, os.Stderr)
 	// HTTPS (#708, server.tls): the certificate, re-read on renewal. Loaded
 	// first, so a bad one refuses the start before the pair or the I/O.
 	addr := proj.Addr
-	if env := os.Getenv("NAUTILUS_ADDR"); env != "" {
+	if env := runEnv("NAUTILUS_ADDR"); env != "" {
 		addr = env
 	}
 	tlsRun := runTLS(proj, dir, addr)
-	tlsSrc, err := tlsSource(tlsRun, dir, os.Getenv)
+	tlsSrc, err := tlsSource(tlsRun, dir, runEnv)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "naut run:", err)
+		fprintln(os.Stderr, "naut run:", err)
 		return 1
 	}
 
@@ -289,7 +290,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	// it held refuses to start, rather than running its I/O without an API.
 	apiLn, addr, err := bindAPI(addr, dir, proj.Redundancy != nil)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "naut run:", err)
+		fprintln(os.Stderr, "naut run:", err)
 		return 1
 	}
 	apiUp := apiLn != nil
@@ -305,10 +306,11 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	// (always leader) and the retain store is the JSON file — the same
 	// manifest runs on a bench and as a replica set.
 	deps := osPairDeps()
-	deps.creds = pairCredentials(proj, dir, tlsSrc, os.Getenv)
+	deps.getenv = runEnv
+	deps.creds = pairCredentials(proj, dir, tlsSrc, runEnv)
 	el, pair, err := electorWith(proj, addr, dir, deps)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "naut run: redundancy:", err)
+		fprintln(os.Stderr, "naut run: redundancy:", err)
 		return 1
 	}
 	if pair != nil {
@@ -316,27 +318,31 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		// votes until the election below has stopped and released.
 		defer pair.Close()
 		for _, h := range pair.untrustedAPIs(append(server.EnvAllowedHosts(), proj.Server.AllowedHosts...)) {
-			fmt.Fprintf(os.Stderr, "naut run: redundancy: the pair advertises a tag API at %s, which NAUTILUS_ALLOWED_HOSTS does not list: a browser HMI that follows the leader there is refused (403). Add it to NAUTILUS_ALLOWED_HOSTS on both controllers, or name the controllers by IP in redundancy.peers\n", h)
+			fprintf(os.Stderr, "naut run: redundancy: the pair advertises a tag API at %s, which NAUTILUS_ALLOWED_HOSTS does not list: a browser HMI that follows the leader there is refused (403). Add it to NAUTILUS_ALLOWED_HOSTS on both controllers, or name the controllers by IP in redundancy.peers\n", h)
 		}
 	}
 	if proj.Retain != nil {
-		cm, file := proj.RetainNames()
-		proj.Runtime.Retain = retain.New(cm, file)
+		if project.SimOnly() {
+			proj.Runtime.Retain = retain.NewFile(filepath.Join(simStateDir, "retain.json"))
+		} else {
+			cm, file := proj.RetainNames()
+			proj.Runtime.Retain = retain.New(cm, file)
+		}
 	}
 
 	rt, err := runtime.New(proj.Runtime)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "naut run: compile:", err)
+		fprintln(os.Stderr, "naut run: compile:", err)
 		return 1
 	}
 	if err := globalInstanceGaps(proj, rt); err != nil {
-		fmt.Fprintln(os.Stderr, "naut run:", err)
+		fprintln(os.Stderr, "naut run:", err)
 		return 1
 	}
 	if pair != nil {
 		// The takeover hold (#710 (b2)): set before the first scan.
 		if err := pair.setupHold(rt, proj.Redundancy); err != nil {
-			fmt.Fprintln(os.Stderr, "naut run: redundancy:", err)
+			fprintln(os.Stderr, "naut run: redundancy:", err)
 			return 1
 		}
 		// Failback (#710 d2): its state keeper, before the first load.
@@ -367,41 +373,41 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	sysAlarms := append(systemAlarms(proj, pair, &srvRef), stalls.alarms()...)
 	sysAlarms = append(sysAlarms, hung.alarms()...)
 	proj.PushSend = pushChannel(&srvRef)
-	alarmStateDir, err := openAlarmContacts(proj, dir, os.Getenv, os.Stderr, proj.Runtime.Coordinator != nil)
+	alarmStateDir, err := openAlarmContacts(proj, dir, runEnv, os.Stderr, proj.Runtime.Coordinator != nil)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "naut run: alarms:", err)
+		fprintln(os.Stderr, "naut run: alarms:", err)
 		return 1
 	}
 	// Ack links (#715): the server mints them and answers them; a key
 	// that cannot be had leaves pages without one, said here, rather than
 	// stopping a controller that pages people.
-	ackLinks, err := ackLinkKeyring(proj, alarmStateDir, os.Getenv("NAUTILUS_PEER_TOKEN"), os.Stderr)
+	ackLinks, err := ackLinkKeyring(proj, alarmStateDir, runEnv("NAUTILUS_PEER_TOKEN"), os.Stderr)
 	if err != nil {
 		what := "pages carry no ack link"
 		if proj.Alarms != nil && proj.Alarms.Oncall.Inbound != nil {
 			what += ", and SMS replies and keypresses are refused (alarms.oncall.inbound)"
 		}
-		fmt.Fprintf(os.Stderr, "naut run: warning: %s: %v\n", what, err)
+		fprintf(os.Stderr, "naut run: warning: %s: %v\n", what, err)
 	}
 	if ackLinks != nil {
 		proj.AckLink, proj.AckCode = ackLinkHook(&srvRef), ackCodeHook(&srvRef)
 	}
 	// The plant's cameras (#724): built before the alarm engine, which hears the
 	// pictures they keep when an alarm activates.
-	camOpts, camClose := cameraOptions(proj, dir, rt, gate.IsLeader, os.Getenv, os.Stderr)
+	camOpts, camClose := cameraOptions(proj, dir, rt, gate.IsLeader, runEnv, os.Stderr)
 	defer camClose()
 	if camOpts != nil && camOpts.Snaps != nil {
 		proj.AlarmNotifiers = append(proj.AlarmNotifiers, camOpts.AlarmNotifier())
 	}
 	alarms, err := startPairAlarms(proj, rt, pair, stalls, sysAlarms...)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "naut run: alarms:", err)
+		fprintln(os.Stderr, "naut run: alarms:", err)
 		return 1
 	}
 	if alarms != nil {
 		defer func() {
 			if err := alarms.Close(); err != nil {
-				fmt.Fprintln(os.Stderr, "naut run: alarms:", err)
+				fprintln(os.Stderr, "naut run: alarms:", err)
 			}
 		}()
 	}
@@ -423,7 +429,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		// project that turned it on and has users to sign for them
 		pair.wantCheckout = proj.CheckoutSheet() != nil && proj.Auth != nil && (proj.Auth.HasUsers() || proj.Auth.OIDC())
 		if subLog, alarmLog, notesLog, err = pair.startLog(rt, 0, eng); err != nil {
-			fmt.Fprintln(os.Stderr, "naut run: redundancy:", err)
+			fprintln(os.Stderr, "naut run: redundancy:", err)
 			return 1
 		}
 		// The state stream (#710 S1b): the leader's images to the standby,
@@ -443,7 +449,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	// out. The /api/io routes are wired below.
 	ioc, err := project.NewIOConfig(proj, rt, fsys, manifest)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "naut run: live I/O configuration is off:", err)
+		fprintln(os.Stderr, "naut run: live I/O configuration is off:", err)
 		ioc = nil
 	} else {
 		ioc.Gate = gate.IsLeader
@@ -516,7 +522,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	// only where opcua.writable opens it, to a trusted client.
 	opc, err := proj.OPCUAServer(rt)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "naut run: opcua:", err)
+		fprintln(os.Stderr, "naut run: opcua:", err)
 		return 1
 	}
 	if opc != nil {
@@ -540,50 +546,56 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		if !strings.HasPrefix(msg, "sparkplug") {
 			msg = "sparkplug: " + msg
 		}
-		fmt.Fprintln(os.Stderr, "naut run:", msg)
+		fprintln(os.Stderr, "naut run:", msg)
 		return 1
 	}
 	// Started once the tag API's server exists (below): under an auth:
 	// block it decides and journals the node's command writes.
 
 	sopts := proj.Server
-	if tok := os.Getenv("NAUTILUS_TOKEN"); tok != "" {
+	if tok := runEnv("NAUTILUS_TOKEN"); tok != "" {
 		sopts.AuthToken = tok
 	}
 	// The auth: block (#708) and its service tokens' secrets, each from
 	// NAUTILUS_TOKEN_<NAME>: one that is unset, or shared, refuses to start
 	// rather than run with a token nobody can present or two that look
 	// alike.
-	if err := withAuth(&sopts, proj.Auth, os.Getenv); err != nil {
-		fmt.Fprintln(os.Stderr, "naut run: auth:", err)
+	authErr := error(nil)
+	if project.SimOnly() {
+		authErr = simAuth(&sopts, proj, runEnv, os.Stderr)
+	} else {
+		authErr = withAuth(&sopts, proj.Auth, runEnv)
+	}
+	if err := authErr; err != nil {
+		fprintln(os.Stderr, "naut run: auth:", err)
 		return 1
 	}
 	// The local users' passwords and tokens (#708): the users file in the
 	// state directory, never the project, opened when the block grants a
 	// user a role. One that cannot be read, or that others may read,
 	// refuses to start.
-	if store, err := openUsers(proj, dir, os.Getenv); err != nil {
-		fmt.Fprintln(os.Stderr, "naut run: auth:", err)
+	if store, err := openUsers(proj, dir, runEnv); err != nil {
+		fprintln(os.Stderr, "naut run: auth:", err)
 		return 1
 	} else if store != nil {
 		sopts.Users = store
 	}
 	// Sign-in at the OIDC provider (#708 PR 6), its secret from
 	// NAUTILUS_OIDC_SECRET.
-	oidcClient, err := withOIDC(&sopts, proj, os.Getenv)
+	oidcClient, err := withOIDC(&sopts, proj, runEnv)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "naut run: auth:", err)
+		fprintln(os.Stderr, "naut run: auth:", err)
 		return 1
 	}
 	if proj.Auth != nil {
 		for _, w := range proj.Auth.Warnings() {
-			fmt.Fprintln(os.Stderr, "auth: WARNING:", w)
+			fprintln(os.Stderr, "auth: WARNING:", w)
 		}
 	}
 	for _, w := range proj.Devices().TagsModeWarnings() { // #1538, once per start
-		fmt.Fprintln(os.Stderr, "devices: WARNING:", w)
+		fprintln(os.Stderr, "devices: WARNING:", w)
 	}
-	if h := os.Getenv("NAUTILUS_HISTORIAN_URL"); h != "" {
+	if h := runEnv("NAUTILUS_HISTORIAN_URL"); h != "" {
 		sopts.HistorianURL = h
 	}
 	// Field-driver + Sparkplug status feed GET /api/drivers and the stream.
@@ -605,7 +617,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		sopts.Inbound = inboundOptions(proj)
 	}
 	if proj.Alarms != nil && proj.Alarms.Oncall.Inbound != nil && sopts.Inbound == nil && ackLinks != nil {
-		fmt.Fprintln(os.Stderr, "naut run: warning: alarms.oncall.inbound: this controller has no contacts store (no state directory), so SMS replies and keypresses are refused")
+		fprintln(os.Stderr, "naut run: warning: alarms.oncall.inbound: this controller has no contacts store (no state directory), so SMS replies and keypresses are refused")
 	}
 	// Operator notes (#720): a pair's are an index of its log; alone, a file
 	// in the state directory, when anyone can sign in to write one.
@@ -617,8 +629,8 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 			sopts.GrantsLog = pair.grants
 		}
 	case proj.Auth != nil && (proj.Auth.HasUsers() || proj.Auth.OIDC()):
-		if ns, err := openNotes(proj, dir, os.Getenv); err != nil {
-			fmt.Fprintf(os.Stderr, "naut run: notes are off: %v\n", err)
+		if ns, err := openNotes(proj, dir, runEnv); err != nil {
+			fprintf(os.Stderr, "naut run: notes are off: %v\n", err)
 		} else {
 			sopts.Notes = ns
 			defer ns.Close()
@@ -636,28 +648,28 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 			st.SetSheet(sh)
 			co.Store = st
 			if why := st.KeyError(); why != "" {
-				fmt.Fprintf(os.Stderr, "naut run: checkout: sealing is off here (results are still recorded): the signing key cannot be used: %s\n", why)
+				fprintf(os.Stderr, "naut run: checkout: sealing is off here (results are still recorded): the signing key cannot be used: %s\n", why)
 			}
 			go pair.checkoutDuties(ctx, st, co.ReconcileForces, co.Demoted)
 		} else if pair == nil && proj.Auth != nil && (proj.Auth.HasUsers() || proj.Auth.OIDC()) {
-			if st, err := openCheckout(proj, dir, os.Getenv); err != nil {
-				fmt.Fprintf(os.Stderr, "naut run: the I/O checkout is off: %v\n", err)
+			if st, err := openCheckout(proj, dir, runEnv); err != nil {
+				fprintf(os.Stderr, "naut run: the I/O checkout is off: %v\n", err)
 				co.OpenErr = err.Error()
 			} else {
 				co.Store = st
 				defer st.Close()
 				if why := st.KeyError(); why != "" {
-					fmt.Fprintf(os.Stderr, "naut run: checkout: sealing is off (results are still recorded): the signing key cannot be used: %s\n", why)
+					fprintf(os.Stderr, "naut run: checkout: sealing is off (results are still recorded): the signing key cannot be used: %s\n", why)
 				}
 				if st.KeyReplaced() {
-					fmt.Fprintln(os.Stderr, "naut run: checkout: the signing key was made new although sealed runs exist (checkout.key was deleted or lost): records sealed before still verify against their own key, but a key fingerprint written down earlier is no longer the controller's")
+					fprintln(os.Stderr, "naut run: checkout: the signing key was made new although sealed runs exist (checkout.key was deleted or lost): records sealed before still verify against their own key, but a key fingerprint written down earlier is no longer the controller's")
 				}
 				// a force does not survive the controller: one the file still
 				// says stands belonged to the process before
 				if n, err := st.InterruptStanding(); err != nil {
-					fmt.Fprintf(os.Stderr, "naut run: checkout: %v\n", err)
+					fprintf(os.Stderr, "naut run: checkout: %v\n", err)
 				} else if n > 0 {
-					fmt.Fprintf(os.Stderr, "naut run: checkout: %d force(s) the last run left standing were recorded as interrupted\n", n)
+					fprintf(os.Stderr, "naut run: checkout: %d force(s) the last run left standing were recorded as interrupted\n", n)
 				}
 			}
 		}
@@ -726,9 +738,9 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	if j != nil {
 		sopts.Audit = j
 		// The journal's copy in Postgres (audit.sink: postgres, #709 PR 9).
-		copier, stop, gate, err := startAuditCopy(ctx, proj, j, os.Getenv, os.Stderr)
+		copier, stop, gate, err := startAuditCopy(ctx, proj, j, runEnv, os.Stderr)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "audit:", err)
+			fprintln(os.Stderr, "audit:", err)
 			j.Close()
 			return 1
 		}
@@ -750,7 +762,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		if wb.g != nil {
 			go wb.Run(ctx)
 		} else if proj.WriteBack == project.WriteBackCommit {
-			fmt.Fprintln(os.Stderr, "naut run: parameters.writeBack is commit, but this controller does not run from a git checkout: tuned values are offered as a patch at GET /api/parameters/patch")
+			fprintln(os.Stderr, "naut run: parameters.writeBack is commit, but this controller does not run from a git checkout: tuned values are offered as a patch at GET /api/parameters/patch")
 		}
 	}
 	sopts.Push = pushOptions(proj, alarmStateDir, proj.Runtime.Coordinator != nil, os.Stderr)
@@ -770,7 +782,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	go srv.Run(ctx)
 	sayOIDC(ctx, oidcClient, srv, tlsSrc != nil, apiLn.Addr().String(), os.Stderr)
 	// naut run alone renews a self-signed certificate, daily while it runs.
-	go keepSelfSignedFresh(ctx, tlsRun, dir, os.Getenv, time.Now, tlsRun.say)
+	go keepSelfSignedFresh(ctx, tlsRun, dir, runEnv, time.Now, tlsRun.say)
 
 	sparkplugUp := false
 	if spNode != nil {
@@ -790,7 +802,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 			sparkplugUp = true
 		default:
 			if err := spNode.Start(ctx); err != nil {
-				fmt.Fprintln(os.Stderr, "sparkplug:", err, "(continuing without it)")
+				fprintln(os.Stderr, "sparkplug:", err, "(continuing without it)")
 			} else {
 				defer spNode.Stop()
 				sparkplugUp = true
@@ -807,7 +819,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 			opc.SetIdentity(id)
 		}
 		if err := opc.Start(ctx); err != nil {
-			fmt.Fprintln(os.Stderr, "opcua:", err, "(continuing without it)")
+			fprintln(os.Stderr, "opcua:", err, "(continuing without it)")
 		} else {
 			defer opc.Stop()
 		}
@@ -826,36 +838,38 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		// run` started again meanwhile still gets its port (nautilus#423,
 		// #599). The deferred close above is only for an early return.
 		go func() {
-			if err := apiHTTPServer(srv.Handler()).Serve(ln); err != nil && ctx.Err() == nil {
-				fmt.Fprintln(os.Stderr, "tag api:", err)
+			if err := apiHTTPServer(simHandler(srv.Handler())).Serve(ln); err != nil && ctx.Err() == nil {
+				fprintln(os.Stderr, "tag api:", err)
 			}
 		}()
 	}
 
-	banner := "nautilus · " + proj.Name
+	// One string for each part that may start a line (wrapBanner).
+	banner := []string{"nautilus · " + quotedInSim(proj.Name)}
 	if label != "" {
-		banner += " (" + label + ")"
+		banner[0] += " (" + label + ")"
 	}
 	if apiUp {
-		suffix := hmiBannerSuffix(proj, addr, builtHMI, os.Stderr)
+		tagAPI := hmiBanner(proj, addr, builtHMI, os.Stderr)
 		if tlsSrc != nil {
-			suffix = strings.Replace(suffix, "tag API on http://", "tag API on https://", 1)
+			tagAPI = strings.Replace(tagAPI, "tag API on http://", "tag API on https://", 1)
 		}
-		banner += suffix
+		banner = append(banner, tagAPI)
 		warnStaleHMI("naut run", fsys, proj, os.Stderr)
 	}
 	if sparkplugUp {
 		if el != nil {
-			banner += " — sparkplug on the leader"
+			banner = append(banner, "sparkplug on the leader")
 		} else {
-			banner += " — sparkplug up"
+			banner = append(banner, "sparkplug up")
 		}
 	}
 	if opc != nil && opc.Status().Listening {
-		banner += " — opc ua on " + opc.URL()
+		on := "opc ua on " + opc.URL()
 		if st := opc.Status(); st.AnonymousWrites && len(st.Writable) > 0 {
-			banner += " (anonymous writes on)"
+			on += " (anonymous writes on)"
 		}
+		banner = append(banner, on)
 	}
 	if alarms != nil {
 		// The project's alarms: naut's own (nautilus.*) are not ones its
@@ -866,16 +880,19 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 				n++
 			}
 		}
-		banner += " — " + plural(n, "alarm")
+		banner = append(banner, plural(n, "alarm"))
 	}
 	if proj.Runtime.Retain != nil {
-		banner += " — retain: " + proj.Runtime.Retain.Kind()
+		banner = append(banner, "retain: "+proj.Runtime.Retain.Kind())
 	}
 	if el != nil {
-		banner += " — redundancy: " + el.Status().Mode
+		banner = append(banner, "redundancy: "+el.Status().Mode)
 	}
-	banner += schedBannerSuffix(settledSched(rt, 500*time.Millisecond))
-	fmt.Println(wrapBanner(banner+" — Ctrl+C to stop", consoleWidth(os.Stdout)))
+	banner = append(banner, simBanner(addr, apiUp)...)
+	banner = append(banner, schedBanner(settledSched(rt, 500*time.Millisecond))...)
+	banner = append(banner, "Ctrl+C to stop")
+	flushPlain()
+	fmt.Println(wrapBanner(banner, consoleWidth(os.Stdout)))
 	// READY=1 once a scan has completed or, as a replica, once the elector
 	// has decided this one is a standby, which does not scan. A pair
 	// member is a voter too, and must stay up with no leader to vote for
@@ -904,7 +921,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	select {
 	case <-runDone:
 	case <-time.After(runStopTimeout):
-		fmt.Fprintf(os.Stderr, "naut run: the scan loop did not stop within %s; exiting without its last retain save\n", runStopTimeout)
+		fprintf(os.Stderr, "naut run: the scan loop did not stop within %s; exiting without its last retain save\n", runStopTimeout)
 	}
 	return exit
 }
@@ -923,7 +940,7 @@ func awaitStop(ctx context.Context, restart <-chan struct{}, stop func(), stderr
 	case <-ctx.Done():
 		return 0
 	case <-restart:
-		fmt.Fprintln(stderr, "naut run: restarting to take the operator-intent log's newer history (the supervisor starts naut again)")
+		fprintln(stderr, "naut run: restarting to take the operator-intent log's newer history (the supervisor starts naut again)")
 		stop()
 		return exitRestart
 	}
@@ -947,9 +964,9 @@ func bindAPI(addr, dir string, redundant bool) (net.Listener, string, error) {
 	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil && addrInUse(err) {
-		if dir != "" && os.Getenv("NAUTILUS_ADDR") == "" && !redundant {
+		if dir != "" && runEnv("NAUTILUS_ADDR") == "" && !redundant {
 			if alt, altLn := nextFreePort(addr); altLn != nil {
-				fmt.Fprintf(os.Stderr, "tag api: %s is in use (another naut run?), so this one is on %s\n", addr, alt)
+				fprintf(os.Stderr, "tag api: %s is in use (another naut run?), so this one is on %s\n", addr, alt)
 				return altLn, boundAddr(alt, altLn), nil
 			}
 		}
@@ -959,7 +976,7 @@ func bindAPI(addr, dir string, redundant bool) (net.Listener, string, error) {
 		return nil, addr, fmt.Errorf("tag api: %v: %s", err, why)
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "tag api: %v (continuing without it)\n", err)
+		fprintf(os.Stderr, "tag api: %v (continuing without it)\n", err)
 		return nil, addr, nil
 	}
 	// Name the port actually bound: with server.addr ":0" (or
@@ -1175,7 +1192,7 @@ func openAlarmContacts(proj *project.Project, dir string, getenv func(string) st
 	}
 	st, err := oncall.Open(sd)
 	if err != nil {
-		fmt.Fprintf(stderr, "naut run: alarms: %v: pages that need it fail until it is fixed\n", err)
+		fprintf(stderr, "naut run: alarms: %v: pages that need it fail until it is fixed\n", err)
 	}
 	proj.AlarmDirectory = st
 	// What naut alarms contacts check finds, said at every start: each
@@ -1184,7 +1201,7 @@ func openAlarmContacts(proj *project.Project, dir string, getenv func(string) st
 	// (no-contact), it does not stop a controller.
 	errs, _ := checkContacts(proj.Alarms, sd, true)
 	for _, e := range errs {
-		fmt.Fprintf(stderr, "naut run: warning: %s\n", e)
+		fprintf(stderr, "naut run: warning: %s\n", e)
 	}
 	return sd, nil
 }
@@ -1202,17 +1219,17 @@ func journalInsecureChannels(proj *project.Project, srv interface {
 	// NO_PROXY): TLS stays end to end through CONNECT, but an auditor
 	// should know the path. Its presence and host only, never credentials.
 	for _, p := range proj.Alarms.Channels.Proxied() {
-		fmt.Fprintf(os.Stderr, "naut run: alarms.channels.%s goes through the proxy %s\n", p.Kind, p.Host)
+		fprintf(os.Stderr, "naut run: alarms.channels.%s goes through the proxy %s\n", p.Kind, p.Host)
 		srv.RecordSystem("alarm.channel-proxy", p.Kind, map[string]any{"proxy": p.Host})
 	}
 	if o := proj.Alarms.Oncall; o.AckURL != "" && o.AckURLInsecure {
-		fmt.Fprintf(os.Stderr, "naut run: warning: alarms.oncall.ack-url-insecure: true: ack links cross the network in plaintext (%s)\n", o.AckURL)
+		fprintf(os.Stderr, "naut run: warning: alarms.oncall.ack-url-insecure: true: ack links cross the network in plaintext (%s)\n", o.AckURL)
 		srv.RecordSystem("alarm.ack-url-insecure", o.AckURL, map[string]any{
 			"reason": "alarms.oncall.ack-url-insecure: true: an ack link acknowledges as the person paged, and it is sent over http",
 		})
 	}
 	for _, k := range proj.Alarms.Channels.Insecure() {
-		fmt.Fprintf(os.Stderr, "naut run: warning: alarms.channels.%s has insecure: true: its server's certificate is not verified\n", k)
+		fprintf(os.Stderr, "naut run: warning: alarms.channels.%s has insecure: true: its server's certificate is not verified\n", k)
 		srv.RecordSystem("alarm.channel-insecure", k, map[string]any{
 			"reason": "alarms.channels." + k + ".insecure: true: the server's certificate is not verified, and with no credential to send it may run in plaintext",
 		})
@@ -1234,7 +1251,7 @@ func startAlarms(proj *project.Project, rt *runtime.Runtime, sys ...project.Syst
 	return alarms, nil
 }
 
-// hmiBannerSuffix decides what runProject's banner says about the
+// hmiBanner decides what runProject's banner says about the
 // HMI/dashboard, printing a one-line warning to stderr when server.hmi is
 // configured but not built yet. Split out of runProject (which blocks on
 // Ctrl+C, so it isn't a convenient thing to unit test directly) so this
@@ -1255,25 +1272,25 @@ func boundAddr(configured string, ln net.Listener) string {
 	return net.JoinHostPort(host, port)
 }
 
-func hmiBannerSuffix(proj *project.Project, addr, built string, stderr io.Writer) string {
+func hmiBanner(proj *project.Project, addr, built string, stderr io.Writer) string {
 	switch {
 	case built != "":
-		return " — " + built + " + tag API on http://" + addr
+		return built + " + tag API on http://" + addr
 	case proj.HMIDir != "" && proj.HMIMissing:
 		// project.Load already left Server.HMI nil for this — the
 		// built-in dashboard has "/", exactly as if server.hmi were
 		// unset — but a dev who set server.hmi and expects to see their
 		// own HMI deserves to know why they're not.
-		fmt.Fprintf(stderr,
+		fprintf(stderr,
 			"naut run: server.hmi: %s is not built yet — serving the "+
 				"built-in dashboard instead; run the HMI's own build "+
 				"(npm run build in %s) and restart to serve it\n",
 			proj.HMIDir, project.HMIBuildHint(proj.HMIDir))
-		return " — dashboard + tag API on http://" + addr
+		return "dashboard + tag API on http://" + addr
 	case proj.HMIDir != "" && proj.HMIApp == "" && proj.Server.HMINotice == "": // an app naut builds and could not is not there
-		return " — hmi (" + proj.HMIDir + ") + tag API on http://" + addr
+		return "hmi (" + quotedInSim(proj.HMIDir) + ") + tag API on http://" + addr
 	default:
-		return " — dashboard + tag API on http://" + addr
+		return "dashboard + tag API on http://" + addr
 	}
 }
 
@@ -1290,7 +1307,7 @@ func warnStaleHMI(cmd string, fsys fs.FS, proj *project.Project, w io.Writer) {
 		return
 	}
 	hint := project.HMIBuildHint(proj.HMIDir)
-	fmt.Fprintf(w, "%s: server.hmi: %s is older than %s — the HMI shows the last build; "+
+	fprintf(w, "%s: server.hmi: %s is older than %s — the HMI shows the last build; "+
 		"run npm run build in %s (or npm run dev there while editing)\n", cmd, proj.HMIDir, src, hint)
 }
 
@@ -1339,18 +1356,37 @@ func selfAddr(addr string) string {
 func runRun(args []string) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	manifest := fs.String("m", "", manifestFlagUsage)
+	simOnly := fs.Bool("sim-only", false, "touch nothing real, whatever the project says: its drivers are simulated, its peers, servers and senders are off, nothing outside its directory is read and nothing in it is written. Takes one directory, the one with the manifest. What the project asks for and does not get is listed")
+	stateDir := fs.String("state-dir", "", "with --sim-only: where to keep the retained values, the audit journal, the users and the notes (default: a temporary directory, removed at the end)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if late := lateSimOnly(fs.Args()); late != "" {
-		fmt.Fprintf(os.Stderr, "naut run: %s after the path has no effect; nothing was started\n", late)
+		fprintf(os.Stderr, "naut run: %s after the path has no effect; nothing was started\n", late)
 		return 2
 	}
 	dir := "."
 	if fs.NArg() > 0 {
 		dir = fs.Arg(0)
 	}
-	return runProject(os.DirFS(dir), *manifest, "", dir)
+	switch {
+	case *simOnly:
+		end, err := plainOutput()
+		if err != nil {
+			fprintln(os.Stderr, "naut run: --sim-only cannot start:", err)
+			return 2
+		}
+		defer end()
+		code, done, ok := enterSimRun(fs, *manifest, *stateDir)
+		if !ok {
+			return code
+		}
+		defer done()
+	case *stateDir != "":
+		fprintln(os.Stderr, "naut run: --state-dir goes with --sim-only; a project's own state is where its manifest says (retain.file, audit.path, auth.state-dir)")
+		return 2
+	}
+	return runProject(project.DirFS(dir), *manifest, "", dir)
 }
 
 // historyMarker is the archive entry holding a built binary's captured git
@@ -1363,7 +1399,13 @@ const historyMarker = ".history"
 // the archive entry a `naut build` embedded, or a live git capture of
 // the checkout `naut run` was pointed at. The work happens once, on
 // first use — GET /api/program/history triggers it, startup never waits.
+//
+// In sim-only there is none: git is not run, and a file with the archive's
+// name in the project is the project's word about itself.
 func loadHistory(fsys fs.FS, dir string) func() *server.ProgramHistory {
+	if project.SimOnly() {
+		return func() *server.ProgramHistory { return nil }
+	}
 	return sync.OnceValue(func() *server.ProgramHistory {
 		if raw, err := fs.ReadFile(fsys, historyMarker); err == nil {
 			var h server.ProgramHistory
@@ -1377,7 +1419,7 @@ func loadHistory(fsys fs.FS, dir string) func() *server.ProgramHistory {
 		}
 		h, err := vcs.Capture(dir, vcs.DefaultDepth)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "program history:", err, "(continuing without it)")
+			fprintln(os.Stderr, "program history:", err, "(continuing without it)")
 			return nil
 		}
 		return h // nil when dir isn't a git checkout — an empty history
@@ -1417,7 +1459,7 @@ func runBuild(args []string) int {
 	if *runner != "" {
 		t, err := checkRuntime(*runner)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "naut build: -runtime:", err)
+			fprintln(os.Stderr, "naut build: -runtime:", err)
 			return 1
 		}
 		target = t
@@ -1426,11 +1468,11 @@ func runBuild(args []string) int {
 	// The project must load AND compile before it ships.
 	proj, err := project.Load(os.DirFS(dir), *manifest)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "naut build:", err)
+		fprintln(os.Stderr, "naut build:", err)
 		return 1
 	}
 	if _, err := runtime.New(proj.Runtime); err != nil {
-		fmt.Fprintln(os.Stderr, "naut build: compile:", err)
+		fprintln(os.Stderr, "naut build: compile:", err)
 		return 1
 	}
 	// server.hmi naming a directory that hasn't been built yet is not a
@@ -1444,7 +1486,7 @@ func runBuild(args []string) int {
 	// A path that exists but isn't a directory, or one that escapes the
 	// project, is already a hard error out of project.Load, above.
 	if proj.HMIMissing {
-		fmt.Fprintf(os.Stderr,
+		fprintf(os.Stderr,
 			"naut build: server.hmi: %s is not built yet — the binary will serve "+
 				"the built-in dashboard; run the HMI's own build (npm run build in "+
 				"%s) and rebuild to embed it\n",
@@ -1453,10 +1495,10 @@ func runBuild(args []string) int {
 	warnStaleHMI("naut build", os.DirFS(dir), proj, os.Stderr)
 	if refused, err := finishedLinksOut(proj, dir); err != nil || len(refused) > 0 {
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "naut build:", err)
+			fprintln(os.Stderr, "naut build:", err)
 		}
 		for _, msg := range refused {
-			fmt.Fprintln(os.Stderr, "naut build:", msg)
+			fprintln(os.Stderr, "naut build:", msg)
 		}
 		return 1
 	}
@@ -1467,7 +1509,7 @@ func runBuild(args []string) int {
 	if src := hmiSource(proj); src != "" {
 		res, err := buildHMI(proj, dir)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "naut build: hmi: %s didn't build:\n", src)
+			fprintf(os.Stderr, "naut build: hmi: %s didn't build:\n", src)
 			printBuildError(os.Stderr, "  ", err)
 			return 1
 		}
@@ -1484,7 +1526,7 @@ func runBuild(args []string) int {
 	if self == "" {
 		var err error
 		if self, err = os.Executable(); err != nil {
-			fmt.Fprintln(os.Stderr, "naut build:", err)
+			fprintln(os.Stderr, "naut build:", err)
 			return 1
 		}
 	}
@@ -1495,7 +1537,7 @@ func runBuild(args []string) int {
 	history, note := captureHistory(dir)
 	archiveBytes, err := emitBinary(self, dir, name, *manifest, history, hmiFiles)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "naut build:", err)
+		fprintln(os.Stderr, "naut build:", err)
 		return 1
 	}
 	if target != "" {
@@ -1503,7 +1545,7 @@ func runBuild(args []string) int {
 	}
 	fmt.Printf("built %s — a self-contained controller (run it like any binary; NAUTILUS_ADDR/NAUTILUS_TOKEN apply)%s\n", name, note)
 	if archiveBytes > embedSizeWarning {
-		fmt.Fprintf(os.Stderr,
+		fprintf(os.Stderr,
 			"naut build: warning: the embedded project is %.1f MB (over the %d MB comfort threshold) — "+
 				"if server.hmi is set, check its build didn't drag in a dependency tree (node_modules etc. "+
 				"should already be excluded; a stray copy elsewhere in the project would not be)\n",
@@ -1568,7 +1610,7 @@ const embedSizeWarning = 50 * 1024 * 1024
 func captureHistory(dir string) ([]byte, string) {
 	h, err := vcs.Capture(dir, vcs.DefaultDepth)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "naut build: program history:", err, "(continuing without it)")
+		fprintln(os.Stderr, "naut build: program history:", err, "(continuing without it)")
 		return nil, ""
 	}
 	if h == nil {
@@ -1728,32 +1770,46 @@ func withAuth(sopts *server.Options, pol *auth.Policy, getenv func(string) strin
 
 // serviceTokenSecrets reads each service token's secret from
 // NAUTILUS_TOKEN_<NAME>. A missing one is an error naming the variable
-// (never a value), and so is a secret that is NAUTILUS_TOKEN's or another
-// token's: a request presenting it would be two principals.
+// (never a value).
 func serviceTokenSecrets(names []string, authToken string, getenv func(string) string) (map[string]string, error) {
-	out := map[string]string{}
+	out, missing, err := readServiceTokens(names, authToken, getenv)
+	if err != nil {
+		return nil, err
+	}
+	if len(missing) > 0 {
+		for i, name := range missing {
+			missing[i] = serviceTokenEnv(name)
+		}
+		return nil, fmt.Errorf("service tokens without a secret: set %s", strings.Join(missing, ", "))
+	}
+	return out, nil
+}
+
+func serviceTokenEnv(name string) string { return "NAUTILUS_TOKEN_" + strings.ToUpper(name) }
+
+// readServiceTokens is the secrets that are set, and the names of the tokens
+// that have none. A secret that is NAUTILUS_TOKEN's or another token's is an
+// error: a request presenting it would be two principals.
+func readServiceTokens(names []string, authToken string, getenv func(string) string) (out map[string]string, missing []string, err error) {
+	out = map[string]string{}
 	seen := map[string]string{}
 	if authToken != "" {
 		seen[authToken] = "NAUTILUS_TOKEN"
 	}
-	var missing []string
 	for _, name := range names {
-		env := "NAUTILUS_TOKEN_" + strings.ToUpper(name)
+		env := serviceTokenEnv(name)
 		secret := getenv(env)
 		if secret == "" {
-			missing = append(missing, env)
+			missing = append(missing, name)
 			continue
 		}
 		if other, dup := seen[secret]; dup {
-			return nil, fmt.Errorf("%s is the same secret as %s: give each token its own", env, other)
+			return nil, nil, fmt.Errorf("%s is the same secret as %s: give each token its own", env, other)
 		}
 		seen[secret] = env
 		out[name] = secret
 	}
-	if len(missing) > 0 {
-		return nil, fmt.Errorf("service tokens without a secret: set %s", strings.Join(missing, ", "))
-	}
-	return out, nil
+	return out, missing, nil
 }
 
 // openAudit opens the audit journal the manifest's audit: section places
@@ -1764,13 +1820,13 @@ func openAudit(proj *project.Project, stderr io.Writer) (*audit.FileJournal, err
 	dir, keep := proj.AuditJournal()
 	j, err := audit.OpenFile(dir, audit.FileOptions{Keep: keep})
 	if err != nil {
-		fmt.Fprintf(stderr, "audit: ERROR: %v: actions are allowed but journalled in memory only, lost on restart (set audit.path in nautilus.yaml to a writable directory)\n", err)
+		fprintf(stderr, "audit: ERROR: %v: actions are allowed but journalled in memory only, lost on restart (set audit.path in nautilus.yaml to a writable directory)\n", err)
 		return nil, err
 	}
 	// The retention in force, journalled at every open: every prune names
 	// it, and verify --anchor checks each prune against it (#709 PR 9b).
 	if _, err := j.RecordRetention(processUser()); err != nil {
-		fmt.Fprintf(stderr, "audit: recording the retention: %v\n", err)
+		fprintf(stderr, "audit: recording the retention: %v\n", err)
 	}
 	return j, nil
 }
@@ -1799,7 +1855,7 @@ func pruneAuditWith(ctx context.Context, j *audit.FileJournal, gate func(context
 		// failed at open is tried again, and nothing is pruned without it.
 		if j.RetentionSeq() == 0 {
 			if _, err := j.RecordRetention(processUser()); err != nil {
-				fmt.Fprintf(stderr, "audit: prune skipped: the retention could not be journalled: %v\n", err)
+				fprintf(stderr, "audit: prune skipped: the retention could not be journalled: %v\n", err)
 				select {
 				case <-ctx.Done():
 					return
@@ -1819,7 +1875,7 @@ func pruneAuditWith(ctx context.Context, j *audit.FileJournal, gate func(context
 			}
 		}
 		if _, err := prune(); err != nil {
-			fmt.Fprintf(stderr, "audit: prune: %v\n", err)
+			fprintf(stderr, "audit: prune: %v\n", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -2016,7 +2072,7 @@ func emitBinary(self, dir, out, manifest string, history []byte, hmi map[string]
 		}
 		// Shared code linked in ships, and whoever builds is told.
 		if outside != "" {
-			fmt.Fprintf(os.Stderr, "naut build: packing %q, a link to %q outside the project\n", rel, outside)
+			fprintf(os.Stderr, "naut build: packing %q, a link to %q outside the project\n", rel, outside)
 		}
 		w, err := zw.Create(rel)
 		if err != nil {
@@ -2134,10 +2190,10 @@ func builtArgs(args []string, name string, stdout, stderr io.Writer) (code int, 
 		fmt.Fprint(stdout, builtUsage(name))
 		return 0, true
 	case args[0] == "version" || args[0] == "-v" || args[0] == "--version" || args[0] == "-version":
-		fmt.Fprintln(stdout, "nautilus", lsp.Version)
+		fprintln(stdout, "nautilus", lsp.Version)
 		return 0, true
 	}
-	fmt.Fprintf(stderr, "%s: unknown argument %q: a built controller takes none (it starts with none; %s version prints its version, %s --help how it is configured)\n", name, args[0], name, name)
+	fprintf(stderr, "%s: unknown argument %q: a built controller takes none (it starts with none; %s version prints its version, %s --help how it is configured)\n", name, args[0], name, name)
 	return 2, true
 }
 
@@ -2231,11 +2287,11 @@ func schedPending(s runtime.SchedStats) bool {
 	return (len(s.CPUs) > 0 || s.Priority > 0) && !s.Applied && s.Error == ""
 }
 
-// schedBannerSuffix says, on the banner, which tasks did not get the CPU or
+// schedBanner says, on the banner, which tasks did not get the CPU or
 // real-time priority they asked for: a refusal is in the log and the task's
 // scan.sched too, but a controller meant to run real-time that silently
 // does not is the kind of wrong to say at start (#836).
-func schedBannerSuffix(s runtime.ScanStats) string {
+func schedBanner(s runtime.ScanStats) (parts []string) {
 	var realtime, pin []string
 	note := func(name string, sc runtime.SchedStats) {
 		switch {
@@ -2248,25 +2304,24 @@ func schedBannerSuffix(s runtime.ScanStats) string {
 	}
 	note(runtime.MainTaskName, s.Sched)
 	for _, t := range s.Tasks {
-		note(t.Name, t.Sched)
+		note(quotedInSim(t.Name), t.Sched)
 	}
-	out := ""
 	if len(realtime) > 0 {
-		out += " — REAL-TIME REFUSED for " + strings.Join(realtime, ", ")
+		parts = append(parts, "REAL-TIME REFUSED for "+strings.Join(realtime, ", "))
 	}
 	if len(pin) > 0 {
-		out += " — CPU PIN FAILED for " + strings.Join(pin, ", ")
+		parts = append(parts, "CPU PIN FAILED for "+strings.Join(pin, ", "))
 	}
-	if out != "" {
-		out += " (see the log)"
+	if n := len(parts); n > 0 {
+		parts[n-1] += " (see the log)"
 	}
 	// The runtime raised GOMAXPROCS for a task at a priority on a box with
 	// few cores (#830); an operator who set it, or a box with cores to
 	// spare, sees nothing here.
 	if s.Procs.RaisedFrom > 0 {
-		out += fmt.Sprintf(" — GOMAXPROCS %d (raised from %d: a task requests a real-time priority)", s.Procs.Value, s.Procs.RaisedFrom)
+		parts = append(parts, fmt.Sprintf("GOMAXPROCS %d (raised from %d: a task requests a real-time priority)", s.Procs.Value, s.Procs.RaisedFrom))
 	}
-	return out
+	return parts
 }
 
 // pairServiceLevel is the OPC UA ServiceLevel (Part 4 §6.6.2.4.5.2) a pair
@@ -2345,12 +2400,12 @@ func startFloatingIP(proj *project.Project, g interface{ IsLeader() bool }, ops 
 		return nil
 	}
 	if _, off := ops.(floatip.System); off && goruntime.GOOS != "linux" {
-		fmt.Fprintln(os.Stderr, "naut run: redundancy.floating-ip needs Linux; the address is not held on this system")
+		fprintln(os.Stderr, "naut run: redundancy.floating-ip needs Linux; the address is not held on this system")
 		return nil
 	}
 	fc, err := floatip.Parse(proj.Redundancy.FloatingIP.Address, proj.Redundancy.FloatingIP.Interface)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "naut run: redundancy.floating-ip:", err)
+		fprintln(os.Stderr, "naut run: redundancy.floating-ip:", err)
 		return nil
 	}
 	h := floatip.New(fc, ops)

@@ -46,16 +46,16 @@ func startAuditCopy(ctx context.Context, proj *project.Project, j *audit.FileJou
 	t.OnChange = func(st audit.CopyStatus) {
 		switch st.State {
 		case audit.CopyCurrent:
-			fmt.Fprintf(stderr, "audit: the copy in Postgres is current (seq %d)\n", st.Copied)
+			fprintf(stderr, "audit: the copy in Postgres is current (seq %d)\n", st.Copied)
 		case audit.CopyBehind:
 			if st.LastError != "" {
-				fmt.Fprintf(stderr, "audit: the copy in Postgres is behind (seq %d of %d): %s; it catches up from the journal's files\n", st.Copied, st.Head, st.LastError)
+				fprintf(stderr, "audit: the copy in Postgres is behind (seq %d of %d): %s; it catches up from the journal's files\n", st.Copied, st.Head, st.LastError)
 			}
 		case audit.CopyStopped:
-			fmt.Fprintf(stderr, "audit: ERROR: %s\n", st.LastError)
+			fprintf(stderr, "audit: ERROR: %s\n", st.LastError)
 		}
 	}
-	fmt.Fprintf(stderr, "audit: copying the journal to Postgres as controller %q\n", name)
+	fprintf(stderr, "audit: copying the journal to Postgres as controller %q\n", name)
 	// Its own context: stop may run on an early return, before the
 	// signal that ends ctx.
 	rctx, cancel := context.WithCancel(ctx)
@@ -72,7 +72,7 @@ func startAuditCopy(ctx context.Context, proj *project.Project, j *audit.FileJou
 		defer cancel()
 		t.Step(dctx)
 		if err := t.AnchorNow(dctx, audit.AnchorStop); err != nil {
-			fmt.Fprintf(stderr, "audit: the stop anchor was not written: %v\n", err)
+			fprintf(stderr, "audit: the stop anchor was not written: %v\n", err)
 		}
 		store.Close()
 	}
@@ -115,12 +115,12 @@ func checkCopyRole(ctx context.Context, store *auditpg.Store, t *audit.Tailer, s
 			if !c.Protected {
 				msg := fmt.Sprintf("anchor not protected: it proves nothing against someone with role %q (%s); run naut audit pg-schema --role %s", role, c.Why, role)
 				t.SetUnprotected(msg)
-				fmt.Fprintf(stderr, "audit: WARNING: %s\n", msg)
+				fprintf(stderr, "audit: WARNING: %s\n", msg)
 			}
 			return
 		}
 		if ctx.Err() == nil {
-			fmt.Fprintf(stderr, "audit: checking the copy's database role: %v (retried)\n", err)
+			fprintf(stderr, "audit: checking the copy's database role: %v (retried)\n", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -155,7 +155,7 @@ func waitToPrune(ctx context.Context, gate func(context.Context) gateAnswer, use
 		a := gate(ctx)
 		if !a.lowered || a.anchored {
 			if said {
-				fmt.Fprintln(stderr, "audit: the lowered retention is anchored; pruning")
+				fprintln(stderr, "audit: the lowered retention is anchored; pruning")
 			}
 			return true, false
 		}
@@ -165,14 +165,14 @@ func waitToPrune(ctx context.Context, gate func(context.Context) gateAnswer, use
 			if err != nil {
 				why = "the disk's use cannot be read (" + err.Error() + ")"
 			}
-			fmt.Fprintf(stderr, "audit: WARNING: pruning by a LOWERED retention that is not anchored in Postgres yet, because %s: the prune is journalled unanchored and naut audit verify --anchor reports it as an UNANCHORED LOWERING\n", why)
+			fprintf(stderr, "audit: WARNING: pruning by a LOWERED retention that is not anchored in Postgres yet, because %s: the prune is journalled unanchored and naut audit verify --anchor reports it as an UNANCHORED LOWERING\n", why)
 			return true, true
 		}
 		if !said {
 			if a.unknown {
-				fmt.Fprintln(stderr, "audit: Postgres cannot say which retention it anchored last: the prune waits until it anchors this run's (files are kept meanwhile)")
+				fprintln(stderr, "audit: Postgres cannot say which retention it anchored last: the prune waits until it anchors this run's (files are kept meanwhile)")
 			} else {
-				fmt.Fprintln(stderr, "audit: the retention was lowered: the prune waits until Postgres anchors the lowering (files are kept meanwhile)")
+				fprintln(stderr, "audit: the retention was lowered: the prune waits until Postgres anchors the lowering (files are kept meanwhile)")
 			}
 			said = true
 		}

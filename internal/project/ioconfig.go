@@ -215,6 +215,9 @@ var ErrIOStale = errors.New("the I/O configuration that runs has changed since t
 // NewIOConfig reads the manifest p was loaded from (fsys, manifest) as the
 // boot configuration. rt is the runtime built from p.
 func NewIOConfig(p *Project, rt IORuntime, fsys fs.FS, manifest string) (*IOConfig, error) {
+	if SimOnly() {
+		return nil, errSimLiveIO
+	}
 	m, err := ReadManifest(fsys, manifest)
 	if err != nil {
 		return nil, err

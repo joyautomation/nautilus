@@ -19,8 +19,8 @@ import (
 func TestHMIBannerSuffixNoHMIConfigured(t *testing.T) {
 	var stderr bytes.Buffer
 	proj := &project.Project{}
-	suffix := hmiBannerSuffix(proj, "localhost:8080", "", &stderr)
-	if suffix != " — dashboard + tag API on http://localhost:8080" {
+	suffix := hmiBanner(proj, "localhost:8080", "", &stderr)
+	if suffix != "dashboard + tag API on http://localhost:8080" {
 		t.Fatalf("suffix = %q", suffix)
 	}
 	if stderr.Len() != 0 {
@@ -33,8 +33,8 @@ func TestHMIBannerSuffixNoHMIConfigured(t *testing.T) {
 func TestHMIBannerSuffixHMIPresent(t *testing.T) {
 	var stderr bytes.Buffer
 	proj := &project.Project{HMIDir: "hmi/build"}
-	suffix := hmiBannerSuffix(proj, "localhost:8080", "", &stderr)
-	if suffix != " — hmi (hmi/build) + tag API on http://localhost:8080" {
+	suffix := hmiBanner(proj, "localhost:8080", "", &stderr)
+	if suffix != "hmi (hmi/build) + tag API on http://localhost:8080" {
 		t.Fatalf("suffix = %q", suffix)
 	}
 	if stderr.Len() != 0 {
@@ -47,7 +47,7 @@ func TestHMIBannerSuffixHMIPresent(t *testing.T) {
 func TestHMIBannerSuffixOwnBuildFailed(t *testing.T) {
 	var stderr bytes.Buffer
 	proj := &project.Project{HMIDir: "hmi", HMIApp: "hmi"}
-	if suffix := hmiBannerSuffix(proj, "localhost:8080", "", &stderr); suffix != " — dashboard + tag API on http://localhost:8080" {
+	if suffix := hmiBanner(proj, "localhost:8080", "", &stderr); suffix != "dashboard + tag API on http://localhost:8080" {
 		t.Fatalf("suffix = %q", suffix)
 	}
 	if stderr.Len() != 0 {
@@ -60,7 +60,7 @@ func TestHMIBannerSuffixRefused(t *testing.T) {
 	var stderr bytes.Buffer
 	proj := &project.Project{HMIDir: "build"}
 	proj.Server.HMINotice = "not shown"
-	if suffix := hmiBannerSuffix(proj, "localhost:8080", "", &stderr); suffix != " — dashboard + tag API on http://localhost:8080" {
+	if suffix := hmiBanner(proj, "localhost:8080", "", &stderr); suffix != "dashboard + tag API on http://localhost:8080" {
 		t.Fatalf("suffix = %q", suffix)
 	}
 }
@@ -71,8 +71,8 @@ func TestHMIBannerSuffixRefused(t *testing.T) {
 func TestHMIBannerSuffixHMIMissingWarns(t *testing.T) {
 	var stderr bytes.Buffer
 	proj := &project.Project{HMIDir: "hmi/build", HMIMissing: true}
-	suffix := hmiBannerSuffix(proj, "localhost:8080", "", &stderr)
-	if suffix != " — dashboard + tag API on http://localhost:8080" {
+	suffix := hmiBanner(proj, "localhost:8080", "", &stderr)
+	if suffix != "dashboard + tag API on http://localhost:8080" {
 		t.Fatalf("suffix = %q, want the dashboard suffix (the built-in dashboard keeps \"/\")", suffix)
 	}
 	warning := stderr.String()

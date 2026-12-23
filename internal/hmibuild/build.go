@@ -87,6 +87,12 @@ type Options struct {
 	// Shared are directories (absolute) outside the project whose files an
 	// OwnFiles build may use too. A Confined build has none.
 	Shared []string
+	// Packs says where naut's own packages are unpacked when the user's cache
+	// directory cannot have them. It is asked only then. Nil is the system's
+	// temporary directory for a user without a cache directory, and an error
+	// for one whose cache directory cannot be written. The first build of the
+	// process decides.
+	Packs func() (string, error)
 }
 
 // Result is a built app: its files, by slash path from the app's root.
@@ -158,7 +164,7 @@ func Build(o Options) (*Result, error) {
 
 func build(o Options) (*Result, error) {
 	t0 := time.Now()
-	root, err := packRoot()
+	root, err := packRoot(o.Packs)
 	if err != nil {
 		return nil, err
 	}

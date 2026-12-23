@@ -59,7 +59,7 @@ func ackLinkKeyring(proj *project.Project, stateDir, peerToken string, stderr io
 		if len(peerToken) < minPeerToken {
 			// Every link carries a MAC under a key derived from the token,
 			// so anyone holding a page can test guesses at it offline.
-			fmt.Fprintf(stderr, "naut run: warning: NAUTILUS_PEER_TOKEN is %d characters: ack links let anyone who holds a page test guesses at it offline; use a random token of at least %d (naut redundancy new-pair makes one)\n", len(peerToken), minPeerToken)
+			fprintf(stderr, "naut run: warning: NAUTILUS_PEER_TOKEN is %d characters: ack links let anyone who holds a page test guesses at it offline; use a random token of at least %d (naut redundancy new-pair makes one)\n", len(peerToken), minPeerToken)
 		}
 		k, err := pairkey.Derive([]byte(peerToken), pairkey.AckLink)
 		if err != nil {
@@ -68,7 +68,7 @@ func ackLinkKeyring(proj *project.Project, stateDir, peerToken string, stderr io
 		return acklink.New(k)
 	}
 	if proj.Runtime.Coordinator != nil {
-		fmt.Fprintln(stderr, "naut run: warning: alarms.oncall.ack-url: this controller has no NAUTILUS_PEER_TOKEN, so its ack links are signed with its own key: a link it sends does not check on another replica after a takeover")
+		fprintln(stderr, "naut run: warning: alarms.oncall.ack-url: this controller has no NAUTILUS_PEER_TOKEN, so its ack links are signed with its own key: a link it sends does not check on another replica after a takeover")
 	}
 	if stateDir == "" {
 		return nil, errors.New("alarms.oncall.ack-url: the links' key lives in the controller's state directory, and this controller has none: set auth.state-dir, or run under systemd with StateDirectory=")

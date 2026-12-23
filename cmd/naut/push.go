@@ -57,7 +57,7 @@ func loadPushKey(stateDir, by string, generate bool, stderr io.Writer) (*webpush
 	if err != nil {
 		return nil, err
 	}
-	fmt.Fprintf(stderr, "naut run: push: made the VAPID key (%s) in %s\n", k.Fingerprint(), path)
+	fprintf(stderr, "naut run: push: made the VAPID key (%s) in %s\n", k.Fingerprint(), path)
 	return k, nil
 }
 
@@ -90,7 +90,7 @@ func pushOptions(proj *project.Project, stateDir string, paired bool, stderr io.
 	}
 	k, err := loadPushKey(stateDir, "naut run", !paired, stderr)
 	if err != nil {
-		fmt.Fprintf(stderr, "naut run: warning: push is off: %v\n", err)
+		fprintf(stderr, "naut run: warning: push is off: %v\n", err)
 		return nil
 	}
 	return &server.PushOptions{Key: k, Subject: proj.Alarms.Channels.Push.Subject, AllowHosts: proj.Alarms.Channels.Push.AllowHosts}

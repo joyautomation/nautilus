@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
@@ -22,6 +23,9 @@ import (
 
 const simArgsEnv = "NAUT_TEST_CHECK_ARGS"
 
+// simStreamsEnv has the child say on descriptor 3 whether its streams are filtered.
+const simStreamsEnv = "NAUT_TEST_SIM_STREAMS"
+
 // TestSimOnlyChild is naut check in a process of its own: sim-only is a
 // setting of the process that nothing turns back.
 func TestSimOnlyChild(t *testing.T) {
@@ -33,15 +37,14 @@ func TestSimOnlyChild(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &args); err != nil {
 		t.Fatal(err)
 	}
-	switch args[0] {
-	case "run":
-		os.Exit(runRun(args[1:]))
-	case "build":
-		os.Exit(runBuild(args[1:]))
-	case "hmi":
-		os.Exit(runHMI(args[1:]))
+	do := map[string]func([]string) int{"run": runRun, "build": runBuild, "hmi": runHMI, "users": runUsers, "check": runCheck}[args[0]]
+	realOut, realErr := os.Stdout, os.Stderr
+	code := do(args[1:])
+	if os.Getenv(simStreamsEnv) != "" {
+		on := os.Stdout != realOut && os.Stderr != realErr && len(plainStreams) == 2 && (args[0] != "check" || chk.out == io.Writer(os.Stdout))
+		fmt.Fprintf(os.NewFile(3, "probe"), "filtered %v\n", on)
 	}
-	os.Exit(runCheck(args[1:]))
+	os.Exit(code)
 }
 
 type simRun struct {
@@ -371,8 +374,15 @@ func TestSimOnlyFlag(t *testing.T) {
 		"disabled by the project": {[]string{"check", "--sim-only", "disabled"}, 1, "not a rule ID"},
 		"allowed by the project":  {[]string{"check", "--sim-only", "allowed"}, 1, "bacnet"},
 		"a driver unknown":        {[]string{"check", "--sim-only", "undecided"}, 1, "bacnet"},
-		"run has none":            {[]string{"run", "--sim-only", "gone"}, 2, "not defined"},
-		"run, after":              {[]string{"run", "gone", "--sim-only"}, 2, "after the path"},
+		"run, after":              {[]string{"run", "proj", "--sim-only"}, 2, "after the path"},
+		"run, state-dir after":    {[]string{"run", "--sim-only", "proj", "--state-dir", "s"}, 2, "after the path"},
+		"run, state-dir alone":    {[]string{"run", "--state-dir", "s", "proj"}, 2, "goes with --sim-only"},
+		"run, state in it":        {[]string{"run", "--sim-only", "--state-dir", "proj/s", "proj"}, 2, "is in the project"},
+		"run, a file":             {[]string{"run", "--sim-only", "proj/p.st"}, 2, "not a directory"},
+		"run, two directories":    {[]string{"run", "--sim-only", "proj", "undecided"}, 2, "one directory"},
+		"run, no manifest there":  {[]string{"run", "--sim-only", "proj/sub"}, 2, "no nautilus.yaml"},
+		"run, -m outside":         {[]string{"run", "--sim-only", "-m", "../undecided/nautilus.yaml", "proj"}, 2, "not in it"},
+		"run, a driver unknown":   {[]string{"run", "--sim-only", "undecided"}, 1, "bacnet"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
