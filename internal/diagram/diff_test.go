@@ -2,6 +2,8 @@ package diagram
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -141,6 +143,13 @@ func TestDiff(t *testing.T) {
 			[]string{"unit  changed [declarations]"}},
 		{"unit order", "f.ld", base + fb(pins), fb(pins) + base, []string{"unit P moved"}},
 
+		{"pragma", "p.ld", swap(base, "c : BOOL;", "c : BOOL; (* @logix constant: true *)"),
+			swap(base, "c : BOOL;", "c : BOOL; (* @logix constant: false *)"), []string{"unit P changed [pragmas]"}},
+		{"pragma moved to another name", "p.ld", swap(base, "c : BOOL;", "c : BOOL; (* @logix hidden: true *)"),
+			swap(base, "b : BOOL;", "b : BOOL; (* @logix hidden: true *)"), []string{"unit P changed [pragmas]"}},
+		{"other marks and strings are not pragmas", "p.ld", base + stUnit,
+			base + swap(stUnit, "// why", "(* @allow x/y: fine *) // (* @logix pre: t *)"), nil},
+
 		{"sfc same", "s.sfc", sfcProg(sfc0), sfcProg(sfc0), nil},
 		{"sfc step order is nothing", "s.sfc", sfcProg(sfc0), sfcProg(sA + sC + sB + tAB + tAC + tBA + act), nil},
 		{"sfc priority", "s.sfc", sfcProg(sfc0), sfcProg(sA + sB + sC + tAC + tAB + tBA + act), []string{"transition T1 moved"}},
@@ -255,5 +264,36 @@ func TestDiffSides(t *testing.T) {
 	res, code = Diff(DiffSource{File: "p.ld", Src: ld}, DiffSource{File: "d.fbd", Src: fbdProg("  x := a;")})
 	if code != 1 || res.Error == nil || res.Error.Code != "language_mismatch" {
 		t.Errorf("two languages: %d %+v", code, res)
+	}
+}
+
+// Each side reads the library blocks of its own project.
+func TestDiffLibraryPins(t *testing.T) {
+	project := func(file, src, lib string) DiffSource {
+		dir := t.TempDir()
+		for name, text := range map[string]string{"nautilus.yaml": "name: x\n", "lib.st": lib, file: src} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return DiffSource{File: file, Src: src, At: filepath.Join(dir, file)}
+	}
+	lib := func(in, out string) string {
+		return "FUNCTION_BLOCK Valve\nVAR_INPUT\n  " + in + "\nEND_VAR\nVAR_OUTPUT\n  " + out + "\nEND_VAR\nEND_FUNCTION_BLOCK\n"
+	}
+	two := lib("Open : BOOL;", "Opened : BOOL;")
+	more := lib("Open : BOOL;\n  Stop : BOOL;", "Opened : BOOL;\n  Fault : BOOL;")
+
+	fbd := fbdProg("  v : Valve(Open := a)\n  x := v.Opened;")
+	res, code := Diff(project("d.fbd", fbd, two), project("d.fbd", fbd, more))
+	if code != 0 || len(res.Items) != 1 || res.Items[0].Kind != "node" ||
+		!slices.Equal(res.Items[0].Fields, []string{"inputs", "outputs"}) {
+		t.Errorf("fbd: %d %+v", code, res)
+	}
+
+	ld := ldProg("  a : BOOL;\n  x : BOOL;", "  RUNG r\n    a v:Valve() ( x )")
+	res, code = Diff(project("p.ld", ld, two), project("p.ld", ld, lib("Start : BOOL;", "Opened : BOOL;")))
+	if code != 0 || len(res.Items) != 1 || !slices.Equal(res.Items[0].Fields, []string{"elements"}) {
+		t.Errorf("ld: %d %+v", code, res)
 	}
 }

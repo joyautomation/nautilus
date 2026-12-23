@@ -33,10 +33,12 @@ Usage:
                               {"schema":1,"lang":...,"changed":true,
                               "items":[{"kind":...,"key":...,"change":
                               "added|removed|changed|moved",...}]}.
-                              Variables, block pins, the order of rungs,
-                              transitions and statements, free comments and
-                              undrawn units are all reported; line numbers
-                              and pinned positions are not. "-" reads one
+                              Variables, the pins of the file's blocks and
+                              of blocks a diagram draws, the order of rungs,
+                              transitions and statements, free comments,
+                              @logix pragmas and undrawn units are
+                              reported; line numbers and pinned positions
+                              are not. "-" reads one
                               side from stdin. An empty side with no .ld,
                               .fbd or .sfc name (/dev/null) is a file that
                               does not exist there. Exit 0: compared (read

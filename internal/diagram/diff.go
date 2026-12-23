@@ -261,17 +261,25 @@ func readText(src, lang string) sourceText {
 		}
 	}
 	// The tokens of each unit, innermost first; nil is the file around them.
+	at := func(line int) (in *unit) {
+		for _, u := range units {
+			if line >= u.line && line <= u.end && (in == nil || u.line >= in.line) {
+				in = u
+			}
+		}
+		return in
+	}
+	pragmas := map[*unit][]string{}
+	for _, p := range logixPragmas(src) {
+		u := at(p.line)
+		pragmas[u] = append(pragmas[u], p.text)
+	}
 	own := map[*unit][]st.Token{}
 	for _, t := range st.Lex(strings.Join(lines, "\n")) {
 		if t.Type == st.TokenEOF {
 			continue
 		}
-		var in *unit
-		for _, u := range units {
-			if t.Line >= u.line && t.Line <= u.end && (in == nil || u.line >= in.line) {
-				in = u
-			}
-		}
+		in := at(t.Line)
 		own[in] = append(own[in], t)
 	}
 	var out sourceText
@@ -327,6 +335,9 @@ func readText(src, lang string) sourceText {
 			text = "body"
 		}
 		t := thing{id: strings.ToUpper(key), key: key, fields: map[string]string{text: strings.Join(rest, " ")}}
+		if p := pragmas[u]; len(p) > 0 {
+			t.fields["pragmas"] = strings.Join(p, "\n")
+		}
 		if u != nil {
 			t.group = "units"
 		}
@@ -335,6 +346,57 @@ func readText(src, lang string) sourceText {
 	read(nil)
 	for _, u := range units {
 		read(u)
+	}
+	return out
+}
+
+type pragma struct {
+	line int
+	text string
+}
+
+// logixPragmas are src's (* @logix ... *) comments: the one kind of comment
+// that changes what is written to a controller. Each is compared with the
+// name it stands by (on its line, else on the next), so one that moves to
+// another declaration is a change. A rung's verbatim pragma is the rung's.
+func logixPragmas(src string) []pragma {
+	var out []pragma
+	lines := stripComments(src)
+	name := func(line int) string {
+		for _, i := range []int{line - 1, line} {
+			if i < len(lines) {
+				if t := st.Lex(lines[i]); t[0].Type != st.TokenEOF {
+					return word(t[0])
+				}
+			}
+		}
+		return ""
+	}
+	line := 1
+	for i := 0; i < len(src); i++ {
+		switch c := src[i]; {
+		case c == '\n':
+			line++
+		case c == '\'' || c == '"':
+			end, _ := st.StringEnd(src, i)
+			i = max(i, end-1)
+		case strings.HasPrefix(src[i:], "//"):
+			for i+1 < len(src) && src[i+1] != '\n' {
+				i++
+			}
+		case st.BlockCommentOpens(src, i):
+			end, ok := st.BlockCommentEnd(src, i)
+			text := src[i+2 : end]
+			if ok {
+				text = text[:len(text)-2]
+			}
+			f := strings.Fields(text)
+			if len(f) > 1 && f[0] == "@logix" && f[1] != "verbatim" {
+				out = append(out, pragma{line, name(line) + " " + strings.Join(f, " ")})
+			}
+			line += strings.Count(src[i:end], "\n")
+			i = end - 1
+		}
 	}
 	return out
 }
@@ -431,8 +493,10 @@ func (d *differ) comments(base, head []string) {
 	d.compare("comment", things(base), things(head))
 }
 
-// elements is ladder elements in canonical form. A block's power pins and
-// an edge contact's instance name are derived, not written.
+// elements is ladder elements in canonical form. An edge contact's instance
+// name is derived from where the rung stands, not written. A block's power
+// pins stay: they come from its declaration, and the rung's power follows
+// them.
 func elements(v any) any {
 	switch x := v.(type) {
 	case []any:
@@ -444,7 +508,7 @@ func elements(v any) any {
 	case map[string]any:
 		out := map[string]any{}
 		for k, val := range x {
-			if k != "trig" && k != "powerIn" && k != "powerOut" {
+			if k != "trig" {
 				out[k] = elements(val)
 			}
 		}
@@ -530,8 +594,8 @@ func (d *differ) fbd(base, head map[string]any) {
 			}
 			id := str(n, "id")
 			t := thing{id: strings.ToUpper(id), key: id, fields: map[string]string{
-				"kind": str(n, "kind"), "label": canon(str(n, "label")), "type": canon(str(n, "type")),
-				"wire": canon(str(n, "wire")), "inputs": canon(encoded(n["inputs"])), "outputs": canon(encoded(n["outputs"])),
+				"label": canon(str(n, "label")), "type": canon(str(n, "type")),
+				"inputs": canon(encoded(n["inputs"])), "outputs": canon(encoded(n["outputs"])),
 			}}
 			if exec, _ := n["exec"].(float64); exec > 0 {
 				t.group = "statements"

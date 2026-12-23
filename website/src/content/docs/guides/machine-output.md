@@ -352,8 +352,8 @@ It prints the drawable model of one `.ld`, `.fbd` or `.sfc` file as **one JSON
 object on stdout**, for a viewer or a review tool that has no editor. Give
 it a file, or `-` for stdin; `--at <path>` names the file the source belongs to
 so the project's library blocks are in scope (a file argument is its own
-`--at`). To compare two commits, export each one to a directory and run it in
-each.
+`--at`). To compare two commits, export each one to a directory and give both
+files to [`naut diagram diff`](#naut-diagram-diff).
 
 | Exit | Meaning |
 |---|---|
@@ -476,8 +476,8 @@ identifiers in it and the text compared are not case sensitive.
 |---|---|---|---|
 | `rung` | The rung's `key` | `comment`, `elements`, `coils`, `verbatim` | Its order in its unit |
 | `var` | The name | `type`, `init`, `section` (with `CONSTANT`, `RETAIN`), `declaration` (such as an address) | A block's pin changed place among the inputs, outputs or in-outs |
-| `unit` | The program or block; `""` for the file around them | `body` (a unit that is not drawn), `declarations` (the rest of a drawn one, such as a return type) | Its order in the file |
-| `node` | The FBD node `id` | `kind`, `label`, `type`, `wire`, `inputs`, `outputs` | A statement's execution order |
+| `unit` | The program or block; `""` for the file around them | `body` (a unit that is not drawn), `declarations` (the rest of a drawn one, such as a return type), `pragmas` (its `@logix` pragmas) | Its order in the file |
+| `node` | The FBD node `id` | `label`, `type`, `inputs`, `outputs` (its pins) | A statement's execution order |
 | `edge` | `<from>[.pin] -> <to>[.pin]` | `negated`, `wire` | |
 | `step` | The step's name | `initial`, `attrs`, `actions` | |
 | `transition` | The transition's `key` | `from`, `to`, `cond` | Its priority |
@@ -485,10 +485,16 @@ identifiers in it and the text compared are not case sensitive.
 | `comment` | The text of a free comment or a network title | | |
 
 `moved` names the fewest items that account for the new order, so inserting one
-rung moves nothing else. Unnamed rungs are paired by identical content first and
+rung moves nothing else. When two items swap places, which of them is named is
+not specified. Unnamed rungs are paired by identical content first and
 by their `#<n>` key only after that, so inserting one reports just the new rung.
 (The VS Code diff view matches them by key alone.) A block that is not drawn is
 reported as changed without saying how.
 
+A change to a block declared in another file shows where a diagram draws it:
+in an FBD node's `inputs` and `outputs`, or in a ladder rung whose power pins
+moved.
+
 Never reported: line and column numbers, pinned positions and layout,
-comments inside code, spacing, and the project's tags and block catalogue.
+comments other than free comments and `@logix` pragmas, spacing, and the
+project's tags and block catalogue.

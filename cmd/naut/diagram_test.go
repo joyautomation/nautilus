@@ -93,3 +93,27 @@ func TestDiagramDiffCLI(t *testing.T) {
 		t.Error("usage")
 	}
 }
+
+// --at-base and --at-head each give their own side its project.
+func TestDiagramDiffCLIProjects(t *testing.T) {
+	project := func(pins string) string {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte("name: x\n"), 0o644)
+		os.WriteFile(filepath.Join(dir, "lib.st"), []byte("FUNCTION_BLOCK Valve\nVAR_INPUT\n  Open : BOOL;\n"+pins+"END_VAR\nEND_FUNCTION_BLOCK\n"), 0o644)
+		return filepath.Join(dir, "p.fbd")
+	}
+	one, two := project(""), project("  Stop : BOOL;\n")
+	src := "PROGRAM D\nVAR a : BOOL; END_VAR\nFBD\n  v : Valve(Open := a)\nEND_FBD\nEND_PROGRAM\n"
+	f := filepath.Join(t.TempDir(), "p.fbd")
+	os.WriteFile(f, []byte(src), 0o644)
+
+	for _, c := range []struct {
+		base, head string
+		changed    bool
+	}{{one, two, true}, {one, one, false}, {two, two, false}} {
+		code, m := runDiagramOut(t, "", "diff", f, f, "--at-base", c.base, "--at-head", c.head)
+		if code != 0 || m["changed"] != c.changed {
+			t.Errorf("%v: exit %d %v", c.changed, code, m)
+		}
+	}
+}
