@@ -17,7 +17,7 @@ import (
 	"github.com/joyautomation/nautilus/internal/project"
 )
 
-// outsideTree is a project whose screen uses the file at path, as text.
+// outsideTree is a project whose screen names the file at path.
 func outsideTree(t *testing.T, path string) (proj, shared string) {
 	t.Helper()
 	box := t.TempDir()
@@ -74,8 +74,8 @@ func TestScreensUseOnlyTheProjectsFiles(t *testing.T) {
 	}
 }
 
-// What the system keeps about naut's own process is outside the project too.
-func TestScreensUseNothingOfNautsProcess(t *testing.T) {
+// A system file is outside the project too.
+func TestScreensUseNoSystemFile(t *testing.T) {
 	const system = "/proc/self/environ"
 	if _, err := os.Stat(system); err != nil {
 		t.Skip("no such file here:", err)

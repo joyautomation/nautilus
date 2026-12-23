@@ -136,7 +136,7 @@ func TestOwnFilesJudgesWhatNautReadsItself(t *testing.T) {
 	}{
 		{"the app", "linked", "app", "", `"app" is outside`},
 		{"a drawing", "drawing", "", "", `"m.mimic.json" is outside`},
-		{"what is no drawing", "text", "", "", `"m.mimic.json" is outside`}, // and says nothing of what it is
+		{"what is no drawing", "text", "", "", `"m.mimic.json" is outside`},
 		{"the icon", "icon", "app", "icon.png", `"icon.png" is outside`},
 		{"its own icon", "icon", "app", "mine.png", ""},
 	} {
@@ -163,8 +163,7 @@ func TestOwnFilesJudgesWhatNautReadsItself(t *testing.T) {
 	}
 }
 
-// The bundler opens a package.json above the project, and one that is a link:
-// a broken one is named, and nothing of it is shown.
+// A broken package.json that is not the project's is named, and no more.
 func TestOwnFilesQuotesNoPackageJSONFromOutside(t *testing.T) {
 	t.Parallel()
 	const marker = "MARKER_FROM_OUTSIDE"
@@ -204,9 +203,8 @@ func buildErr(t *testing.T, o Options) *Error {
 	return be
 }
 
-// A data: URL is no file, whatever it ends in: not one by that name in the
-// directory naut is started in either, where a link can stand.
-func TestADataURLIsNoFile(t *testing.T) {
+// A data module that names a screen file is not a file of the project.
+func TestOwnFilesWithADataModule(t *testing.T) {
 	const marker = "MARKER_FROM_OUTSIDE"
 	box := ownTree(t, map[string]string{
 		"out.svelte": "<p>" + marker + "</p>", "out.json": `{"name": "` + marker + `", "equipment": []}`, "out.js": "export default '" + marker + "'",
@@ -236,9 +234,8 @@ func TestADataURLIsNoFile(t *testing.T) {
 	}
 }
 
-// With an empty package.json the build runs on a copy of the project, which
-// has no links: the icon is judged where it is.
-func TestOwnFilesJudgesTheIconBesideAnEmptyPackageJSON(t *testing.T) {
+// An icon behind a link is refused, with an empty package.json too.
+func TestOwnFilesJudgesALinkedIcon(t *testing.T) {
 	t.Parallel()
 	var icon bytes.Buffer
 	if err := png.Encode(&icon, image.NewGray(image.Rect(0, 0, 512, 512))); err != nil {
@@ -300,7 +297,7 @@ func TestOneMistakeIsSaidOnce(t *testing.T) {
 }
 
 // A pattern that starts outside the project is refused as it is written, also
-// when it finds nothing: the bundler would list all that is below its start.
+// when it finds nothing.
 func TestOwnFilesRefusesAPatternThatStartsOutside(t *testing.T) {
 	t.Parallel()
 	const out = `"../../../../" is outside`

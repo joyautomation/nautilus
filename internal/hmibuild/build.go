@@ -132,7 +132,7 @@ func Build(o Options) (*Result, error) {
 	if o.App != "" && linkedOut(o.App, func(p string) bool { return o.inside(p, "") }) {
 		return nil, outsideError((&builder{opts: o}).rel(o.App))
 	}
-	// Here, and not on the copy a build may run on: Icon is already read.
+	// Judged in the project itself.
 	if o.PWA != nil && o.PWA.IconFile != "" && linkedOut(filepath.Join(o.Project, filepath.FromSlash(o.PWA.IconFile)), func(p string) bool { return o.inside(p, "") }) {
 		return nil, outsideError(o.PWA.IconFile)
 	}
@@ -365,8 +365,7 @@ func (b *builder) plugin() api.Plugin {
 			r := pb.Resolve(a.Path, api.ResolveOptions{ResolveDir: b.packs, Kind: a.Kind, PluginData: "pack"})
 			return api.OnResolveResult{Path: r.Path, Errors: r.Errors, SideEffects: api.SideEffectsTrue}, nil
 		})
-		// The rest read a.Path from the disk, so they take only what is a file:
-		// a data: URL can end in .svelte too.
+		// The rest take only files.
 		//
 		// a screen: its components' sidecar ports go onto its equipment
 		pb.OnLoad(api.OnLoadOptions{Filter: `\.mimic\.json$`, Namespace: "file"}, func(a api.OnLoadArgs) (api.OnLoadResult, error) {

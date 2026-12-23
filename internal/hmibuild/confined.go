@@ -175,8 +175,7 @@ func (b *builder) named(a api.OnResolveArgs) (p string, isPath, asked bool) {
 
 // own is the first plugin of a build of the project's own files. It finds
 // nothing itself: it refuses what a page names outside the project, by that
-// name, and then any other file outside that the bundler comes to load (a
-// package.json or a pattern can lead there).
+// name, and then any other file outside that the bundler comes to load.
 func (b *builder) own() api.Plugin {
 	return api.Plugin{Name: "nautilus-own-files", Setup: func(pb api.PluginBuild) {
 		pb.OnResolve(api.OnResolveOptions{Filter: `.*`}, func(a api.OnResolveArgs) (api.OnResolveResult, error) {
@@ -346,9 +345,8 @@ func computed(m api.Message) bool {
 var patternStart = regexp.MustCompile("(?s)^(?:import|require)\\((?:\\s|/\\*.*?\\*/|//[^\n]*\n)*[\"'`](\\.\\.?/[^\"'`$\\\\]*)")
 
 // patternsOut refuses a source that asks for files by a pattern which starts
-// outside the project: import("../../x/" + name). The bundler asks no plugin
-// about a pattern and lists every directory below its start. What such a
-// pattern finds is refused as it is loaded; this is so that nothing is listed.
+// outside the project. The bundler asks no plugin about a pattern, so it is
+// judged here, by the source; each file it finds is judged as it is loaded.
 func (b *builder) patternsOut(file, text string) error {
 	if !b.opts.OwnFiles {
 		return nil
