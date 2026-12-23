@@ -172,7 +172,7 @@
 
 <svelte:window onkeydown={onkey} />
 
-<div class="stage" bind:this={stage}>
+<div class="stage" class:no-view={!check.ok || !webgl} bind:this={stage}>
 	{#if !check.ok}
 		<div class="errors" role="alert">
 			<b>{doc?.name ?? 'Scene'}: the scene has {check.errors.length} error{check.errors.length === 1 ? '' : 's'}</b>
@@ -247,12 +247,15 @@
 	.hud-slot > :global(*) {
 		pointer-events: auto;
 	}
-	.errors {
-		padding: 16px;
-		font: 14px system-ui, sans-serif;
-		color: var(--ink, #e8e6e1);
+	/* With no 3D view there is only text to share the stage with: the HUD
+	   follows it, so neither is drawn over the other. */
+	.no-view .hud-slot {
+		position: static;
+		align-items: flex-start;
+		padding: 0 16px 16px;
 	}
 	/* The page's own ink where there is no kit theme: readable on any ground. */
+	.errors,
 	.no-webgl {
 		padding: 16px;
 		font: 14px system-ui, sans-serif;

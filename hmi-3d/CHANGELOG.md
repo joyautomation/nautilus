@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+**Fixed.** With no 3D view to show (no WebGL, or a scene with errors), the
+`hud` content follows the message instead of being drawn over it, and the list
+of errors is readable on a page with no kit theme.
 **Fixed.** Where the browser can make no WebGL context, `SceneView` says so in
 place of the view instead of throwing, so the rest of the page works (and
 `naut check` reports it as `hmi/no-webgl`).
