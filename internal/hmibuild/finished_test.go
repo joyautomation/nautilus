@@ -17,7 +17,7 @@ func TestFinishedServesTheProjectsFiles(t *testing.T) {
 		"proj/build/index.html": "in", "proj/build/a/b.js": "in", "proj/build/.GIT/config": "git",
 		"proj/build/in.txt": "-> a/b.js", "proj/build/indir": "-> a", "proj/build/out.txt": "-> ../../out/x.txt",
 		"proj/build/outdir": "-> ../../out", "proj/build/gone": "-> ../../nothing", "proj/build/static.txt": "-> ../static/x.txt", "proj/build/static": "-> ../static",
-		"proj/build/git": "-> ../.git/config", "proj/build/shared.txt": "-> ../../shared/x.txt", "proj/build/loop": "-> loop", "proj/build/sharedgit": "-> ../../shared/.git/config",
+		"proj/build/git": "-> ../.git/config", "proj/build/shared.txt": "-> ../../shared/x.txt", "proj/build/loop": "-> loop", "proj/keys/own.key": "key", "proj/build/own": "-> ../keys/own.key", "proj/build/sharedgit": "-> ../../shared/.git/config",
 	})
 	if err := os.Symlink(filepath.Join(box, "proj/build/index.html"), filepath.Join(box, "proj/build/abs.txt")); err != nil {
 		t.Fatal(err)
@@ -35,7 +35,7 @@ func TestFinishedServesTheProjectsFiles(t *testing.T) {
 		{"proj/build", "git", refused}, {"proj/build", ".GIT/config", refused}, {"proj/build", "shared.txt", refused},
 		{"proj/away", ".", refused}, {"proj/away", "x.txt", refused}, {"proj/gitdir", "config", refused}, {"proj/.git", "config", refused}, {"proj", ".git/config", refused},
 	} {
-		raw, err := fs.ReadFile(Finished(filepath.Join(box, filepath.Dir(c.dir)), filepath.Join(box, c.dir), nil, nil), c.name)
+		raw, err := fs.ReadFile(Finished(filepath.Join(box, filepath.Dir(c.dir)), filepath.Join(box, c.dir), nil, nil, nil), c.name)
 		got := string(raw)
 		switch {
 		case errors.Is(err, fs.ErrPermission):
@@ -46,7 +46,7 @@ func TestFinishedServesTheProjectsFiles(t *testing.T) {
 			got = err.Error()
 		}
 		if c.dir == "proj" { // the project itself is the directory
-			if _, err := fs.ReadFile(Finished(filepath.Join(box, "proj"), filepath.Join(box, "proj"), nil, nil), c.name); errors.Is(err, fs.ErrPermission) {
+			if _, err := fs.ReadFile(Finished(filepath.Join(box, "proj"), filepath.Join(box, "proj"), nil, nil, nil), c.name); errors.Is(err, fs.ErrPermission) {
 				got = refused
 			}
 		}
@@ -57,17 +57,19 @@ func TestFinishedServesTheProjectsFiles(t *testing.T) {
 
 	// A shared directory is served too, but not the project's .git by way of it.
 	var told []string
-	f := Finished(filepath.Join(box, "proj"), filepath.Join(box, "proj/build"), []string{filepath.Join(box, "shared"), filepath.Join(box, "proj/.git")}, func(n string) { told = append(told, n) })
+	f := Finished(filepath.Join(box, "proj"), filepath.Join(box, "proj/build"), []string{filepath.Join(box, "shared"), filepath.Join(box, "proj/.git")},
+		func(real string) bool { return filepath.Base(real) == "own.key" }, func(n string, why Refusal) { told = append(told, n+": "+string(why)) })
 	if raw, err := fs.ReadFile(f, "shared.txt"); string(raw) != "shared" {
 		t.Errorf("shared.txt: %q, %v", raw, err)
 	}
-	for _, n := range []string{"git", "outdir/x.txt", "outdir/missing", "git", "out.txt", "sharedgit"} {
+	for _, n := range []string{"git", "outdir/x.txt", "outdir/missing", "git", "out.txt", "sharedgit", "gone", "loop", "own"} {
 		if _, err := f.Open(n); !errors.Is(err, fs.ErrPermission) {
 			t.Errorf("%s: %v", n, err)
 		}
 	}
 	// each link once, whatever is asked for behind it
-	if want := []string{"git", "outdir", "out.txt", "sharedgit"}; !slices.Equal(told, want) {
+	if want := []string{"git: " + string(LeadsOut), "outdir: " + string(LeadsOut), "out.txt: " + string(LeadsOut), "sharedgit: " + string(LeadsOut),
+		"gone: " + string(ToNothing), "loop: " + string(LeadsOut), "own: " + string(Private)}; !slices.Equal(told, want) {
 		t.Errorf("told %q, want %q", told, want)
 	}
 }

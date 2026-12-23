@@ -427,8 +427,9 @@ project's tags, and that part still reads a drawing that is a link out.
 
 A finished build that `naut` only serves (`server.hmi` names the output of your
 own npm build) follows the same rule: a link in it may lead to another place in
-the project. One that leads out of the project, or into `.git`, is answered with
-404 and named once in the log, and `naut build` fails and names it. If the
+the project. One that leads out of the project, or into `.git`, or to a key,
+a certificate store or an audit journal naut keeps in the project, is answered
+with 404 and named once in the log, and `naut build` fails and names it. If the
 folder itself is a link out of the project, `naut run` serves the built-in
 dashboard.
 

@@ -14,19 +14,31 @@ import (
 // as the files naut may serve: those whose real path is in the project or in a
 // shared directory, and not in a .git, as for a build of the project's own
 // files. Any other is fs.ErrPermission, and so is all of it when dir itself
-// leads out of the project. refused is told once of each
-// file or link that is, by its path in dir ("." for dir itself).
+// leads out of the project, and a file that private, given its real path, says
+// is naut's own. refused is told once of each file or link that is, by its
+// path in dir ("." for dir itself).
 //
 // Every file is judged as it is opened: a build may be replaced while it is
-// served.
-func Finished(project, dir string, shared []string, refused func(name string)) fs.FS {
-	return &finished{project: project, dir: dir, shared: shared, refused: refused}
+// served. One swapped between the two, by a process that writes in the project
+// at that moment, is opened if it is in the project, whatever it is.
+func Finished(project, dir string, shared []string, private func(real string) bool, refused func(name string, why Refusal)) fs.FS {
+	return &finished{project: project, dir: dir, shared: shared, private: private, refused: refused}
 }
+
+// Refusal is why Finished refuses a file.
+type Refusal string
+
+const (
+	LeadsOut  Refusal = "it leads out of the project, or into .git"
+	ToNothing Refusal = "it is a link that leads to nothing"
+	Private   Refusal = "it is one of naut's own keys or audit files"
+)
 
 type finished struct {
 	project, dir string
 	shared       []string
-	refused      func(string)
+	private      func(string) bool
+	refused      func(string, Refusal)
 	told         sync.Map
 }
 
@@ -35,18 +47,18 @@ func (f *finished) Open(name string) (fs.File, error) {
 	if !fs.ValidPath(name) {
 		return fail(fs.ErrInvalid)
 	}
-	refuse := func(at string) (fs.File, error) {
+	refuse := func(at string, why Refusal) (fs.File, error) {
 		if _, again := f.told.LoadOrStore(at, true); !again && f.refused != nil {
-			f.refused(at)
+			f.refused(at, why)
 		}
 		return fail(fs.ErrPermission)
 	}
 	if _, err := os.Lstat(f.dir); err != nil {
 		return fail(fs.ErrNotExist)
 	}
-	base, rel, ok := f.within(f.dir)
-	if !ok {
-		return refuse(".")
+	base, rel, why := f.within(f.dir)
+	if why != "" {
+		return refuse(".", why)
 	}
 	// From the top: the first link that leads out is what is refused, and
 	// whether anything is behind it does not show.
@@ -65,8 +77,8 @@ func (f *finished) Open(name string) (fs.File, error) {
 				}
 				return fail(fs.ErrNotExist)
 			}
-			if base, rel, ok = f.within(p); !ok {
-				return refuse(at)
+			if base, rel, why = f.within(p); why != "" {
+				return refuse(at, why)
 			}
 		}
 	}
@@ -83,17 +95,24 @@ func (f *finished) Open(name string) (fs.File, error) {
 }
 
 // within is where p really is: rel in base, which is the project or a
-// shared directory. ok is false when it is in none of them, or in a .git.
-func (f *finished) within(p string) (base, rel string, ok bool) {
+// shared directory, or why it is refused.
+func (f *finished) within(p string) (base, rel string, why Refusal) {
 	real, err := filepath.EvalSymlinks(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", "", ToNothing
+	}
 	if err != nil || within(f.project, real) && inGit(f.project, real) {
-		return "", "", false
+		return "", "", LeadsOut
 	}
 	for _, d := range append([]string{f.project}, f.shared...) {
 		if d, err := filepath.EvalSymlinks(d); err == nil && within(d, real) && !inGit(d, real) {
-			rel, err := filepath.Rel(d, real)
-			return d, rel, err == nil
+			if f.private != nil && f.private(real) {
+				return "", "", Private
+			}
+			if rel, err := filepath.Rel(d, real); err == nil {
+				return d, rel, ""
+			}
 		}
 	}
-	return "", "", false
+	return "", "", LeadsOut
 }

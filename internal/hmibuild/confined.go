@@ -390,10 +390,13 @@ func (b *builder) patternsOut(file, text string) error {
 		if !ok {
 			return errors.New("import() or require() of a path this build cannot read: write it with plain characters")
 		}
-		start = start[:strings.LastIndexByte(start, '/')+1]
 		if !strings.HasPrefix(start, "./") && !strings.HasPrefix(start, "../") {
 			continue // the bundler searches for no other
 		}
+		if strings.Contains(start, `\`) {
+			return errors.New(`import() or require() of a path with a \ in it: write it with /`) // to the bundler it may be one
+		}
+		start = start[:strings.LastIndexByte(start, '/')+1]
 		if !b.inside(filepath.Join(filepath.Dir(file), filepath.FromSlash(start))) {
 			return outsideProject(start)
 		}

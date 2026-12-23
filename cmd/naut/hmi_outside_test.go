@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"fmt"
 	"image"
@@ -11,10 +12,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/joyautomation/nautilus/audit"
 	"github.com/joyautomation/nautilus/internal/project"
 )
 
@@ -250,4 +253,78 @@ func TestBuildRefusesAFinishedBuildsLinksOut(t *testing.T) {
 	if r := nautIn(t, dir, []string{hmiSharedEnv + "="}, "build", "-o", bin, "."); r.code != 0 {
 		t.Errorf("without the link: exit %d\n%s%s", r.code, r.out, r.errOut)
 	}
+}
+
+// What naut keeps for itself in a project is not served over a link, nor
+// packed into a controller by one from anywhere.
+func TestNautsOwnFilesAreNotServedOrPacked(t *testing.T) {
+	key := "-----BEGIN PRIVATE KEY-----\n" + simMarker
+	box := t.TempDir()
+	simTree(t, box, map[string]string{"proj/nautilus.yaml": simYAML + "server: {hmi: build}\n", "proj/p.st": simST, "proj/build/index.html": "<b>mine</b>",
+		"proj/pki/own/private/key.der": simMarker, "proj/pki/trusted/a.der": simMarker, "proj/keys/k.pem": key, "proj/audit/" + audit.LockName: simMarker,
+		"proj/build/k.der": "-> ../pki/own/private/key.der", "proj/build/pki": "-> ../pki", "proj/build/k.pem": "-> ../keys/k.pem", "proj/build/log": "-> ../audit/" + audit.LockName,
+		"proj/build/gone": "-> nowhere", "proj/build/store/own/private/x.der": simMarker, "proj/docs/k.der": "-> ../pki/own/private/key.der", "proj/docs/log": "-> ../audit/" + audit.LockName, "proj/docs/ok.txt": "-> ../p.st"})
+	dir, bin := filepath.Join(box, "proj"), filepath.Join(t.TempDir(), "controller")
+	links := []string{"k.der", "k.pem", "log", "pki"}
+	out, got := runAndGet(t, dir, "", "/k.der", "/k.pem", "/log", "/pki/trusted/a.der", "/gone", "/")
+	for i, g := range got[:5] {
+		if !strings.HasPrefix(g, "404 ") {
+			t.Errorf("%d: %q", i, g)
+		}
+	}
+	if got[5] != "200 <b>mine</b>" {
+		t.Errorf("/: %q", got[5])
+	}
+	r := nautIn(t, dir, []string{hmiSharedEnv + "="}, "build", "-o", bin, ".")
+	if _, err := os.Stat(bin); r.code != 1 || err == nil {
+		t.Errorf("naut build: exit %d", r.code)
+	}
+	for who, said := range map[string]string{"run": out, "build": r.errOut} {
+		for _, l := range links {
+			if !strings.Contains(said, "build/"+l+" is not served: it is one of naut's own") {
+				t.Errorf("naut %s does not say why build/%s: %s", who, l, said)
+			}
+		}
+		if !strings.Contains(said, "build/gone is not served: it is a link that leads to nothing") || strings.Contains(said, hmiSharedEnv) {
+			t.Errorf("naut %s of the link to nothing: %s", who, said)
+		}
+	}
+
+	for _, l := range append(links, "gone") {
+		if err := os.Remove(filepath.Join(dir, "build", l)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r := nautIn(t, dir, []string{hmiSharedEnv + "="}, "build", "-o", bin, "."); r.code != 0 {
+		t.Fatalf("naut build: exit %d\n%s", r.code, r.errOut)
+	}
+	names := packedNames(t, bin)
+	if !slices.Contains(names, "docs/ok.txt") || slices.Contains(names, "docs/k.der") || slices.Contains(names, "docs/log") || slices.Contains(names, "build/store/own/private/x.der") {
+		t.Errorf("packed: %q", names)
+	}
+}
+
+func packedNames(t *testing.T, bin string) (names []string) {
+	t.Helper()
+	f, err := os.Open(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	off, ok := embeddedOffset(f, st.Size())
+	if !ok {
+		t.Fatal("no embedded project")
+	}
+	zr, err := zip.NewReader(io.NewSectionReader(f, off, st.Size()-16-off), st.Size()-16-off)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, z := range zr.File {
+		names = append(names, z.Name)
+	}
+	return names
 }

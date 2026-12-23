@@ -1455,8 +1455,8 @@ func runBuild(args []string) int {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "naut build:", err)
 		}
-		for _, name := range refused {
-			fmt.Fprintln(os.Stderr, "naut build:", finishedRefused(proj.HMIDir, name))
+		for _, msg := range refused {
+			fmt.Fprintln(os.Stderr, "naut build:", msg)
 		}
 		return 1
 	}
@@ -1856,6 +1856,38 @@ func pemPrivateKey(raw []byte) bool {
 	return bytes.HasPrefix(bytes.TrimSpace(head), []byte("-----BEGIN")) && bytes.Contains(head, []byte("PRIVATE KEY-----"))
 }
 
+// privateIn reports what naut keeps for itself in the project root, by its real
+// path: a certificate store, a private key, the audit journal. It is never
+// packed into a controller nor served, a link to it neither.
+func privateIn(root string) func(real string) bool {
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
+	return func(real string) bool {
+		if name := filepath.Base(real); audit.IsJournalFile(name) || name == audit.LockName {
+			return true
+		}
+		for d := real; ; d = filepath.Dir(d) {
+			if isPKIStore(d) {
+				return true
+			}
+			if d == root || d == filepath.Dir(d) {
+				break
+			}
+		}
+		if st, err := os.Stat(real); err != nil || !st.Mode().IsRegular() {
+			return false
+		}
+		f, err := os.Open(real)
+		if err != nil {
+			return false
+		}
+		defer f.Close()
+		head, _ := io.ReadAll(io.LimitReader(f, 4096))
+		return pemPrivateKey(head)
+	}
+}
+
 // emitBinary appends dir's project (plus manifest/history markers) onto a
 // copy of the runner at self, writing the result to out. It returns the
 // archive's uncompressed byte total — runBuild's size warning threshold —
@@ -1908,6 +1940,7 @@ func emitBinary(self, dir, out, manifest string, history []byte, hmi map[string]
 			fixtures[abs] = true
 		}
 	}
+	private := privateIn(dir)
 	zw := zip.NewWriter(f)
 	err = walkroot.Dir(dir, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -1943,6 +1976,11 @@ func emitBinary(self, dir, out, manifest string, history []byte, hmi map[string]
 		// machine's record, never part of the program.
 		if audit.IsJournalFile(d.Name()) || d.Name() == audit.LockName {
 			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			if real, err := filepath.EvalSymlinks(p); err == nil && private(real) {
+				return nil // as the file itself does not
+			}
 		}
 		raw, err := os.ReadFile(p)
 		if err != nil {
