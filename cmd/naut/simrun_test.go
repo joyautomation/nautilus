@@ -619,9 +619,9 @@ func TestSimStateBlock(t *testing.T) {
 		path, body, want string
 		code             int
 	}{
-		{"/api/state", `{"ts":1}`, `{"simOnly":{"kernelBackstop":"off","reason":"a \"b\""},"ts":1}`, 200},
+		{"/api/state", `{"a":{"ts":1}}`, `{"simOnly":{"kernelBackstop":"off","reason":"a \"b\""},"a":{"ts":1}}`, 200},
 		{"/api/state", `{"error":"x"}`, `{"error":"x"}`, 401},
-		{"/api/state", "text", "text", 200},
+		{"/api/state", "plain text", "plain text", 200},
 		{"/api/drivers", `{"ts":1}`, `{"ts":1}`, 200},
 	} {
 		w := httptest.NewRecorder()
@@ -629,7 +629,7 @@ func TestSimStateBlock(t *testing.T) {
 			if c.code != 200 {
 				w.WriteHeader(c.code)
 			}
-			for _, part := range []string{c.body[:3], c.body[3:]} {
+			for _, part := range []string{c.body[:5], c.body[5:]} { // the second begins with a brace
 				if n, err := io.WriteString(w, part); n != len(part) || err != nil {
 					t.Errorf("wrote %d of %d, %v", n, len(part), err)
 				}
