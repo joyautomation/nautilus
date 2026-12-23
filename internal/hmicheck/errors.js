@@ -10,19 +10,24 @@
 	const apply = Reflect.apply;
 	const Str = String;
 	const Err = Error;
-	const ErrEv = globalThis.ErrorEvent;
+	const startsWith = String.prototype.startsWith;
 	const getter = (o, p) => Object.getOwnPropertyDescriptor(o, p).get;
 	const prevented = getter(Event.prototype, 'defaultPrevented');
+	const messageOf = getter(ErrorEvent.prototype, 'message');
+	const errorOf = getter(ErrorEvent.prototype, 'error');
+	const reasonOf = getter(PromiseRejectionEvent.prototype, 'reason');
 	// Looked at after the event has been to every handler. A message, not a
 	// timer: a page can clear every timer.
 	const ch = new MessageChannel();
 	const post = ch.port2.postMessage.bind(ch.port2);
-	const waiting = [];
-	let next = 0;
+	// Kept without an array or a prototype: the page can reach into both.
+	const waiting = Object.create(null);
+	let head = 0;
+	let tail = 0;
 	ch.port1.onmessage = () => {
-		const [event, text] = waiting[next];
-		waiting[next++] = null;
-		if (apply(prevented, event, [])) say(text);
+		const w = waiting[head];
+		delete waiting[head++];
+		if (apply(prevented, w.event, [])) say(w.text);
 	};
 	const describe = (v, uncaught) => {
 		try {
@@ -32,18 +37,25 @@
 		}
 	};
 	const later = (event, text) => {
-		waiting[waiting.length] = [event, text];
+		waiting[tail++] = { event, text };
 		post(0);
 	};
 	const listen = addEventListener.bind(globalThis);
 	listen('error', (e) => {
-		// not a resource that failed to load, nor an event the page made up
-		if (!e.isTrusted || !(e instanceof ErrEv)) return;
+		// not an event the page made up
+		if (!e.isTrusted) return;
+		let message, error;
+		try {
+			message = apply(messageOf, e, []);
+			error = apply(errorOf, e, []);
+		} catch {
+			return; // not an ErrorEvent: a resource that failed to load
+		}
 		// the browser's own notice, which is no exception
-		if (e.message.startsWith('ResizeObserver loop')) return;
-		later(e, describe(e.error ?? e.message, 'Uncaught'));
+		if (apply(startsWith, message, ['ResizeObserver loop'])) return;
+		later(e, describe(error ?? message, 'Uncaught'));
 	}, true);
 	listen('unhandledrejection', (e) => {
-		if (e.isTrusted) later(e, describe(e.reason, 'Uncaught (in promise)'));
+		if (e.isTrusted) later(e, describe(apply(reasonOf, e, []), 'Uncaught (in promise)'));
 	}, true);
 })();

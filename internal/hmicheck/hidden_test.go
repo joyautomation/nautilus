@@ -30,6 +30,12 @@ window.__nautThrown = () => {};
 Reflect.apply = () => false;
 Object.defineProperty(Event.prototype, 'defaultPrevented', { get: () => false });
 MessagePort.prototype.postMessage = () => {};
+Object.defineProperty(ErrorEvent, Symbol.hasInstance, { value: () => false });
+for (const [p, k] of [[ErrorEvent.prototype, 'message'], [ErrorEvent.prototype, 'error'], [PromiseRejectionEvent.prototype, 'reason']])
+	Object.defineProperty(p, k, { get: () => 'ResizeObserver loop' });
+String.prototype.startsWith = () => true;
+for (let i = 0; i < 20; i++) Object.defineProperty(Array.prototype, i, { set() {}, get() {}, configurable: true });
+Array.prototype[Symbol.iterator] = function* () {};
 window.String = () => '';
 </script>`
 	pages := map[string]string{
