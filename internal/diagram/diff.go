@@ -570,6 +570,40 @@ func (d *differ) rungs(base, head map[string]any) {
 	d.compare("rung", bt, ht)
 }
 
+// names is a list of pin or step names as compared: upper case, each once
+// (a call that spells a pin in another case than its block lists it twice).
+func names(v any) string {
+	l, _ := v.([]any)
+	var out []string
+	for _, x := range l {
+		if n := strings.ToUpper(fmt.Sprint(x)); !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+// signalIDs maps the id of every chip that reads a variable to "v:<name>".
+// The model draws one chip for each place a signal is read and numbers them
+// in that order (v:a, v:a#2), so those ids move with any edit that reads the
+// signal earlier. What a chip feeds is in its edges.
+func signalIDs(m map[string]any) map[string]string {
+	out := map[string]string{}
+	spelled := map[string]string{}
+	for _, n := range list(m, "nodes") {
+		id, label := str(n, "id"), str(n, "label")
+		if str(n, "kind") != "input" || !strings.HasPrefix(id, "v:") {
+			continue
+		}
+		k := strings.ToUpper(label)
+		if spelled[k] == "" {
+			spelled[k] = "v:" + label
+		}
+		out[id] = spelled[k]
+	}
+	return out
+}
+
 func (d *differ) fbd(base, head map[string]any) {
 	nodes := func(m map[string]any) (out []thing, notes []string) {
 		ns := list(m, "nodes")
@@ -584,6 +618,7 @@ func (d *differ) fbd(base, head map[string]any) {
 			}
 			return 0
 		})
+		chips, drawn := signalIDs(m), map[string]bool{}
 		for _, n := range ns {
 			if ghost, _ := n["ghost"].(bool); ghost {
 				continue
@@ -593,9 +628,15 @@ func (d *differ) fbd(base, head map[string]any) {
 				continue
 			}
 			id := str(n, "id")
+			if signal := chips[id]; signal != "" {
+				if drawn[signal] {
+					continue
+				}
+				id, drawn[signal] = signal, true
+			}
 			t := thing{id: strings.ToUpper(id), key: id, fields: map[string]string{
 				"label": canon(str(n, "label")), "type": canon(str(n, "type")),
-				"inputs": canon(encoded(n["inputs"])), "outputs": canon(encoded(n["outputs"])),
+				"inputs": names(n["inputs"]), "outputs": names(n["outputs"]),
 			}}
 			if exec, _ := n["exec"].(float64); exec > 0 {
 				t.group = "statements"
@@ -605,8 +646,12 @@ func (d *differ) fbd(base, head map[string]any) {
 		return out, append(notes, texts(m, "networks", "title")...)
 	}
 	edges := func(m map[string]any) (out []thing) {
+		chips := signalIDs(m)
 		for _, e := range list(m, "edges") {
 			from, to := str(e, "from"), str(e, "to")
+			if signal := chips[from]; signal != "" {
+				from = signal
+			}
 			if p := str(e, "fromPin"); p != "" {
 				from += "." + p
 			}
@@ -647,7 +692,7 @@ func (d *differ) sfc(base, head map[string]any) {
 			key := str(t, "key")
 			// The order of transitions is their priority.
 			out = append(out, thing{id: strings.ToUpper(key), key: key, group: "transitions", fields: map[string]string{
-				"from": canon(encoded(t["from"])), "to": canon(encoded(t["to"])), "cond": canon(str(t, "cond")),
+				"from": names(t["from"]), "to": names(t["to"]), "cond": canon(str(t, "cond")),
 			}})
 		}
 		return out

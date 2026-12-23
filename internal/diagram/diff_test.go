@@ -150,6 +150,15 @@ func TestDiff(t *testing.T) {
 		{"other marks and strings are not pragmas", "p.ld", base + stUnit,
 			base + swap(stUnit, "// why", "(* @allow x/y: fine *) // (* @logix pre: t *)"), nil},
 
+		{"a string's letter case", "p.ld", base + block("FUNCTION", "", "s := 'A';"),
+			base + block("FUNCTION", "", "s := 'a';"), []string{"unit F changed [body]"}},
+		{"one of two equal comments removed", "p.ld", swap(swap(base, rungS, "  // pumps\n"+rungS), rungT, "  // pumps\n"+rungT),
+			swap(base, rungS, "  // pumps\n"+rungS), []string{"comment pumps removed"}},
+		{"sfc step names in another case", "s.sfc", sfcProg(sfc0), sfcProg(swap(sfc0, "FROM A TO B", "FROM a TO b")), nil},
+		{"fbd ghost chip", "d.fbd", d0, fbdProg("  (* @layout\n    g:in.q 10,20\n  *)\n  x := AND(a, b);\n  y := a;\n  z := b;"), nil},
+		{"fbd pin names in another case", "d.fbd", fbdProg("  t : TON(IN := a, PT := T#1s)"),
+			fbdProg("  t : TON(in := A, pt := T#1s)"), nil},
+
 		{"sfc same", "s.sfc", sfcProg(sfc0), sfcProg(sfc0), nil},
 		{"sfc step order is nothing", "s.sfc", sfcProg(sfc0), sfcProg(sA + sC + sB + tAB + tAC + tBA + act), nil},
 		{"sfc priority", "s.sfc", sfcProg(sfc0), sfcProg(sA + sB + sC + tAC + tAB + tBA + act), []string{"transition T1 moved"}},
@@ -217,6 +226,26 @@ func TestDiffFBDRunOrder(t *testing.T) {
 		fbdProg("  NETWORK\n  x := a;\n  z := a;\n  NETWORK\n  y := b;"))
 	if len(got) != 1 || !strings.HasSuffix(got[0], " moved") {
 		t.Errorf("across networks: %q", got)
+	}
+}
+
+// A signal read in several places is matched by what it feeds, not by which
+// of its reads comes first.
+func TestDiffFBDSharedSignal(t *testing.T) {
+	x, call, y, z := "  x := a;\n", "  t : TON(IN := a, PT := T#1s)\n", "  y := a;\n", "  z := a;\n"
+	base := fbdProg(x + call + y)
+	want := []string{"edge v:a -> c:z added", "node c:z added"}
+	if got := diffLines(t, "d.fbd", base, fbdProg(z+x+call+y)); !slices.Equal(got, want) {
+		t.Errorf("a read inserted first: %q", got)
+	}
+	got := diffLines(t, "d.fbd", fbdProg(x+y), fbdProg(y+x))
+	if len(got) != 1 || !strings.HasPrefix(got[0], "node c:") || !strings.HasSuffix(got[0], " moved") {
+		t.Errorf("two readers swapped: %q", got)
+	}
+	// Reading a signal no one read before adds its node too.
+	got = diffLines(t, "d.fbd", base, fbdProg(x+call+y+"  z := b;\n"))
+	if !slices.Equal(got, []string{"edge v:b -> c:z added", "node c:z added", "node v:b added"}) {
+		t.Errorf("a new signal: %q", got)
 	}
 }
 

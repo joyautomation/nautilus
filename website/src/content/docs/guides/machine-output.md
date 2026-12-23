@@ -477,7 +477,7 @@ identifiers in it and the text compared are not case sensitive.
 | `rung` | The rung's `key` | `comment`, `elements`, `coils`, `verbatim` | Its order in its unit |
 | `var` | The name | `type`, `init`, `section` (with `CONSTANT`, `RETAIN`), `declaration` (such as an address) | A block's pin changed place among the inputs, outputs or in-outs |
 | `unit` | The program or block; `""` for the file around them | `body` (a unit that is not drawn), `declarations` (the rest of a drawn one, such as a return type), `pragmas` (its `@logix` pragmas) | Its order in the file |
-| `node` | The FBD node `id` | `label`, `type`, `inputs`, `outputs` (its pins) | A statement's execution order |
+| `node` | The FBD node `id`; a variable that is read is one `v:<name>`, however many chips draw it | `label`, `type`, `inputs`, `outputs` (its pins) | A statement's execution order |
 | `edge` | `<from>[.pin] -> <to>[.pin]` | `negated`, `wire` | |
 | `step` | The step's name | `initial`, `attrs`, `actions` | |
 | `transition` | The transition's `key` | `from`, `to`, `cond` | Its priority |
