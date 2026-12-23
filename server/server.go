@@ -70,6 +70,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -472,6 +473,10 @@ type Options struct {
 	// "Serving the HMI from the controller" guide.
 	HMI fs.FS
 
+	// HMINotice, when set and HMI is not, is said at the top of the built-in
+	// dashboard: why the project's own screens are not at "/".
+	HMINotice string
+
 	// Alarms, when set, serves the five /api/alarms* routes and puts the
 	// engine's Summary on every stream frame. Nil (the default): those
 	// routes 404 and the frame carries no alarms field at all — which is
@@ -652,6 +657,7 @@ type Server struct {
 	params      *ParamHook       // IO-Link device parameters (params.go); nil: none
 	staging     ioStaging        // its staged candidates
 	hmi         fs.FS
+	hmiNotice   string
 	alarms      *alarm.Engine
 	shelveTimes []time.Duration
 	tagWriter   func(ctx context.Context, name string, value any) error
@@ -836,6 +842,7 @@ func newServer(rt *runtime.Runtime, opts ...Options) *Server {
 		s.paramWB = opts[0].ParamWriteBack
 		s.params = opts[0].Params
 		s.hmi = opts[0].HMI
+		s.hmiNotice = opts[0].HMINotice
 		s.alarms = opts[0].Alarms
 		s.shelveTimes = opts[0].AlarmShelveTimes
 		if tw := opts[0].TagWriter; tw != nil {
@@ -1629,8 +1636,15 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write(indexHTML)
+	page := indexHTML
+	if s.hmiNotice != "" {
+		page = bytes.Replace(page, []byte(hmiNoticeAt), []byte(`<div id="hmi-warn" role="alert">`+html.EscapeString(s.hmiNotice)+"</div>"), 1)
+	}
+	w.Write(page)
 }
+
+// hmiNoticeAt is where the page has Options.HMINotice.
+const hmiNoticeAt = `<div id="hmi-warn" role="alert" hidden></div>`
 
 // handleNautilusIndex is handleIndex's counterpart when an HMI has claimed
 // "/": the same page, moved to "/_nautilus/" so it's still reachable

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -65,7 +66,7 @@ var serverOnly = regexp.MustCompile(`^\+(page|layout)\.server\.(js|ts)$|^\+serve
 
 // scanApp reads a SvelteKit-style app: src/routes (pages, layouts, their
 // load functions), src/app.html, static/.
-func scanApp(dir string) (*appSource, error) {
+func scanApp(dir string, inside func(string) bool) (*appSource, error) {
 	routesDir := filepath.Join(dir, "src", "routes")
 	a := &appSource{dir: dir}
 	layoutAt := map[string]int{}
@@ -151,6 +152,9 @@ func scanApp(dir string) (*appSource, error) {
 		return nil, &Error{Messages: []string{"src/routes: no +page.svelte, so no page to show"}}
 	}
 	sortRoutes(a.routes)
+	if linkedOut(filepath.Join(dir, "src", "app.html"), inside) {
+		return nil, outsideError("src/app.html")
+	}
 	if b, err := os.ReadFile(filepath.Join(dir, "src", "app.html")); err == nil {
 		a.appHTML = string(b)
 	}
@@ -474,7 +478,7 @@ func (a *appSource) copyStatic(files map[string][]byte, inside func(string) bool
 			return nil
 		}
 		if !inside(p) {
-			return &Error{Messages: []string{outsideProject("static/" + rel).Error()}, kinds: map[int]Kind{0: Outside}}
+			return outsideError(path.Join("static", rel))
 		}
 		b, err := os.ReadFile(p)
 		if err != nil {

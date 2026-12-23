@@ -1694,7 +1694,10 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 				errs++
 				id := "hmi/error"
 				if be.Kind(i) == hmibuild.Outside {
-					id = project.SimOutsideProject
+					id = "hmi/outside-project"
+					if project.SimOnly() {
+						id = project.SimOutsideProject
+					}
 				}
 				emit(hmiDiag(loc.file, id, sevError, m))
 			}

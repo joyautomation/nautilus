@@ -71,6 +71,9 @@ func shadowProject(dir string) (string, func(), error) {
 	if err != nil {
 		return "", nil, err
 	}
+	if real, err := filepath.EvalSymlinks(tmp); err == nil {
+		tmp = real // as the bundler names the files in it
+	}
 	err = walkroot.Dir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -116,6 +119,9 @@ func withProjectPackageJSON(o Options, build func(Options) (*Result, error)) (*R
 	}
 	if dir == "" {
 		return build(o)
+	}
+	if linkedOut(filepath.Join(dir, "package.json"), func(p string) bool { return o.inside(p, "") }) {
+		return build(o) // not the project's to quote; the bundler's own word on it is not shown
 	}
 	switch state, msg := packageJSON(dir); state {
 	case "invalid":

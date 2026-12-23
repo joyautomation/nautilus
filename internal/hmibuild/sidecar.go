@@ -22,7 +22,10 @@ import (
 // when two directories declare one name, the shorter path wins, ties
 // broken by name (mimicComponentIndex.ts). A file that isn't a JSON
 // object doesn't count.
-func sidecarFiles(project string) map[string]json.RawMessage {
+//
+// One that inside refuses fails the lot, by its name.
+func sidecarFiles(project string, inside func(string) bool) (map[string]json.RawMessage, error) {
+	var refused error
 	out := map[string]json.RawMessage{}
 	winner := map[string]string{}
 	_ = walkroot.Dir(project, func(p string, d os.DirEntry, err error) error {
@@ -45,6 +48,12 @@ func sidecarFiles(project string) map[string]json.RawMessage {
 		if w, ok := winner[name]; ok && (len(w) < len(rel) || len(w) == len(rel) && w < rel) {
 			return nil
 		}
+		if !inside(p) {
+			if refused == nil {
+				refused = outsideError(rel)
+			}
+			return nil
+		}
 		raw, err := os.ReadFile(p)
 		if err != nil {
 			return nil
@@ -57,14 +66,18 @@ func sidecarFiles(project string) map[string]json.RawMessage {
 		out[name] = json.RawMessage(bytes.TrimSpace(raw))
 		return nil
 	})
-	return out
+	return out, refused
 }
 
 // sidecarPorts maps a component's name to the `ports` its
 // {Name}.component.json declares (sidecarFiles), when it declares any.
-func sidecarPorts(project string) map[string]json.RawMessage {
+func sidecarPorts(project string, inside func(string) bool) (map[string]json.RawMessage, error) {
 	out := map[string]json.RawMessage{}
-	for name, raw := range sidecarFiles(project) {
+	files, err := sidecarFiles(project, inside)
+	if err != nil {
+		return nil, err
+	}
+	for name, raw := range files {
 		var sc struct {
 			Ports json.RawMessage `json:"ports"`
 		}
@@ -73,7 +86,7 @@ func sidecarPorts(project string) map[string]json.RawMessage {
 		}
 		out[name] = sc.Ports
 	}
-	return out
+	return out, nil
 }
 
 // withSidecarPorts writes each sidecar's ports onto the mimic's equipment

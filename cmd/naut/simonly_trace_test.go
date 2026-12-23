@@ -239,12 +239,19 @@ func TestSimOnlyOpensOnlyTheProject(t *testing.T) {
 		t.Log(out)
 	}
 
-	// The plain check does go to each of these, so the trace would show it.
+	// The plain check does go to each of these on the bundler's way to a file, so
+	// the trace would show it.
 	opened, _, _ = tracedOpens(t, box, "check", "--json", "--render=false", proj)
 	f := foreign(opened)
-	for _, want := range []string{"out", "out/package.json", "out/x.js", "out/deep", "package.json", "node_modules/pkg/package.json"} {
+	for _, want := range []string{"out", "out/package.json", "package.json", "node_modules/pkg/package.json"} {
 		if !slices.Contains(f, filepath.Join(up, want)) {
 			t.Errorf("the plain check did not open %s: %v", want, f)
+		}
+	}
+	// But it opens no file there that a screen would show, and lists no more.
+	for _, no := range []string{"out/deep", "out/x.js", "out/x.js.map", "out/deep/y.js", "out/x.css", "out/x.svg", "out/X.svelte"} {
+		if slices.Contains(f, filepath.Join(up, no)) {
+			t.Errorf("the plain check opened %s", no)
 		}
 	}
 }

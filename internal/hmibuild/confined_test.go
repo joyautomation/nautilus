@@ -1,6 +1,7 @@
 package hmibuild
 
 import (
+	"encoding/base64"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,9 +13,10 @@ import (
 	"github.com/evanw/esbuild/pkg/api"
 )
 
-// A confined build takes nothing from outside the project, whichever way a
-// page asks for it, names what asked, and never shows what is there. Each
-// case first builds without Confined, so one cannot pass for being wrong.
+// Neither a confined build nor one of the project's own files takes anything
+// from outside the project, whichever way a page asks for it; both name what
+// asked, and never show what is there. Each case first builds without either,
+// so one cannot pass for being wrong.
 func TestConfinedBuildStaysInTheProject(t *testing.T) {
 	const marker = "MARKER_FROM_OUTSIDE"
 	for name, c := range map[string]struct {
@@ -22,7 +24,19 @@ func TestConfinedBuildStaysInTheProject(t *testing.T) {
 		files  map[string]string // more of the project; "-> x" is a link
 		says   string            // the confined error names this; "" builds
 		unused bool              // and builds without the outside file, which the plain build has
+		own    string            // the own-files error, where it is not says
 	}{
+		"as text":                {script: `import x from "../../../../out/x.txt" with { type: "text" }; console.log(x);`, says: `"../../../../out/x.txt" is outside`},
+		"as bytes":               {script: `import x from "OUT/x.txt" with { type: "bytes" }; console.log(x);`, says: `/out/x.txt" is outside`},
+		"as text, later":         {script: `import("../../../../out/x.txt", { with: { type: "text" } }).then(console.log);`, says: `"../../../../out/x.txt" is outside`},
+		"as text, a link":        {script: `import x from "./x.txt" with { type: "text" }; console.log(x);`, files: map[string]string{"app/src/routes/x.txt": "-> ../../../../out/x.txt"}, says: `"./x.txt" is outside`},
+		"over a system path":     {script: `import x from "/proc/self/rootOUT/x.txt" with { type: "text" }; console.log(x);`, says: `/out/x.txt" is outside`},
+		"the page's html":        {files: map[string]string{"app/src/app.html": "-> ../../../out/x.txt"}, says: `"src/app.html" is outside`},
+		"a component's sidecar":  {files: map[string]string{"X.component.json": "-> ../out/X.component.json", "X.svelte": "<b>x</b>"}, says: `"X.component.json" is outside`},
+		"a page":                 {files: map[string]string{"app/src/routes/p/+page.svelte": "-> ../../../../../out/X.svelte"}, says: `app/src/routes/p/+page.svelte: "app/src/routes/p/+page.svelte" is outside`},
+		"a glob's file, a link":  {script: `console.log(import.meta.glob("./d/*.js", { eager: true }));`, files: map[string]string{"app/src/routes/d/x.js": "-> ../../../../../out/x.js"}, says: `"app/src/routes/d/x.js" is outside`},
+		"a pattern":              {script: "import(`../../../../out/only/${globalThis.n}.js`).then(console.log);", says: "not a plain string", own: "is outside"},
+		"a directory's own file": {script: `import x from "./d"; console.log(x);`, files: map[string]string{"app/src/routes/d/package.json": `{"main": "../../../../../out/x.js"}`}, says: "package.json says", own: `"./d" is outside`},
 		"its own files": {script: `import x from "./x.js"; import y from "$lib/y.js"; console.log(x, y);`,
 			files: map[string]string{"app/src/routes/x.js": "export default 1", "app/src/lib/y.js": "export default 2"}},
 		"a link inside": {script: `import x from "./x.js"; console.log(x);`,
@@ -44,7 +58,7 @@ func TestConfinedBuildStaysInTheProject(t *testing.T) {
 		"a package that goes out": {script: `import x from "../../node_modules/kit/x.js"; console.log(x);`,
 			files: map[string]string{"app/node_modules/kit/x.js": `import x from "../../../../out/x.js"; export default x`}, says: `"../../../../out/x.js" is outside`},
 		"package.json's browser map": {script: `import x from "./x.js"; console.log(x);`,
-			files: map[string]string{"app/src/routes/x.js": "export default 1", "app/package.json": `{"browser": {"./src/routes/x.js": "../../out/x.js"}}`}, unused: true},
+			files: map[string]string{"app/src/routes/x.js": "export default 1", "app/package.json": `{"browser": {"./src/routes/x.js": "../../out/x.js"}}`}, unused: true, own: `"./x.js" is outside`},
 		"a style sheet": {script: `import "./x.css";`,
 			files: map[string]string{"app/src/routes/x.css": `@import "../../../../out/x.css";`}, says: "out/x.css"},
 		"a url()": {script: `import "./x.css";`,
@@ -82,10 +96,19 @@ func TestConfinedBuildStaysInTheProject(t *testing.T) {
 				}
 			}
 			put("out/x.js", `export default "`+marker+`"`)
+			put("out/only/y.js", `export default "`+marker+`"`)
+			put("out/only/x.js", `export default "`+marker+`"`)
+			put("out/x.txt", marker)
+			put("out/X.component.json", `{"examples": {"a": {"b": "`+marker+`"}}}`)
 			put("out/x.json", `{"a": "`+marker+`"}`)
 			put("out/X.svelte", `<p>`+marker+`</p>`)
 			put("out/x.css", `a::after { content: "`+marker+`" }`)
 			put("out/x.svg", `<svg><!--`+marker+`--></svg>`)
+			if strings.Contains(c.script, "/proc/") {
+				if _, err := os.Stat("/proc/self/root" + box); err != nil {
+					t.Skip("no such path here:", err)
+				}
+			}
 			put("proj/app/src/routes/+page.svelte", "<script>\n"+strings.ReplaceAll(c.script, "OUT", filepath.ToSlash(filepath.Join(box, "out")))+"\n</script>\n<p>hi</p>\n")
 			for f, text := range c.files {
 				put("proj/"+f, text)
@@ -93,7 +116,7 @@ func TestConfinedBuildStaysInTheProject(t *testing.T) {
 			o := Options{Project: filepath.Join(box, "proj"), App: filepath.Join(box, "proj", "app")}
 			has := func(r *Result) bool {
 				for _, b := range r.Files {
-					if strings.Contains(string(b), marker) {
+					if strings.Contains(string(b), marker) || strings.Contains(string(b), base64.StdEncoding.EncodeToString([]byte(marker))[:20]) {
 						return true
 					}
 				}
@@ -107,32 +130,51 @@ func TestConfinedBuildStaysInTheProject(t *testing.T) {
 				t.Fatalf("not confined, the build has the outside file: %v", has(r))
 			}
 
+			refused := func(what string, o Options, says string, want Kind) {
+				t.Helper()
+				r, err := Build(o)
+				if says == "" {
+					if err != nil {
+						t.Errorf("%s: %v", what, err)
+					} else if has(r) {
+						t.Errorf("%s: the build has the outside file", what)
+					}
+					return
+				}
+				var be *Error
+				if !errors.As(err, &be) {
+					t.Errorf("%s: built, outside file in it: %v; error %v", what, err == nil && has(r), err)
+					return
+				}
+				for i, m := range be.Messages {
+					if be.Kind(i) != want {
+						t.Errorf("%s: message of kind %d, want %d: %s", what, be.Kind(i), want, m)
+					}
+				}
+				if len(be.Messages) != 1 {
+					t.Errorf("%s: %d messages for one import", what, len(be.Messages))
+				}
+				all := strings.Join(be.Messages, "\n")
+				if want == Outside && !strings.Contains(all, "outside the project") || !strings.Contains(all, says) {
+					t.Errorf("%s: error does not name %q: %s", what, says, all)
+				}
+				if strings.Contains(all, marker) {
+					t.Errorf("%s: the error shows the file: %s", what, all)
+				}
+			}
+			own := c.own
+			if own == "" {
+				own = c.says
+			}
+			ownFiles := o
+			ownFiles.OwnFiles = true
+			refused("own files", ownFiles, own, Outside)
+			kind := Outside
+			if c.own != "" && c.says != "" {
+				kind = NotJudged
+			}
 			o.Confined = true
-			r, err = Build(o)
-			if c.says == "" {
-				if err != nil {
-					t.Errorf("confined: %v", err)
-				} else if has(r) {
-					t.Error("confined: the build has the outside file")
-				}
-				return
-			}
-			var be *Error
-			if !errors.As(err, &be) {
-				t.Fatalf("confined: built, outside file in it: %v; error %v", err == nil && has(r), err)
-			}
-			for i, m := range be.Messages {
-				if be.Kind(i) != Outside {
-					t.Errorf("message of kind %d, want a refusal of an outside file: %s", be.Kind(i), m)
-				}
-			}
-			all := strings.Join(be.Messages, "\n")
-			if !strings.Contains(all, "outside the project") || !strings.Contains(all, c.says) {
-				t.Errorf("error does not name %q: %s", c.says, all)
-			}
-			if strings.Contains(all, marker) {
-				t.Errorf("the error shows the file: %s", all)
-			}
+			refused("confined", o, c.says, kind)
 		})
 	}
 }

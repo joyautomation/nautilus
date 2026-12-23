@@ -103,7 +103,11 @@ Exit 0 when there are no errors, 1 when there is at least one.
 - The pages can call the local server naut starts for the render. It has no
   project directory or driver behind it: a page can set or force a tag value in
   memory, and nothing else changes. No project file is written and no driver is written.
-- A symlink inside the project is followed to wherever it points.
+- A symlink inside the project is followed to wherever it points, except by the
+  build of the screens: that uses only the project's own files, and anything else
+  is an `hmi/outside-project` error
+  ([operator screens](/guides/operator-screens/#files-outside-the-project)).
+  `--sim-only`, below, stays the mode for a project you did not write.
 
 ### Running check under a sandbox
 

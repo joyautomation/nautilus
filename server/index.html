@@ -380,7 +380,7 @@
       .phlegend .io.bad { color: var(--crit); }
       .phlegend .io.ok { color: var(--good); }
       #io-config { margin-top: 6px; font-weight: 600; color: var(--crit); }
-      #cluster-warn { margin: 0 0 1rem; padding: 0.6rem 0.8rem; border: 1px solid var(--crit); border-radius: 6px; font-weight: 600; color: var(--crit); }
+      #hmi-warn:not([hidden]), #cluster-warn { margin: 0 0 1rem; padding: 0.6rem 0.8rem; border: 1px solid var(--crit); border-radius: 6px; font-weight: 600; color: var(--crit); }
       #cluster-warn p { margin: 0; }
 
       /* ── field-driver status cards ────────────────────────────────────── */
@@ -533,6 +533,7 @@
         </div>
       </header>
       <p class="tagline">Your control logic is running. This page is served by the built-in tag API.</p>
+      <div id="hmi-warn" role="alert" hidden></div>
       <div id="cluster-warn" role="alert" style="display:none"></div>
 
       <section>

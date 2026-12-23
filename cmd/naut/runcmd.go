@@ -699,6 +699,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	if proj.Server.HMI != nil {
 		sopts.HMI = proj.Server.HMI
 	}
+	sopts.HMINotice = proj.Server.HMINotice
 	if msg := authNotice(proj); msg != "" {
 		fmt.Fprint(os.Stderr, msg)
 	}
@@ -1261,7 +1262,7 @@ func hmiBannerSuffix(proj *project.Project, addr, built string, stderr io.Writer
 				"(npm run build in %s) and restart to serve it\n",
 			proj.HMIDir, project.HMIBuildHint(proj.HMIDir))
 		return " — dashboard + tag API on http://" + addr
-	case proj.HMIDir != "":
+	case proj.HMIDir != "" && proj.HMIApp == "": // an app naut builds and could not is not there
 		return " — hmi (" + proj.HMIDir + ") + tag API on http://" + addr
 	default:
 		return " — dashboard + tag API on http://" + addr
