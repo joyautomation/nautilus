@@ -399,7 +399,11 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		return 1
 	}
 	if alarms != nil {
-		defer alarms.Close()
+		defer func() {
+			if err := alarms.Close(); err != nil {
+				fmt.Fprintln(os.Stderr, "naut run: alarms:", err)
+			}
+		}()
 	}
 
 	// A pair's operator intent (substitutes, alarm acknowledgements and
@@ -586,6 +590,9 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	sopts.Drivers = proj.DriverStatus(spNode, opc)
 	if alarms != nil {
 		sopts.Alarms = alarms.Engine
+		if f := alarms.FileJournal(); f != nil {
+			sopts.AlarmJournal = f.Health
+		}
 		sopts.AlarmShelveTimes = alarms.ShelveTimes
 	}
 	if el != nil {

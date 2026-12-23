@@ -79,6 +79,9 @@ func platformNotices(m Manifest) []string {
 	if m.Sparkplug != nil {
 		out = append(out, "sparkplug: Sparkplug B publishing is off in the browser (there is no MQTT broker to reach). Install naut to publish this project's tags.")
 	}
+	if m.Alarms != nil && strings.EqualFold(m.Alarms.Journal.Sink, "file") {
+		out = append(out, "alarms: the journal is kept in memory only in the browser, not in its file. Install naut to keep it across a restart.")
+	}
 	return out
 }
 

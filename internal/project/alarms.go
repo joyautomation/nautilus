@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"os"
 	"regexp"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -196,6 +197,10 @@ func (c *AlarmsConfig) validate() error {
 	}
 	return nil
 }
+
+// JournalAlarmID is the system alarm raised while the alarm journal's file
+// (journal: sink: file) cannot be written.
+const JournalAlarmID = "nautilus.alarm-journal"
 
 // EscalationAlarmID is the system alarm raised while a notification
 // channel keeps failing (#715): sends to it fail FailAfter times in a row.
@@ -727,7 +732,11 @@ type Alarms struct {
 	cancel  func()
 	looks   chan struct{} // closed to stop lookOwed; nil when none runs
 	closers []io.Closer
+	file    *alarm.FileJournal // the journal's sink; nil without sink: file
 }
+
+// FileJournal is the journal's file sink, nil without `sink: file`.
+func (a *Alarms) FileJournal() *alarm.FileJournal { return a.file }
 
 // Close stops evaluation and releases the journal sinks.
 func (a *Alarms) Close() error {
@@ -858,6 +867,24 @@ func (p *Project) alarms(rt *runtime.Runtime, durable bool, log *slog.Logger, sy
 			return inner(path)
 		}
 	}
+	// The file journal's own alarm: it writes behind the scan, so a disk
+	// that does not take its rows shows nowhere else.
+	var file *alarm.FileJournal
+	if durable && strings.EqualFold(p.Alarms.Journal.Sink, "file") {
+		down := alarm.Def{
+			ID: JournalAlarmID, Tag: "__nautilus.alarm-journal-down",
+			Name:     "The alarm journal's file cannot be written: its newest rows are only in memory (see the drivers list)",
+			Priority: alarm.Medium, Class: "system", AckRequired: true, AutoClear: true,
+		}
+		defs = append(defs, down)
+		inner := read
+		read = func(path string) (any, bool) {
+			if path == down.Tag {
+				return file != nil && file.Health().Failing, true
+			}
+			return inner(path)
+		}
+	}
 	out := &Alarms{Defs: defs, ShelveTimes: p.Alarms.ShelveDurations()}
 
 	journal := alarm.Journal(alarm.NewRing(p.Alarms.Journal.Keep))
@@ -871,6 +898,8 @@ func (p *Project) alarms(rt *runtime.Runtime, durable bool, log *slog.Logger, sy
 		if sink != nil {
 			journal = alarm.NewMulti(journal, sink)
 			out.closers = append(out.closers, closer)
+			file, _ = sink.(*alarm.FileJournal)
+			out.file = file
 		}
 	}
 
@@ -1052,6 +1081,9 @@ func (p *Project) alarmSink() (alarm.Journal, io.Closer, error) {
 		path, err := projectPath(j.Path)
 		if err != nil {
 			return nil, nil, fmt.Errorf("alarms.journal.path: %w", err)
+		}
+		if goruntime.GOOS == "js" {
+			return nil, nil, nil // the ring alone (platformNotices says so)
 		}
 		f, err := alarm.NewFile(path)
 		if err != nil {

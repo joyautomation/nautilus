@@ -367,6 +367,11 @@ type Options struct {
 	// nil when there is none.
 	AuditCopy func() audit.CopyStatus
 
+	// AlarmJournal reports how the alarm journal's file is doing, shown as
+	// a card on the drivers block while it cannot be written or once it
+	// has lost rows; nil without one.
+	AlarmJournal func() alarm.JournalHealth
+
 	// Auth is the manifest's compiled auth: block (#708): who may do what.
 	// Nil keeps the write rule of before it existed (AuthToken when set,
 	// else a same-origin request). With it, every write route asks the
@@ -670,6 +675,7 @@ type Server struct {
 	onlineEdits bool
 	drivers     func() []DriverStatus
 	auditCopy   func() audit.CopyStatus
+	alarmJrn    func() alarm.JournalHealth
 	cluster     interface{ Status() leader.Status }
 	historian   string
 	historyFn   func() *ProgramHistory
@@ -863,6 +869,7 @@ func newServer(rt *runtime.Runtime, opts ...Options) *Server {
 	if len(opts) > 0 {
 		s.drivers = opts[0].Drivers
 		s.auditCopy = opts[0].AuditCopy
+		s.alarmJrn = opts[0].AlarmJournal
 		s.cluster = opts[0].Cluster
 		s.historian = opts[0].HistorianURL
 		s.historyFn = opts[0].History
@@ -1029,6 +1036,11 @@ func (s *Server) driverStatus(now time.Time) []DriverStatus {
 	}
 	if s.auditCopy != nil {
 		ds = append(ds, copyCard(s.auditCopy()))
+	}
+	if s.alarmJrn != nil {
+		if c := alarmJournalCard(s.alarmJrn()); c != nil {
+			ds = append(ds, *c)
+		}
 	}
 	if ds == nil {
 		return nil
