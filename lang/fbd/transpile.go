@@ -36,7 +36,7 @@ func (nl *netlist) transpile() (stmts []string, lines []int, fbDecls []fbDecl, e
 	}
 	decls := append([]fbDecl(nil), nl.fbDecls...)
 	for _, name := range nl.hiddenOrder {
-		decls = append(decls, fbDecl{name: name + "__ENO", typ: "BOOL", line: nl.hiddenLine[name]})
+		decls = append(decls, fbDecl{name: name + "__ENO", typ: "BOOL", line: nl.hiddenLine[name], generated: true})
 	}
 	return stmts, lines, decls, nil
 }

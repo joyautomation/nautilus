@@ -9,6 +9,8 @@ import (
 
 // Lexer tokenizes IEC 61131-3 Structured Text source.
 type Lexer struct {
+	// marked: a GeneratedMark comment precedes the next token.
+	marked bool
 	input  string
 	pos    int
 	line   int
@@ -60,6 +62,11 @@ func LexErrors(input string) ([]Token, []LexError) {
 	return l.tokens, l.errs
 }
 
+// GeneratedMark is the comment the diagram transpilers write ahead of a VAR
+// block of variables they named themselves (a rung's stored power, an FBD
+// ENO). Watch surfaces leave those variables out. It is matched exactly.
+const GeneratedMark = "(* @generated *)"
+
 func (l *Lexer) lex() {
 	// A token's Off and End are its byte range in the input. They are
 	// stamped one iteration late, when l.pos has reached the token's end.
@@ -72,12 +79,14 @@ func (l *Lexer) lex() {
 	}
 	for l.pos < len(l.input) {
 		stamp()
+		l.marked = false
 		l.skipWhitespaceAndComments()
 		if l.pos >= len(l.input) {
 			break
 		}
 		tokStart = l.pos
 		ch := l.input[l.pos]
+		marked, before := l.marked, len(l.tokens)
 
 		switch {
 		case ch == ':' && l.peek(1) == '=':
@@ -138,6 +147,9 @@ func (l *Lexer) lex() {
 			// Skip unknown characters.
 			l.advance(1)
 		}
+		if marked && len(l.tokens) > before {
+			l.tokens[before].Generated = true
+		}
 	}
 	stamp()
 	l.tokens = append(l.tokens, Token{Type: TokenEOF, Line: l.line, Col: l.col, Off: len(l.input), End: len(l.input)})
@@ -153,6 +165,7 @@ func (l *Lexer) skipWhitespaceAndComments() {
 			l.line++
 			l.col = 1
 		} else if BlockCommentOpens(l.input, l.pos) {
+			l.marked = l.marked || strings.HasPrefix(l.input[l.pos:], GeneratedMark)
 			l.skipBlockComment()
 		} else if ch == '/' && l.peek(1) == '/' {
 			// Line comment // ...

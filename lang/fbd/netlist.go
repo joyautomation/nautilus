@@ -58,6 +58,7 @@ type network struct {
 func (nl *netlist) curNet() int { return len(nl.networks) - 1 }
 
 type fbDecl struct {
+	generated bool // named by the transpiler, not the user
 	name, typ string
 	line      int     // 1-based source line of the declaration
 	namePos   exprPos // the instance name token, for rename

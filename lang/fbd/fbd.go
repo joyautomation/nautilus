@@ -147,12 +147,24 @@ func transpileWithLines(src string, ladder bool) (string, []int, error) {
 				fresh = append(fresh, d)
 			}
 		}
-		if len(fresh) > 0 {
-			writeLine("VAR", fresh[0].line)
-			for _, d := range fresh {
+		// The transpiler's own variables come last, in a marked block.
+		split := len(fresh)
+		for split > 0 && fresh[split-1].generated {
+			split--
+		}
+		for i, block := range [][]fbDecl{fresh[:split], fresh[split:]} {
+			if len(block) == 0 {
+				continue
+			}
+			open := "VAR"
+			if i == 1 {
+				open = st.GeneratedMark + " VAR"
+			}
+			writeLine(open, block[0].line)
+			for _, d := range block {
 				writeLine(fmt.Sprintf("  %s : %s;", d.name, d.typ), d.line)
 			}
-			writeLine("END_VAR", fresh[len(fresh)-1].line)
+			writeLine("END_VAR", block[len(block)-1].line)
 		}
 		for i, s := range stmts {
 			writeLine(s, stmtLines[i])

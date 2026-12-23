@@ -1564,6 +1564,8 @@ func (l *lowerer) collectVars() error {
 				Constant: vb.Constant,
 				Kind:     kind,
 				Temp:     vb.Kind == "VAR_TEMP",
+
+				Generated: vb.Generated,
 			}
 			temp := vs.Temp
 			if l.slotPlan != nil {

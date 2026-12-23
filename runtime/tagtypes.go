@@ -60,7 +60,7 @@ func (p *Program) localTypes(out map[string]*ir.Type) {
 		return
 	}
 	for _, s := range p.prog.Slots {
-		if s.Kind == ir.VarLocal && s.Type != nil {
+		if s.Kind == ir.VarLocal && s.Type != nil && !s.Generated {
 			out[s.Name] = s.Type
 		}
 	}

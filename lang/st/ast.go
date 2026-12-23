@@ -115,6 +115,9 @@ type VarBlock struct {
 	// program may still name one in its own VAR_EXTERNAL (IEC's explicit
 	// form), which must then agree in type.
 	FileScope bool
+	// Generated marks a block a diagram transpiler declared for its own
+	// variables (GeneratedMark).
+	Generated bool
 	Variables []VarDecl
 }
 

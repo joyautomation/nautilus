@@ -30,6 +30,9 @@ type VarSlot struct {
 	// back to Init (or the type's zero) at the start of every Run and never
 	// carried across an online edit (#203). See Program.Temps.
 	Temp bool
+	// Generated marks a variable a diagram transpiler named itself. It is
+	// not the user's, so watch surfaces leave it out.
+	Generated bool
 }
 
 // resetInto puts *dst back to the slot's initial value. An aggregate of the

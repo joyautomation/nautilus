@@ -148,13 +148,17 @@ Several coils at the right end share one
 condition, evaluated once and fanned out. (When a coil writes a tag the
 condition reads, as in `/Lamp ( Lamp ) ( Horn )`, the condition is held in a
 generated BOOL, `<rung>__power`, a temporary of the program (`VAR_TEMP`)
-that shows among its locals and is never a tag.)
+that is never a tag and is not listed among the program's live values.)
 The power at each point of a rung is read once, when the scan reaches it,
 the way Logix and an IEC scan read a rung: a later assignment or block that
 writes a tag the power read does not change what the rest of the rung sees.
 `EQ(N, 0) { N := 1 } ( Done )` sets `Done` on the scan N was 0. (The power
 is then held in a generated BOOL, `<rung>__p1`, `<rung>__p2`, …, a
-temporary among the program's locals, never a tag; a name of yours that one
+temporary of the program, never a tag and not listed among its live values
+(inside a `FUNCTION_BLOCK` it does still show as a member of the block's
+instance). The compiler marks its own variables, with a comment it writes
+into the ST it generates, so a variable of yours is listed whatever its
+name; the marker is for the compiler only, not something to write. A name of yours that one
 of them would take is refused, with the reason. A coil mid-rung that writes
 a tag the power read is the same case.) A rung runs in the order it is written, so a contact on a
 block's output written ahead of the block's call reads the output from

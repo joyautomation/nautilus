@@ -1338,11 +1338,11 @@ func (r *Runtime) TaskProgram(name string) *Program {
 func (r *Runtime) AllLocals() map[string]any {
 	out := map[string]any{}
 	for _, tr := range r.tasks {
-		for k, v := range tr.prog.Locals() {
+		for k, v := range tr.prog.watchedLocals() {
 			out[k] = v
 		}
 	}
-	for k, v := range r.prog.Locals() {
+	for k, v := range r.prog.watchedLocals() {
 		out[k] = v
 	}
 	return out

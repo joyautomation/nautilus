@@ -405,7 +405,7 @@ func (p *Parser) isVarBlockStart() bool {
 
 func (p *Parser) parseVarBlock() (*VarBlock, error) {
 	kindTok := p.advance()
-	vb := &VarBlock{Kind: strings.ToUpper(kindTok.Literal)}
+	vb := &VarBlock{Kind: strings.ToUpper(kindTok.Literal), Generated: kindTok.Generated}
 
 	// Optional modifiers: RETAIN / CONSTANT (may appear after the block kind).
 	for {
