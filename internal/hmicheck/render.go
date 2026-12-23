@@ -543,13 +543,19 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 		out = append(out, Finding{Page: page, View: v.name, Error: isErr, Text: fmt.Sprintf(format, a...)})
 	}
 	mu.Lock()
-	refusedGL := "" // three's own line, when it could make no context
+	saidNoWebGL := false
+	noWebGL := func(what string) {
+		saidNoWebGL = true
+		out = append(out, Finding{Page: page, View: v.name, Error: true, NoWebGL: true, Text: "the browser naut renders with gave no WebGL context, which is this machine's doing (no GPU or software GL it can use): " + what})
+	}
+	// Said here, with the other throws: a page that is the wrong one for
+	// want of a router sends its reader to "the errors above".
 	for _, t := range thrown {
-		if strings.Contains(t, webglRefused) {
-			refusedGL = t
-			continue
+		if !strings.Contains(t, webglRefused) {
+			f(true, "throws: %s", t)
+		} else if !saidNoWebGL {
+			noWebGL("the page throws: " + t)
 		}
-		f(true, "throws: %s", t)
 	}
 	for i, h := range blocked {
 		if i == maxBlockedHosts {
@@ -567,12 +573,8 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 			return out, nil
 		}
 	}
-	if pr.NoWebGL || refusedGL != "" {
-		what := "the 3D view was not drawn"
-		if refusedGL != "" {
-			what = fmt.Sprintf("the page throws: %s", refusedGL)
-		}
-		out = append(out, Finding{Page: page, View: v.name, Error: true, NoWebGL: true, Text: "the browser naut renders with gave no WebGL context, which is this machine's doing (no GPU or software GL it can use): " + what})
+	if pr.NoWebGL && !saidNoWebGL {
+		noWebGL("the 3D view was not drawn")
 	}
 	if pr.Blank {
 		f(true, "the page is blank: no text, drawing or control shows")

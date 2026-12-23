@@ -102,7 +102,7 @@ Exit 0 when there are no errors, 1 when there is at least one.
   page reaches another. Pages of one check do share the render server's tag
   state (a tag one page sets is still set for the next).
 - A 3D view the browser can give no WebGL context is the error `hmi/no-webgl`,
-  once per page and size: the fault is the machine's (no GPU or software GL the
+  once per page: the fault is the machine's (no GPU or software GL the
   browser can use), not the page's. The 3D kit's `SceneView` says so in place of
   the view, so the rest of the page is still looked at. A page that makes a
   three.js renderer itself and lets it throw gets the same ID, with three's line.

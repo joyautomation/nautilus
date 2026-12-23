@@ -75,6 +75,20 @@ func TestRenderSaysThereIsNoWebGL(t *testing.T) {
 			t.Errorf("%s: also %q", page, other[page])
 		}
 	}
+	// a built page whose router never started is the wrong page, and what it
+	// threw is still said
+	res, err = Render(ctx, path, srv.URL, []Page{{ID: "/plain", Path: "/plain", Built: true}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong, threw := false, false
+	for _, f := range res.Findings {
+		wrong = wrong || f.Wrong
+		threw = threw || f.NoWebGL && strings.Contains(f.Text, "Error creating WebGL context.")
+	}
+	if !wrong || !threw {
+		t.Errorf("built, no router: wrong page %v, throw said %v: %+v", wrong, threw, res.Findings)
+	}
 	if len(gl["/fine"]) != 0 {
 		t.Errorf("/fine: %q", gl["/fine"])
 	}

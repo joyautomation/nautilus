@@ -31,7 +31,8 @@ export function glRendererName(): string {
 /**
  * Whether a WebGL 2 context (what three needs) can be made here: no GPU, a
  * driver the browser blocks, or WebGL turned off leave none. True where there
- * is no document to ask.
+ * is no document to ask. Asked each time, not remembered like softwareGL: a GPU
+ * that comes back after a reset is found by the next view.
  */
 export function hasWebGL(): boolean {
 	if (typeof document === 'undefined') return true;
