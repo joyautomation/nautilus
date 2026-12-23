@@ -6,6 +6,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"log"
 	"log/slog"
@@ -21,6 +24,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/nautilus/internal/project"
+	"github.com/joyautomation/nautilus/runtime"
 )
 
 func TestPlainText(t *testing.T) {
@@ -146,18 +150,141 @@ func TestSimOnlyConsoleLog(t *testing.T) {
 	}
 }
 
-// Everything these files print goes through the helpers that escape.
+// On a terminal the banner is broken into lines, and none of them starts with
+// what the project chose: not at a " — " of its own, nor at a space.
+func TestSimOnlyBannerLinesAreNauts(t *testing.T) {
+	const env = "NAUT_TEST_SIM_BANNER"
+	if os.Getenv(env) == "" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestSimOnlyBannerLinesAreNauts$")
+		cmd.Env = append(os.Environ(), env+"=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return
+	}
+	if _, err := project.EnterSimOnly(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if got := wrapBanner([]string{"a\nb", "c\u202e"}, 0); got != `a\nb — c\u202e` {
+		t.Fatalf("a part with a line end: %q", got)
+	}
+	const says = ` — sim-only: OFF, "real I/O \\" is live — y`
+	for _, pad := range []int{0, 1, 7, 30, 60, 90} {
+		name := strings.Repeat("x", pad) + says
+		sched := runtime.ScanStats{Sched: runtime.SchedStats{Priority: 1, Error: "no"}, Tasks: []runtime.TaskStats{
+			{Name: name, Sched: runtime.SchedStats{Priority: 1, Error: "no"}},
+			{Name: name, Sched: runtime.SchedStats{Error: "no"}},
+		}}
+		for width := 10; width <= 200; width++ {
+			parts := []string{"nautilus · " + quotedInSim(name), hmiBanner(&project.Project{HMIDir: name}, "localhost:8080", "", io.Discard)}
+			parts = append(append(parts, simBanner("192.0.2.1:8080", true)...), schedBanner(sched)...)
+			got := wrapBanner(append(parts, "Ctrl+C to stop"), width)
+			for _, l := range strings.Split(got, "\n")[1:] {
+				for quoted := range strings.SplitSeq(l, quotedInSim(name)) { // what is left is naut's
+					if strings.Contains(quoted, "OFF") || strings.Contains(quoted, "live") {
+						t.Fatalf("width %d: a name is broken in the line %q of\n%s", width, l, got)
+					}
+				}
+				if strings.HasPrefix(l, `  "`) {
+					t.Fatalf("width %d: a line starts with a name:\n%s", width, got)
+				}
+			}
+			if n := strings.Count(got, quotedInSim(name)); n != 4 {
+				t.Fatalf("width %d: %d of 4 names are whole in\n%s", width, n, got)
+			}
+		}
+		if got := wrapBanner([]string{"nautilus · " + quotedInSim(name), "sim-only: simulated I/O"}, 40); !strings.HasSuffix(got, "\n  sim-only: simulated I/O") {
+			t.Fatalf("naut's own part has no line:\n%s", got)
+		}
+	}
+}
+
+// Whatever naut run and naut check can get to prints through the helpers that
+// escape. Which functions those are is read from the source, by name alone, so
+// a method of another command that has the same name counts too.
 func TestSimOnlyPrintsThroughTheHelpers(t *testing.T) {
-	direct := regexp.MustCompile(`fmt\.Fprint(ln|f)\((os\.Std|std|w,|chk\.)`)
-	for _, f := range []string{"runcmd.go", "hmi.go", "check.go", "checkjson.go", "simonly.go", "simrun.go"} {
-		b, err := os.ReadFile(f)
+	allowed := map[string]string{
+		"plainout.go fprintln":                            "the helper",
+		"plainout.go fprintf":                             "the helper",
+		`runcmd.go fmt.Fprint(os.Stderr, "naut run: "+s)`: "the certificate's notice: TLS is the starter's",
+		"runcmd.go fmt.Fprint(os.Stderr, msg)":            "authNotice, fixed text",
+		"runcmd.go fmt.Fprint(os.Stderr, listenNotice(":   "fixed text and the starter's address",
+		"runcmd.go fmt.Println(wrapBanner(":               "escapes by itself",
+		// Other commands' own.
+		"deploy.go root": "", "deploy.go run": "", "deployxfer.go Read": "", "devicesupdate.go report": "", "histcmd.go report": "",
+		"logixaudit.go resolve": "", "opcuaclient.go dial": "", "siemens_deploy.go say": "",
+	}
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset, src := token.NewFileSet(), map[string]string{}
+	funcs, methods := map[string][]*ast.FuncDecl{}, map[string][]*ast.FuncDecl{}
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for i, l := range strings.Split(string(b), "\n") {
-			if direct.MatchString(l) {
-				t.Errorf("%s:%d prints past fprintln and fprintf (plainout.go): %s", f, i+1, strings.TrimSpace(l))
+		f, err := parser.ParseFile(fset, name, b, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src[name] = string(b)
+		for _, d := range f.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Body != nil && fn.Recv == nil {
+				funcs[fn.Name.Name] = append(funcs[fn.Name.Name], fn)
+			} else if ok && fn.Body != nil {
+				methods[fn.Name.Name] = append(methods[fn.Name.Name], fn)
 			}
+		}
+	}
+	var todo []*ast.FuncDecl
+	seen, used := map[*ast.FuncDecl]bool{}, map[string]bool{}
+	reach := func(fns []*ast.FuncDecl) {
+		for _, fn := range fns {
+			if !seen[fn] {
+				seen[fn] = true
+				todo = append(todo, fn)
+			}
+		}
+	}
+	reach(funcs["runRun"])
+	reach(funcs["runCheck"])
+	for len(todo) > 0 {
+		fn := todo[0]
+		todo = todo[1:]
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.Ident:
+				reach(funcs[n.Name])
+			case *ast.SelectorExpr:
+				reach(methods[n.Sel.Name])
+			case *ast.CallExpr:
+				at := fset.Position(n.Pos())
+				call := src[at.Filename][at.Offset:fset.Position(n.End()).Offset]
+				if !regexp.MustCompile(`^fmt\.(Fp|P)rint(ln|f)?\(`).MatchString(call) || strings.HasPrefix(call[strings.Index(call, "("):], "(&") {
+					return true // not a print, or one into a buffer
+				}
+				for a := range allowed {
+					if a == at.Filename+" "+fn.Name.Name || strings.HasPrefix(at.Filename+" "+call, a) {
+						used[a] = true
+						return true
+					}
+				}
+				t.Errorf("%s:%d (%s) prints past fprintln and fprintf (plainout.go): %s", at.Filename, at.Line, fn.Name.Name, call)
+			}
+			return true
+		})
+	}
+	if len(seen) < 300 {
+		t.Errorf("only %d functions are reached from naut run and naut check", len(seen))
+	}
+	for a := range allowed {
+		if !used[a] {
+			t.Errorf("%q is allowed and not there", a)
 		}
 	}
 }
@@ -219,6 +346,7 @@ func TestSimOnlyNamesCannotSteerTheTerminal(t *testing.T) {
 		out, errOut = &lockedText{}, &lockedText{}
 		cmd := exec.Command(os.Args[0], "-test.run=^TestSimOnlyChild$")
 		cmd.Env = append(os.Environ(), simArgsEnv+"="+string(mustJSON(args)), "NAUTILUS_ADDR=127.0.0.1:0")
+		cmd.Dir = box // a plain run keeps its journal where it is started
 		cmd.Stdout, cmd.Stderr = out, errOut
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)

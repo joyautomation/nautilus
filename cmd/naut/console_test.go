@@ -68,21 +68,25 @@ func TestWrapWordsLongWordGetsItsOwnLine(t *testing.T) {
 
 func TestWrapBanner(t *testing.T) {
 	b := "nautilus · line1 — dashboard + tag API on http://localhost:18101 — sparkplug up — Ctrl+C to stop"
-	if got := wrapBanner(b, 0); got != b {
+	if got := wrapBanner(strings.Split(b, " — "), 0); got != b {
 		t.Fatalf("width 0 must leave the banner alone, got %q", got)
 	}
-	if got := wrapBanner(b, 200); got != b {
+	if got := wrapBanner(strings.Split(b, " — "), 200); got != b {
 		t.Fatalf("a banner that fits must stay one line, got %q", got)
 	}
 	want := "nautilus · line1\n  dashboard + tag API on http://localhost:18101\n  sparkplug up — Ctrl+C to stop"
-	if got := wrapBanner(b, 55); got != want {
+	if got := wrapBanner(strings.Split(b, " — "), 55); got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+	// Quotes in a name mean nothing outside sim-only.
+	if got, want := wrapBanner([]string{`nautilus · the "big pump" house`, "Ctrl+C to stop"}, 22), "nautilus · the \"big\n  pump\" house\n  Ctrl+C to stop"; got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}
 	// Narrower than a section (the video rig's ~47-column pane): the
 	// section wraps at its own spaces, so the URL stays whole on a line
 	// instead of the terminal breaking it mid-word.
 	want = "nautilus · line1\n  dashboard + tag API on\n  http://localhost:18101 — sparkplug up\n  Ctrl+C to stop"
-	got := wrapBanner(b, 40)
+	got := wrapBanner(strings.Split(b, " — "), 40)
 	if got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}

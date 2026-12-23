@@ -57,24 +57,27 @@ func enterSimRun(fset *flag.FlagSet, manifest, stateDir string) (code int, done 
 }
 
 // simPacks is where a sim-only build unpacks naut's HMI packages when this
-// user has no cache directory: with the state, or for a check, which keeps
-// none, in a directory of its own until simPacksDone. Never under a fixed name
-// in the shared temporary directory, where somebody else can put them first.
-func simPacks(projectDir string) (string, error) {
-	if !project.SimOnly() || simStateDir != "" {
-		return simStateDir, nil
+// user's cache directory cannot have them: with the state, or for a check,
+// which keeps none, in a directory of its own until simPacksDone. Never under a
+// fixed name in the shared temporary directory, where somebody else can put them
+// first. It is nil outside sim-only.
+func simPacks(projectDir string) func() (string, error) {
+	if !project.SimOnly() {
+		return nil
 	}
-	if c, err := os.UserCacheDir(); err == nil && c != "" {
-		return "", nil
-	}
-	if simPacksDir == "" {
-		dir, done, err := makeSimState("", projectDir)
-		if err != nil {
-			return "", err
+	return func() (string, error) {
+		if simStateDir != "" {
+			return simStateDir, nil
 		}
-		simPacksDir, simPacksDone = dir, done
+		if simPacksDir == "" {
+			dir, done, err := makeSimState("", projectDir)
+			if err != nil {
+				return "", err
+			}
+			simPacksDir, simPacksDone = dir, done
+		}
+		return simPacksDir, nil
 	}
-	return simPacksDir, nil
 }
 
 var (
@@ -236,13 +239,13 @@ func simHeader(h http.Handler) http.Handler {
 }
 
 // simBanner is the banner's part.
-func simBanner(addr string, up bool) string {
+func simBanner(addr string, up bool) []string {
 	if !project.SimOnly() {
-		return ""
+		return nil
 	}
-	s := " — sim-only: simulated I/O, nothing real is reached"
+	s := "sim-only: simulated I/O, nothing real is reached"
 	if up && !loopbackListen(addr) {
 		s += "; other machines can reach this one at " + addr
 	}
-	return s
+	return []string{s}
 }

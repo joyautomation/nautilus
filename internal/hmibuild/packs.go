@@ -34,7 +34,7 @@ var (
 // resolves packages from real files, like any node_modules.
 // NAUT_HMI_PACKS names an unpacked one instead (developing the pack), and
 // noCache is Options.Packs.
-func packRoot(noCache string) (string, error) {
+func packRoot(noCache func() (string, error)) (string, error) {
 	rootOnce.Do(func() {
 		if dir := os.Getenv("NAUT_HMI_PACKS"); dir != "" {
 			rootDir = dir
@@ -45,7 +45,7 @@ func packRoot(noCache string) (string, error) {
 	return rootDir, rootErr
 }
 
-func unpack(noCache string) (string, error) {
+func unpack(noCache func() (string, error)) (string, error) {
 	packTGZ, err := packBytes()
 	if err != nil {
 		return "", err
@@ -54,13 +54,26 @@ func unpack(noCache string) (string, error) {
 		return "", errors.New("this naut was built without its HMI packages (internal/hmibuild/packs/packs.tar.gz is empty); build naut from a full checkout")
 	}
 	sum := sha256.Sum256(packTGZ)
-	base, err := os.UserCacheDir()
-	if err != nil || base == "" {
-		if base = noCache; base == "" {
-			base = os.TempDir()
+	name := filepath.Join("nautilus", "hmi-packs", hex.EncodeToString(sum[:8]))
+	cache, err := os.UserCacheDir()
+	if err == nil && cache != "" {
+		// It may be there in name only: a service's user with no home.
+		dir, err := unpackTo(filepath.Join(cache, name), packTGZ)
+		if err == nil || noCache == nil {
+			return dir, err
 		}
 	}
-	dir := filepath.Join(base, "nautilus", "hmi-packs", hex.EncodeToString(sum[:8]))
+	base := os.TempDir()
+	if noCache != nil {
+		if base, err = noCache(); err != nil {
+			return "", err
+		}
+	}
+	return unpackTo(filepath.Join(base, name), packTGZ)
+}
+
+// unpackTo unpacks the pack as dir, unless it is there already.
+func unpackTo(dir string, packTGZ []byte) (string, error) {
 	if _, err := os.Stat(filepath.Join(dir, ".complete")); err == nil {
 		return dir, nil
 	}
@@ -71,6 +84,7 @@ func unpack(noCache string) (string, error) {
 		return "", fmt.Errorf("unpacking naut's HMI packages into %s: %w", filepath.Dir(dir), err)
 	}
 	if err := os.WriteFile(filepath.Join(tmp, ".complete"), nil, 0o644); err != nil {
+		_ = os.RemoveAll(tmp)
 		return "", err
 	}
 	if err := os.Rename(tmp, dir); err != nil {

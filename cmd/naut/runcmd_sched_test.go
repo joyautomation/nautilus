@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/joyautomation/nautilus/runtime"
@@ -17,16 +18,16 @@ func TestSchedBannerSuffixNamesRefusedTasks(t *testing.T) {
 			{Name: "slow", Sched: runtime.SchedStats{Priority: 20, Error: "operation not permitted"}},
 		},
 	}
-	if got, want := schedBannerSuffix(s), " — REAL-TIME REFUSED for main, slow (see the log)"; got != want {
+	if got, want := strings.Join(schedBanner(s), " — "), "REAL-TIME REFUSED for main, slow (see the log)"; got != want {
 		t.Errorf("banner suffix %q, want %q", got, want)
 	}
 	// A cpu: alone that could not be applied is a pin failure, not a
 	// real-time refusal.
 	s.Tasks = append(s.Tasks, runtime.TaskStats{Name: "pinned", Sched: runtime.SchedStats{CPUs: []int{9}, Error: "pin to cpu 9: invalid argument"}})
-	if got, want := schedBannerSuffix(s), " — REAL-TIME REFUSED for main, slow — CPU PIN FAILED for pinned (see the log)"; got != want {
+	if got, want := strings.Join(schedBanner(s), " — "), "REAL-TIME REFUSED for main, slow — CPU PIN FAILED for pinned (see the log)"; got != want {
 		t.Errorf("banner suffix %q, want %q", got, want)
 	}
-	if got := schedBannerSuffix(runtime.ScanStats{Sched: runtime.SchedStats{Priority: 40, Applied: true}}); got != "" {
+	if got := schedBanner(runtime.ScanStats{Sched: runtime.SchedStats{Priority: 40, Applied: true}}); len(got) != 0 {
 		t.Errorf("all granted: %q, want nothing", got)
 	}
 	if !schedPending(runtime.SchedStats{Priority: 40}) || schedPending(runtime.SchedStats{Priority: 40, Applied: true}) || schedPending(runtime.SchedStats{}) {
@@ -39,11 +40,11 @@ func TestSchedBannerSuffixNamesRefusedTasks(t *testing.T) {
 func TestSchedBannerSuffixReportsARaisedGOMAXPROCS(t *testing.T) {
 	s := runtime.ScanStats{Sched: runtime.SchedStats{Priority: 80, Applied: true},
 		Procs: runtime.ProcsStats{Value: 4, RaisedFrom: 2, Reason: "…"}}
-	if got, want := schedBannerSuffix(s), " — GOMAXPROCS 4 (raised from 2: a task requests a real-time priority)"; got != want {
+	if got, want := strings.Join(schedBanner(s), " — "), "GOMAXPROCS 4 (raised from 2: a task requests a real-time priority)"; got != want {
 		t.Errorf("banner suffix %q, want %q", got, want)
 	}
 	s.Procs = runtime.ProcsStats{Value: 2, Reason: "GOMAXPROCS set in the environment"}
-	if got := schedBannerSuffix(s); got != "" {
+	if got := strings.Join(schedBanner(s), " — "); got != "" {
 		t.Errorf("not raised: %q, want nothing", got)
 	}
 }

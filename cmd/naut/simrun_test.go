@@ -367,6 +367,9 @@ func TestSimRunLinksMadeAfterTheStart(t *testing.T) {
 			t.Errorf("GET %s: %d, a file from outside:\n%s", path, code, got)
 		}
 	}
+	if said := p.stderr(); !strings.Contains(said, "secret.html is not served: it leads out of the project") || strings.Contains(said, hmiSharedEnv) {
+		t.Errorf("the refusals, which must not name the variable that this mode ignores:\n%s", said)
+	}
 	// A pipe of the project's own, which nobody writes to.
 	if err := syscall.Mkfifo(filepath.Join(proj, "web", "own.html"), 0o644); err != nil {
 		t.Fatal(err)
@@ -445,30 +448,38 @@ func TestSimRunLinksMadeAfterTheStart(t *testing.T) {
 // Without a cache directory of the user's, naut's own packages go where nobody
 // else can have put them first, and not under a fixed name in the shared one.
 func TestSimOnlyPacksWithoutACache(t *testing.T) {
-	box := t.TempDir()
-	proj, tmp, state := filepath.Join(box, "proj"), filepath.Join(box, "tmp"), filepath.Join(box, "state")
-	simTree(t, proj, map[string]string{"nautilus.yaml": simYAML + "server: {hmi: hmi}\n", "p.st": simST, "hmi/src/routes/+page.svelte": "<p>own page</p>\n"})
-	simTree(t, tmp, map[string]string{"keep": ""})
-	env := []string{"HOME=", "XDG_CACHE_HOME=", "NAUT_HMI_PACKS=", "TMPDIR=" + tmp}
-	left := func(when string) {
-		t.Helper()
-		if names, _ := filepath.Glob(filepath.Join(tmp, "*")); len(names) != 1 {
-			t.Errorf("%s: in the temporary directory: %v", when, names)
-		}
+	for what, home := range map[string]string{"no home": "", "a home that is not there": filepath.Join(t.TempDir(), "file")} {
+		t.Run(what, func(t *testing.T) {
+			box := t.TempDir()
+			proj, tmp, state := filepath.Join(box, "proj"), filepath.Join(box, "tmp"), filepath.Join(box, "state")
+			simTree(t, proj, map[string]string{"nautilus.yaml": simYAML + "server: {hmi: hmi}\n", "p.st": simST, "hmi/src/routes/+page.svelte": "<p>own page</p>\n",
+				"package.json": "{", "hmi/package.json": "{"})
+			simTree(t, tmp, map[string]string{"keep": ""})
+			if home != "" {
+				if err := os.WriteFile(home, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			env := []string{"HOME=" + home, "XDG_CACHE_HOME=", "NAUT_HMI_PACKS="}
+			// With no temporary directory at all: a run needs none. And no
+			// package.json of the project counts, for which a plain run can
+			// build in a copy of the project there.
+			p := nautRun(t, proj, append(env, "TMPDIR="+filepath.Join(box, "none")), "--sim-only", "--state-dir", state, ".")
+			if !strings.Contains(p.banner, `hmi ("hmi/", 1 page`) {
+				t.Errorf("no screen was built: %s\n%s", p.banner, p.stderr())
+			}
+			if done, _ := filepath.Glob(filepath.Join(state, "nautilus", "hmi-packs", "*", ".complete")); len(done) != 1 {
+				t.Errorf("the packages are not in the state directory: %v", done)
+			}
+			p.stop()
+			if r := nautIn(t, proj, append(env, "TMPDIR="+tmp), "check", "--sim-only", "."); r.code != 0 {
+				t.Errorf("naut check: exit %d\n%s%s", r.code, r.out, r.errOut)
+			}
+			if names, _ := filepath.Glob(filepath.Join(tmp, "*")); len(names) != 1 {
+				t.Errorf("naut check left in the temporary directory: %v", names)
+			}
+		})
 	}
-	p := nautRun(t, proj, env, "--sim-only", "--state-dir", state, ".")
-	if !strings.Contains(p.banner, "hmi (hmi/, 1 page") {
-		t.Errorf("no screen was built: %s\n%s", p.banner, p.stderr())
-	}
-	if done, _ := filepath.Glob(filepath.Join(state, "nautilus", "hmi-packs", "*", ".complete")); len(done) != 1 {
-		t.Errorf("the packages are not in the state directory: %v", done)
-	}
-	left("naut run")
-	p.stop()
-	if r := nautIn(t, proj, env, "check", "--sim-only", "."); r.code != 0 {
-		t.Errorf("naut check: exit %d\n%s%s", r.code, r.out, r.errOut)
-	}
-	left("naut check")
 }
 
 // A state directory that others can open is used as it is, and said.

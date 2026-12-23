@@ -55,9 +55,7 @@ func buildHMI(proj *project.Project, dir string) (*hmibuild.Result, error) {
 	if opts.Shared, err = hmiShared(runEnv(hmiSharedEnv)); err != nil {
 		return nil, err
 	}
-	if opts.Packs, err = simPacks(abs); err != nil {
-		return nil, err
-	}
+	opts.Packs = simPacks(abs)
 	opts.Assets, opts.Areas = assetpages.For(proj.Plant, proj.Devices().DevicePoints(), proj.AssetSignals())
 	if proj.PWA != nil || proj.PWAIcon != nil {
 		opts.PWA = &hmibuild.PWA{Icon: proj.PWAIcon}
@@ -78,7 +76,9 @@ func buildHMI(proj *project.Project, dir string) (*hmibuild.Result, error) {
 // give itself the permission. --sim-only ignores it.
 const hmiSharedEnv = "NAUT_HMI_SHARED"
 
-const hmiSharedHint = "move the file into the project, or name its directory in " + hmiSharedEnv + " when you start naut"
+const hmiInsideHint = "move the file into the project"
+
+const hmiSharedHint = hmiInsideHint + ", or name its directory in " + hmiSharedEnv + " when you start naut"
 
 // hmiShared is the directories v lists, as PATH does.
 func hmiShared(v string) ([]string, error) {
@@ -164,6 +164,9 @@ func buildHMIForRun(proj *project.Project, dir string, stderr io.Writer) string 
 	}
 	proj.Server.HMI = res.FS()
 	printBuildWarnings(stderr, "naut run: hmi: ", res.Warnings)
+	if proj.HMIApp != "" {
+		src = quotedInSim(src)
+	}
 	return fmt.Sprintf("hmi (%s, %s, built in %s)", src, plural(len(res.Pages), "page"), res.Took.Round(100*time.Millisecond))
 }
 
@@ -194,6 +197,9 @@ func finishedRefused(in, name string, why hmibuild.Refusal) string {
 	fix := "remove it"
 	if why == hmibuild.LeadsOut {
 		fix = hmiSharedHint
+		if project.SimOnly() { // which ignores the variable
+			fix = hmiInsideHint
+		}
 	}
 	return fmt.Sprintf("hmi: %s is not served: %s; to fix it: %s", path.Join(in, name), why, fix)
 }

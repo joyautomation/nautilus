@@ -249,8 +249,8 @@ What a controller that stays up adds:
 - **What is read outside `DIR` is yours or naut's own**: the state directory, the
   certificate and key of `NAUTILUS_TLS_CERT` and `NAUTILUS_TLS_KEY`, and the HMI
   packages that come with naut. Naut unpacks those once to `nautilus/hmi-packs` in
-  your cache directory, or in the state directory when you have none. (A check
-  without a cache directory uses a temporary one and removes it.) `HOME`,
+  your cache directory, or in the state directory when you have none or it cannot be
+  written. (A check then uses a temporary one and removes it.) `HOME`,
   `XDG_CACHE_HOME` and `TMPDIR` therefore count as they do for any program.
 - **Your environment is not the project's.** Of naut's variables only `NAUTILUS_ADDR`,
   `NAUTILUS_TLS_CERT`, `NAUTILUS_TLS_KEY`, `NAUTILUS_TOKEN`, `NAUTILUS_TOKEN_<NAME>`
@@ -272,7 +272,9 @@ What a controller that stays up adds:
 - **Names in the project cannot steer your terminal** or make a line of their own. What
   naut prints of the project in this mode has line ends, control characters and marks that
   turn text around as escapes (`\n`, `\x1b`, `\u202e`), so a message of several lines is one
-  line here. `naut check --sim-only` does the same; its `--json` has them as JSON escapes,
+  line here. A line that is longer than your terminal is wide still runs on in the next
+  row; in the banner the project's names are in quotes, and naut breaks none of them.
+  `naut check --sim-only` does the same; its `--json` has them as JSON escapes,
   which a parser reads back as the text they were.
 - A screen that is not judged in this mode is not shown: the built-in dashboard is at
   `/` instead, and stderr says why.

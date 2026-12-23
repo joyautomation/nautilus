@@ -844,30 +844,32 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		}()
 	}
 
-	banner := "nautilus · " + quotedInSim(proj.Name)
+	// One string for each part that may start a line (wrapBanner).
+	banner := []string{"nautilus · " + quotedInSim(proj.Name)}
 	if label != "" {
-		banner += " (" + label + ")"
+		banner[0] += " (" + label + ")"
 	}
 	if apiUp {
-		suffix := hmiBannerSuffix(proj, addr, builtHMI, os.Stderr)
+		tagAPI := hmiBanner(proj, addr, builtHMI, os.Stderr)
 		if tlsSrc != nil {
-			suffix = strings.Replace(suffix, "tag API on http://", "tag API on https://", 1)
+			tagAPI = strings.Replace(tagAPI, "tag API on http://", "tag API on https://", 1)
 		}
-		banner += suffix
+		banner = append(banner, tagAPI)
 		warnStaleHMI("naut run", fsys, proj, os.Stderr)
 	}
 	if sparkplugUp {
 		if el != nil {
-			banner += " — sparkplug on the leader"
+			banner = append(banner, "sparkplug on the leader")
 		} else {
-			banner += " — sparkplug up"
+			banner = append(banner, "sparkplug up")
 		}
 	}
 	if opc != nil && opc.Status().Listening {
-		banner += " — opc ua on " + opc.URL()
+		on := "opc ua on " + opc.URL()
 		if st := opc.Status(); st.AnonymousWrites && len(st.Writable) > 0 {
-			banner += " (anonymous writes on)"
+			on += " (anonymous writes on)"
 		}
+		banner = append(banner, on)
 	}
 	if alarms != nil {
 		// The project's alarms: naut's own (nautilus.*) are not ones its
@@ -878,18 +880,19 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 				n++
 			}
 		}
-		banner += " — " + plural(n, "alarm")
+		banner = append(banner, plural(n, "alarm"))
 	}
 	if proj.Runtime.Retain != nil {
-		banner += " — retain: " + proj.Runtime.Retain.Kind()
+		banner = append(banner, "retain: "+proj.Runtime.Retain.Kind())
 	}
 	if el != nil {
-		banner += " — redundancy: " + el.Status().Mode
+		banner = append(banner, "redundancy: "+el.Status().Mode)
 	}
-	banner += simBanner(addr, apiUp)
-	banner += schedBannerSuffix(settledSched(rt, 500*time.Millisecond))
+	banner = append(banner, simBanner(addr, apiUp)...)
+	banner = append(banner, schedBanner(settledSched(rt, 500*time.Millisecond))...)
+	banner = append(banner, "Ctrl+C to stop")
 	flushPlain()
-	fmt.Println(wrapBanner(inSim(banner)+" — Ctrl+C to stop", consoleWidth(os.Stdout)))
+	fmt.Println(wrapBanner(banner, consoleWidth(os.Stdout)))
 	// READY=1 once a scan has completed or, as a replica, once the elector
 	// has decided this one is a standby, which does not scan. A pair
 	// member is a voter too, and must stay up with no leader to vote for
@@ -1248,7 +1251,7 @@ func startAlarms(proj *project.Project, rt *runtime.Runtime, sys ...project.Syst
 	return alarms, nil
 }
 
-// hmiBannerSuffix decides what runProject's banner says about the
+// hmiBanner decides what runProject's banner says about the
 // HMI/dashboard, printing a one-line warning to stderr when server.hmi is
 // configured but not built yet. Split out of runProject (which blocks on
 // Ctrl+C, so it isn't a convenient thing to unit test directly) so this
@@ -1269,10 +1272,10 @@ func boundAddr(configured string, ln net.Listener) string {
 	return net.JoinHostPort(host, port)
 }
 
-func hmiBannerSuffix(proj *project.Project, addr, built string, stderr io.Writer) string {
+func hmiBanner(proj *project.Project, addr, built string, stderr io.Writer) string {
 	switch {
 	case built != "":
-		return " — " + built + " + tag API on http://" + addr
+		return built + " + tag API on http://" + addr
 	case proj.HMIDir != "" && proj.HMIMissing:
 		// project.Load already left Server.HMI nil for this — the
 		// built-in dashboard has "/", exactly as if server.hmi were
@@ -1283,11 +1286,11 @@ func hmiBannerSuffix(proj *project.Project, addr, built string, stderr io.Writer
 				"built-in dashboard instead; run the HMI's own build "+
 				"(npm run build in %s) and restart to serve it\n",
 			proj.HMIDir, project.HMIBuildHint(proj.HMIDir))
-		return " — dashboard + tag API on http://" + addr
+		return "dashboard + tag API on http://" + addr
 	case proj.HMIDir != "" && proj.HMIApp == "" && proj.Server.HMINotice == "": // an app naut builds and could not is not there
-		return " — hmi (" + proj.HMIDir + ") + tag API on http://" + addr
+		return "hmi (" + quotedInSim(proj.HMIDir) + ") + tag API on http://" + addr
 	default:
-		return " — dashboard + tag API on http://" + addr
+		return "dashboard + tag API on http://" + addr
 	}
 }
 
@@ -2284,11 +2287,11 @@ func schedPending(s runtime.SchedStats) bool {
 	return (len(s.CPUs) > 0 || s.Priority > 0) && !s.Applied && s.Error == ""
 }
 
-// schedBannerSuffix says, on the banner, which tasks did not get the CPU or
+// schedBanner says, on the banner, which tasks did not get the CPU or
 // real-time priority they asked for: a refusal is in the log and the task's
 // scan.sched too, but a controller meant to run real-time that silently
 // does not is the kind of wrong to say at start (#836).
-func schedBannerSuffix(s runtime.ScanStats) string {
+func schedBanner(s runtime.ScanStats) (parts []string) {
 	var realtime, pin []string
 	note := func(name string, sc runtime.SchedStats) {
 		switch {
@@ -2301,25 +2304,24 @@ func schedBannerSuffix(s runtime.ScanStats) string {
 	}
 	note(runtime.MainTaskName, s.Sched)
 	for _, t := range s.Tasks {
-		note(t.Name, t.Sched)
+		note(quotedInSim(t.Name), t.Sched)
 	}
-	out := ""
 	if len(realtime) > 0 {
-		out += " — REAL-TIME REFUSED for " + strings.Join(realtime, ", ")
+		parts = append(parts, "REAL-TIME REFUSED for "+strings.Join(realtime, ", "))
 	}
 	if len(pin) > 0 {
-		out += " — CPU PIN FAILED for " + strings.Join(pin, ", ")
+		parts = append(parts, "CPU PIN FAILED for "+strings.Join(pin, ", "))
 	}
-	if out != "" {
-		out += " (see the log)"
+	if n := len(parts); n > 0 {
+		parts[n-1] += " (see the log)"
 	}
 	// The runtime raised GOMAXPROCS for a task at a priority on a box with
 	// few cores (#830); an operator who set it, or a box with cores to
 	// spare, sees nothing here.
 	if s.Procs.RaisedFrom > 0 {
-		out += fmt.Sprintf(" — GOMAXPROCS %d (raised from %d: a task requests a real-time priority)", s.Procs.Value, s.Procs.RaisedFrom)
+		parts = append(parts, fmt.Sprintf("GOMAXPROCS %d (raised from %d: a task requests a real-time priority)", s.Procs.Value, s.Procs.RaisedFrom))
 	}
-	return out
+	return parts
 }
 
 // pairServiceLevel is the OPC UA ServiceLevel (Part 4 §6.6.2.4.5.2) a pair
