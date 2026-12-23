@@ -34,8 +34,8 @@ const check = (what, got, want) => {
 };
 const since = new Date(2026, 11, 22, 9, 5, 7).getTime();
 renderStuck([{ task: "main", sinceMs: since }, { task: "slow", sinceMs: since, late: true }]);
-const line = (n) => "Task " + n + " is not completing its scan since 09:05:07: values it writes are not updating";
-check("stuck text", el.textContent, line("main") + ", and neither are inputs and project alarms\n" + line("slow"));
+const line = (n) => "Task " + n + " has not finished a scan since 09:05:07. Values it writes are frozen";
+check("stuck text", el.textContent, line("main") + ", and inputs and project alarms are not updating.\n" + line("slow") + ".");
 check("stuck shown", el.style.display, "");
 renderStuck(undefined);
 check("cleared text", el.textContent, "");

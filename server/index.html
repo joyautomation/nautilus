@@ -1244,8 +1244,8 @@
           return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
         };
         const text = (stuck ?? [])
-          .map((t) => `Task ${t.task} is not completing its scan since ${clock(t.sinceMs)}: values it writes are not updating` +
-            (t.task === "main" ? ", and neither are inputs and project alarms" : ""))
+          .map((t) => `Task ${t.task} has not finished a scan since ${clock(t.sinceMs)}. Values it writes are frozen` +
+            (t.task === "main" ? ", and inputs and project alarms are not updating." : "."))
           .join("\n");
         // set only on a change: a screen reader announces each set of an alert
         if (el.textContent !== text) el.textContent = text;

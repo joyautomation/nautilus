@@ -14,9 +14,9 @@ export function clockTime(ms: number): string {
 export function stuckLines(stuck: NautilusFrame['stuck']): string[] {
 	return (stuck ?? []).map(
 		(t) =>
-			`Task ${t.task} is not completing its scan since ${clockTime(t.sinceMs)}: values it writes are not updating` +
+			`Task ${t.task} has not finished a scan since ${clockTime(t.sinceMs)}. Values it writes are frozen` +
 			// The main task also reads the inputs and evaluates the alarms.
-			(t.task === 'main' ? ', and neither are inputs and project alarms' : '')
+			(t.task === 'main' ? ', and inputs and project alarms are not updating.' : '.')
 	);
 }
 

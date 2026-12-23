@@ -102,7 +102,7 @@ func TestBuildsTheDefaultAppFromMimics(t *testing.T) {
 		}
 	}
 	// a hung task is said on every screen (#2098)
-	if !strings.Contains(js.String(), "is not completing its scan") {
+	if !strings.Contains(js.String(), "has not finished a scan") {
 		t.Errorf("the built default app lacks the stuck-task banner")
 	}
 	for _, want := range []string{"Sign out", "/api/parameters", "/api/config", "needs the config permission"} {
