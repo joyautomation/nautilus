@@ -74,6 +74,9 @@ func TestPairAlarmPagesOnItsOwnEngine(t *testing.T) {
 	if _, ok := a.Engine.Lookup(id); ok {
 		t.Fatal("the no-leader alarm is in the scan's engine, which a pair with no leader never evaluates")
 	}
+	if a.Shown() == nil {
+		t.Fatal("no engine lists the pair's alarm")
+	}
 	time.Sleep(50 * time.Millisecond)
 	if len(sent) != 0 {
 		t.Fatalf("%d pages with the condition clear", len(sent))
@@ -144,4 +147,67 @@ func waitPair(t *testing.T, ok func() bool) {
 		}
 	}
 	t.Fatal("timed out")
+}
+
+// The engine that lists the pair's own alarms follows Shown, not Active: it
+// lists one this member does not page, and it pages nobody and writes no
+// journal row. Its rows can be neither acknowledged nor shelved, whatever
+// the Def says. An alarm without Shown is listed while Active. A project
+// without the pair's alarms has no such engine.
+func TestPairAlarmsAreShownWithoutPaging(t *testing.T) {
+	old := PairAlarmEvery
+	PairAlarmEvery = 10 * time.Millisecond
+	t.Cleanup(func() { PairAlarmEvery = old })
+	proj, rt := loadAlarms(t, alarmFS(pairAlarmManifest, nil))
+	proj.AlarmDirectory = &channeltest.Dir{Addrs: map[string]map[string]string{"alice": {"email": "a@example.com"}}}
+	sent := make(chan escalate.Message, 16)
+	withSeams(t, nil, func(*channel.Config, channel.Directory, func(context.Context, escalate.Message) error) (map[string]escalate.Channel, error) {
+		return map[string]escalate.Channel{"email": chanFunc(func(_ context.Context, m escalate.Message) error { sent <- m; return nil })}, nil
+	})
+	var active, shown, moving atomic.Bool
+	var ep atomic.Uint64
+	def := func(id string) alarm.Def {
+		return alarm.Def{ID: id, Tag: "__" + id, Name: id, Priority: alarm.Critical, Class: "system", AutoClear: true, AckRequired: true, Shelvable: true}
+	}
+	proj.PairAlarm = &PairAlarm{Def: def("nautilus.pair-leaderless"), Active: active.Load, Episode: ep.Load, Shown: shown.Load}
+	proj.LeadMovingAlarm = &PairAlarm{Def: def("nautilus.pair-lead-moving"), Active: moving.Load, Episode: ep.Load}
+	a, err := proj.NewAlarms(rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	eng := a.Shown()
+	up := func(id string) bool { r, ok := eng.Lookup(id); return ok && r.State == alarm.AckActive }
+
+	shown.Store(true)
+	waitPair(t, func() bool { return up("nautilus.pair-leaderless") })
+	time.Sleep(50 * time.Millisecond)
+	if len(sent) != 0 {
+		t.Fatal("an alarm that is only shown was paged")
+	}
+	if r, _ := a.Pair.Engine.Lookup("nautilus.pair-leaderless"); r.Cond {
+		t.Fatal("showing the alarm raised it on the engine that pages it")
+	}
+	if err := eng.CheckShelve("nautilus.pair-leaderless", time.Now().Add(time.Hour)); err == nil {
+		t.Fatal("the row can be shelved")
+	}
+	if n, err := eng.Ack(nil, "op"); n != 0 || err != nil {
+		t.Fatalf("acknowledged %d rows (%v), want none", n, err)
+	}
+	moving.Store(true)
+	waitPair(t, func() bool { return up("nautilus.pair-lead-moving") })
+	shown.Store(false)
+	waitPair(t, func() bool { return !up("nautilus.pair-leaderless") && up("nautilus.pair-lead-moving") })
+
+	dir := proj.AlarmDirectory
+	proj, rt = loadAlarms(t, alarmFS(pairAlarmManifest, nil))
+	proj.AlarmDirectory = dir
+	b, err := proj.NewAlarms(rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if b.Shown() != nil {
+		t.Fatal("a controller without the pair's alarms has an engine to list them")
+	}
 }

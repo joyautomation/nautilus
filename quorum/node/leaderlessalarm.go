@@ -46,6 +46,14 @@ func (e *Elector) LeaderlessAlarm() (raise bool, episode uint64) {
 	return e.llRaise.Load(), e.llEpisode.Load()
 }
 
+// LeaderlessShown reports whether this controller shows the no-leader
+// alarm in its own alarm list: whenever it raises it, and also while it
+// keeps quiet only because its peer pages it. With no leader each
+// controller answers its own HMI, so the one that does not page must
+// still say so. It pages nobody and is no part of the hello word.
+// Lock-free.
+func (e *Elector) LeaderlessShown() bool { return e.llShown.Load() }
+
 // raisesWord is what this controller's hello answer says of the alarm:
 // "1" while it raises it and its sends work (Options.LeaderlessWord),
 // "" otherwise, as a build before it says.
@@ -133,6 +141,17 @@ func (e *Elector) noteRaise(now quorum.Instant, start bool) {
 	}
 	e.llRaise.Store(raise)
 	e.ll.Raises = raise
+	e.llShown.Store(raise || (e.pairStopped(now) && !mut("leaderless_shown_as_paged")) || mut("leaderless_shown_unjudged"))
+}
+
+// pairStopped reports whether, by what this controller sees, the pair has
+// stopped: it is commissioned (not a pair being set up), and its peer does
+// not lead beyond its reach. Under mu.
+func (e *Elector) pairStopped(now quorum.Instant) bool {
+	if (e.boxPending || e.v.State().Incarnation == 0) && !mut("leaderless_alarm_uncommissioned") {
+		return false
+	}
+	return !e.leaderOutOfReach(now)
 }
 
 // raiseNow is noteRaise's verdict. Under mu.
@@ -140,10 +159,7 @@ func (e *Elector) raiseNow(now quorum.Instant) bool {
 	if e.llRaising && !mut("leaderless_alarm_unlatched") {
 		return true
 	}
-	if (e.boxPending || e.v.State().Incarnation == 0) && !mut("leaderless_alarm_uncommissioned") {
-		return false // a pair being set up, not one that stopped
-	}
-	if e.leaderOutOfReach(now) {
+	if !e.pairStopped(now) {
 		return false
 	}
 	if e.o.Self < e.o.Peer {
@@ -167,4 +183,5 @@ func (e *Elector) raiseNow(now quorum.Instant) bool {
 func (e *Elector) endRaise() {
 	e.llRaising = false
 	e.llRaise.Store(false)
+	e.llShown.Store(false)
 }

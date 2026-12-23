@@ -4,6 +4,7 @@ import (
 	"github.com/joyautomation/nautilus/alarm"
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/runtime"
+	"github.com/joyautomation/nautilus/server"
 )
 
 // PairLeaderlessAlarmID is the system alarm a pair member raises while it
@@ -26,7 +27,7 @@ func leaderlessAlarm(m *pairMember) *project.PairAlarm {
 			Priority: alarm.Critical, Class: "system",
 			AutoClear: true,
 		},
-		Active: active, Episode: episode,
+		Active: active, Episode: episode, Shown: n.LeaderlessShown,
 	}
 }
 
@@ -37,6 +38,23 @@ func leaderlessAlarm(m *pairMember) *project.PairAlarm {
 func (m *pairMember) leaderlessWord() bool {
 	a := m.pairAlarms.Load()
 	return a != nil && !a.Failing()
+}
+
+// serveAlarms gives the tag API the controller's alarms: the project's
+// engine, and beside it, on a pair, the pair's own alarms, which that
+// engine never holds. Nil without an alarms: section.
+func serveAlarms(sopts *server.Options, alarms *project.Alarms) {
+	if alarms == nil {
+		return
+	}
+	sopts.Alarms = alarms.Engine
+	if !mutNaut("pair_alarms_unshown") {
+		sopts.AlarmsBeside = alarms.Shown()
+	}
+	if f := alarms.FileJournal(); f != nil {
+		sopts.AlarmJournal = f.Health
+	}
+	sopts.AlarmShelveTimes = alarms.ShelveTimes
 }
 
 // startPairAlarms is startAlarms on a pair member (pair nil: none): with

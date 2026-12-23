@@ -129,6 +129,7 @@ func init() {
 //   - scan_stall_unwatched: outputs that a slow scan keeps from being sent raise no alarm and no warning (#2096);
 //   - lead_moving_none: a pair member builds no lead-moving alarm, so a pair whose lead moves on every scan pages nobody (#2103);
 //   - lead_moving_one_loss: one lost lease is a moving lead; lead_moving_never_ends: it does not end when the lead stays; lead_moving_any_loss: a lead that moves with no slow scan raises it; lead_moving_needs_outputs: a project with no output never raises it (#2103);
+//   - pair_alarms_unshown: neither of the pair's own alarms is in the alarm list; lead_moving_shown_untold: the listed lead-moving alarm does not name the task;
 //   - scan_hung_none: a scan that never ends raises no alarm; scan_hung_one_look: one look is enough to raise it, so a controller frozen and resumed pages; scan_hung_ignores_watchdog: it is raised 10 s in whatever WatchdogSec is, after systemd's kill; scan_hung_looks_once: nothing escalates during the hang after its first look; scan_hung_main_unsaid: a main scan that hangs after another task's pages nobody (#2098);
 var mutOn = os.Getenv("QUORUM_MUT")
 

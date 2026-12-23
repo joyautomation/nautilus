@@ -543,11 +543,12 @@ type Elector struct {
 	llLogAt  quorum.Instant
 	drops    map[quorum.NodeID]quorum.Word
 	answers  map[quorum.NodeID]quorum.Instant
-	// The no-leader alarm (leaderlessalarm.go): llRaise and llEpisode are
-	// read lock-free (LeaderlessAlarm); llRaising latches it for the
+	// The no-leader alarm (leaderlessalarm.go): llRaise, llEpisode and
+	// llShown are read lock-free (LeaderlessAlarm, LeaderlessShown); llRaising latches it for the
 	// spell that began at llStart; peerRaises, peerRaiseAt: the peer's
 	// word at its last hello answer.
 	llRaise     atomic.Bool
+	llShown     atomic.Bool
 	llEpisode   atomic.Uint64
 	llRaising   bool
 	llStart     quorum.Instant

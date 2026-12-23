@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -69,6 +71,26 @@ func (r *pairRig) raised(n string) bool {
 	return ok && rec.Cond
 }
 
+// listed is alarm id's row in the alarm list member n's HMI reads, and the
+// summary beside it.
+func (r *pairRig) listed(n, id string) (rec alarm.Record, sum alarm.Summary, ok bool) {
+	r.t.Helper()
+	code, body, _ := r.call(n, "GET", "/api/alarms", "")
+	var a struct {
+		Summary alarm.Summary  `json:"summary"`
+		Alarms  []alarm.Record `json:"alarms"`
+	}
+	if code != http.StatusOK || json.Unmarshal([]byte(body), &a) != nil {
+		return rec, sum, false // the leader it was forwarded to has just gone
+	}
+	for _, x := range a.Alarms {
+		if x.ID == id {
+			return x, a.Summary, true
+		}
+	}
+	return rec, a.Summary, false
+}
+
 // The no-leader alarm through naut run's wiring (#1436), on one pair:
 //
 //  1. A leader whose hello says nothing of the alarm (as a build before it
@@ -77,14 +99,16 @@ func (r *pairRig) raised(n string) bool {
 //  2. Both members unhealthy (scans not completing): up and talking, no
 //     leader. a, first, raises and pages; b
 //     holds a's word and pages nobody. The scan's alarm engines page
-//     nothing (they evaluate nothing).
+//     nothing (they evaluate nothing). Both list the alarm to their own
+//     HMI, b too.
 //  3. The link between them cut: b loses a's word and pages too (a split
 //     pages twice, never zero).
 //  4. The link back, both healthy: a leader, the alarms end, and the
 //     pages stop.
 //
 // pair_alarm_none (nobody pages) and leaderless_alarm_second_never_defers
-// (b pages in 2) turn it red.
+// (b pages in 2) turn it red, as do pair_alarms_unshown (nobody lists it)
+// and leaderless_shown_as_paged (b does not).
 func TestPairLeaderlessAlarmPagesOnce(t *testing.T) {
 	testPairFiles = leaderlessFiles
 	t.Cleanup(func() { testPairFiles = nil })
@@ -103,6 +127,11 @@ func TestPairLeaderlessAlarmPagesOnce(t *testing.T) {
 	}
 	if r.raised(stand) || r.pages(t, stand, PairLeaderlessAlarmID, true) != 0 {
 		t.Fatalf("%s raised or paged the no-leader alarm while %s leads", stand, lead)
+	}
+	for _, n := range []string{"a", "b"} {
+		if _, _, ok := r.listed(n, PairLeaderlessAlarmID); ok {
+			t.Fatalf("%s lists the no-leader alarm while %s leads", n, lead)
+		}
 	}
 	r.nodes[lead].m.pairAlarms.Store(own) // this build again
 
@@ -142,6 +171,12 @@ func TestPairLeaderlessAlarmPagesOnce(t *testing.T) {
 	if p := r.pages(t, "b", PairLeaderlessAlarmID, true); p != 0 || r.raised("b") {
 		t.Fatalf("b paged the no-leader alarm %d times beside a's (up and talking): paged twice", p)
 	}
+	for _, n := range []string{"a", "b"} {
+		rec, sum, ok := r.listed(n, PairLeaderlessAlarmID)
+		if !ok || rec.State != alarm.AckActive || rec.Priority != alarm.Critical || sum.Active == 0 || sum.Worst != alarm.Critical {
+			t.Errorf("%s's alarm list with no leader: listed %v, %+v, summary %+v; want it up, critical, nothing to acknowledge", n, ok, rec, sum)
+		}
+	}
 
 	// (3) The link cut: b no longer hears a.
 	l.cutLink("a", r.peer["b"])
@@ -158,6 +193,11 @@ func TestPairLeaderlessAlarmPagesOnce(t *testing.T) {
 	sick.Store(false)
 	r.leader()
 	pairWait(t, "both no-leader alarms to end", 30*time.Second, func() bool { return !r.raised("a") && !r.raised("b") })
+	pairWait(t, "both lists to drop it", 10*time.Second, func() bool {
+		_, sa, a := r.listed("a", PairLeaderlessAlarmID)
+		_, sb, b := r.listed("b", PairLeaderlessAlarmID)
+		return !a && !b && sa.Rev > 0 && sb.Rev > 0 // both answered
+	})
 	sent := map[string]int{"a": r.pages(t, "a", PairLeaderlessAlarmID, true), "b": r.pages(t, "b", PairLeaderlessAlarmID, true)}
 	time.Sleep(3 * time.Second)
 	for n, c := range sent {

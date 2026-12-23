@@ -726,6 +726,8 @@ type Alarms struct {
 	Pair *PairAlarms
 	// LeadMoving is its lead-moving alarm (#2103), built the same way.
 	LeadMoving *PairAlarms
+	// shown lists both of them; nil when neither is built.
+	shown *pairShown
 
 	now func() time.Time // the engine's clock
 
@@ -733,6 +735,16 @@ type Alarms struct {
 	looks   chan struct{} // closed to stop lookOwed; nil when none runs
 	closers []io.Closer
 	file    *alarm.FileJournal // the journal's sink; nil without sink: file
+}
+
+// Shown is the engine a pair member's alarm list shows the pair's own
+// alarms from, beside Engine's (server.Options.AlarmsBeside). It pages
+// nobody. Nil off a pair or off `naut run`.
+func (a *Alarms) Shown() *alarm.Engine {
+	if a == nil || a.shown == nil {
+		return nil
+	}
+	return a.shown.engine
 }
 
 // FileJournal is the journal's file sink, nil without `sink: file`.
@@ -762,6 +774,10 @@ func (a *Alarms) Close() error {
 	if a.LeadMoving != nil {
 		errs = append(errs, a.LeadMoving.close())
 		a.LeadMoving = nil
+	}
+	if a.shown != nil {
+		errs = append(errs, a.shown.close())
+		a.shown = nil
 	}
 	if a.Engine != nil {
 		errs = append(errs, a.Engine.Close())
@@ -993,11 +1009,14 @@ func (p *Project) alarms(rt *runtime.Runtime, durable bool, log *slog.Logger, sy
 		disp.Store(d)
 		out.Escalation = d
 	}
+	// The browser runs no pair: a constant false there, so that its build
+	// leaves the code out (the playground's size budget).
+	pairs := durable && goruntime.GOOS != "js"
 	for _, side := range []struct {
 		alarm *PairAlarm
 		to    **PairAlarms
 	}{{p.PairAlarm, &out.Pair}, {p.LeadMovingAlarm, &out.LeadMoving}} {
-		if !durable || side.alarm == nil {
+		if !pairs || side.alarm == nil {
 			continue
 		}
 		// Its own engine, never the scan's: a pair with no leader scans
@@ -1009,6 +1028,13 @@ func (p *Project) alarms(rt *runtime.Runtime, durable bool, log *slog.Logger, sy
 			return nil, err
 		}
 		*side.to = pa
+	}
+	if pairs {
+		var err error
+		if out.shown, err = newPairShown(log, p.PairAlarm, p.LeadMovingAlarm); err != nil {
+			out.Close()
+			return nil, err
+		}
 	}
 	if out.Escalation != nil && p.WriteGate != nil {
 		out.looks = make(chan struct{})

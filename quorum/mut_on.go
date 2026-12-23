@@ -784,6 +784,12 @@ var Mutations = []string{
 	"leaderless_alarm_reach_any_relay",     // node: one witness reply naming a promise to the peer silences the no-leader alarm, so a duel across a cut link pages nobody (#1436, Fable)
 	"leaderless_alarm_relay_gap_unseen",    // node: the witness's promise to the peer counts as renewed across a gap with no reply, so a duel across a cut link pages nobody (#1436, Fable)
 	"leaderless_word_unbound",              // node: the no-leader alarm word in a hello answer is not bound by its MAC: anyone between the controllers can silence the second's page (#1436)
+	"leaderless_shown_as_paged",            // node: a controller whose peer pages the no-leader alarm does not list it to its own HMI
+	"leaderless_shown_unjudged",            // node: a controller being set up, or cut off from a peer that leads, lists the no-leader alarm
+	"pair_alarms_unshown",                  // naut: neither of the pair's own alarms is in the alarm list
+	"lead_moving_shown_untold",             // naut: the listed lead-moving alarm does not name the task
+	"beside_rev_unseen",                    // server: a delta stream never says that an alarm shown beside the engine's moved
+	"beside_ack_unfiltered",                // server: an ack naming an alarm that is only shown reaches the engine or the pair's log
 	"pair_alarm_none",                      // naut: a pair member builds no no-leader alarm, so a pair with no leader pages nobody (#1436)
 
 	"reask_window_3q",           // quorum: a campaign is asked again only up to three quarters of a lease, so a voter write past 3/4 lease (an SD card, an eMMC) leaves the pair with no leader though the round has an eighth of a lease left (#1436 PR 2)

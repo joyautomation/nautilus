@@ -327,7 +327,7 @@ func (s *Server) broadcast() {
 	var alarmRev uint64
 	var alarmSum *alarm.Summary
 	if s.alarms != nil {
-		alarmRev = s.alarms.Rev()
+		alarmRev = s.alarmsRev()
 	}
 	summary := func() *alarm.Summary {
 		if alarmSum == nil {

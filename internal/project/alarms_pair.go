@@ -37,9 +37,13 @@ type PairAlarm struct {
 	// Active is the dispatcher's gate too, asked before every send.
 	Active  func() bool
 	Episode func() uint64
+	// Shown says whether this member lists it (Alarms.Shown); nil: while
+	// Active. Wider than Active for an alarm the peer pages. Lock-free.
+	Shown func() bool
 }
 
-// PairAlarmEvery is how often a pair member evaluates each PairAlarm.
+// PairAlarmEvery is how often a pair member evaluates each PairAlarm, to
+// page it and to show it.
 var PairAlarmEvery = time.Second
 
 // PairAlarms is one PairAlarm's engine, its dispatcher
@@ -169,4 +173,73 @@ func (a *PairAlarms) close() error {
 		a.Escalation.Close()
 	}
 	return a.Engine.Close()
+}
+
+// pairShown is the engine a pair member's alarm list shows its own alarms
+// from: every PairAlarm, evaluated on a timer as their paging engines are.
+// It only shows: no notifier, no escalation, and no journal sink (the
+// paging engines write the rows), so it can change neither who is paged
+// nor how often. Nothing on it can be acknowledged or shelved.
+type pairShown struct {
+	engine *alarm.Engine
+	stop   chan struct{}
+	done   sync.WaitGroup
+}
+
+func newPairShown(log *slog.Logger, pas ...*PairAlarm) (*pairShown, error) {
+	var defs []alarm.Def
+	shown := map[string]func() bool{}
+	for _, pa := range pas {
+		if pa == nil {
+			continue
+		}
+		def := pa.Def
+		def.AckRequired, def.Shelvable = false, false
+		defs = append(defs, def)
+		if shown[def.Tag] = pa.Shown; pa.Shown == nil {
+			shown[def.Tag] = pa.Active
+		}
+	}
+	if len(defs) == 0 {
+		return nil, nil
+	}
+	eng, err := alarm.New(alarm.Options{
+		Defs: defs,
+		Read: func(path string) (any, bool) {
+			if f, ok := shown[path]; ok {
+				return f(), true
+			}
+			return nil, false
+		},
+		Now:  time.Now, // as the paging engines'
+		Keep: 64,       // a ring nobody reads
+		Log:  log,
+	})
+	if err != nil {
+		return nil, err
+	}
+	s := &pairShown{engine: eng, stop: make(chan struct{})}
+	s.done.Add(1)
+	go s.run()
+	return s, nil
+}
+
+func (s *pairShown) run() {
+	defer s.done.Done()
+	t := time.NewTicker(PairAlarmEvery)
+	defer t.Stop()
+	for {
+		s.engine.Evaluate()
+		select {
+		case <-s.stop:
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (s *pairShown) close() error {
+	close(s.stop)
+	s.done.Wait()
+	return s.engine.Close()
 }

@@ -588,13 +588,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	}
 	// Field-driver + Sparkplug status feed GET /api/drivers and the stream.
 	sopts.Drivers = proj.DriverStatus(spNode, opc)
-	if alarms != nil {
-		sopts.Alarms = alarms.Engine
-		if f := alarms.FileJournal(); f != nil {
-			sopts.AlarmJournal = f.Health
-		}
-		sopts.AlarmShelveTimes = alarms.ShelveTimes
-	}
+	serveAlarms(&sopts, alarms)
 	if el != nil {
 		sopts.Cluster = el
 		sopts.LeaderURLs = proj.Redundancy.LeaderURLs()
