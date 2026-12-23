@@ -314,6 +314,7 @@ var Mutations = []string{
 	"standing_unmarked",                 // alarm: an activation detection did not count is journalled unmarked, so the reports count it (#1249)
 	"file_journal_inline",               // alarm: a disk that hangs hangs the scan at the next alarm's row
 	"file_journal_drops_unsaid",         // alarm: rows the file journal lost are not counted or said
+	"file_journal_slow_forgotten",       // alarm: on a slow disk the journal's alarm raises and clears for ever
 	"file_journal_query_behind",         // alarm: a journal query misses the rows not yet written
 	"seen_when_unmarked",                // alarm: an activation found as a site or equipment came back reads as if it began then (#1249)
 	"carry_detect_unclamped",            // alarm: a carried chatter or flood time ahead of the clock is kept, so the episode outlives a window after the restore (#1249)

@@ -17,12 +17,14 @@ type testDisk struct {
 	hang atomic.Pointer[chan struct{}]
 	fail atomic.Bool
 	part atomic.Int64 // with fail: the bytes that still go in
+	slow atomic.Int64 // how long each write takes, ns
 }
 
 func (d *testDisk) write(f *os.File, b []byte) (int, error) {
 	if c := d.hang.Load(); c != nil {
 		<-*c
 	}
+	time.Sleep(time.Duration(d.slow.Load()))
 	if d.fail.Load() {
 		n, _ := f.Write(b[:min(int(d.part.Swap(0)), len(b))])
 		return n, errors.New("no space left on device")
@@ -110,6 +112,50 @@ func TestFileJournalAppendNeverWaitsForTheDisk(t *testing.T) {
 	if last := got[fileQueue]; last.Kind != "system" || last.TS != fileQueue || !strings.HasPrefix(last.Name, fmt.Sprintf("%d alarm journal rows are missing", over)) {
 		t.Errorf("the gap's row: %+v", last)
 	}
+}
+
+// On a disk whose every write is too slow the journal's alarm raises once
+// and stays, although its own rows are written in the end; a quick write
+// clears it. The mutant file_journal_slow_forgotten turns it red.
+func TestFileJournalSlowWritesRaiseOnce(t *testing.T) {
+	j, d, _ := diskJournal(t)
+	const stalled = 100 * time.Millisecond
+	j.mu.Lock()
+	j.stalled = stalled
+	j.mu.Unlock()
+	d.slow.Store(int64(5 * stalled / 2))
+
+	// The engine's part: each change of the alarm is a row of its own.
+	raised, cleared, up := 0, 0, false
+	scan := func() {
+		if f := j.Health().Failing; f != up {
+			if up = f; up {
+				raised++
+				j.Append(ev(2, "journal", KindActive))
+			} else {
+				cleared++
+				j.Append(ev(3, "journal", KindRTN))
+			}
+		}
+		time.Sleep(time.Millisecond)
+	}
+	j.Append(ev(1, "plant", KindActive))
+	for end := time.Now().Add(20 * stalled); time.Now().Before(end); {
+		scan()
+	}
+	if raised != 1 || cleared != 0 {
+		t.Errorf("raised %d times and cleared %d times, want raised once and still up", raised, cleared)
+	}
+	if h := j.Health(); h.Waiting != 0 || h.Err != nil {
+		t.Errorf("%+v, want every row written", h)
+	}
+
+	d.slow.Store(0)
+	soon(t, "a quick write to clear it", func() bool {
+		j.Append(ev(4, "plant", KindActive))
+		scan()
+		return !up
+	})
 }
 
 // A query answers the rows appended before it; while the disk hangs it

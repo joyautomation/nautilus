@@ -378,9 +378,11 @@ background writer takes them from there. For the file sink that means:
   again every second. The alarm `nautilus.alarm-journal` (medium) is raised,
   at once for a write that fails and after 5 s for one that does not end,
   and an *alarm journal* card in the driver list counts the rows `waiting`
-  and `dropped`.
-- **Rows that no longer fit in the queue are dropped.** The journal page
-  still shows those the in-memory ring holds. Once the file can be written
+  and `dropped`. It clears once a write succeeds in under 5 s.
+- **Rows that no longer fit in the queue are dropped.** While a write
+  hangs, the journal page shows the in-memory ring, which still holds the
+  newest of them. On a disk that refuses writes (a full one) it shows the
+  file and the queue, so they are missing there. Once the file can be written
   again, a row in it says how many are missing, and from when.
 
 `dsn-env` names the **environment variable** holding the connection

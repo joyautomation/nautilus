@@ -36,11 +36,13 @@ type FileJournal struct {
 	write func(*os.File, []byte) (int, error)
 
 	mu      sync.Mutex
-	q       []Event   // appended and not yet written, oldest first
-	since   time.Time // when the writer last got on, or had nothing to do
+	q       []Event       // appended and not yet written, oldest first
+	since   time.Time     // when the writer last got on, or had nothing to do
+	slow    time.Time     // when the first of the slow writes began; zero after a quick one
+	stalled time.Duration // fileStalled, but in tests
 	written uint64        // rows that left q for the file
 	moved   chan struct{} // closed, and made anew, as written grows
-	err     error // the last write's
+	err     error         // the last write's
 	errAt   time.Time
 	dropped uint64 // since the journal was opened
 	lost    uint64 // of those, not yet said in the file
@@ -81,7 +83,7 @@ func newFile(path string, maxBytes int64, write func(*os.File, []byte) (int, err
 	if maxBytes <= 0 {
 		maxBytes = DefaultFileBytes
 	}
-	j := &FileJournal{path: path, maxBytes: maxBytes, write: write,
+	j := &FileJournal{path: path, maxBytes: maxBytes, write: write, stalled: fileStalled,
 		wake: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{}), moved: make(chan struct{})}
 	if err := j.open(); err != nil {
 		return nil, err
@@ -137,8 +139,8 @@ func (j *FileJournal) pushLocked(e Event) {
 type JournalHealth struct {
 	Path string
 	// Failing: a write failed and none has succeeded since, or one has
-	// been in progress for 5 s; Since is from when, Err the failure, nil
-	// for a write that does not end.
+	// been in progress for 5 s, or the last one took that long; Since is
+	// from when, Err the failure, nil for a write that is only slow.
 	Failing bool
 	Since   time.Time
 	Err     error
@@ -154,7 +156,9 @@ func (j *FileJournal) Health() JournalHealth {
 	switch {
 	case j.err != nil:
 		h.Failing, h.Since = true, j.errAt
-	case len(j.q) > 0 && time.Since(j.since) > fileStalled:
+	case !j.slow.IsZero():
+		h.Failing, h.Since = true, j.slow
+	case len(j.q) > 0 && time.Since(j.since) > j.stalled:
 		h.Failing, h.Since = true, j.since
 	}
 	return h
@@ -202,10 +206,11 @@ func (j *FileJournal) writeSome() (more bool, err error) {
 	if len(rows) == 0 {
 		return false, nil
 	}
+	began := time.Now()
 	n, err := j.writeRows(rows)
+	took := time.Since(began)
 
 	j.mu.Lock()
-	defer j.mu.Unlock()
 	clear(j.q[:n])
 	j.q = j.q[n:]
 	if n > 0 {
@@ -214,12 +219,17 @@ func (j *FileJournal) writeSome() (more bool, err error) {
 		close(j.moved)
 		j.moved = make(chan struct{})
 	}
-	switch {
-	case err != nil && j.err == nil:
+	// A slow write's end is no recovery: the alarm raised on Health would
+	// clear, and its own two rows, written as slowly, would raise it again,
+	// for ever.
+	if took <= j.stalled || mutAlarm("file_journal_slow_forgotten") {
+		j.slow = time.Time{}
+	} else if j.slow.IsZero() {
+		j.slow = began
+	}
+	failed, again, lost := err != nil && j.err == nil, err == nil && j.err != nil, j.lost
+	if failed {
 		j.errAt = time.Now()
-		slog.Warn("alarm journal: its file cannot be written; rows are kept in memory and tried again", "path", j.path, "err", err)
-	case err == nil && j.err != nil:
-		slog.Info("alarm journal: its file can be written again", "path", j.path, "lost", j.lost)
 	}
 	j.err = err
 	if err == nil && j.lost > 0 {
@@ -228,7 +238,17 @@ func (j *FileJournal) writeSome() (more bool, err error) {
 			Name: fmt.Sprintf("%d alarm journal rows are missing from here: the journal's file could not be written", j.lost)})
 		j.lost = 0
 	}
-	return len(j.q) > 0, err
+	more = len(j.q) > 0
+	j.mu.Unlock()
+
+	// Not under the lock: a log that is not read must not hold the scan.
+	switch {
+	case failed:
+		slog.Warn("alarm journal: its file cannot be written; rows are kept in memory and tried again", "path", j.path, "err", err)
+	case again:
+		slog.Info("alarm journal: its file can be written again", "path", j.path, "lost", lost)
+	}
+	return more, err
 }
 
 // writeRows writes rows, rotating as they reach the size cap, and returns
@@ -267,7 +287,7 @@ func (j *FileJournal) writeRows(rows []Event) (int, error) {
 				j.torn = buf[n-1] != '\n'
 			}
 			for _, end := range ends {
-				if end <= n {
+				if end <= n { // all but its newline is enough: torn adds that
 					done++
 				}
 			}

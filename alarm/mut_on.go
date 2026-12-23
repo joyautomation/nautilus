@@ -58,6 +58,8 @@ import "os"
 //   - file_journal_inline: Append writes the file itself, as it did, so a
 //     disk that hangs hangs the scan;
 //   - file_journal_drops_unsaid: a row that did not fit is not counted;
+//   - file_journal_slow_forgotten: a write that ended is a disk that
+//     works, however long it took;
 //   - file_journal_query_behind: a query reads the file without the rows
 //     still queued.
 var mutOn = os.Getenv("QUORUM_MUT")
