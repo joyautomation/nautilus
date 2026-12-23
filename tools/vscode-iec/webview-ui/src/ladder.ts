@@ -41,6 +41,13 @@ export type LdRung = {
 	 * own rungs. A .ld file may define ladder subroutines alongside (or
 	 * instead of) its program — see docs/functions.md. */
 	pou?: string;
+	/** `naut diagram model`'s identity for the rung, which outlives edits
+	 * elsewhere in the file: "<pou>/<name>", or "<pou>/#<n>" for the n-th
+	 * unnamed rung of the POU. */
+	key?: string;
+	/** diff overlay only: what this rung is matched by, and what its status
+	 * is filed under (the name alone is not unique). */
+	diffId?: string;
 	/** The rung's elements sit on the RUNG header line itself. */
 	inline?: boolean;
 	/** Where a Logix rung's operands resolve — "Program:MainProgram" or
@@ -435,8 +442,8 @@ function elText(e: LdElement): string {
  * Removed elements stay in the merged series, ghosted where they lived.
  * Same-kind branches diff leg by leg, recursively. */
 function diffSeries(base: LdElement[], head: LdElement[]): LdElement[] {
-	const bk = base.map((e) => JSON.stringify(e));
-	const hk = head.map((e) => JSON.stringify(e));
+	const bk = base.map(sameText);
+	const hk = head.map(sameText);
 	const n = base.length;
 	const m = head.length;
 	const dp: number[][] = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
@@ -491,39 +498,50 @@ function diffSeries(base: LdElement[], head: LdElement[]): LdElement[] {
 	return out;
 }
 
-/** Overlay base onto head: rungs are keyed by name (unique per program);
- * a rung present in both but different gets an ELEMENT-level overlay —
- * added/removed/changed marks on the individual contacts, coils, and
- * blocks. Removed rungs are spliced back in near where they lived. */
+/** What two elements are compared by: everything but `trig`, which carries
+ * the rung's name, and so an unnamed rung's line number. */
+function sameText(v: unknown): string {
+	return JSON.stringify(v, (k, x) => (k === 'trig' ? undefined : x));
+}
+
+/** Overlay base onto head: rungs are matched by the model's key when every
+ * rung on both sides has one, else by name. `status` is filed under each
+ * merged rung's diffId. A rung present in both but different gets an
+ * ELEMENT-level overlay — added/removed/changed marks on the individual
+ * contacts, coils, and blocks. Removed rungs are spliced back in near where
+ * they lived. */
 export function diffLd(
 	base: LdModel,
 	head: LdModel
 ): { model: LdModel; status: Record<string, RungStatus> } {
 	const status: Record<string, RungStatus> = {};
-	const shape = (r: LdRung) => JSON.stringify({ c: r.comment ?? '', e: r.elements, k: r.coils });
-	const baseBy = new Map(base.rungs.map((r) => [r.name.toLowerCase(), r]));
+	const shape = (r: LdRung) => sameText({ c: r.comment ?? '', e: r.elements, k: r.coils });
+	const keyed = [...base.rungs, ...head.rungs].every((r) => r.key);
+	const identified = (r: LdRung): LdRung => ({ ...r, diffId: keyed ? r.key! : r.name.toLowerCase() });
+	const baseRungs = base.rungs.map(identified);
+	const baseBy = new Map(baseRungs.map((r) => [r.diffId!, r]));
 	const out: LdRung[] = [];
-	for (const r of head.rungs) {
-		const b = baseBy.get(r.name.toLowerCase());
+	for (const r of head.rungs.map(identified)) {
+		const b = baseBy.get(r.diffId!);
 		if (!b) {
-			status[r.name] = 'added';
+			status[r.diffId!] = 'added';
 			out.push(r);
 		} else if (shape(b) !== shape(r)) {
-			status[r.name] = 'changed';
+			status[r.diffId!] = 'changed';
 			out.push({ ...r, elements: diffSeries(b.elements, r.elements), coils: diffSeries(b.coils, r.coils) });
 		} else {
 			out.push(r);
 		}
 	}
 	let insertAt = 0;
-	for (const b of base.rungs) {
-		const idx = out.findIndex((r) => r.name.toLowerCase() === b.name.toLowerCase());
+	for (const b of baseRungs) {
+		const idx = out.findIndex((r) => r.diffId === b.diffId);
 		if (idx >= 0) {
 			insertAt = idx + 1;
 			continue;
 		}
 		out.splice(insertAt, 0, b);
-		status[b.name] = 'removed';
+		status[b.diffId!] = 'removed';
 		insertAt++;
 	}
 	return { model: { ...head, rungs: out }, status };

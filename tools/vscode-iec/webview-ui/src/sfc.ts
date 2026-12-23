@@ -34,6 +34,9 @@ export type SfcTransKind = 'normal' | 'alt' | 'simDiverge' | 'simConverge';
 
 export type SfcTransition = {
 	id: string;
+	/** `naut diagram model`'s identity for the transition: its name, or
+	 * "<from>><to>" for an unnamed one, whose id is its line. */
+	key?: string;
 	name?: string;
 	from: string[];
 	to: string[];
@@ -749,8 +752,9 @@ export function cascadeDeleteOps(step: SfcStep, transitions: SfcTransition[]): C
 // DiffStatus on every element, splice removed elements back into the head
 // list (ghosted, never editable — SfcView only enables edit gestures when
 // !diffing) so a reviewer sees what left as well as what arrived. Steps/
-// transitions/actions are id-addressed exactly like the live editor
-// addresses them (st:/tr:/ac:) — a RENAME changes that id, so like FBD's
+// actions are id-addressed exactly like the live editor addresses them
+// (st:/ac:), transitions by the model's key where it has one (else their
+// tr: id) — a RENAME changes these, so like FBD's
 // wire/instance rename it shows as removed+added rather than "changed",
 // the same accepted trade-off. Comments have no stable id (purely
 // positional prose), so they match by exact text instead — good enough to
@@ -774,15 +778,26 @@ export function diffSfc(base: SfcModel, head: SfcModel): SfcModel {
 	});
 	for (const b of base.steps) if (!hStepIds.has(b.id)) steps.push({ ...b, status: 'removed' });
 
-	const bTrans = new Map(base.trans.map((t) => [t.id, t]));
-	const hTransIds = new Set(head.trans.map((t) => t.id));
+	const keyed = [...base.trans, ...head.trans].every((t) => t.key);
+	const transId = (t: SfcTransition) => (keyed ? t.key! : t.id);
+	const bTrans = new Map(base.trans.map((t) => [transId(t), t]));
+	const hTransIds = new Set(head.trans.map(transId));
 	const trans: SfcTransition[] = head.trans.map((t) => {
-		const b = bTrans.get(t.id);
+		const b = bTrans.get(transId(t));
 		return b
 			? { ...t, status: transShape(b) !== transShape(t) ? ('changed' as const) : undefined }
 			: { ...t, status: 'added' as const };
 	});
-	for (const b of base.trans) if (!hTransIds.has(b.id)) trans.push({ ...b, status: 'removed' });
+	// A removed transition's id (tr:<line>) may be a head transition's too, and
+	// the view needs them apart.
+	const used = new Set(head.trans.map((t) => t.id));
+	for (const b of base.trans) {
+		if (hTransIds.has(transId(b))) continue;
+		let id = b.id;
+		while (used.has(id)) id += '~removed';
+		used.add(id);
+		trans.push({ ...b, id, status: 'removed' });
+	}
 
 	const bActions = new Map((base.actions ?? []).map((a) => [a.id, a]));
 	const hActionIds = new Set((head.actions ?? []).map((a) => a.id));
