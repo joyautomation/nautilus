@@ -2,6 +2,7 @@ package hmicheck
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ type fakeBrowsers struct {
 	blankFails bool
 	opened     int
 	launchErr  error
+	wrong      map[string]bool // page suffix → the look answers "another page"
 	noLoad     map[string]bool // page suffix → the look answers "never finished loading"
 }
 
@@ -41,6 +43,11 @@ func (l *fakeLooker) look(_ context.Context, url, page string, v view) ([]Findin
 			return []Finding{{Page: page, View: v.name, Error: true, NoLoad: true, Text: "the page didn't finish loading"}}, nil
 		}
 	}
+	for suffix := range l.f.wrong {
+		if strings.HasSuffix(url, suffix) {
+			return []Finding{{Page: page, View: v.name, Error: true, Wrong: true, Text: "its address opens another page"}}, nil
+		}
+	}
 	for suffix, n := range l.f.failures {
 		if strings.HasSuffix(url, suffix) && n != 0 {
 			if n > 0 {
@@ -52,9 +59,18 @@ func (l *fakeLooker) look(_ context.Context, url, page string, v view) ([]Findin
 	return nil, nil
 }
 
+// pagesAt is pages whose path is their id.
+func pagesAt(ids ...string) []Page {
+	var ps []Page
+	for _, id := range ids {
+		ps = append(ps, Page{ID: id, Path: id})
+	}
+	return ps
+}
+
 func TestRenderOutcomes(t *testing.T) {
 	ctx := context.Background()
-	pages := []string{"/ok", "/hang"}
+	pages := pagesAt("/ok", "/hang")
 
 	t.Run("done", func(t *testing.T) {
 		f := &fakeBrowsers{}
@@ -108,14 +124,14 @@ func TestRenderOutcomes(t *testing.T) {
 	})
 	t.Run("a route with a parameter is listed, not done", func(t *testing.T) {
 		f := &fakeBrowsers{}
-		r, err := renderWith(ctx, f.open, "http://x", []string{"/ok", "/a/[id]"})
+		r, err := renderWith(ctx, f.open, "http://x", pagesAt("/ok", "/a/[id]"))
 		if r.Outcome != Incomplete || err != nil || len(r.Skipped) != 1 || r.Skipped[0] != (Skip{"/a/[id]", SkipRouteParameter}) {
 			t.Errorf("%+v %v", r, err)
 		}
 	})
 	t.Run("a page failure beats a skipped page", func(t *testing.T) {
 		f := &fakeBrowsers{failures: map[string]int{"/hang": -1}}
-		r, _ := renderWith(ctx, f.open, "http://x", []string{"/hang", "/a/[id]"})
+		r, _ := renderWith(ctx, f.open, "http://x", pagesAt("/hang", "/a/[id]"))
 		if r.Outcome != PageFailed || len(r.Skipped) != 1 {
 			t.Errorf("%+v", r)
 		}
@@ -124,7 +140,7 @@ func TestRenderOutcomes(t *testing.T) {
 		cctx, cancel := context.WithCancel(ctx)
 		cancel()
 		f := &fakeBrowsers{failures: map[string]int{"/1": -1}}
-		r, err := renderWith(cctx, f.open, "http://x", []string{"/", "/1", "/2", "/[id]"})
+		r, err := renderWith(cctx, f.open, "http://x", pagesAt("/", "/1", "/2", "/[id]"))
 		want := []Skip{{"/", SkipBudget}, {"/1", SkipBudget}, {"/2", SkipBudget}, {"/[id]", SkipRouteParameter}}
 		if err != nil || r.Outcome != Incomplete || len(r.Skipped) != len(want) {
 			t.Fatalf("%+v %v", r, err)
@@ -139,16 +155,42 @@ func TestRenderOutcomes(t *testing.T) {
 		cctx, cancel := context.WithCancel(ctx)
 		cancel()
 		f := &fakeBrowsers{launchErr: context.Canceled}
-		r, err := renderWith(cctx, f.open, "http://x", []string{"/[a]", "/b/[c]"})
+		r, err := renderWith(cctx, f.open, "http://x", pagesAt("/[a]", "/b/[c]"))
 		if err != nil || r.Outcome != Incomplete || len(r.Skipped) != 2 || r.Skipped[0].Reason != SkipRouteParameter {
+			t.Errorf("%+v %v", r, err)
+		}
+	})
+	t.Run("a page is opened at its path and named by its id", func(t *testing.T) {
+		f := &fakeBrowsers{wrong: map[string]bool{"http://x/pump%20station": true}}
+		r, err := renderWith(ctx, f.open, "http://x", []Page{{"/ok", "/ok"}, {"/(ops)/pump station", "/pump%20station"}})
+		if err != nil || r.Outcome != PageFailed || len(r.Findings) != 1 || r.Findings[0].Page != "/(ops)/pump station" {
 			t.Errorf("%+v %v", r, err)
 		}
 	})
 	t.Run("a page that never finishes loading is failed, not done", func(t *testing.T) {
 		f := &fakeBrowsers{noLoad: map[string]bool{"/slow": true}}
-		r, err := renderWith(ctx, f.open, "http://x", []string{"/ok", "/slow"})
+		r, err := renderWith(ctx, f.open, "http://x", pagesAt("/ok", "/slow"))
 		if err != nil || r.Outcome != PageFailed || len(r.Findings) == 0 || !r.Findings[0].Error {
 			t.Errorf("%+v %v", r, err)
 		}
 	})
+}
+
+func TestWrongPage(t *testing.T) {
+	for _, c := range []struct{ name, router, want string }{
+		{"not naut's router", `null`, ""},
+		{"the page itself", `{"entered":"/a","status":200}`, ""},
+		{"the page, then a throw", `{"entered":"/a","status":500}`, ""}, // said as "throws"
+		{"no page", `{"entered":null,"status":404}`, "its address opens \"Not found\""},
+		{"another page", `{"entered":"/(x)/a","status":200}`, "its address opens screen /(x)/a instead"},
+		{"sent on to nowhere", `{"entered":"/a","status":404}`, "it goes on to an address no page has"},
+	} {
+		var pr probeResult
+		if err := json.Unmarshal([]byte(`{"router":`+c.router+`}`), &pr); err != nil {
+			t.Fatal(err)
+		}
+		if got := wrongPage(pr, "/a"); (got == "") != (c.want == "") || !strings.HasPrefix(got, c.want) {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
 }
