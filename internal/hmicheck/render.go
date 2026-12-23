@@ -15,6 +15,12 @@ import (
 //go:embed probe.js
 var probeJS string
 
+//go:embed errors.js
+var errorsJS string
+
+// errorsBinding is the function errors.js reports through.
+const errorsBinding = "__nautThrown"
+
 // Finding is one thing wrong with a rendered page.
 type Finding struct {
 	Page    string // route, "/" or "/pumps"
@@ -415,6 +421,15 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 				}
 				add(firstLine(t))
 			}
+		case "Runtime.bindingCalled":
+			// an error the page hid from the browser (errors.js)
+			var p struct {
+				Name    string `json:"name"`
+				Payload string `json:"payload"`
+			}
+			if json.Unmarshal(m.Params, &p) == nil && p.Name == errorsBinding {
+				add(firstLine(p.Payload))
+			}
 		case "Runtime.consoleAPICalled":
 			// an Error logged (the router logs what a page threw while
 			// loading, then shows its error page) is the page failing
@@ -440,7 +455,8 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 	}
 	// No service worker answers anything the page asks for: a worker it
 	// registers would otherwise answer its own reload for the other theme.
-	setup := []cmd{{"Page.enable", nil}, {"Runtime.enable", nil}, {"Network.enable", nil}, {"Network.setBypassServiceWorker", map[string]any{"bypass": true}}}
+	setup := []cmd{{"Page.enable", nil}, {"Runtime.enable", nil}, {"Network.enable", nil}, {"Network.setBypassServiceWorker", map[string]any{"bypass": true}},
+		{"Runtime.addBinding", map[string]any{"name": errorsBinding}}, {"Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": errorsJS}}}
 	if b.own != "" {
 		setup = append(setup, cmd{"Fetch.enable", map[string]any{"patterns": []map[string]string{{"urlPattern": "*"}}}})
 	}

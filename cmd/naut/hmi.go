@@ -188,6 +188,10 @@ func runHMI(args []string) int {
 	for _, w := range res.Warnings {
 		fmt.Fprintln(os.Stderr, "warning: "+w)
 	}
+	hidden := res.HiddenPages()
+	for _, h := range hidden {
+		fmt.Fprintln(os.Stderr, "error: "+hiddenPageText(h))
+	}
 	// What naut check says about the screens' bindings, controls and pipes,
 	// at the same level (#1568: check named a binding to an undeclared tag,
 	// this said 0 warnings).
@@ -205,11 +209,15 @@ func runHMI(args []string) int {
 		}
 	}
 	fmt.Printf("built %s: %s (%s), %s, %d Svelte files compiled, in %s\n", src, plural(len(res.Pages), "page"),
-		strings.Join(res.Pages, " "), plural(len(merrs), "error")+", "+plural(len(res.Warnings)+len(mwarns), "warning"), res.Compiled, res.Took.Round(100*time.Millisecond))
-	if len(merrs) > 0 {
+		strings.Join(res.Pages, " "), plural(len(merrs)+len(hidden), "error")+", "+plural(len(res.Warnings)+len(mwarns), "warning"), res.Compiled, res.Took.Round(100*time.Millisecond))
+	if len(merrs)+len(hidden) > 0 {
 		return 1
 	}
 	return 0
+}
+
+func hiddenPageText(h hmibuild.HiddenPage) string {
+	return fmt.Sprintf("screen %s: its address is also a file of the build (%s: from static/, or one the build writes), which the server sends in place of the page, so an operator can't open it: rename the page's folder or the file", h.ID, h.File)
 }
 
 func writeBuiltFiles(dir string, files map[string][]byte) error {
@@ -269,9 +277,16 @@ func renderServer(rt *runtime.Runtime, hmi fs.FS) *server.Server {
 
 // pagesOf is every page of a built screen, each at its own address.
 func pagesOf(res *hmibuild.Result) []hmicheck.Page {
-	pages := make([]hmicheck.Page, len(res.Pages))
-	for i, id := range res.Pages {
-		pages[i] = hmicheck.Page{ID: id, Path: hmibuild.PagePath(id), Built: true}
+	// A page a file hides is not opened: the file would answer for it.
+	hidden := map[string]bool{}
+	for _, h := range res.HiddenPages() {
+		hidden[h.ID] = true
+	}
+	pages := make([]hmicheck.Page, 0, len(res.Pages))
+	for _, id := range res.Pages {
+		if !hidden[id] {
+			pages = append(pages, hmicheck.Page{ID: id, Path: hmibuild.PagePath(id), Built: true})
+		}
 	}
 	return pages
 }

@@ -429,7 +429,10 @@ With Chrome, Chromium or Edge on the machine, `naut check` then opens each
 page of the built screen at desktop and phone size and reports what a
 person would see wrong:
 
-- a page that throws, or comes up blank (an error);
+- a page that throws, or comes up blank (an error). `window.onerror`
+  returning `true` hides an error from the browser, not from the check;
+- a page whose address is also a file, such as `static/x.html` beside the
+  page `x.html`: the server sends the file (an error);
 - a page its own address does not open: two folders with the same address,
   or none found there (an error);
 - a pipe that draws nothing, naming the end that isn't there (an error);

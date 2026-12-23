@@ -546,6 +546,33 @@ func (b *builder) message(m api.Message) string {
 	return fmt.Sprintf("%s:%d:%d: %s", b.rel(file), m.Location.Line, m.Location.Column+1, text)
 }
 
+// HiddenPage is a page whose address is a file of the build: the server
+// answers it with the file, so an operator never sees the page.
+type HiddenPage struct{ ID, File string }
+
+// HiddenPages lists them. A route with a [param] has no one address.
+func (r *Result) HiddenPages() []HiddenPage {
+	var out []HiddenPage
+	for _, id := range r.Pages {
+		if strings.Contains(id, "[") {
+			continue
+		}
+		var segs []string
+		for _, seg := range strings.Split(id, "/") {
+			if !isGroup(seg) {
+				segs = append(segs, seg)
+			}
+		}
+		// the address as the server reads it, decoded
+		file := strings.TrimPrefix(path.Join("/", path.Join(segs...)), "/")
+		// index.html is the screens themselves
+		if _, ok := r.Files[file]; ok && file != "index.html" {
+			out = append(out, HiddenPage{id, file})
+		}
+	}
+	return out
+}
+
 // mapFS serves the built files.
 func mapFS(files map[string][]byte) fs.FS {
 	m := fstest.MapFS{}

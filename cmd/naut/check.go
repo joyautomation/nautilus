@@ -1716,6 +1716,11 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 				emit(Diag{File: loc.file, Sev: sevInfo, ID: "hmi/empty-package-json", Msg: "hmi: " + n})
 			}
 			say("%s: hmi: %s builds: %s (%s)\n", loc.file, src, plural(len(res.Pages), "page"), strings.Join(res.Pages, " "))
+			for _, h := range res.HiddenPages() {
+				errs++
+				chk.setRender(renderFailed)
+				emit(hmiDiag(loc.file, "hmi/error", sevError, hiddenPageText(h)))
+			}
 			switch {
 			case !renderScreens:
 				chk.setRender(renderOff)
