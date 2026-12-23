@@ -183,3 +183,19 @@ func TestASlowSideTaskIsAScanStall(t *testing.T) {
 		t.Fatalf("a side task that stalls twice: %+v", got)
 	}
 }
+
+// LastStuck is the newest scan found stuck, from the first one on, and
+// stands when the scan has ended; a lead lost with no scan stuck is none.
+func TestLastStuck(t *testing.T) {
+	rt, d, lead := newStallRuntime(t)
+	t0 := time.Now()
+	slowMain(t, rt, d, lead, t0, false)
+	if at, tasks := rt.LastStuck(); !at.IsZero() || tasks != nil {
+		t.Fatalf("no scan was found stuck, and it says %v at %v", tasks, at)
+	}
+	slowMain(t, rt, d, lead, t0, true)
+	at, tasks := rt.LastStuck()
+	if !at.Equal(t0) || len(tasks) != 1 || tasks[0] != (runtime.StalledTask{Name: runtime.MainTaskName, Bound: stallBound, Window: time.Minute}) {
+		t.Fatalf("%v at %v, want main at %v", tasks, at, t0)
+	}
+}

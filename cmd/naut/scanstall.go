@@ -27,6 +27,7 @@ const scanStallEvery = 50 * time.Millisecond
 type scanStall struct {
 	rt     *runtime.Runtime
 	advice string
+	lease  time.Duration // a pair's; 0 off a pair
 	raised atomic.Bool
 	moving *leadMoving // a pair's lead-moving alarm (#2103); nil off a pair
 	// eng and side are the engines whose alarms run names: the scan's, and
@@ -40,7 +41,7 @@ func newScanStall(proj *project.Project, rt *runtime.Runtime) *scanStall {
 	}
 	s := &scanStall{rt: rt, advice: "Shorten the scan (a Kubernetes lease's time is fixed)"}
 	if proj.Redundancy.Pair() {
-		s.moving = &leadMoving{}
+		s.moving, s.lease = &leadMoving{}, proj.Redundancy.LeaseTime()
 		s.advice = fmt.Sprintf("Shorten the scan or raise redundancy.lease, now %s (the witness takes the same --lease)", proj.Redundancy.LeaseTime())
 	}
 	return s
@@ -96,8 +97,10 @@ func (s *scanStall) run(ctx context.Context, el runtime.Coordinator) {
 			tasks := s.rt.ScanStalls(now)
 			if s.moving != nil && lease != nil {
 				msg := ""
-				if s.moving.moves.look(now, lease.HoldsLease(), lease.Term(), tasks) {
-					msg = s.movingText(tasks)
+				at, stuck := s.rt.LastStuck()
+				if s.moving.moves.look(now, s.lease, lease.HoldsLease(), lease.Term(), at, stuck) &&
+					(len(tasks) > 0 || !mutNaut("lead_moving_needs_outputs")) {
+					msg = s.movingText(stuck)
 				}
 				if msg != wasMoving {
 					wasMoving = msg

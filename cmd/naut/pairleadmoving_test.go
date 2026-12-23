@@ -12,44 +12,57 @@ import (
 	"github.com/joyautomation/nautilus/runtime"
 )
 
-// The lead-moving condition: two losses of the lease within the stall's
-// window, while the stall is reported; it ends a window after the last
-// loss, or with the report (#2103).
+// The lead-moving condition: slow scans took the lease twice within the
+// stall's window; it ends a window after the last time (#2103).
 func TestLeadMoves(t *testing.T) {
+	const (
+		lease = time.Second
+		never = -time.Hour
+	)
 	t0 := time.Unix(1_800_000_000, 0)
-	slow := []runtime.StalledTask{{Name: "main", Bound: time.Second, Window: time.Minute}}
-	long := []runtime.StalledTask{{Name: "main", Bound: time.Second, Window: 5 * time.Minute}}
+	// A look at `at`, a task last found stuck at `stuck`.
 	type look struct {
-		at     time.Duration
-		holds  bool
-		term   uint64
-		stalls []runtime.StalledTask
-		want   bool
+		at    time.Duration
+		holds bool
+		term  uint64
+		stuck time.Duration
+		want  bool
 	}
+	s := time.Second
 	for _, c := range []struct {
-		name  string
-		looks []look
+		name   string
+		window time.Duration
+		looks  []look
 	}{
-		{"the lead stays", []look{{0, true, 5, slow, false}, {time.Second, true, 5, slow, false}, {50 * time.Second, true, 5, slow, false}}},
-		{"one loss is a takeover", []look{{0, true, 5, slow, false}, {time.Second, false, 5, slow, false}, {2 * time.Second, false, 5, slow, false}}},
-		{"a standby loses nothing", []look{{0, false, 0, slow, false}, {time.Second, false, 0, slow, false}, {2 * time.Second, true, 7, slow, false}}},
-		{"two losses, then a window without one", []look{{0, true, 5, slow, false}, {time.Second, false, 5, slow, false},
-			{2 * time.Second, true, 7, slow, false}, {3 * time.Second, false, 7, slow, true},
-			{63 * time.Second, false, 7, slow, true}, {64 * time.Second, false, 7, slow, false}}},
-		{"lost and won again between two looks", []look{{0, true, 5, slow, false}, {time.Second, true, 7, slow, false}, {2 * time.Second, true, 9, slow, true}}},
-		{"two losses further apart than the window", []look{{0, true, 5, slow, false}, {time.Second, false, 5, slow, false},
-			{2 * time.Second, true, 7, slow, false}, {62 * time.Second, false, 7, slow, false}}},
-		{"a slow task's longer window", []look{{0, true, 5, long, false}, {time.Second, false, 5, long, false},
-			{2 * time.Second, true, 7, long, false}, {200 * time.Second, false, 7, long, true}}},
-		{"no scan stall", []look{{0, true, 5, nil, false}, {time.Second, false, 5, nil, false},
-			{2 * time.Second, true, 7, nil, false}, {3 * time.Second, false, 7, nil, false}}},
-		{"the stall is reported after the losses, and ends", []look{{0, true, 5, nil, false}, {time.Second, false, 5, nil, false},
-			{2 * time.Second, true, 7, nil, false}, {3 * time.Second, false, 7, nil, false},
-			{4 * time.Second, false, 7, slow, true}, {5 * time.Second, false, 7, nil, false}}},
+		{"the lead stays", time.Minute, []look{{0, true, 5, 0, false}, {s, true, 5, s, false}, {50 * s, true, 5, 50 * s, false}}},
+		{"one loss is a takeover", time.Minute, []look{{0, true, 5, 0, false}, {s, false, 5, s, false}, {2 * s, false, 5, 2 * s, false}}},
+		{"a standby loses nothing", time.Minute, []look{{0, false, 0, 0, false}, {s, false, 0, s, false}, {2 * s, true, 7, 2 * s, false}}},
+		{"two losses, then a window without one", time.Minute, []look{{0, true, 5, 0, false}, {s, false, 5, s, false},
+			{2 * s, true, 7, s, false}, {3 * s, false, 7, 3 * s, true},
+			{63 * s, false, 7, 3 * s, true}, {64 * s, false, 7, 3 * s, false}}},
+		{"the scan ended just before the lease did", time.Minute, []look{{0, true, 5, 0, false}, {s, false, 5, s / 10, false},
+			{2 * s, true, 7, s / 10, false}, {3 * s, false, 7, 2 * s, true}}},
+		{"lost and won again between two looks", time.Minute, []look{{0, true, 5, 0, false}, {s, true, 7, s, false}, {2 * s, true, 9, 2 * s, true}}},
+		{"two losses further apart than the window", time.Minute, []look{{0, true, 5, 0, false}, {s, false, 5, s, false},
+			{2 * s, true, 7, s, false}, {62 * s, false, 7, 62 * s, false}}},
+		{"a slow task's longer window", 5 * time.Minute, []look{{0, true, 5, 0, false}, {s, false, 5, s, false},
+			{2 * s, true, 7, s, false}, {200 * s, false, 7, 200 * s, true}}},
+		{"no scan was ever stuck", time.Minute, []look{{0, true, 5, never, false}, {s, false, 5, never, false},
+			{2 * s, true, 7, never, false}, {3 * s, false, 7, never, false}}},
+		{"two losses with fast scans, then a steady lead with a slow one", time.Minute, []look{{0, true, 5, never, false}, {s, false, 5, never, false},
+			{2 * s, true, 7, never, false}, {3 * s, false, 7, never, false}, {4 * s, true, 9, never, false},
+			{50 * s, true, 9, 50 * s, false}, {60 * s, true, 9, 60 * s, false}}},
+		{"a switchover long after a slow scan is not its doing", time.Minute, []look{{0, true, 5, 0, false}, {s, false, 5, s, false},
+			{2 * s, true, 7, s, false}, {20 * s, false, 7, s, false}}},
 	} {
 		var l leadMoves
 		for i, k := range c.looks {
-			if got := l.look(t0.Add(k.at), k.holds, k.term, k.stalls); got != k.want {
+			var at time.Time
+			var stuck []runtime.StalledTask
+			if k.stuck != never {
+				at, stuck = t0.Add(k.stuck), []runtime.StalledTask{{Name: "main", Bound: lease / 2, Window: c.window}}
+			}
+			if got := l.look(t0.Add(k.at), lease, k.holds, k.term, at, stuck); got != k.want {
 				t.Errorf("%s: look %d (at %s) says %v, want %v", c.name, i, k.at, got, k.want)
 			}
 		}
@@ -112,16 +125,28 @@ func TestPairLeadMovingPagesFromEach(t *testing.T) {
 		}
 	}
 
-	led := terms()
+	// A slow scan that keeps the lead raises none, over many scans. A
+	// controller that a loaded machine did cost the lead twice may.
 	d.read.Store(int64(pairLease * 7 / 10))
 	pairWait(t, "a page for the scan stall", 20*time.Second, func() bool {
 		return r.pages(t, "a", ScanStallAlarmID, false)+r.pages(t, "b", ScanStallAlarmID, false) > 0
 	})
-	time.Sleep(2 * project.PairAlarmEvery)
+	lost, held := map[string]int{}, map[string]bool{}
+	for end := time.Now().Add(8 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		for _, n := range []string{"a", "b"} {
+			h := r.nodes[n].m.q.HoldsLease()
+			if held[n] && !h {
+				lost[n]++
+			}
+			held[n] = h
+		}
+	}
 	for _, n := range []string{"a", "b"} {
-		// On a loaded machine the lead may have moved.
-		if p := r.leadMovingPages(t, n); terms() == led && len(p) != 0 {
-			t.Errorf("%s paged the lead-moving alarm (%v) while the lead stayed", n, p)
+		if p := r.leadMovingPages(t, n); lost[n] == 0 && len(p) != 0 {
+			t.Errorf("%s paged the lead-moving alarm (%v) while it kept the lead it had", n, p)
+		}
+		if lost[n] > 0 {
+			t.Logf("%s lost the lease %d times at 0.7 of it: a loaded machine; not judged", n, lost[n])
 		}
 	}
 
@@ -130,7 +155,7 @@ func TestPairLeadMovingPagesFromEach(t *testing.T) {
 		a, b := r.leadMovingPages(t, "a"), r.leadMovingPages(t, "b")
 		return a[1] > 0 && a[2] > 0 && b[1] > 0 && b[2] > 0
 	})
-	led = terms()
+	led := terms()
 	pairWait(t, "the lead to move on", 20*time.Second, func() bool { now := terms(); return now[0] > led[0] && now[1] > led[1] })
 	time.Sleep(2 * project.PairAlarmEvery)
 	for _, n := range []string{"a", "b"} {
@@ -152,5 +177,42 @@ func TestPairLeadMovingPagesFromEach(t *testing.T) {
 		if _, ok := r.nodes[n].eng.Lookup(PairLeadMovingAlarmID); ok {
 			t.Errorf("%s has the alarm in the scan's engine, which pages nobody here", n)
 		}
+	}
+}
+
+// A pair that only reads and alarms, with no output at all, is paged for
+// just the same: nautilus.scan-stall never says a word there, as no output
+// went unsent (#2106 review).
+//
+// The mutant lead_moving_needs_outputs turns it red.
+func TestPairLeadMovingPagesWithoutOutputs(t *testing.T) {
+	testPairFiles = func(a, b, w string) fstest.MapFS {
+		files := leadMovingFiles(a, b, w)
+		y := string(files["nautilus.yaml"].Data)
+		if !strings.Contains(y, "{ name: Lamp, role: output,") {
+			t.Fatal("the project's output is not where this test takes it out")
+		}
+		y = strings.Replace(y, "{ name: Lamp, role: output,", "{ name: Lamp, role: state,", 1)
+		files["nautilus.yaml"] = &fstest.MapFile{Data: []byte(y)}
+		return files
+	}
+	t.Cleanup(func() { testPairFiles = nil })
+	d := slowDriver{read: &atomic.Int64{}, hot: &atomic.Bool{}, sent: &atomic.Int64{}}
+	r := newPairRigFull(t, func(_ string, p *project.Project) { p.Runtime.Driver = d }, nil)
+	r.leader()
+	d.read.Store(int64(pairLease * 13 / 10))
+	pairWait(t, "a page from each controller", 30*time.Second, func() bool {
+		return r.leadMovingPages(t, "a")[1] > 0 && r.leadMovingPages(t, "b")[1] > 0
+	})
+	for _, n := range []string{"a", "b"} {
+		if !r.hasWarning(n, "the lead keeps moving") {
+			t.Errorf("%s's /api/cluster warnings do not say so: %q", n, r.nodes[n].m.q.Status().Warnings)
+		}
+		if _, up := r.stallRecord(n); up {
+			t.Errorf("%s says outputs are not being sent; the project has none", n)
+		}
+	}
+	if n := d.sent.Load(); n != 0 {
+		t.Errorf("%d output pushes from a project with no output", n)
 	}
 }

@@ -694,10 +694,16 @@ the alarm. A pair pages one more alarm for this:
 `alarms:` section, through the escalation policy that matches it.
 
 - **Both controllers page it**, each once for every level: expect two pages.
-- A controller raises it when its scans are reported as above and it has
-  lost the lease twice within a minute (or within three of the task's
-  periods, if that is longer). It ends when as long passes without another
-  loss.
+- A controller raises it when slow scans have cost it the lease twice
+  within a minute (or within three of the task's periods, if that is
+  longer). A lease lost for another reason, such as a switchover, does not
+  count. It needs no output: a pair that only reads and alarms has it too.
+- **The first page takes a few seconds**, as the same controller must lose
+  the lease twice: at a 1 s lease about 5 s from one and 7 s from the other
+  with scans of 1 to 3 leases, 10 and 12 s with scans of 8.
+- **It ends by itself** a minute (or those three periods) after the last
+  lease lost to a slow scan. A later spell pages again, from the first
+  level.
 - **Nobody acknowledges it.** It is not in the HMI's alarm list; the same
   line is in the warnings of `/api/cluster` and `naut redundancy status`.
 - A pair on a Kubernetes lease has no such alarm.
@@ -707,9 +713,9 @@ Measured on a pair with a 1 s lease, 25 s at each length:
 | Every main scan takes | The lead | `pair-lead-moving` pages | Pages for any other alarm |
 |---|---|---|---|
 | 0.7 of the lease | stays | none | one for each alarm |
-| 0.9 of the lease | moved 3 times | one in the 25 s | sent, and sent again by the next leader |
+| 0.9 of the lease | moves now and then (1 and 3 times in two runs) | none or one | sent, and sent again by the next leader |
 | 1.0 to 1.1 of the lease | moves on about every scan | one from each controller | sent again and again (6 to 15 for one alarm) |
-| 1.2 of the lease or more (to 1.6) | moves on about every scan | one from each controller | **none** |
+| 1.2 of the lease or more (to 8) | moves on about every scan | one from each controller | **none** |
 
 A scan busy computing gave the same picture as one waiting on a driver
 (0.7, 1.0 and 1.3 of the lease).

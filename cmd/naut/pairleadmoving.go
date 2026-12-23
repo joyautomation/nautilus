@@ -21,31 +21,32 @@ import (
 // link, and no fault leaves it unpaged. Not acknowledged: it ends itself.
 const PairLeadMovingAlarmID = "nautilus.pair-lead-moving"
 
-// leadMoves judges the condition: this member's scan stall is reported
-// (runtime.ScanStalls), and it lost the lease twice within the stall's
-// window. It ends a window after the last loss, or with the stall report.
-// A pair that slow scans don't take the lead from pages through its leader
-// as ever; one loss is a takeover, which has an alarm of its own.
+// leadMoves judges the condition: slow scans took the lease from this
+// member twice within the stall's window. It ends a window after the last
+// time. A loss is a slow scan's when a task was stuck (runtime.LastStuck)
+// within a lease before it: a stuck scan stops the renewals, and the lease
+// won before it runs out within a lease. That asks nothing about outputs,
+// so a pair that only reads and alarms is judged alike, and a loss with
+// another cause (a switchover, a cut link) counts for nothing. One loss is
+// a takeover, which has an alarm of its own.
 type leadMoves struct {
 	held   bool
 	term   uint64
-	last   time.Time // the last loss
+	last   time.Time // the last loss to a slow scan
 	window time.Duration
 	moving bool // two losses within a window, and none has passed since
 }
 
-// look is one look at the member: whether it holds the lease, the last
-// term it led, and its reported stalls.
-func (l *leadMoves) look(now time.Time, holds bool, term uint64, stalls []runtime.StalledTask) bool {
-	l.window = max(l.window, time.Minute)
-	if len(stalls) > 0 {
-		l.window = time.Minute
-		for _, s := range stalls {
-			l.window = max(l.window, s.Window)
-		}
+// look is one look at the member: whether it holds the lease (of length
+// lease), the last term it led, and when which tasks were last stuck.
+func (l *leadMoves) look(now time.Time, lease time.Duration, holds bool, term uint64, stuckAt time.Time, stuck []runtime.StalledTask) bool {
+	l.window = time.Minute
+	for _, s := range stuck {
+		l.window = max(l.window, s.Window)
 	}
+	slow := !stuckAt.IsZero() && now.Sub(stuckAt) <= lease || mutNaut("lead_moving_any_loss")
 	// A new term while it holds: lost and won again between two looks.
-	if l.held && (!holds || term != l.term) {
+	if l.held && (!holds || term != l.term) && slow {
 		l.moving = (!l.last.IsZero() && now.Sub(l.last) <= l.window) || mutNaut("lead_moving_one_loss")
 		l.last = now
 	}
@@ -53,7 +54,7 @@ func (l *leadMoves) look(now time.Time, holds bool, term uint64, stalls []runtim
 	if l.moving && now.Sub(l.last) > l.window && !mutNaut("lead_moving_never_ends") {
 		l.moving = false
 	}
-	return l.moving && (len(stalls) > 0 || mutNaut("lead_moving_without_stall"))
+	return l.moving
 }
 
 // leadMoving is a pair member's side of the alarm: the flag and the spell

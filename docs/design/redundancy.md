@@ -2456,8 +2456,12 @@ same driver contract as the simulator.
     engine evaluates at the end of a scan and its dispatcher may only look in the term that
     evaluated (`LookOwed`), so nothing pages: not `nautilus.scan-stall`, not a project alarm.
     `nautilus.pair-lead-moving` (critical, class system) is a second `project.PairAlarm`, built
-    as the no-leader alarm is. A member raises it while its own scan stall is reported and it
-    has lost the lease twice within the stall's window; it ends a window after the last loss.
+    as the no-leader alarm is. A member raises it once slow scans have cost it the lease twice
+    within the stall's window (a minute, or three of the task's periods), and it ends a window
+    after the last such loss. A loss is a slow scan's when `Liveness` found a task stuck
+    (`runtime.LastStuck`) within a lease before it: a stuck scan stops the renewals. So a
+    switchover or a cut link counts for nothing, and neither does it matter whether the project
+    has outputs, which `nautilus.scan-stall` needs (it speaks of outputs not sent).
     - It may page without the lead because it says nothing about the plant: it is judged from
       this process's own scans and lease, never from field values. A project alarm has no such
       excuse and stays unpaged there; the alarm's text says so.

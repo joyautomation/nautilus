@@ -128,7 +128,7 @@ func init() {
 //   - hot_age_after_the_carry: the time since the election is read after the takeover's carry, so a slow disk makes an old image fresh (#2093);
 //   - scan_stall_unwatched: outputs that a slow scan keeps from being sent raise no alarm and no warning (#2096);
 //   - lead_moving_none: a pair member builds no lead-moving alarm, so a pair whose lead moves on every scan pages nobody (#2103);
-//   - lead_moving_one_loss: one lost lease is a moving lead; lead_moving_never_ends: it does not end when the lead stays; lead_moving_without_stall: a lead that moves with no slow scan raises it (#2103);
+//   - lead_moving_one_loss: one lost lease is a moving lead; lead_moving_never_ends: it does not end when the lead stays; lead_moving_any_loss: a lead that moves with no slow scan raises it; lead_moving_needs_outputs: a project with no output never raises it (#2103);
 var mutOn = os.Getenv("QUORUM_MUT")
 
 func mutNaut(name string) bool { return name == mutOn }
