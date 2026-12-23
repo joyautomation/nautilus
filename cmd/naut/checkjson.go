@@ -9,6 +9,7 @@ import (
 	"io"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -40,6 +41,9 @@ type checkReport struct {
 	// RenderSkipped lists the screens that were not looked at while render is
 	// "incomplete" (or "failed"): page and a stable reason word.
 	RenderSkipped []checkSkip `json:"render_skipped"`
+	// Silenced names the rules check: disable: switched off that would have
+	// fired on a screen: a silenced page is not a clean one.
+	Silenced []checkSilenced `json:"silenced"`
 	// SimOnly is there only with --sim-only.
 	SimOnly     *checkSimOnly `json:"sim_only,omitempty"`
 	Diagnostics []checkDiag   `json:"diagnostics"`
@@ -116,6 +120,13 @@ func (d Diag) Text() string {
 	return b.String()
 }
 
+// checkSilenced is a finding check: disable: kept out of the diagnostics:
+// the rule's id and the screen it would have been said of.
+type checkSilenced struct {
+	ID   string `json:"id"`
+	Page string `json:"page"`
+}
+
 // checkSink is where runCheck's diagnostics go. In text mode each is
 // printed as a line; in JSON mode they are collected and printed as one
 // object at the end.
@@ -128,6 +139,8 @@ type checkSink struct {
 	render  string // the JSON's "render": renderDone, renderOff, ...
 	skipped []checkSkip
 	sim     *checkSimOnly // nil without --sim-only
+
+	silenced []checkSilenced
 }
 
 var chk = &checkSink{}
@@ -148,6 +161,14 @@ func (s *checkSink) setRender(v string) {
 func (s *checkSink) skip(page, reason string) {
 	s.skipped = append(s.skipped, checkSkip{page, reason})
 	s.setRender(renderIncomplete)
+}
+
+// silence records, once, that a disabled rule would have fired on a screen.
+func (s *checkSink) silence(id, page string) {
+	v := checkSilenced{id, page}
+	if !slices.Contains(s.silenced, v) {
+		s.silenced = append(s.silenced, v)
+	}
 }
 
 // emit reports d. It returns d's severity so a caller can count.
@@ -209,12 +230,15 @@ func dw(file, id, msg string) { emit(Diag{File: file, Sev: sevWarning, ID: id, M
 func de(file, id, msg string) { emit(Diag{File: file, Sev: sevError, ID: id, Msg: msg}) }
 
 func (s *checkSink) report(target string, files int) checkReport {
-	r := checkReport{Schema: checkJSONSchema, Target: target, Files: files, Render: s.render, RenderSkipped: s.skipped, SimOnly: s.sim, Diagnostics: s.diags}
+	r := checkReport{Schema: checkJSONSchema, Target: target, Files: files, Render: s.render, RenderSkipped: s.skipped, Silenced: s.silenced, SimOnly: s.sim, Diagnostics: s.diags}
 	if r.Render == "" {
 		r.Render = renderNoHMI
 	}
 	if r.RenderSkipped == nil {
 		r.RenderSkipped = []checkSkip{}
+	}
+	if r.Silenced == nil {
+		r.Silenced = []checkSilenced{}
 	}
 	if r.Diagnostics == nil {
 		r.Diagnostics = []checkDiag{}

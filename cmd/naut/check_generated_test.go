@@ -98,7 +98,7 @@ func TestGeneratedScreenRendersWithoutErrors(t *testing.T) {
 	for _, pg := range pagesOf(res) {
 		at := map[string][]string{"/assets/[id]": {"/assets/T1", "/assets/Well"}, "/areas/[id]": {"/areas/A"}}[pg.ID]
 		for _, a := range at {
-			pages = append(pages, hmicheck.Page{ID: a, Path: a, Route: pg.ID})
+			pages = append(pages, hmicheck.Page{ID: a, Path: a, Route: pg.ID, Built: true})
 			real++
 		}
 		if at == nil {

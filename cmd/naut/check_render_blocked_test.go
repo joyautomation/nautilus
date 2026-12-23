@@ -34,7 +34,7 @@ func TestCheckRenderBlockedWarningAndHowToQuietIt(t *testing.T) {
 	defer ln.Close()
 	host := ln.Addr().String()
 	page := fmt.Sprintf(`<h1>hello operator</h1><script>fetch("http://%s/secret/path?q=1").catch(()=>{})</script>`, host)
-	run := func(disable bool, args ...string) []checkDiag {
+	run := func(disable bool, args ...string) ([]checkDiag, []checkSilenced) {
 		dir := writeFxProject(t, map[string]string{"+page.svelte": page})
 		if disable {
 			mf := filepath.Join(dir, "nautilus.yaml")
@@ -58,16 +58,23 @@ func TestCheckRenderBlockedWarningAndHowToQuietIt(t *testing.T) {
 				got = append(got, d)
 			}
 		}
-		return got
+		return got, r.Silenced
 	}
-	got := run(false)
+	got, silenced := run(false)
+	if len(silenced) != 0 {
+		t.Errorf("nothing is disabled, yet silenced: %+v", silenced)
+	}
 	if len(got) != 1 || got[0].Severity != sevWarning || !strings.Contains(got[0].Message, host) || strings.Contains(got[0].Message, "secret") {
 		t.Errorf("want one warning naming %s and not the URL's path, got %+v", host, got)
 	}
-	if got := run(true); len(got) != 0 {
+	got, silenced = run(true)
+	if want := (checkSilenced{"hmi/render-blocked", "/"}); len(silenced) != 1 || silenced[0] != want {
+		t.Errorf("silenced = %+v, want [%+v]", silenced, want)
+	}
+	if len(got) != 0 {
 		t.Errorf("check: disable: [hmi/render-blocked] should silence it: %+v", got)
 	}
-	if got := run(false, "--render-external"); len(got) != 0 {
+	if got, _ := run(false, "--render-external"); len(got) != 0 {
 		t.Errorf("--render-external should lift the block: %+v", got)
 	}
 }
