@@ -309,7 +309,7 @@ func (w *simStateWriter) Write(b []byte) (int, error) {
 	if b[0] != '{' {
 		return w.ResponseWriter.Write(b)
 	}
-	if _, err := fmt.Fprintf(w.ResponseWriter, `{"simOnly":%s,`, w.block); err != nil {
+	if _, err := w.ResponseWriter.Write([]byte(`{"simOnly":` + string(w.block) + `,`)); err != nil {
 		return 0, err
 	}
 	n, err := w.ResponseWriter.Write(b[1:])
