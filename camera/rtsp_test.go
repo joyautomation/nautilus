@@ -265,7 +265,18 @@ func TestAFailingCameraIsNotRedialledAtOnceAndSessionsAreCapped(t *testing.T) {
 	f := cameratest.Start(t, cameratest.Opts{SDP: "h265"})
 	h := hubFor(t, "")
 	c := rtspCam(f, false)
-	if _, err := wait(t, h, c); err == nil {
+	s, err := h.Session(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// wait for the session to be over, not only its stream: the stream is closed
+	// (which wakes Stream.Wait) before the hub records the failure
+	select {
+	case <-s.done:
+	case <-time.After(8 * time.Second):
+		t.Fatal("the H.265 session did not end")
+	}
+	if s.Stream.Err() == nil {
 		t.Fatal("an H.265 camera played")
 	}
 	plays := f.Requests.Load()

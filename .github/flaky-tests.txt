@@ -14,4 +14,3 @@
 #    other package has a test of the same name (-skip applies to every
 #    package), no duplicates.
 TestBrokerDropThenHostOfflineDisconnect | sparkplug | 2 sightings, Go and race jobs on one run (#1569)
-TestAFailingCameraIsNotRedialledAtOnceAndSessionsAreCapped | camera | 7+ sightings, race job (#1569)
