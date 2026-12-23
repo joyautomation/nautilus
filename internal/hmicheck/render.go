@@ -628,7 +628,7 @@ func wrongPage(pr probeResult, pg Page) string {
 	}
 	switch {
 	case r == nil && pg.Built:
-		return fmt.Sprintf("its address %s does not open the screens (naut's own server answers it, or a static file, or the screens' script never started), so the page was not checked and an operator can't open it: rename the page's folder", pg.Path)
+		return fmt.Sprintf("its address %s does not open the screens, so the page was not checked and an operator can't open it: either naut's own server or a static file answers that address (rename the page's folder), or the screens' script failed before its router started (see the errors above)", pg.Path)
 	case r == nil:
 		return ""
 	case r.Entered == nil:
