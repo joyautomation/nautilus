@@ -269,14 +269,15 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		fmt.Fprintln(os.Stderr, "naut run:", err)
 		return 1
 	}
+	simProject(proj, os.Stderr)
 	// HTTPS (#708, server.tls): the certificate, re-read on renewal. Loaded
 	// first, so a bad one refuses the start before the pair or the I/O.
 	addr := proj.Addr
-	if env := os.Getenv("NAUTILUS_ADDR"); env != "" {
+	if env := runEnv("NAUTILUS_ADDR"); env != "" {
 		addr = env
 	}
 	tlsRun := runTLS(proj, dir, addr)
-	tlsSrc, err := tlsSource(tlsRun, dir, os.Getenv)
+	tlsSrc, err := tlsSource(tlsRun, dir, runEnv)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "naut run:", err)
 		return 1
@@ -305,7 +306,8 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	// (always leader) and the retain store is the JSON file — the same
 	// manifest runs on a bench and as a replica set.
 	deps := osPairDeps()
-	deps.creds = pairCredentials(proj, dir, tlsSrc, os.Getenv)
+	deps.getenv = runEnv
+	deps.creds = pairCredentials(proj, dir, tlsSrc, runEnv)
 	el, pair, err := electorWith(proj, addr, dir, deps)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "naut run: redundancy:", err)
@@ -320,8 +322,12 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		}
 	}
 	if proj.Retain != nil {
-		cm, file := proj.RetainNames()
-		proj.Runtime.Retain = retain.New(cm, file)
+		if project.SimOnly() {
+			proj.Runtime.Retain = retain.NewFile(filepath.Join(simStateDir, "retain.json"))
+		} else {
+			cm, file := proj.RetainNames()
+			proj.Runtime.Retain = retain.New(cm, file)
+		}
 	}
 
 	rt, err := runtime.New(proj.Runtime)
@@ -367,7 +373,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	sysAlarms := append(systemAlarms(proj, pair, &srvRef), stalls.alarms()...)
 	sysAlarms = append(sysAlarms, hung.alarms()...)
 	proj.PushSend = pushChannel(&srvRef)
-	alarmStateDir, err := openAlarmContacts(proj, dir, os.Getenv, os.Stderr, proj.Runtime.Coordinator != nil)
+	alarmStateDir, err := openAlarmContacts(proj, dir, runEnv, os.Stderr, proj.Runtime.Coordinator != nil)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "naut run: alarms:", err)
 		return 1
@@ -375,7 +381,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	// Ack links (#715): the server mints them and answers them; a key
 	// that cannot be had leaves pages without one, said here, rather than
 	// stopping a controller that pages people.
-	ackLinks, err := ackLinkKeyring(proj, alarmStateDir, os.Getenv("NAUTILUS_PEER_TOKEN"), os.Stderr)
+	ackLinks, err := ackLinkKeyring(proj, alarmStateDir, runEnv("NAUTILUS_PEER_TOKEN"), os.Stderr)
 	if err != nil {
 		what := "pages carry no ack link"
 		if proj.Alarms != nil && proj.Alarms.Oncall.Inbound != nil {
@@ -388,7 +394,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	}
 	// The plant's cameras (#724): built before the alarm engine, which hears the
 	// pictures they keep when an alarm activates.
-	camOpts, camClose := cameraOptions(proj, dir, rt, gate.IsLeader, os.Getenv, os.Stderr)
+	camOpts, camClose := cameraOptions(proj, dir, rt, gate.IsLeader, runEnv, os.Stderr)
 	defer camClose()
 	if camOpts != nil && camOpts.Snaps != nil {
 		proj.AlarmNotifiers = append(proj.AlarmNotifiers, camOpts.AlarmNotifier())
@@ -547,14 +553,20 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	// block it decides and journals the node's command writes.
 
 	sopts := proj.Server
-	if tok := os.Getenv("NAUTILUS_TOKEN"); tok != "" {
+	if tok := runEnv("NAUTILUS_TOKEN"); tok != "" {
 		sopts.AuthToken = tok
 	}
 	// The auth: block (#708) and its service tokens' secrets, each from
 	// NAUTILUS_TOKEN_<NAME>: one that is unset, or shared, refuses to start
 	// rather than run with a token nobody can present or two that look
 	// alike.
-	if err := withAuth(&sopts, proj.Auth, os.Getenv); err != nil {
+	authErr := error(nil)
+	if project.SimOnly() {
+		authErr = simAuth(&sopts, proj, runEnv, os.Stderr)
+	} else {
+		authErr = withAuth(&sopts, proj.Auth, runEnv)
+	}
+	if err := authErr; err != nil {
 		fmt.Fprintln(os.Stderr, "naut run: auth:", err)
 		return 1
 	}
@@ -562,7 +574,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	// state directory, never the project, opened when the block grants a
 	// user a role. One that cannot be read, or that others may read,
 	// refuses to start.
-	if store, err := openUsers(proj, dir, os.Getenv); err != nil {
+	if store, err := openUsers(proj, dir, runEnv); err != nil {
 		fmt.Fprintln(os.Stderr, "naut run: auth:", err)
 		return 1
 	} else if store != nil {
@@ -570,7 +582,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	}
 	// Sign-in at the OIDC provider (#708 PR 6), its secret from
 	// NAUTILUS_OIDC_SECRET.
-	oidcClient, err := withOIDC(&sopts, proj, os.Getenv)
+	oidcClient, err := withOIDC(&sopts, proj, runEnv)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "naut run: auth:", err)
 		return 1
@@ -583,7 +595,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	for _, w := range proj.Devices().TagsModeWarnings() { // #1538, once per start
 		fmt.Fprintln(os.Stderr, "devices: WARNING:", w)
 	}
-	if h := os.Getenv("NAUTILUS_HISTORIAN_URL"); h != "" {
+	if h := runEnv("NAUTILUS_HISTORIAN_URL"); h != "" {
 		sopts.HistorianURL = h
 	}
 	// Field-driver + Sparkplug status feed GET /api/drivers and the stream.
@@ -617,7 +629,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 			sopts.GrantsLog = pair.grants
 		}
 	case proj.Auth != nil && (proj.Auth.HasUsers() || proj.Auth.OIDC()):
-		if ns, err := openNotes(proj, dir, os.Getenv); err != nil {
+		if ns, err := openNotes(proj, dir, runEnv); err != nil {
 			fmt.Fprintf(os.Stderr, "naut run: notes are off: %v\n", err)
 		} else {
 			sopts.Notes = ns
@@ -640,7 +652,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 			}
 			go pair.checkoutDuties(ctx, st, co.ReconcileForces, co.Demoted)
 		} else if pair == nil && proj.Auth != nil && (proj.Auth.HasUsers() || proj.Auth.OIDC()) {
-			if st, err := openCheckout(proj, dir, os.Getenv); err != nil {
+			if st, err := openCheckout(proj, dir, runEnv); err != nil {
 				fmt.Fprintf(os.Stderr, "naut run: the I/O checkout is off: %v\n", err)
 				co.OpenErr = err.Error()
 			} else {
@@ -726,7 +738,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	if j != nil {
 		sopts.Audit = j
 		// The journal's copy in Postgres (audit.sink: postgres, #709 PR 9).
-		copier, stop, gate, err := startAuditCopy(ctx, proj, j, os.Getenv, os.Stderr)
+		copier, stop, gate, err := startAuditCopy(ctx, proj, j, runEnv, os.Stderr)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "audit:", err)
 			j.Close()
@@ -770,7 +782,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	go srv.Run(ctx)
 	sayOIDC(ctx, oidcClient, srv, tlsSrc != nil, apiLn.Addr().String(), os.Stderr)
 	// naut run alone renews a self-signed certificate, daily while it runs.
-	go keepSelfSignedFresh(ctx, tlsRun, dir, os.Getenv, time.Now, tlsRun.say)
+	go keepSelfSignedFresh(ctx, tlsRun, dir, runEnv, time.Now, tlsRun.say)
 
 	sparkplugUp := false
 	if spNode != nil {
@@ -826,7 +838,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		// run` started again meanwhile still gets its port (nautilus#423,
 		// #599). The deferred close above is only for an early return.
 		go func() {
-			if err := apiHTTPServer(srv.Handler()).Serve(ln); err != nil && ctx.Err() == nil {
+			if err := apiHTTPServer(simHandler(srv.Handler())).Serve(ln); err != nil && ctx.Err() == nil {
 				fmt.Fprintln(os.Stderr, "tag api:", err)
 			}
 		}()
@@ -874,6 +886,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	if el != nil {
 		banner += " — redundancy: " + el.Status().Mode
 	}
+	banner += simBanner(addr, apiUp)
 	banner += schedBannerSuffix(settledSched(rt, 500*time.Millisecond))
 	fmt.Println(wrapBanner(banner+" — Ctrl+C to stop", consoleWidth(os.Stdout)))
 	// READY=1 once a scan has completed or, as a replica, once the elector
@@ -947,7 +960,7 @@ func bindAPI(addr, dir string, redundant bool) (net.Listener, string, error) {
 	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil && addrInUse(err) {
-		if dir != "" && os.Getenv("NAUTILUS_ADDR") == "" && !redundant {
+		if dir != "" && runEnv("NAUTILUS_ADDR") == "" && !redundant {
 			if alt, altLn := nextFreePort(addr); altLn != nil {
 				fmt.Fprintf(os.Stderr, "tag api: %s is in use (another naut run?), so this one is on %s\n", addr, alt)
 				return altLn, boundAddr(alt, altLn), nil
@@ -1339,6 +1352,8 @@ func selfAddr(addr string) string {
 func runRun(args []string) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	manifest := fs.String("m", "", manifestFlagUsage)
+	simOnly := fs.Bool("sim-only", false, "touch nothing real, whatever the project says: its drivers are simulated, its peers, servers and senders are off, nothing outside its directory is read and nothing in it is written. Takes one directory, the one with the manifest. What the project asks for and does not get is listed")
+	stateDir := fs.String("state-dir", "", "with --sim-only: where to keep the retained values, the audit journal, the users and the notes (default: a temporary directory, removed at the end)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -1350,7 +1365,18 @@ func runRun(args []string) int {
 	if fs.NArg() > 0 {
 		dir = fs.Arg(0)
 	}
-	return runProject(os.DirFS(dir), *manifest, "", dir)
+	switch {
+	case *simOnly:
+		code, done, ok := enterSimRun(fs, *manifest, *stateDir)
+		if !ok {
+			return code
+		}
+		defer done()
+	case *stateDir != "":
+		fmt.Fprintln(os.Stderr, "naut run: --state-dir goes with --sim-only; a project's own state is where its manifest says (retain.file, audit.path, auth.state-dir)")
+		return 2
+	}
+	return runProject(project.DirFS(dir), *manifest, "", dir)
 }
 
 // historyMarker is the archive entry holding a built binary's captured git
@@ -1363,7 +1389,13 @@ const historyMarker = ".history"
 // the archive entry a `naut build` embedded, or a live git capture of
 // the checkout `naut run` was pointed at. The work happens once, on
 // first use — GET /api/program/history triggers it, startup never waits.
+//
+// In sim-only there is none: git is not run, and a file with the archive's
+// name in the project is the project's word about itself.
 func loadHistory(fsys fs.FS, dir string) func() *server.ProgramHistory {
+	if project.SimOnly() {
+		return func() *server.ProgramHistory { return nil }
+	}
 	return sync.OnceValue(func() *server.ProgramHistory {
 		if raw, err := fs.ReadFile(fsys, historyMarker); err == nil {
 			var h server.ProgramHistory
@@ -1728,32 +1760,46 @@ func withAuth(sopts *server.Options, pol *auth.Policy, getenv func(string) strin
 
 // serviceTokenSecrets reads each service token's secret from
 // NAUTILUS_TOKEN_<NAME>. A missing one is an error naming the variable
-// (never a value), and so is a secret that is NAUTILUS_TOKEN's or another
-// token's: a request presenting it would be two principals.
+// (never a value).
 func serviceTokenSecrets(names []string, authToken string, getenv func(string) string) (map[string]string, error) {
-	out := map[string]string{}
+	out, missing, err := readServiceTokens(names, authToken, getenv)
+	if err != nil {
+		return nil, err
+	}
+	if len(missing) > 0 {
+		for i, name := range missing {
+			missing[i] = serviceTokenEnv(name)
+		}
+		return nil, fmt.Errorf("service tokens without a secret: set %s", strings.Join(missing, ", "))
+	}
+	return out, nil
+}
+
+func serviceTokenEnv(name string) string { return "NAUTILUS_TOKEN_" + strings.ToUpper(name) }
+
+// readServiceTokens is the secrets that are set, and the names of the tokens
+// that have none. A secret that is NAUTILUS_TOKEN's or another token's is an
+// error: a request presenting it would be two principals.
+func readServiceTokens(names []string, authToken string, getenv func(string) string) (out map[string]string, missing []string, err error) {
+	out = map[string]string{}
 	seen := map[string]string{}
 	if authToken != "" {
 		seen[authToken] = "NAUTILUS_TOKEN"
 	}
-	var missing []string
 	for _, name := range names {
-		env := "NAUTILUS_TOKEN_" + strings.ToUpper(name)
+		env := serviceTokenEnv(name)
 		secret := getenv(env)
 		if secret == "" {
-			missing = append(missing, env)
+			missing = append(missing, name)
 			continue
 		}
 		if other, dup := seen[secret]; dup {
-			return nil, fmt.Errorf("%s is the same secret as %s: give each token its own", env, other)
+			return nil, nil, fmt.Errorf("%s is the same secret as %s: give each token its own", env, other)
 		}
 		seen[secret] = env
 		out[name] = secret
 	}
-	if len(missing) > 0 {
-		return nil, fmt.Errorf("service tokens without a secret: set %s", strings.Join(missing, ", "))
-	}
-	return out, nil
+	return out, missing, nil
 }
 
 // openAudit opens the audit journal the manifest's audit: section places

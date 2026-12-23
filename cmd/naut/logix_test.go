@@ -8,6 +8,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -151,7 +152,9 @@ func firstLine(s string) string {
 	return s
 }
 
-// captureStdout runs fn with stdout redirected and returns what it wrote.
+// captureStdout runs fn with stdout redirected and returns what it wrote. It
+// reads while fn writes: a pipe may hold as little as a page (Linux gives less
+// to a user with many open), and fn would wait for ever.
 func captureStdout(t *testing.T, fn func() int) string {
 	t.Helper()
 	old := os.Stdout
@@ -160,20 +163,14 @@ func captureStdout(t *testing.T, fn func() int) string {
 		t.Fatal(err)
 	}
 	os.Stdout = w
+	got := make(chan string, 1)
+	go func() { b, _ := io.ReadAll(r); got <- string(b) }()
 	fn()
-	w.Close()
 	os.Stdout = old
-	var sb strings.Builder
-	buf := make([]byte, 4096)
-	for {
-		n, err := r.Read(buf)
-		sb.Write(buf[:n])
-		if err != nil {
-			break
-		}
-	}
+	w.Close()
+	out := <-got
 	r.Close()
-	return sb.String()
+	return out
 }
 
 // --project writes the export as a whole nautilus project: manifest,

@@ -52,7 +52,7 @@ func buildHMI(proj *project.Project, dir string) (*hmibuild.Result, error) {
 		return nil, err
 	}
 	opts := hmibuild.Options{Project: abs, Title: proj.Name, Minify: true, Checkout: proj.Checkout != nil, OwnFiles: true, Confined: project.SimOnly()}
-	if opts.Shared, err = hmiShared(os.Getenv(hmiSharedEnv)); err != nil {
+	if opts.Shared, err = hmiShared(runEnv(hmiSharedEnv)); err != nil {
 		return nil, err
 	}
 	opts.Assets, opts.Areas = assetpages.For(proj.Plant, proj.Devices().DevicePoints(), proj.AssetSignals())
@@ -143,7 +143,11 @@ func buildHMIForRun(proj *project.Project, dir string, stderr io.Writer) string 
 	}
 	res, err := buildHMI(proj, dir)
 	if err != nil {
-		fmt.Fprintf(stderr, "naut run: hmi: %s didn't build, so the built-in dashboard has \"/\":\n", src)
+		why := "didn't build"
+		if hmiNotJudged(err) {
+			why = "is not judged in sim-only"
+		}
+		fmt.Fprintf(stderr, "naut run: hmi: %s %s, so the built-in dashboard has \"/\":\n", src, why)
 		printBuildError(stderr, "  ", err)
 		if refusedOutside(err) {
 			proj.Server.HMINotice = "This project's screens are not shown: they use a file outside the project, and naut refused to build them. " +
@@ -171,7 +175,7 @@ func finishedHMI(proj *project.Project, dir string, refused func(name string, wh
 	if err != nil {
 		return nil, "", err
 	}
-	shared, err := hmiShared(os.Getenv(hmiSharedEnv))
+	shared, err := hmiShared(runEnv(hmiSharedEnv))
 	if err != nil {
 		return nil, "", err
 	}
@@ -201,7 +205,7 @@ func finishedLinksOut(proj *project.Project, dir string) (refused []string, err 
 	if err != nil {
 		return nil, err
 	}
-	shared, err := hmiShared(os.Getenv(hmiSharedEnv))
+	shared, err := hmiShared(runEnv(hmiSharedEnv))
 	if err != nil {
 		return nil, err
 	}
@@ -251,6 +255,21 @@ func serveFinished(proj *project.Project, dir string, stderr io.Writer) {
 		hmi = nil
 	}
 	proj.Server.HMI = hmi
+}
+
+// hmiNotJudged reports whether nothing is known to be wrong with a screen
+// that sim-only did not build.
+func hmiNotJudged(err error) bool {
+	var be *hmibuild.Error
+	if !errors.As(err, &be) || len(be.Messages) == 0 {
+		return false
+	}
+	for i := range be.Messages {
+		if be.Kind(i) != hmibuild.NotJudged {
+			return false
+		}
+	}
+	return true
 }
 
 func printBuildError(w io.Writer, indent string, err error) {

@@ -40,6 +40,9 @@ Usage:
                           stale. "naut agents -h" for the rest.
   naut run [dir]      Run a manifest project (nautilus.yaml + programs):
                           scan loop, dashboard, and tag API — no Go needed.
+                          -sim-only runs one somebody else wrote: simulated
+                          I/O, nothing real is reached (-state-dir: where
+                          its state is kept).
   naut hmi build [dir]  Build the operator screen naut run serves (the
                           server.hmi app, or a page per *.mimic.json) with
                           no npm, and list what's wrong with it (-o dir).

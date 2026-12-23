@@ -310,6 +310,11 @@ func (f simFS) path(op, name string) (string, error) {
 	if simSkips(full) {
 		return "", &fs.PathError{Op: op, Path: name, Err: simOutside("in node_modules or .git, which sim-only does not read")}
 	}
+	// The walk at the start let in directories and regular files only; naut
+	// run reads for longer, and opening a named pipe would not return.
+	if st, err := fs.Stat(f.fsys, full); err == nil && !st.IsDir() && !st.Mode().IsRegular() {
+		return "", &fs.PathError{Op: op, Path: name, Err: simOutside("not a regular file")}
+	}
 	return full, nil
 }
 
@@ -519,6 +524,10 @@ func simBuildDriver(d DriverConfig) (drv nio.Driver, handled bool, err error) {
 	}
 	return newSimulated(d), true, nil
 }
+
+// errSimLiveIO: a live I/O change reads the manifest's drivers anew, as they
+// are in the file, and connects to them.
+var errSimLiveIO = errors.New("sim-only has no real I/O to change")
 
 // simReplaced is everything of the project that is something else now.
 func simReplaced(m *Manifest, drivers []nio.NamedDriver) []SimReplaced {

@@ -27,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/internal/vcs"
 	"github.com/joyautomation/nautilus/server"
 )
@@ -53,9 +54,10 @@ type gitCommitter struct {
 	mu      sync.Mutex
 }
 
-// inGitWorktree reports whether dir is inside a git worktree.
+// inGitWorktree reports whether dir is inside a git worktree. In sim-only it
+// is not asked: git is not run there, and the project is not written.
 func inGitWorktree(dir string) bool {
-	if dir == "" {
+	if dir == "" || project.SimOnly() {
 		return false
 	}
 	g, err := vcs.Open(dir, nil)
@@ -72,7 +74,7 @@ func inGitWorktree(dir string) bool {
 // wireConfigCommit sets the hook's Commit (where dir is a git worktree) and
 // Patch (always, against base).
 func wireConfigCommit(h *server.IOHook, base fs.FS, dir string) {
-	if h == nil || h.Files == nil {
+	if project.SimOnly() || h == nil || h.Files == nil {
 		return
 	}
 	h.Patch = func() (string, error) { return ioPatch(base, h.Files()) }

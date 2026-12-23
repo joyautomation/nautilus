@@ -20,6 +20,7 @@ import (
 
 	"github.com/joyautomation/nautilus/internal/stproject"
 	nio "github.com/joyautomation/nautilus/io"
+	"github.com/joyautomation/nautilus/modbus"
 	"github.com/joyautomation/nautilus/runtime"
 
 	"gopkg.in/yaml.v3"
@@ -353,6 +354,36 @@ func TestSimBuildsNoRealDriver(t *testing.T) {
 	var sim *SimError
 	if d, err := buildDriver(DirFS("."), DriverConfig{Type: "bacnet"}); !errors.As(err, &sim) || sim.ID != SimUndecidedDriver {
 		t.Errorf("a kind nobody decided on: built %T, %v", d, err)
+	}
+}
+
+// Live I/O reads the manifest's drivers anew and connects to them. Nothing
+// wires it in sim-only, and it refuses when something does.
+func TestSimRefusesLiveIO(t *testing.T) {
+	probe := func() (nio.Driver, error) {
+		c := &IOCandidate{configs: map[string]DriverConfig{"a": {Type: "modbus"}}, units: map[string]ioUnit{"a/d": {driver: "a", device: "d", typ: "modbus", src: modbus.Source{Host: "192.0.2.1", Port: 502}}}}
+		targets := probeTargets(c, []IOChange{{Driver: "a", Device: "d"}}, nil)
+		if len(targets) != 1 {
+			t.Fatalf("%d targets", len(targets))
+		}
+		return targets[0].build()
+	}
+	live := func() error {
+		_, err := NewIOConfig(&Project{}, nil, DirFS(t.TempDir()), "")
+		return err
+	}
+	if _, err := probe(); errors.Is(err, errSimLiveIO) {
+		t.Error("a probe is refused outside sim-only")
+	}
+	if err := live(); errors.Is(err, errSimLiveIO) {
+		t.Error("live I/O is refused outside sim-only")
+	}
+	enterForTest(t, t.TempDir())
+	if d, err := probe(); !errors.Is(err, errSimLiveIO) {
+		t.Errorf("a probe built %T, %v", d, err)
+	}
+	if err := live(); !errors.Is(err, errSimLiveIO) {
+		t.Errorf("live I/O: %v", err)
 	}
 }
 

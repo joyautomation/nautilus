@@ -14,13 +14,13 @@ import (
 	"github.com/joyautomation/nautilus/internal/vcs"
 )
 
-// lateSimOnly finds --sim-only among the arguments after the first path,
-// where the flag package no longer reads flags. Left alone it would be a
-// path at best and nothing at worst, and the person would believe they had
-// what it promises.
+// lateSimOnly finds --sim-only, and --state-dir that goes with it, among the
+// arguments after the first path, where the flag package no longer reads
+// flags. Left alone it would be a path at best and nothing at worst, and the
+// person would believe they had what it promises.
 func lateSimOnly(args []string) string {
 	for _, a := range args {
-		if name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "="); strings.HasPrefix(a, "-") && name == "sim-only" {
+		if name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "="); strings.HasPrefix(a, "-") && (name == "sim-only" || name == "state-dir") {
 			return a
 		}
 	}
@@ -31,40 +31,19 @@ func lateSimOnly(args []string) string {
 // anything of the project is. ok is false when the check ends here, with the
 // exit code to end it with.
 func enterSimOnly(fset *flag.FlagSet, manifest string) (code int, ok bool) {
-	usage := func(format string, a ...any) (int, bool) {
-		fmt.Fprintf(os.Stderr, "naut check: --sim-only "+format+"\n", a...)
-		return 2, false
-	}
-	dir := "."
-	if fset.NArg() > 0 {
-		dir = fset.Arg(0)
-	}
-	if fset.NArg() > 1 {
-		return usage("takes one directory, the one that holds the manifest, not %d paths", fset.NArg())
-	}
 	render := false
 	fset.Visit(func(f *flag.Flag) { render = render || f.Name == "render" && f.Value.String() == "true" })
 	if render {
-		return usage("starts no browser: leave --render out")
+		fmt.Fprintln(os.Stderr, "naut check: --sim-only starts no browser: leave --render out")
+		return 2, false
 	}
-	label := manifestLabel(manifest)
-	if clean := path.Clean(filepath.ToSlash(label)); !fs.ValidPath(clean) {
-		return usage("reads only files of the project, and -m %s is not in it", label)
-	}
-	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
-		return usage("takes the directory that holds the manifest, and %s is not a directory", dir)
-	}
-
-	vcs.NeverFetch()
-	problems, err := project.EnterSimOnly(dir)
+	dir, problems, err := openSimOnly(fset, manifest)
 	if err != nil {
-		return usage("cannot start: %v", err)
+		fmt.Fprintf(os.Stderr, "naut check: --sim-only %v\n", err)
+		return 2, false
 	}
 	renderScreens = false
 	chk.sim = &checkSimOnly{Replaced: []project.SimReplaced{}}
-	if err := project.SimPath(dir, label); err != nil {
-		return usage("cannot use -m %s: %v", label, err)
-	}
 	for _, p := range problems {
 		dbare(filepath.Join(dir, filepath.FromSlash(p.File)), p.ID, "%s", p.Msg)
 	}
@@ -74,10 +53,42 @@ func enterSimOnly(fset *flag.FlagSet, manifest string) (code int, ok bool) {
 		chk.setRender(renderOff)
 		return 1, false
 	}
-	if st, err := os.Stat(filepath.Join(dir, filepath.FromSlash(label))); err != nil || st.IsDir() {
-		return usage("takes the directory that holds the manifest, and %s has no %s", dir, label)
-	}
 	return 0, true
+}
+
+// openSimOnly puts this process in sim-only for the directory on the command
+// line, and returns it with what leads out of it. An error is about the
+// command line, worded to follow the flag's name.
+func openSimOnly(fset *flag.FlagSet, manifest string) (dir string, problems []*project.SimError, err error) {
+	dir = "."
+	if fset.NArg() > 0 {
+		dir = fset.Arg(0)
+	}
+	if fset.NArg() > 1 {
+		return "", nil, fmt.Errorf("takes one directory, the one that holds the manifest, not %d paths", fset.NArg())
+	}
+	label := manifestLabel(manifest)
+	if clean := path.Clean(filepath.ToSlash(label)); !fs.ValidPath(clean) {
+		return "", nil, fmt.Errorf("reads only files of the project, and -m %s is not in it", label)
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		return "", nil, fmt.Errorf("takes the directory that holds the manifest, and %s is not a directory", dir)
+	}
+
+	vcs.NeverFetch()
+	if problems, err = project.EnterSimOnly(dir); err != nil {
+		return "", nil, fmt.Errorf("cannot start: %w", err)
+	}
+	if err := project.SimPath(dir, label); err != nil {
+		return "", nil, fmt.Errorf("cannot use -m %s: %w", label, err)
+	}
+	if len(problems) > 0 {
+		return dir, problems, nil
+	}
+	if st, err := os.Stat(filepath.Join(dir, filepath.FromSlash(label))); err != nil || st.IsDir() {
+		return "", nil, fmt.Errorf("takes the directory that holds the manifest, and %s has no %s", dir, label)
+	}
+	return dir, nil, nil
 }
 
 // readNamed reads a file that something in the project names, relative to dir.

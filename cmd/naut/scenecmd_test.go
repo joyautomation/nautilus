@@ -45,7 +45,7 @@ func sceneProject(t *testing.T, extra map[string]string) string {
 
 func TestSceneInitGeneratesACheckedScene(t *testing.T) {
 	dir := sceneProject(t, nil)
-	out := captureStdoutOf(t, func() int { return runScene([]string{"init", dir}) })
+	out := captureStdout(t, func() int { return runScene([]string{"init", dir}) })
 	if !strings.Contains(out, "wrote") || !strings.Contains(out, "2 nodes (pump ×1, tank ×1)") {
 		t.Fatalf("unexpected output:\n%s", out)
 	}
@@ -72,7 +72,7 @@ func TestSceneInitGeneratesACheckedScene(t *testing.T) {
 // written, so the corrected rerun needs no --force.
 func TestSceneInitBadKindWritesNothing(t *testing.T) {
 	dir := sceneProject(t, nil)
-	out := captureStdoutOf(t, func() int {
+	out := captureStdout(t, func() int {
 		if code := runScene([]string{"init", "--kind", "Motor=tank", dir}); code == 0 {
 			t.Error("a Motor drawn as a tank must fail the check")
 		}
@@ -85,7 +85,7 @@ func TestSceneInitBadKindWritesNothing(t *testing.T) {
 	if _, err := os.Stat(path); err == nil {
 		t.Fatal("a scene that fails its check was written")
 	}
-	captureStdoutOf(t, func() int {
+	captureStdout(t, func() int {
 		if code := runScene([]string{"init", dir}); code != 0 {
 			t.Errorf("the corrected rerun = %d, want 0 without --force", code)
 		}
@@ -118,29 +118,4 @@ func TestCheckHoldsASceneToTheTags(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
 	}
-}
-
-// captureStdoutOf runs fn with os.Stdout redirected and returns what it printed.
-func captureStdoutOf(t *testing.T, fn func() int) string {
-	t.Helper()
-	old := os.Stdout
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stdout = w
-	fn()
-	w.Close()
-	os.Stdout = old
-	var sb strings.Builder
-	buf := make([]byte, 4096)
-	for {
-		n, err := r.Read(buf)
-		sb.Write(buf[:n])
-		if err != nil {
-			break
-		}
-	}
-	r.Close()
-	return sb.String()
 }

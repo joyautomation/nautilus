@@ -40,6 +40,8 @@ func TestSimOnlyChild(t *testing.T) {
 		os.Exit(runBuild(args[1:]))
 	case "hmi":
 		os.Exit(runHMI(args[1:]))
+	case "users":
+		os.Exit(runUsers(args[1:]))
 	}
 	os.Exit(runCheck(args[1:]))
 }
@@ -371,8 +373,15 @@ func TestSimOnlyFlag(t *testing.T) {
 		"disabled by the project": {[]string{"check", "--sim-only", "disabled"}, 1, "not a rule ID"},
 		"allowed by the project":  {[]string{"check", "--sim-only", "allowed"}, 1, "bacnet"},
 		"a driver unknown":        {[]string{"check", "--sim-only", "undecided"}, 1, "bacnet"},
-		"run has none":            {[]string{"run", "--sim-only", "gone"}, 2, "not defined"},
-		"run, after":              {[]string{"run", "gone", "--sim-only"}, 2, "after the path"},
+		"run, after":              {[]string{"run", "proj", "--sim-only"}, 2, "after the path"},
+		"run, state-dir after":    {[]string{"run", "--sim-only", "proj", "--state-dir", "s"}, 2, "after the path"},
+		"run, state-dir alone":    {[]string{"run", "--state-dir", "s", "proj"}, 2, "goes with --sim-only"},
+		"run, state in it":        {[]string{"run", "--sim-only", "--state-dir", "proj/s", "proj"}, 2, "is in the project"},
+		"run, a file":             {[]string{"run", "--sim-only", "proj/p.st"}, 2, "not a directory"},
+		"run, two directories":    {[]string{"run", "--sim-only", "proj", "undecided"}, 2, "one directory"},
+		"run, no manifest there":  {[]string{"run", "--sim-only", "proj/sub"}, 2, "no nautilus.yaml"},
+		"run, -m outside":         {[]string{"run", "--sim-only", "-m", "../undecided/nautilus.yaml", "proj"}, 2, "not in it"},
+		"run, a driver unknown":   {[]string{"run", "--sim-only", "undecided"}, 1, "bacnet"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -4,8 +4,8 @@
 # (check_reach_test.go) fails when a file starts to start a process (or stops)
 # without a line here, so a new one is looked at by a person.
 #
-# Format: kind path reason. kind is "process" or "network"; the network lines
-# are at the end, with reasons of their own.
+# Format: kind path reason. kind is "process", "network" or "env"; the network
+# and the env lines are at the end, with reasons of their own.
 #
 # Process reasons: render = the browser, only with render on; run, deploy, commit,
 # migrate, new, report = that naut command's own code; tool = a program under
@@ -156,3 +156,94 @@ network sparkplug/redundant.go off
 network tools/agents-eval/main.go tool
 network tools/jitter/main.go tool
 network tools/jitter/wakeup/main.go tool
+#
+# Env lines: every non-test Go file that reads the environment (check_env_test.go
+# says how it decides), with what sim-only does about it. There naut run takes
+# variables from runEnv (simrun.go), which knows only the starter's; these are
+# the reads that go past it.
+#
+# Env reasons: kept = it still counts, and is the starter's: where naut listens
+# and whom it lets in, the supervisor's socket, limits of the Go runtime and the
+# scan threads, where naut's own HMI packages are; off = belongs to something
+# that is off or simulated; render, command, tool, test = as above, test also
+# for the files only a mutation build has.
+#
+# A kept or off file lists the names it reads: "?" is a name that is not written
+# there (or the function handed on), "*" is all of them.
+env alarm/escalate/mut_on.go test
+env alarm/mut_on.go test
+env cmd/naut/auditcmd.go command
+env cmd/naut/authinit.go command
+env cmd/naut/check.go off ?
+env cmd/naut/configcommit.go off *
+env cmd/naut/contactscmd.go command
+env cmd/naut/deploy.go command
+env cmd/naut/histcmd.go command
+env cmd/naut/logixagent.go command
+env cmd/naut/logixdeploy.go command
+env cmd/naut/logixpull.go command
+env cmd/naut/logixserve.go command
+env cmd/naut/logixserverecord.go command
+env cmd/naut/logixwrites.go command
+env cmd/naut/main.go command
+env cmd/naut/mut_on.go test
+env cmd/naut/notescmd.go command
+env cmd/naut/opcuaclient.go command
+env cmd/naut/pairrun.go off ?
+env cmd/naut/redfish.go command
+env cmd/naut/redundancycmd.go command
+env cmd/naut/reportcmd.go command
+env cmd/naut/runcmd.go kept NAUTILUS_CLI POD_IP POD_NAME
+env cmd/naut/sdnotify.go kept NOTIFY_SOCKET WATCHDOG_PID WATCHDOG_USEC
+env cmd/naut/siemens.go command
+env cmd/naut/siemens_deploy.go command
+env cmd/naut/siemens_diag.go command
+env cmd/naut/siemens_import.go command
+env cmd/naut/siemens_show.go command
+env cmd/naut/siemens_verify.go command
+env cmd/naut/simrun.go kept ?
+env cmd/naut/sparkplugcmd.go command
+env cmd/naut/testcmd.go command
+env cmd/naut/usercmd.go command
+env cmd/naut/witness.go command
+env examples/go-sdk/main.go tool
+env hw/mut_on.go test
+env internal/apiclient/apiclient.go command
+env internal/fence/mut_on.go test
+env internal/hmibuild/packs.go kept NAUT_HMI_PACKS
+env internal/hmicheck/browser.go render
+env internal/k8sapi/client.go off KUBERNETES_SERVICE_HOST KUBERNETES_SERVICE_PORT
+env internal/peertls/mut_on.go test
+env internal/project/alarms.go off ?
+env internal/project/alarms_notify.go off ?
+env internal/project/project_full.go off ? NAUTILUS_MQTT_PASSWORD NAUTILUS_OPCUA_PASSWORD POD_NAME
+env internal/vcs/git.go off *
+env logix/logixd/client.go command
+env modbus/mut_on.go test
+env opcua/mut_on.go test
+env oplog/mut_on.go test
+env optommp/mut_on.go test
+env playground/share/main.go tool
+env prom/driver.go off ?
+env quorum/mut_on.go test
+env quorum/node/mut_on.go test
+env redfish/manifest.go off ?
+env retain/mut_on.go test
+env runtime/gomaxprocs.go kept GOMAXPROCS
+env runtime/mut_on.go test
+env runtime/sched_linux.go kept NAUTILUS_RT_LIMIT_MS
+env server/mut_on.go test
+env server/server.go kept NAUTILUS_ALLOWED_HOSTS
+env siemens/tiad/client.go command
+env siemens/tiad/tiadtest/process.go test
+env snmp/manifest.go off ?
+env snmp/mut_on.go test
+env sparkplug/host/driver.go off POD_NAME
+env sparkplug/host/mut_on.go test
+env sparkplug/mut_on.go test
+env tools/agents-eval/agent.go tool
+env tools/agents-eval/redact.go tool
+env tools/evidence/main.go tool
+env tools/jitter/main.go tool
+env tools/quorum-mutants/main.go tool
+env tools/siemens-rate/main.go tool

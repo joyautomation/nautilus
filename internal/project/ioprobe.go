@@ -116,6 +116,9 @@ func probeTargets(c *IOCandidate, changes []IOChange, running map[string]ioUnit)
 			addr:    endpointOf(src),
 			link:    hostPortOf(src),
 			build: func() (nio.Driver, error) {
+				if SimOnly() { // buildDriver's gate is not on this way to a driver
+					return nil, errSimLiveIO
+				}
 				// As the apply builds it, its scan classes and tag classes
 				// included, every class polled at the probe's own rate.
 				opts := []modbus.Option{modbus.WithScanRate(probeRate), modbus.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))}
