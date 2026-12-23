@@ -475,7 +475,7 @@ identifiers in it and the text compared are not case sensitive.
 | `kind` | `key` | `fields` | `moved` |
 |---|---|---|---|
 | `rung` | The rung's `key` | `comment`, `elements`, `coils`, `verbatim` | Its order in its unit |
-| `var` | The name, in capitals | `type`, `init`, `section` (with `CONSTANT`, `RETAIN`), `declaration` (such as an address) | A block's pin changed place among the inputs, outputs or in-outs |
+| `var` | The name | `type`, `init`, `section` (with `CONSTANT`, `RETAIN`), `declaration` (such as an address) | A block's pin changed place among the inputs, outputs or in-outs |
 | `unit` | The program or block; `""` for the file around them | `body` (a unit that is not drawn), `declarations` (the rest of a drawn one, such as a return type) | Its order in the file |
 | `node` | The FBD node `id` | `kind`, `label`, `type`, `wire`, `inputs`, `outputs` | A statement's execution order |
 | `edge` | `<from>[.pin] -> <to>[.pin]` | `negated`, `wire` | |

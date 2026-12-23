@@ -297,7 +297,7 @@ func readText(src, lang string) sourceText {
 				quals = append(quals, word(toks[i]))
 			}
 			slices.Sort(quals)
-			var decl []string
+			var decl []st.Token
 			depth := 0
 			flush := func() {
 				out.addVars(decl, strings.TrimSpace(sec+" "+strings.Join(quals, " ")), pou, kind)
@@ -318,7 +318,7 @@ func readText(src, lang string) sourceText {
 					flush()
 					continue
 				}
-				decl = append(decl, w)
+				decl = append(decl, toks[i])
 			}
 			flush()
 		}
@@ -340,7 +340,11 @@ func readText(src, lang string) sourceText {
 }
 
 // addVars reads one declaration, `a, b AT x : TYPE := init`, of a section.
-func (s *sourceText) addVars(decl []string, section, pou, kind string) {
+func (s *sourceText) addVars(toks []st.Token, section, pou, kind string) {
+	decl := make([]string, len(toks))
+	for i, t := range toks {
+		decl[i] = word(t)
+	}
 	colon := slices.Index(decl, ":")
 	if colon < 0 {
 		return
@@ -349,19 +353,19 @@ func (s *sourceText) addVars(decl []string, section, pou, kind string) {
 	if a := slices.Index(typ, ":="); a >= 0 {
 		typ, init = typ[:a], typ[a+1:]
 	}
-	var names [][]string
+	var names []int // where each name starts, and ends
 	start := 0
 	for i := 0; i <= colon; i++ {
 		if i == colon || decl[i] == "," {
 			if i > start {
-				names = append(names, decl[start:i])
+				names = append(names, start, i)
 			}
 			start = i + 1
 		}
 	}
-	for _, n := range names {
-		name := n[0]
-		t := thing{id: strings.ToUpper(pou) + "/" + name, key: name, pou: pou, fields: map[string]string{
+	for k := 0; k < len(names); k += 2 {
+		n := decl[names[k]:names[k+1]]
+		t := thing{id: strings.ToUpper(pou) + "/" + n[0], key: toks[names[k]].Literal, pou: pou, fields: map[string]string{
 			"type": strings.Join(typ, " "), "init": strings.Join(init, " "),
 			"section": section, "declaration": strings.Join(n[1:], " "),
 		}}
