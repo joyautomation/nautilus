@@ -2446,6 +2446,17 @@ same driver contract as the simulator.
       that does not win holds the witness about 1.75 leases, then lets it lapse for its
       back-off, so neither side of a duel across a cut link is silenced. Raised for a fenced
       state and a refused lease or version.
+    - **Shown apart from paged** (`project.Alarms.Shown`, `server.Options.AlarmsBeside`). With
+      no leader each member answers its own HMI, so the one that keeps quiet for its peer must
+      still list the alarm. A third engine per member holds both of the pair's alarms for the
+      alarm list alone: no journal sink, notifier or dispatcher, so it cannot change who pages.
+      It lists this alarm while the member sees the pair stopped (`node.LeaderlessShown`: raised,
+      or raised but for the peer's word), and the lead-moving alarm while that is raised. The tag
+      API merges its rows, counts and rev into `GET /api/alarms` and the stream's summary; an ack
+      by id changes nothing (200, 0 acked), a shelve is refused, and neither reaches the pair's
+      log. Not covered: a ring journal lacks the paging engines' rows, and a lead-moving alarm up
+      only on the standby is in no list (the standby forwards to the leader); closing that needs
+      a hello field.
     - **Known costs:** a leader won and lost every few leases is a new spell and a new page
       each time (no chatter handling). If the second-named member reaches its no-leader
       report more than the grace before the first does (a staggered power-up with no

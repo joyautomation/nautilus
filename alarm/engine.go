@@ -715,7 +715,7 @@ func (e *Engine) Active() []Record {
 			out = append(out, e.recordOf(&e.inst[i]))
 		}
 	}
-	sortRecords(out)
+	SortRecords(out)
 	return out
 }
 
@@ -733,7 +733,9 @@ func (e *Engine) Records() []Record {
 	return out
 }
 
-func sortRecords(out []Record) {
+// SortRecords orders records as Active does: worst first, then newest
+// first, then by id.
+func SortRecords(out []Record) {
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Priority != out[j].Priority {
 			return out[i].Priority > out[j].Priority
@@ -825,6 +827,38 @@ func (e *Engine) Summary() Summary {
 		}
 	}
 	return s
+}
+
+// With is s with o's alarms counted too, for a view over two engines with
+// no id in common. Rev is the sum, so it moves when either does. The
+// flood is s's when both have one.
+func (s Summary) With(o Summary) Summary {
+	out := s
+	out.Active += o.Active
+	out.Unacked += o.Unacked
+	out.Shelved += o.Shelved
+	out.Suppressed += o.Suppressed
+	out.Chattering += o.Chattering
+	out.Rev += o.Rev
+	out.ByPriority = make(map[string]int, len(s.ByPriority)+len(o.ByPriority))
+	for _, m := range []map[string]int{s.ByPriority, o.ByPriority} {
+		for p, n := range m {
+			out.ByPriority[p] += n
+		}
+	}
+	out.Worst = max(s.Worst, o.Worst)
+	// The newest unacknowledged alarm wins over any newer that is
+	// acknowledged, as within one engine.
+	if o.Newest != nil {
+		sUn, oUn := s.Unacked > 0, o.Unacked > 0
+		if s.Newest == nil || (oUn && !sUn) || (oUn == sUn && o.Newest.Ms > s.Newest.Ms) {
+			out.Newest = o.Newest
+		}
+	}
+	if out.Flood == nil {
+		out.Flood = o.Flood
+	}
+	return out
 }
 
 // Rev is Summary().Rev without the rest of the pass, for a caller that only

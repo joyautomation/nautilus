@@ -704,8 +704,15 @@ the alarm. A pair pages one more alarm for this:
 - **It ends by itself** a minute (or those three periods) after the last
   lease lost to a slow scan. A later spell pages again, from the first
   level.
-- **Nobody acknowledges it.** It is not in the HMI's alarm list; the same
-  line is in the warnings of `/api/cluster` and `naut redundancy status`.
+- **Nobody acknowledges it**, and it cannot be shelved. The HMI's alarm
+  list shows it while the controller that answers (the leader, when there is
+  one) has it. As the lead moves, the row can come and go for a few seconds
+  at the start and at the end.
+- **If only the standby has it**, neither HMI lists it: a standby shows the
+  leader's list. It still pages, and that controller's own `/api/cluster`
+  and `naut redundancy status` carry the same line in their warnings.
+- The HMI's alarm journal has rows for it only when the project's journal has
+  a sink (`file` or `postgres`).
 - A pair on a Kubernetes lease has no such alarm.
 
 Measured on a pair with a 1 s lease, 25 s at each length:
@@ -1346,6 +1353,10 @@ escalation policy that matches it.
 - **Nobody acknowledges it:** nobody can act on the plant through a pair
   with no leader. It walks every level of the policy until a leader is
   seen, then ends. Its pages carry no acknowledgement link or code.
+- **Both HMIs list it.** With no leader each controller answers its own
+  screens, so `b` lists the alarm too while only `a` pages it. It cannot be
+  acknowledged or shelved there. The HMI's alarm journal has rows for it
+  only when the project's journal has a sink (`file` or `postgres`).
 - **Not raised** by a controller that is not commissioned (a pair being
   set up), by a spare, or by a controller cut off from a peer that leads
   (the witness says, for three leases running, that it keeps renewing

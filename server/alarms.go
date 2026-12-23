@@ -76,7 +76,7 @@ func (s *Server) handleAlarms(w http.ResponseWriter, r *http.Request) {
 	if !s.alarmsOK(w) {
 		return
 	}
-	list := s.alarms.Active()
+	list := s.activeAlarms()
 	if list == nil {
 		list = []alarm.Record{}
 	}
@@ -105,7 +105,7 @@ func (s *Server) handleAlarms(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, alarmsResponse{
 		TS:        time.Now().UnixMilli(),
-		Summary:   s.alarms.Summary(),
+		Summary:   *s.alarmSummary(),
 		Alarms:    list,
 		Equipment: equipment,
 		Flood:     s.alarms.Flood(),
@@ -367,6 +367,20 @@ func (s *Server) handleAlarmAck(w http.ResponseWriter, r *http.Request) {
 		// client named are for the explicit form, not this one.
 		req.Occurrences = nil
 	}
+	// Not with a "*" among the ids: it names no alarm there and is refused,
+	// but left alone in the list it would mean every alarm.
+	if !req.everything() && !slices.Contains(ids, "*") && !mutServer("beside_ack_unfiltered") {
+		// An alarm that is only shown has nothing to acknowledge, as one
+		// with ack-required: false: it changes nothing, and it never
+		// reaches the engine or a pair's log, which do not know it.
+		n := len(ids)
+		ids = slices.DeleteFunc(slices.Clone(ids), func(id string) bool { _, ok := s.shownOnly(id); return ok })
+		if n > 0 && len(ids) == 0 {
+			// Answered here: an empty list means every alarm below.
+			writeJSON(w, http.StatusOK, ackAnswer{IDs: []string{}})
+			return
+		}
+	}
 	if s.alarmLog != nil {
 		s.alarmAckThroughLogAs(w, r, ids, req.Occurrences, s.recordBy(r, req.By), "", scoped, skipped, skippedWhy)
 		return
@@ -466,6 +480,10 @@ func (s *Server) handleAlarmShelve(w http.ResponseWriter, r *http.Request) {
 			http.StatusBadRequest)
 		return
 	}
+	if _, ok := s.shownOnly(req.ID); ok {
+		http.Error(w, s.beside.CheckShelve(req.ID, until).Error(), http.StatusBadRequest)
+		return
+	}
 	if s.alarmLog != nil {
 		s.shelveThroughLog(w, r, req.ID, until, s.recordBy(r, req.By), strings.TrimSpace(req.Reason))
 		return
@@ -499,6 +517,10 @@ func (s *Server) handleAlarmUnshelve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, msg, code)
 		return
 	}
+	if _, ok := s.shownOnly(req.ID); ok {
+		http.Error(w, s.beside.CheckUnshelve(req.ID).Error(), http.StatusBadRequest)
+		return
+	}
 	if s.alarmLog != nil {
 		s.shelveThroughLog(w, r, req.ID, time.Time{}, s.recordBy(r, req.By), "")
 		return
@@ -520,6 +542,9 @@ func (s *Server) alarmTag(id string) string {
 		if rec.ID == id {
 			return rec.Tag
 		}
+	}
+	if rec, ok := s.shownOnly(id); ok {
+		return rec.Tag
 	}
 	return id
 }
@@ -561,7 +586,44 @@ func (s *Server) alarmSummary() *alarm.Summary {
 		return nil
 	}
 	sum := s.alarms.Summary()
+	if s.beside != nil {
+		sum = sum.With(s.beside.Summary())
+	}
 	return &sum
+}
+
+// alarmsRev is alarmSummary().Rev without the rest of the pass.
+func (s *Server) alarmsRev() uint64 {
+	rev := s.alarms.Rev()
+	if s.beside != nil && !mutServer("beside_rev_unseen") {
+		rev += s.beside.Rev()
+	}
+	return rev
+}
+
+// activeAlarms is the active list: the engine's, and the rows shown beside
+// it (Options.AlarmsBeside), in one order.
+func (s *Server) activeAlarms() []alarm.Record {
+	list := s.alarms.Active()
+	if s.beside == nil {
+		return list
+	}
+	more := s.beside.Active()
+	if len(more) == 0 {
+		return list
+	}
+	list = append(list, more...)
+	alarm.SortRecords(list)
+	return list
+}
+
+// shownOnly reports whether id is an alarm that is only shown
+// (Options.AlarmsBeside), and its record.
+func (s *Server) shownOnly(id string) (alarm.Record, bool) {
+	if s.beside == nil {
+		return alarm.Record{}, false
+	}
+	return s.beside.Lookup(id)
 }
 
 // ── small helpers ──────────────────────────────────────────────────────

@@ -351,8 +351,9 @@ func startPairNodeFull(t *testing.T, files fstest.MapFS, env map[string]string, 
 				sopts.Users = store
 			}
 		}
+		serveAlarms(&sopts, alarms) // as runProject does
 		if eng != nil {
-			sopts.Alarms, sopts.AlarmLog = eng, al
+			sopts.AlarmLog = al
 		}
 		srv := server.New(rt, sopts)
 		hs := &http.Server{Handler: srv.Handler()}

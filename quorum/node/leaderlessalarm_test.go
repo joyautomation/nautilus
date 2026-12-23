@@ -64,8 +64,8 @@ func TestLeaderlessAlarmFirstRaises(t *testing.T) {
 	if code, rep := vote(t, l.e.Handler(), l.o.Lease, "", quorum.Request{From: "b", Term: term, Nonce: 7, ID: 1}); !rep.Granted {
 		t.Fatalf("b's campaign: %d %+v", code, rep)
 	}
-	if l.raises() {
-		t.Fatal("still raised with b leading")
+	if l.raises() || l.e.LeaderlessShown() {
+		t.Fatal("still raised, or shown, with b leading")
 	}
 	// b's lease lapses and none follows: a new spell.
 	l.clk.add(2 * l.o.Lease)
@@ -84,7 +84,8 @@ func TestLeaderlessAlarmFirstRaises(t *testing.T) {
 // or when no word comes. Once
 // raised it keeps the alarm until a leader is seen, even if the word comes
 // back. leaderless_alarm_no_grace, _second_never_defers, _stale_word and
-// _unlatched each turn a case red.
+// _unlatched each turn a case red, and leaderless_shown_as_paged the one
+// where b keeps quiet: it still shows the alarm to its own HMI.
 func TestLeaderlessAlarmSecondPagesWithoutTheFirstsWord(t *testing.T) {
 	second := func(t *testing.T) *lelector {
 		l := newLelectorAs(t, "b", "a", wayCut, wayHeld, true, nil, nil)
@@ -113,6 +114,9 @@ func TestLeaderlessAlarmSecondPagesWithoutTheFirstsWord(t *testing.T) {
 		if l.raises() {
 			t.Fatal("b raised with a's fresh word that a pages it")
 		}
+		if !l.e.LeaderlessShown() {
+			t.Fatal("b, which sees no leader, shows nothing because a pages it")
+		}
 		l.clk.add(l.e.cfgStale())
 		if !l.raises() {
 			t.Fatal("b deferred to a's word long gone stale")
@@ -134,14 +138,17 @@ func TestLeaderlessAlarmSecondPagesWithoutTheFirstsWord(t *testing.T) {
 }
 
 // Not raised by a controller being set up (uncommissioned): a pair that
-// never led has not stopped (leaderless_alarm_uncommissioned turns this
-// red). A spare reports nothing at all (TestLeaderlessCause).
+// never led has not stopped (leaderless_alarm_uncommissioned and
+// leaderless_shown_unjudged turn this red). A spare reports nothing at all (TestLeaderlessCause).
 func TestLeaderlessAlarmNotWhileUncommissioned(t *testing.T) {
 	l := newLelector(t, wayCut, wayCut, false, nil)
 	l.leaderless(t)
 	for range 5 {
 		if l.raises() {
 			t.Fatal("an uncommissioned controller raised the alarm")
+		}
+		if l.e.LeaderlessShown() {
+			t.Fatal("an uncommissioned controller shows the alarm")
 		}
 	}
 }
@@ -193,6 +200,9 @@ func TestLeaderlessAlarmNotWhenThePeerLeadsOutOfReach(t *testing.T) {
 			step(t, l, wayPeerLeads)
 			if r, _ := l.e.LeaderlessAlarm(); r {
 				t.Fatal("a raised the alarm cut off from a peer the witness keeps renewing")
+			}
+			if l.e.LeaderlessShown() {
+				t.Fatal("a shows the alarm cut off from a peer the witness keeps renewing")
 			}
 		}
 		if !outOfReach(l) {

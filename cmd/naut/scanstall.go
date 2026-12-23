@@ -31,8 +31,9 @@ type scanStall struct {
 	raised atomic.Bool
 	moving *leadMoving // a pair's lead-moving alarm (#2103); nil off a pair
 	// eng and side are the engines whose alarms run names: the scan's, and
-	// the lead-moving alarm's own. Nil without an alarms: section.
-	eng, side *alarm.Engine
+	// the lead-moving alarm's own; shown is the one the alarm list shows
+	// that alarm from. Nil without an alarms: section.
+	eng, side, shown *alarm.Engine
 }
 
 func newScanStall(proj *project.Project, rt *runtime.Runtime) *scanStall {
@@ -72,7 +73,7 @@ func (s *scanStall) use(alarms *project.Alarms) {
 	}
 	s.eng = alarms.Engine
 	if alarms.LeadMoving != nil {
-		s.side = alarms.LeadMoving.Engine
+		s.side, s.shown = alarms.LeadMoving.Engine, alarms.Shown()
 	}
 }
 
@@ -109,6 +110,9 @@ func (s *scanStall) run(ctx context.Context, el runtime.Coordinator) {
 					}
 					if s.side != nil && msg != "" {
 						_ = s.side.Rename(PairLeadMovingAlarmID, msg) // before it is raised
+					}
+					if s.shown != nil && msg != "" && !mutNaut("lead_moving_shown_untold") {
+						_ = s.shown.Rename(PairLeadMovingAlarmID, msg)
 					}
 					s.moving.set(msg != "")
 				}

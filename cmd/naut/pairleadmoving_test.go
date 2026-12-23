@@ -111,7 +111,9 @@ func (r *pairRig) leadMovingPages(t *testing.T, n string) map[int]int {
 // then raises the lead-moving alarm and pages it, once at each level,
 // though the lead goes on moving. Slow scans that keep the lead raise none.
 //
-// The mutant lead_moving_none (nobody is paged) turns it red.
+// The mutant lead_moving_none (nobody is paged) turns it red, as do
+// pair_alarms_unshown (no HMI lists it) and lead_moving_shown_untold (the
+// list does not say which task).
 func TestPairLeadMovingPagesFromEach(t *testing.T) {
 	testPairFiles = leadMovingFiles
 	t.Cleanup(func() { testPairFiles = nil })
@@ -177,6 +179,11 @@ func TestPairLeadMovingPagesFromEach(t *testing.T) {
 		if _, ok := r.nodes[n].eng.Lookup(PairLeadMovingAlarmID); ok {
 			t.Errorf("%s has the alarm in the scan's engine, which pages nobody here", n)
 		}
+		// Its HMI lists it, whichever controller answers.
+		pairWait(t, n+"'s alarm list to show it, with the task named", 10*time.Second, func() bool {
+			rec, sum, ok := r.listed(n, PairLeadMovingAlarmID)
+			return ok && rec.State == alarm.AckActive && sum.Worst == alarm.Critical && strings.Contains(rec.Name, "task main took longer than")
+		})
 	}
 }
 

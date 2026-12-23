@@ -520,6 +520,15 @@ type Options struct {
 	// list that looks like a quiet plant.
 	Alarms *alarm.Engine
 
+	// AlarmsBeside, when set beside Alarms, holds alarms that are shown and
+	// nothing more: GET /api/alarms lists its rows among Alarms' and the
+	// summary counts them. It is for the alarms a redundant pair raises
+	// about itself, which are judged and paged on engines of their own.
+	// None of them is acknowledged or shelved, and the journal, the ack
+	// links and the notes do not know them. Its ids must not be ids of
+	// Alarms.
+	AlarmsBeside *alarm.Engine
+
 	// AlarmShelveTimes is the shelf durations an operator screen offers,
 	// served on /api/meta as seconds. Empty uses alarm.DefaultShelveTimes.
 	// It is configuration, not policy: the engine accepts any deadline in
@@ -694,6 +703,7 @@ type Server struct {
 	staging     ioStaging        // its staged candidates
 	hmi         fs.FS
 	alarms      *alarm.Engine
+	beside      *alarm.Engine // Options.AlarmsBeside: shown, no more
 	shelveTimes []time.Duration
 	tagWriter   func(ctx context.Context, name string, value any) error
 	fronted     Fronted
@@ -879,6 +889,9 @@ func newServer(rt *runtime.Runtime, opts ...Options) *Server {
 		s.params = opts[0].Params
 		s.hmi = opts[0].HMI
 		s.alarms = opts[0].Alarms
+		if s.alarms != nil {
+			s.beside = opts[0].AlarmsBeside
+		}
 		s.shelveTimes = opts[0].AlarmShelveTimes
 		if tw := opts[0].TagWriter; tw != nil {
 			s.tagWriter = func(_ context.Context, name string, value any) error { return tw(name, value) }
