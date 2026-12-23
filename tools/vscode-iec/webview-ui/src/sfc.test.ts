@@ -291,6 +291,39 @@ test('layoutSfc: an unpinned comment auto-positions and reports pinned=false', (
 
 // ── diffSfc (visual diff overlay) ─────────────────────────────────────────
 
+/** A transition as `naut diagram model` prints it: unnamed, so its id is its
+ * line and its key its ends. */
+const unnamed = (line: number, from: string, to: string, cond = 'a') => ({
+	id: `tr:${line}`,
+	key: `${from}>${to}`,
+	from: [from],
+	to: [to],
+	cond,
+	kind: 'normal' as const,
+	line,
+	endLine: line + 1
+});
+const chart = (...trans: ReturnType<typeof unnamed>[]): SfcModel => ({ name: 'S', steps: [], trans });
+const transMarks = (m: SfcModel) => m.trans.map((t) => [t.key, t.status ?? '']);
+
+test('diffSfc: a transition inserted above unnamed ones marks only the new one', () => {
+	const merged = diffSfc(chart(unnamed(10, 'One', 'Two')), chart(unnamed(10, 'Zero', 'One'), unnamed(12, 'One', 'Two')));
+	assert.deepEqual(transMarks(merged), [['Zero>One', 'added'], ['One>Two', '']]);
+});
+
+test('diffSfc: a removed transition on the line a new one now holds keeps an id of its own', () => {
+	const merged = diffSfc(chart(unnamed(10, 'One', 'Two')), chart(unnamed(10, 'Two', 'One')));
+	assert.deepEqual(transMarks(merged), [['Two>One', 'added'], ['One>Two', 'removed']]);
+	assert.equal(new Set(merged.trans.map((t) => t.id)).size, 2, JSON.stringify(merged.trans.map((t) => t.id)));
+});
+
+test('diffSfc: a model without keys on both sides is matched by id', () => {
+	const base = chart(unnamed(10, 'One', 'Two'));
+	delete (base.trans[0] as { key?: string }).key;
+	const merged = diffSfc(base, chart(unnamed(10, 'One', 'Two')));
+	assert.deepEqual(transMarks(merged), [['One>Two', '']]);
+});
+
 test('diffSfc: a step present only in head is marked added', () => {
 	const base = linearModel();
 	const head = linearModel();

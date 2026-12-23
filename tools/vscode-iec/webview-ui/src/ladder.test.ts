@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { operandRefs, operandValues, argIdents, annotate, liveLine, liveMembers, useTypes, offerType, type LdRung, type LdElement } from './ladder.ts';
+import { operandRefs, operandValues, argIdents, annotate, liveLine, liveMembers, useTypes, offerType, diffLd, type LdModel, type LdRung, type LdElement } from './ladder.ts';
 import { resolveScoped } from './liveResolve.ts';
 
 test('argIdents: the right side of := and =>, never the pin names', () => {
@@ -191,4 +191,57 @@ test('a nautilus TON/CTU shows ET/PT, CV/PV the same way and keeps .Q as its out
 	assert.equal(liveLine(b, fmt), '10 / 10 · Q');
 	assert.equal(liveMembers('MSG', true), undefined);
 	assert.equal(liveMembers('PID', false), undefined);
+});
+
+// ── diffLd matches rungs by the model's key ───────────────────────────────
+
+/** A rung as `naut diagram model` prints it: an unnamed one (name null) is
+ * called rung<line>, keyed by its place among the POU's unnamed rungs, and
+ * its edge contact's trig carries that name. */
+function diffRung(line: number, name: string | null, ref: string, opts: { pou?: string; key?: string } = {}): LdRung {
+	const shown = name ?? `rung${line}`;
+	const pre = opts.pou ? `${opts.pou}/` : '';
+	return {
+		name: shown,
+		key: opts.key ?? pre + (name ?? '#1'),
+		pou: opts.pou,
+		line,
+		endLine: line + 1,
+		elements: [{ kind: 'edge', mode: 'P', ref, trig: `rt_${shown}_${ref}` }],
+		coils: [{ kind: 'coil', ref: 'c' }]
+	};
+}
+const ld = (...rungs: LdRung[]): LdModel => ({ name: 'P', rungs });
+const marks = (d: ReturnType<typeof diffLd>) => d.model.rungs.map((r) => [r.name, d.status[r.diffId ?? r.name] ?? '']);
+
+test('diffLd: a rung inserted above named and unnamed rungs marks only the new one', () => {
+	const base = ld(diffRung(8, 'First', 'a'), diffRung(10, null, 'a'), diffRung(12, 'Edge', 'b'));
+	const head = ld(diffRung(8, 'New', 'c'), diffRung(10, 'First', 'a'), diffRung(12, null, 'a'), diffRung(14, 'Edge', 'b'));
+	assert.deepEqual(marks(diffLd(base, head)), [['New', 'added'], ['First', ''], ['rung12', ''], ['Edge', '']]);
+});
+
+test('diffLd: an element inserted beside an unnamed rung\'s edge contact, lower in the file, marks only that element', () => {
+	const base = ld(diffRung(10, null, 'a'));
+	const head = ld(diffRung(12, null, 'a'));
+	head.rungs[0].elements.push({ kind: 'contact', ref: 'z' });
+	const d = diffLd(base, head);
+	assert.deepEqual(marks(d), [['rung12', 'changed']]);
+	assert.deepEqual(d.model.rungs[0].elements.map((e) => e._diff), [undefined, 'added']);
+});
+
+test('diffLd: equal rung names in two POUs do not collide', () => {
+	const base = ld(diffRung(5, 'Start', 'a', { pou: 'A' }), diffRung(9, 'Start', 'b', { pou: 'B' }));
+	const head = ld(diffRung(5, 'Start', 'a', { pou: 'A' }), diffRung(9, 'Start', 'z', { pou: 'B' }));
+	assert.deepEqual(marks(diffLd(base, head)), [['Start', ''], ['Start', 'changed']]);
+	const gone = diffLd(base, ld(diffRung(5, 'Start', 'b', { pou: 'B' })));
+	assert.deepEqual(gone.model.rungs.map((r) => [r.pou, r.name, gone.status[r.diffId!] ?? '']), [['A', 'Start', 'removed'], ['B', 'Start', '']]);
+});
+
+test('diffLd: a model without keys on both sides is matched by name', () => {
+	const bare = (r: LdRung): LdRung => ({ ...r, key: undefined });
+	const base = ld(bare(diffRung(8, 'First', 'a')));
+	const head = ld(diffRung(10, 'first', 'a'));
+	// trig differs only in case here; the elements are the same rung's.
+	head.rungs[0].elements = base.rungs[0].elements;
+	assert.deepEqual(marks(diffLd(base, head)), [['first', '']]);
 });

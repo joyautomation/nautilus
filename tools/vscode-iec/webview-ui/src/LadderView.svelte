@@ -1252,7 +1252,7 @@
 		data-natural-w={naturalW}
 		onclick={() => (selected = null)}
 	>
-		{#each blocks as b (b.t === 'rung' ? 'r:' + b.x.r.name : b.t === 'pou' ? 'p:' + b.name : 'n:' + b.idx)}
+		{#each blocks as b (b.t === 'rung' ? 'r:' + (b.x.r.diffId ?? b.x.r.name) : b.t === 'pou' ? 'p:' + b.name : 'n:' + b.idx)}
 			{#if b.t === 'pou'}
 				<div class="pouhead" title="a FUNCTION_BLOCK written in ladder — callable from any language">
 					<!-- The monitor chip leads the heading: after the pin list it sat
@@ -1291,13 +1291,13 @@
 				width={canvasW * zoom}
 				height={lay.height * zoom}
 				viewBox="0 0 {canvasW} {lay.height}"
-				class="rsvg {status[r.name] ?? ''}"
+				class="rsvg {status[r.diffId ?? r.name] ?? ''}"
 				data-kind="rung"
 				data-id={r.name}
 			>
-				{#if status[r.name]}
+				{#if status[r.diffId ?? r.name]}
 					<rect x="0" y="2" width="4" height={lay.height - 4} rx="2" class="statusbar" />
-					<text x={canvasW - L.RAIL_LEFT} y="11" text-anchor="end" class="statustag">{status[r.name]}</text>
+					<text x={canvasW - L.RAIL_LEFT} y="11" text-anchor="end" class="statustag">{status[r.diffId ?? r.name]}</text>
 				{/if}
 				{#if selected?.whole && selected.rung === r.name}
 					<rect x="1" y="1" width={canvasW - 2} height={lay.height - 2} rx="4" class="rungsel" />

@@ -494,7 +494,7 @@
 		| { type: 'diff'; base: FbdModel; head: FbdModel; title?: string }
 		| { type: 'ldModel'; model: LdModel; title?: string; readOnly?: boolean }
 		| { type: 'ldDiff'; base: LdModel; head: LdModel; title?: string }
-		| { type: 'sfcModel'; model: SfcModel; title?: string }
+		| { type: 'sfcModel'; model: SfcModel; title?: string; readOnly?: boolean }
 		| { type: 'sfcDiff'; base: SfcModel; head: SfcModel; title?: string }
 		| { type: 'error'; message: string; title?: string; lang?: Mode };
 
@@ -567,7 +567,7 @@
 			// transition geometry from topology; header vars feed the same
 			// vars panel FBD/LD use.
 			mode = 'sfc';
-			readOnly = false;
+			readOnly = !!msg.readOnly;
 			noteBlank(msg.model.blank, msg.title);
 			title = (msg.model.name ? msg.model.name + ' — ' : '') + (msg.title ?? '');
 			error = '';
@@ -1037,7 +1037,7 @@
 		<ZoomPane bind:zoom={sfcZoom} autoFit={!zoomSaved.sfc} stale={!!error} label="SFC">
 			<SfcView
 				model={sfcModel}
-				editable={!diffing}
+				editable={!diffing && !readOnly}
 				diags={diffing ? [] : diags}
 				showLive={!diffing}
 				zoom={sfcZoom}

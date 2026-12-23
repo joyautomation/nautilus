@@ -213,6 +213,32 @@ test('Ladder: an L5X model is read-only — pill, no palette, no ops', async () 
 	});
 });
 
+test('Ladder diff: equal rung names in two POUs are drawn apart, and only the changed one is marked (#2122)', async () => {
+	const rung = (pou, line, ref) => ({ name: 'Start', key: `${pou}/Start`, pou, line, endLine: line + 1, elements: [{ kind: 'contact', ref }], coils: [{ kind: 'coil', ref: 'c' }] });
+	const base = { name: 'P', rungs: [rung('A', 5, 'a'), rung('B', 9, 'b')] };
+	const head = { name: 'P', rungs: [rung('A', 5, 'a'), rung('B', 9, 'z')] };
+	await withPage(async (b) => {
+		await deliver(b, { type: 'ldDiff', base, head, title: 'p.ld' });
+		assert.equal(await b.eval(`document.querySelectorAll('.rsvg').length`), 2);
+		assert.deepEqual(await b.eval(`[...document.querySelectorAll('.rsvg')].map((el) => el.querySelector('.statustag')?.textContent ?? '')`), ['', 'changed']);
+	});
+});
+
+test('SFC: a read-only model shows no edit toolbar (#2122)', async () => {
+	await withPage(async (b) => {
+		const labels = () => b.eval(`[...document.querySelectorAll('button')].map((x) => x.textContent.trim())`);
+		await deliver(b, { type: 'sfcModel', model: SFC, title: 's.sfc' });
+		assert.ok((await labels()).includes('+ step'), 'an editable chart has the toolbar');
+		await deliver(b, { type: 'sfcModel', model: SFC, title: 's.sfc', readOnly: true });
+		const ro = await labels();
+		for (const gone of ['+ step', '+ transition']) assert.ok(!ro.includes(gone), `read-only shows ${gone}: ${JSON.stringify(ro)}`);
+		await reset(b);
+		await clickAt(b, await sfcStepPt(b, 'Idle'));
+		await del(b);
+		assert.deepEqual(await sfcOps(b), []);
+	});
+});
+
 test('Ladder/SFC: a broken FIRST load keeps its own chrome (no FBD "+ add")', async () => {
 	for (const lang of ['ld', 'sfc']) {
 		await withPage(async (b) => {
