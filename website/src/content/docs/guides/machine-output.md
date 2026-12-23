@@ -357,8 +357,8 @@ It prints the drawable model of one `.ld`, `.fbd` or `.sfc` file as **one JSON
 object on stdout**, for a viewer or a review tool that has no editor. Give
 it a file, or `-` for stdin; `--at <path>` names the file the source belongs to
 so the project's library blocks are in scope (a file argument is its own
-`--at`). To compare two commits, export each one to a directory and run it in
-each.
+`--at`). To compare two commits, export each one to a directory and give both
+files to [`naut diagram diff`](#naut-diagram-diff).
 
 | Exit | Meaning |
 |---|---|
@@ -442,3 +442,64 @@ Within one `schema`, changes are additive; ignore fields you do not know.
 | `trans[]` | SFC transitions: `id`, `key`, `name`, `from`, `to`, `cond`, `kind` (`normal`, `alt`, `simDiverge`, `simConverge`), `line`, `endLine`. |
 | `actions[]` | SFC action blocks: `id`, `name`, `body`, `line`, `endLine`. |
 | `mode`, `section`, `dir` | A coil's mode (`S`, `R`, `P`, `N`, `RETURN`); a variable's section; a pin's direction (`in`, `out`). |
+
+## naut diagram diff
+
+```sh
+naut diagram diff base/unit.ld head/unit.ld
+git show HEAD~1:unit.ld | naut diagram diff - unit.ld --at-base unit.ld
+```
+
+It says what changed between two sources of one diagram file, as **one JSON
+object on stdout**, so a tool that shows the diagram does not have to work that
+out from two models. `<base>` and `<head>` are files; one of them may be `-`
+for stdin. `--at-base` and `--at-head` name the file a side belongs to, for its
+project's library blocks (a file argument is its own). For a file that was
+added or removed, give an empty source with no `.ld`, `.fbd` or `.sfc` name for
+the side where it does not exist, such as `/dev/null`.
+
+```jsonc
+{"schema": 1, "lang": "ld", "changed": true, "items": [
+  {"kind": "rung", "key": "Fill", "change": "changed", "fields": ["coils"]},
+  {"kind": "var", "key": "LEVEL", "change": "removed"},
+  {"kind": "rung", "key": "Drain", "change": "moved"}
+]}
+```
+
+| Exit | Meaning |
+|---|---|
+| 0 | The two were compared. `changed` says whether anything differs. |
+| 1 | A side has no usable diagram, or the two are different languages (`language_mismatch`): `error` and `side` (`base` or `head`) are present, with the `error.code` values of `naut diagram model`. |
+| 2 | A file could not be read (`error.code` is `read`), or wrong arguments (usage on stderr, nothing on stdout). |
+
+An item has `kind`, `key`, `change` (`added`, `removed`, `changed` or
+`moved`), `fields` for a changed one, and `pou` when it belongs to a block.
+An item that changed and also moved is listed twice. Match on `key`; the
+identifiers in it and the text compared are not case sensitive.
+
+| `kind` | `key` | `fields` | `moved` |
+|---|---|---|---|
+| `rung` | The rung's `key` | `comment`, `elements`, `coils`, `verbatim` | Its order in its unit |
+| `var` | The name | `type`, `init`, `section` (with `CONSTANT`, `RETAIN`), `declaration` (such as an address) | A block's pin changed place among the inputs, outputs or in-outs |
+| `unit` | The program or block; `""` for the file around them | `body` (a unit that is not drawn), `declarations` (the rest of a drawn one, such as a return type), `pragmas` (its `@logix` pragmas) | Its order in the file |
+| `node` | The FBD node `id`; a variable that is read is one `v:<name>`, however many chips draw it | `label`, `type`, `inputs`, `outputs` (its pins) | A statement's execution order |
+| `edge` | `<from>[.pin] -> <to>[.pin]` | `negated`, `wire` | |
+| `step` | The step's name | `initial`, `attrs`, `actions` | |
+| `transition` | The transition's `key` | `from`, `to`, `cond` | Its priority |
+| `action` | The action's name | `body` | |
+| `comment` | The text of a free comment or a network title | | |
+
+`moved` names the fewest items that account for the new order, so inserting one
+rung moves nothing else. When two items swap places, which of them is named is
+not specified. Unnamed rungs are paired by identical content first and
+by their `#<n>` key only after that, so inserting one reports just the new rung.
+(The VS Code diff view matches them by key alone.) A block that is not drawn is
+reported as changed without saying how.
+
+A change to a block declared in another file shows where a diagram draws it:
+in an FBD node's `inputs` and `outputs`, or in a ladder rung whose power pins
+moved.
+
+Never reported: line and column numbers, pinned positions and layout,
+comments other than free comments and `@logix` pragmas, spacing, and the
+project's tags and block catalogue.
