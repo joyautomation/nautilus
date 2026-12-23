@@ -429,6 +429,12 @@ func runCheckBody(args []string) int {
 			continue
 		}
 		original := source
+		// Only the diagram transpilers may write the mark: it hides a
+		// variable from live values (#2112).
+		for _, at := range st.GeneratedMarks(original) {
+			markBad(f)
+			dposf(f, at.Line, at.Col, sevError, "st/generated-mark", "%s is reserved to the compiler: it would hide a variable from live values", st.GeneratedMark)
+		}
 		// lib/ holds libraries only. A PROGRAM there would be silently
 		// dropped from every composition (it is neither a library nor a
 		// task), so it is refused here, by its project-relative path.

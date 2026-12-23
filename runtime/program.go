@@ -176,6 +176,8 @@ func parseSource(src string) (*st.Program, error) {
 // parseSourceLibs is parseSource with the project's library sources in
 // scope for a ladder file's user blocks (see PeerOf).
 func parseSourceLibs(src string, libs ...string) (*st.Program, error) {
+	// Only a transpiler's mark hides a variable from the watch (#2112).
+	src = st.DropGeneratedMarks(src)
 	switch Language(src) {
 	case "ld":
 		// Ladder goes through FBD, read by the ladder entry: a rung runs in
