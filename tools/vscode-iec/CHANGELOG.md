@@ -3,6 +3,15 @@
 All notable changes to the **nautilus IEC 61131-3** extension are documented
 here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- Ladder and SFC diffs match rungs and transitions by the diagram model's `key` when it has one, so
+  an insert no longer marks everything below it as changed, and equal rung names in two blocks stay
+  apart (#2122).
+- A read-only SFC no longer shows its edit toolbar (#2122).
+
 ## [0.21.5] - 2026-12-21
 
 Works with naut v0.23.x and v0.24.0. naut v0.24.0 is needed for the entries below that say "needs a
