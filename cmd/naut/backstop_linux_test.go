@@ -92,16 +92,17 @@ func backstopProbe() map[string]string {
 	say("udp", closed(u, err))
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	say("listen", closed(l, err))
-	socket := func(family, kind int) error {
-		fd, err := unix.Socket(family, kind, 0)
+	socket := func(family, kind, protocol int) error {
+		fd, err := unix.Socket(family, kind, protocol)
 		if err == nil {
 			unix.Close(fd)
 		}
 		return err
 	}
-	say("tcp6", socket(unix.AF_INET6, unix.SOCK_STREAM))
-	say("vsock", socket(unix.AF_VSOCK, unix.SOCK_STREAM))
-	say("unix", socket(unix.AF_UNIX, unix.SOCK_DGRAM))
+	say("tcp6", socket(unix.AF_INET6, unix.SOCK_STREAM, 0))
+	say("vsock", socket(unix.AF_VSOCK, unix.SOCK_STREAM, 0))
+	say("unix", socket(unix.AF_UNIX, unix.SOCK_DGRAM, 0))
+	say("netlink generic", socket(unix.AF_NETLINK, unix.SOCK_RAW, unix.NETLINK_GENERIC))
 	_, err = net.InterfaceAddrs()
 	say("own addresses", err)
 	raw := func(nr, a, b, c uintptr) error {
@@ -195,12 +196,12 @@ func backstopRun(t *testing.T, env ...string) (p *simProc, before, after map[str
 func TestKernelBackstop(t *testing.T) {
 	notify := newNotifySocket(t)
 	p, before, after := backstopRun(t, "NOTIFY_SOCKET="+notify.path)
-	for _, what := range []string{"tcp", "udp", "listen"} {
+	for _, what := range []string{"tcp", "udp", "listen", "netlink generic"} {
 		if before[what] != "ok" {
 			t.Errorf("%s was %q before the filter, so the probe shows nothing", what, before[what])
 		}
 	}
-	want := map[string]string{"tcp": "EACCES", "udp": "EACCES", "listen": "EACCES", "tcp6": "EACCES", "vsock": "EACCES", "io_uring": "EACCES",
+	want := map[string]string{"tcp": "EACCES", "udp": "EACCES", "listen": "EACCES", "tcp6": "EACCES", "vsock": "EACCES", "netlink generic": "EACCES", "io_uring": "EACCES",
 		"unix": "ok", "own addresses": "ok", "child": "EACCES", "status": "ok", "Seccomp": "2", "NoNewPrivs": "1"}
 	if goruntime.GOARCH == "amd64" {
 		want["x32"] = "EACCES"
@@ -282,26 +283,29 @@ func TestBackstopFilter(t *testing.T) {
 			other = unix.AUDIT_ARCH_I386
 		}
 		for _, c := range []struct {
-			what         string
-			arch, nr, a0 uint32
-			want         uint32
+			what             string
+			arch, nr, a0, a2 uint32
+			want             uint32
 		}{
-			{"inet", n.arch, n.socket, unix.AF_INET, refused},
-			{"inet6", n.arch, n.socket, unix.AF_INET6, refused},
-			{"packet", n.arch, n.socket, unix.AF_PACKET, refused},
-			{"unspec", n.arch, n.socket, 0, refused},
-			{"unix", n.arch, n.socket, unix.AF_UNIX, unix.SECCOMP_RET_ALLOW},
-			{"netlink", n.arch, n.socket, unix.AF_NETLINK, unix.SECCOMP_RET_ALLOW},
-			{"io_uring_setup", n.arch, n.ioUringSetup, 1, refused},
-			{"x32 socket", n.arch, n.socket | x32Bit, unix.AF_UNIX, refused},
-			{"the call after socket", n.arch, n.socket + 1, unix.AF_INET, unix.SECCOMP_RET_ALLOW},
-			{"read", n.arch, 0, 0, unix.SECCOMP_RET_ALLOW},
-			{"another architecture", other, n.socket + 1, 0, refused},
+			{"inet", n.arch, n.socket, unix.AF_INET, 0, refused},
+			{"inet6", n.arch, n.socket, unix.AF_INET6, 0, refused},
+			{"packet", n.arch, n.socket, unix.AF_PACKET, 0, refused},
+			{"unspec", n.arch, n.socket, 0, 0, refused},
+			{"unix", n.arch, n.socket, unix.AF_UNIX, 0, unix.SECCOMP_RET_ALLOW},
+			{"netlink route", n.arch, n.socket, unix.AF_NETLINK, unix.NETLINK_ROUTE, unix.SECCOMP_RET_ALLOW},
+			{"netlink sock_diag", n.arch, n.socket, unix.AF_NETLINK, unix.NETLINK_SOCK_DIAG, refused},
+			{"netlink generic", n.arch, n.socket, unix.AF_NETLINK, unix.NETLINK_GENERIC, refused},
+			{"io_uring_setup", n.arch, n.ioUringSetup, 1, 0, refused},
+			{"x32 socket", n.arch, n.socket | x32Bit, unix.AF_UNIX, 0, refused},
+			{"the call after socket", n.arch, n.socket + 1, unix.AF_INET, 0, unix.SECCOMP_RET_ALLOW},
+			{"read", n.arch, 0, 0, 0, unix.SECCOMP_RET_ALLOW},
+			{"another architecture", other, n.socket + 1, 0, 0, refused},
 		} {
 			data := make([]byte, 64) // struct seccomp_data
 			binary.LittleEndian.PutUint32(data[0:], c.nr)
 			binary.LittleEndian.PutUint32(data[4:], c.arch)
 			binary.LittleEndian.PutUint32(data[16:], c.a0)
+			binary.LittleEndian.PutUint32(data[32:], c.a2)
 			if got := runBPF(t, backstopFilter(n), data); got != c.want {
 				t.Errorf("%s: %s: %#x, want %#x", arch, c.what, got, c.want)
 			}

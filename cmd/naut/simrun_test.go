@@ -314,6 +314,9 @@ drivers:
 	if !strings.Contains(p.banner, "sim-only: simulated I/O") || strings.Contains(p.banner, "other machines") {
 		t.Errorf("banner: %s", p.banner)
 	}
+	if !strings.Contains(p.banner, "kernel backstop: off") {
+		t.Errorf("the kernel's filter was on, which hides a connection that naut tries to make: %s", p.banner)
+	}
 }
 
 func mustJSON(v any) []byte {

@@ -268,8 +268,12 @@ What a controller that stays up adds:
   the retained state and not in the project's files.
 - **The kernel refuses the network too**, on Linux on amd64 and arm64. Once naut listens,
   and before it reads the project, no new socket can be made by naut or by any program
-  started from it, except Unix sockets and netlink ones. It is a second barrier behind the rules
-  above. It does not cover files, Unix sockets, or what is open already. Where the kernel
+  started from it, except Unix sockets and netlink's route ones, which tell
+  the machine's own addresses. It is a second barrier behind the rules above, and only `naut run --sim-only` has it: `check`, `build` and `hmi` with `--sim-only` do not.
+  It does not cover files or Unix sockets. Nor does it cover sockets that are open already: native
+  code running inside naut, though nothing in naut itself, could point the listening socket or an
+  accepted connection at another address. Where you do not trust the network, set `NAUTILUS_ADDR` to
+  a loopback address, such as `127.0.0.1:8080`. Where the kernel
   or a container does not allow it, or on another system, naut runs without it: the banner
   says `kernel backstop: off` and why. `GET /api/state` has it as
   `"simOnly": {"kernelBackstop": "on"}`, or `"off"` with a `reason`.
