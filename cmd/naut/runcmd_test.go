@@ -55,6 +55,16 @@ func TestHMIBannerSuffixOwnBuildFailed(t *testing.T) {
 	}
 }
 
+// naut refused to serve the finished build: "/" is the dashboard.
+func TestHMIBannerSuffixRefused(t *testing.T) {
+	var stderr bytes.Buffer
+	proj := &project.Project{HMIDir: "build"}
+	proj.Server.HMINotice = "not shown"
+	if suffix := hmiBannerSuffix(proj, "localhost:8080", "", &stderr); suffix != " — dashboard + tag API on http://localhost:8080" {
+		t.Fatalf("suffix = %q", suffix)
+	}
+}
+
 // server.hmi configured but not built yet: the dashboard suffix (same as
 // unset — the built-in dashboard keeps "/"), plus a one-line warning
 // naming the missing directory and the npm step to fix it.

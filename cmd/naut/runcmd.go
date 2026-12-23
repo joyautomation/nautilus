@@ -706,9 +706,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	// naut's own build of the HMI (an app with src/routes, or the default
 	// app from the mimics): served at "/", the dashboard moves to /_nautilus/
 	builtHMI := buildHMIForRun(proj, dir, os.Stderr)
-	if proj.Server.HMI != nil {
-		sopts.HMI = proj.Server.HMI
-	}
+	sopts.HMI = proj.Server.HMI // nil too, when naut refused to serve it
 	sopts.HMINotice = proj.Server.HMINotice
 	if msg := authNotice(proj); msg != "" {
 		fmt.Fprint(os.Stderr, msg)
@@ -1272,7 +1270,7 @@ func hmiBannerSuffix(proj *project.Project, addr, built string, stderr io.Writer
 				"(npm run build in %s) and restart to serve it\n",
 			proj.HMIDir, project.HMIBuildHint(proj.HMIDir))
 		return " — dashboard + tag API on http://" + addr
-	case proj.HMIDir != "" && proj.HMIApp == "": // an app naut builds and could not is not there
+	case proj.HMIDir != "" && proj.HMIApp == "" && proj.Server.HMINotice == "": // an app naut builds and could not is not there
 		return " — hmi (" + proj.HMIDir + ") + tag API on http://" + addr
 	default:
 		return " — dashboard + tag API on http://" + addr
@@ -1453,6 +1451,15 @@ func runBuild(args []string) int {
 			proj.HMIDir, project.HMIBuildHint(proj.HMIDir))
 	}
 	warnStaleHMI("naut build", os.DirFS(dir), proj, os.Stderr)
+	if refused, err := finishedLinksOut(proj, dir); err != nil || len(refused) > 0 {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "naut build:", err)
+		}
+		for _, name := range refused {
+			fmt.Fprintln(os.Stderr, "naut build:", finishedRefused(proj.HMIDir, name))
+		}
+		return 1
+	}
 	// naut builds the HMI itself and ships it built, so the controller
 	// serves it at boot (project.BuiltHMIDir) and never compiles: a screen
 	// that doesn't build fails the build, as a program that doesn't would.
