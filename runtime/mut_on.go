@@ -163,6 +163,11 @@ import "os"
 //     the root's (#1458 slice 14, rollInstance).
 //   - expr_reads_ignore_subs: an expression reading a member takes only
 //     its keys' quality, not what the driver said of the member itself.
+//   - stall_counts_lead_loss: a main scan that finds the gate shut counts as
+//     a stall whatever shut it, so losing the lead raises the alarm (#2096).
+//   - stall_entry_gate_uncounted: a stall that only refuses main scans at
+//     their start (a slow side task) is not counted (#2096).
+//   - stall_one_raises: one stall is reported, not two (#2096).
 var mutOn = os.Getenv("QUORUM_MUT")
 
 func mutRuntime(name string) bool { return name == mutOn }

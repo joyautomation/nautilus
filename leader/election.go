@@ -217,6 +217,10 @@ func (q *Quorum) Node() *node.Elector { return q.n }
 
 func (q *Quorum) IsLeader() bool { return q.n.IsLeader() }
 
+// HoldsLease reports whether this controller holds the lease now, its write
+// gate open or not (node.Elector.HoldsLease).
+func (q *Quorum) HoldsLease() bool { return q.n.HoldsLease() }
+
 // SendGate is the pair's write gate with its send budget and term, read in
 // one look (io.SendGate, design §3.4): drivers that check before each send
 // take it.

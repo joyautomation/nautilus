@@ -71,6 +71,40 @@ func TestUnhealthyLeaderStopsRenewing(t *testing.T) {
 	}
 }
 
+// A gate that stuck scans shut is not a lost lease: the leader holds it
+// until it lapses, or is released.
+func TestALeaderWithItsGateShutHoldsTheLease(t *testing.T) {
+	srv, _ := newFakeServer(t)
+	a := newTestElector(t, srv, "pod-a", "10.0.0.1:8080")
+	b := newTestElector(t, srv, "pod-b", "10.0.0.2:8080")
+	h := &stubHealth{}
+	a.SetHealth(h.health)
+	const lease = 4 * time.Second // a second of margin for a slow machine
+	a.duration, b.duration = lease, lease
+	t0 := time.Now().Add(-lease * 3 / 4)
+	a.tick(t0)
+	b.tick(t0)
+	h.stuck.Store(true)
+	a.tick(t0.Add(lease * 3 / 4))
+	if a.IsLeader() || !a.HoldsLease() || b.HoldsLease() {
+		t.Fatalf("gate shut within the lease: leads %v, a holds it %v, b holds it %v; want false, true, false", a.IsLeader(), a.HoldsLease(), b.HoldsLease())
+	}
+	time.Sleep(time.Until(t0.Add(lease + 20*time.Millisecond)))
+	if a.HoldsLease() {
+		t.Fatal("it holds a lease that has lapsed")
+	}
+
+	h.stuck.Store(false)
+	a.tick(time.Now())
+	if !a.IsLeader() || !a.HoldsLease() {
+		t.Fatal("it did not take the lease again")
+	}
+	a.Release()
+	if a.HoldsLease() {
+		t.Fatal("it holds a lease it released")
+	}
+}
+
 // A replica whose scans are stuck does not acquire: not an empty lease,
 // not an expired one. A broken replica must not take over.
 func TestUnhealthyReplicaDoesNotAcquire(t *testing.T) {

@@ -14,9 +14,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -316,6 +318,7 @@ type Elector struct {
 	// reported, "" while live: the transition is logged once each way.
 	health    Health
 	unhealthy string
+	conds     map[string]string // SetCondition's, by key
 
 	// term counts the leaderships this elector has held: it moves when it
 	// creates or takes the lease, or renews one whose transitions or
@@ -754,6 +757,7 @@ func (e *Elector) Release() {
 	_ = e.put(l)
 	e.mu.Lock()
 	e.isLeader = false
+	e.lastRenewOK = time.Time{} // given up, not only shut (HoldsLease)
 	e.mu.Unlock()
 }
 
@@ -767,6 +771,18 @@ func (e *Elector) IsLeader() bool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return e.leadingLocked()
+}
+
+// HoldsLease reports whether this replica holds the lease now, its gate
+// open or not: a leader whose scans run past their limit shuts it half a
+// lease after its last renew, and nobody can take the lease before it lapses.
+func (e *Elector) HoldsLease() bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if e.mode != "cluster" {
+		return e.isLeader
+	}
+	return e.holder == e.holderID && time.Since(e.lastRenewOK) <= e.duration
 }
 
 func (e *Elector) leadingLocked() bool {
@@ -784,10 +800,29 @@ func (e *Elector) Status() Status {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	name, addr, _ := strings.Cut(e.holder, "|")
-	return Status{
+	st := Status{
 		Mode: e.mode, Pod: e.identity, Leader: name, LeaderAddr: addr,
 		IsLeader: e.leadingLocked(), Transitions: e.transitions,
 	}
+	for _, k := range slices.Sorted(maps.Keys(e.conds)) {
+		st.Warnings = append(st.Warnings, e.conds[k])
+	}
+	return st
+}
+
+// SetCondition shows msg in Status's warnings under key until it is set
+// again; "" clears it (as Quorum.SetCondition).
+func (e *Elector) SetCondition(key, msg string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if msg == "" {
+		delete(e.conds, key)
+		return
+	}
+	if e.conds == nil {
+		e.conds = map[string]string{}
+	}
+	e.conds[key] = msg
 }
 
 // ---- Lease API plumbing ----

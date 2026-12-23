@@ -286,7 +286,8 @@ func startPairNodeFull(t *testing.T, files fstest.MapFS, env map[string]string, 
 	}
 	m.setupFailback(rt, proj.Redundancy)
 	var eng *alarm.Engine
-	alarms, err := startPairAlarms(proj, rt, m)
+	stalls := newScanStall(proj, rt) // as runProject does (#2096)
+	alarms, err := startPairAlarms(proj, rt, m, stalls.alarms()...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,6 +314,7 @@ func startPairNodeFull(t *testing.T, files fstest.MapFS, env map[string]string, 
 		rt.SetIO(ioc)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	go stalls.run(ctx, m.q, eng)
 	n := &pairNode{m: m, rt: rt, cancel: cancel, done: make(chan struct{}), eng: eng, al: al}
 	// The Sparkplug edge node, when the project has one, as runProject
 	// wires it under redundancy (#798).
