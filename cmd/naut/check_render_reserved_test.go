@@ -61,12 +61,16 @@ func TestCheckRenderFailsPagesTheServerAnswers(t *testing.T) {
 	for _, n := range names {
 		var said []string
 		for _, d := range r.Diagnostics {
-			if strings.Contains(d.Message, "screen /"+n+" ") {
+			if strings.Contains(d.Message, "screen /"+n+" ") || strings.Contains(d.Message, "screen /"+n+": ") {
 				said = append(said, d.Message)
 			}
 		}
 		// that one finding only: nothing about what naut's own page looks like
-		if len(said) != 1 || !strings.Contains(said[0], "its address /"+n+" does not open the screens") {
+		want := "its address /" + n + " does not open the screens"
+		if n == "s" {
+			want = "its address is also a file of the build (s:"
+		}
+		if len(said) != 1 || !strings.Contains(said[0], want) {
 			t.Errorf("/%s: %q", n, said)
 		}
 	}
