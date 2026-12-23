@@ -290,7 +290,7 @@ func TranspileWithOptions(src string, opts TranspileOptions, libs ...string) (st
 				return "", nil, err
 			}
 			if len(power) > 0 {
-				decl := "VAR_TEMP " + strings.Join(power, ", ") + " : BOOL; END_VAR (* rung power, evaluated once *)"
+				decl := st.GeneratedMark + " VAR_TEMP " + strings.Join(power, ", ") + " : BOOL; END_VAR (* rung power, evaluated once *)"
 				out = append(out[:fbdAt], append([]string{decl}, out[fbdAt:]...)...)
 				lineOf = append(lineOf[:fbdAt], append([]int{fbdLine}, lineOf[fbdAt:]...)...)
 			}

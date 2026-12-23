@@ -242,6 +242,8 @@ type Token struct {
 	// Quote is the quote a TokenString opened with: '\'' (STRING) or '"'
 	// (WSTRING). Zero for every other token.
 	Quote byte
+	// Generated marks the first token after a GeneratedMark comment.
+	Generated bool
 	// Off and End are the token's byte range in the source (comments and
 	// whitespace excluded), for a consumer that quotes the source text.
 	Off, End int

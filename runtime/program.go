@@ -639,6 +639,20 @@ func (p *Program) Locals() map[string]any {
 	return out
 }
 
+// watchedLocals is Locals without the variables a diagram transpiler named
+// itself: what a watch surface lists.
+func (p *Program) watchedLocals() map[string]any {
+	out := p.Locals()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, s := range p.prog.Slots {
+		if s.Generated {
+			delete(out, s.Name)
+		}
+	}
+	return out
+}
+
 // Globals reports every PLC variable the program binds, with the type it
 // was declared as — the VAR_EXTERNAL block as the compiler resolved it,
 // diagram languages included (they transpile to ST before lowering), PLUS
