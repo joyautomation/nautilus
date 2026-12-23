@@ -1009,11 +1009,14 @@ func (p *Project) alarms(rt *runtime.Runtime, durable bool, log *slog.Logger, sy
 		disp.Store(d)
 		out.Escalation = d
 	}
+	// The browser runs no pair: a constant false there, so that its build
+	// leaves the code out (the playground's size budget).
+	pairs := durable && goruntime.GOOS != "js"
 	for _, side := range []struct {
 		alarm *PairAlarm
 		to    **PairAlarms
 	}{{p.PairAlarm, &out.Pair}, {p.LeadMovingAlarm, &out.LeadMoving}} {
-		if !durable || side.alarm == nil {
+		if !pairs || side.alarm == nil {
 			continue
 		}
 		// Its own engine, never the scan's: a pair with no leader scans
@@ -1026,7 +1029,7 @@ func (p *Project) alarms(rt *runtime.Runtime, durable bool, log *slog.Logger, sy
 		}
 		*side.to = pa
 	}
-	if durable {
+	if pairs {
 		var err error
 		if out.shown, err = newPairShown(log, p.PairAlarm, p.LeadMovingAlarm); err != nil {
 			out.Close()
