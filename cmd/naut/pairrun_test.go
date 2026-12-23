@@ -299,6 +299,9 @@ func startPairNodeFull(t *testing.T, files fstest.MapFS, env map[string]string, 
 	if err != nil {
 		t.Fatal(err)
 	}
+	if al != nil && alarms.Escalation != nil {
+		al.SetOccurrenceMatch(alarms.Escalation.Covers) // as runProject does (#715)
+	}
 	m.setIOStatus(proj.DriverStatus(nil, nil)) // as runProject does
 	m.startStream(rt, proj.Redundancy.StreamBudgetBytes(), proj.Redundancy.HotMaxAgeOr(-1))
 	gate := gateOnLiveScans(proj, m.q, rt, localGateLease)
