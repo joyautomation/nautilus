@@ -739,6 +739,27 @@ jobs:
       # retain: the retained values' file store renames over the old file
       # and keeps a corrupt one aside (#842).
       - run: go test ./oplog/ ./alarm/ ./alarm/oncall/ ./retain/ ./audit/ ./auth/users/
+  # naut run --sim-only's kernel filter, once on a real arm64 kernel: the go
+  # job runs the same tests on amd64 and checks both architectures' numbers.
+  # Informational: a hosted arm64 runner that never comes must not hold up a PR,
+  # so it is not in ci-ok's needs.
+  backstop-arm64:
+    needs: changes
+    if: needs.changes.outputs.full != 'false'
+    name: Sim-only kernel filter on arm64 (informational)
+    runs-on: ubuntu-24.04-arm
+    continue-on-error: true
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version: '1.25'}
+      - shell: bash
+        run: |
+          set -euo pipefail
+          test "$(go env GOARCH)" = arm64
+          go test -count=1 -run 'Backstop' -v ./cmd/naut | tee "$RUNNER_TEMP/backstop.txt"
+          grep -q -- '--- PASS: TestKernelBackstop ' "$RUNNER_TEMP/backstop.txt"
   # PROFINET's raw-Ethernet transport (AF_PACKET) on a veth pair. The test
   # runs itself as root of a new user + network namespace, so it needs no
   # privilege and touches no host interface; ubuntu-latest restricts

@@ -266,6 +266,17 @@ What a controller that stays up adds:
   `activate` finds no commit, and changes to the I/O configuration answer 503. The
   program can be edited online where `server.online-edits` allows it; the edit is in
   the retained state and not in the project's files.
+- **The kernel refuses the network too**, on Linux on amd64 and arm64. Once naut listens,
+  and before it reads the project, no new socket can be made by naut or by any program
+  started from it, except Unix sockets and netlink's route ones, which tell
+  the machine's own addresses. It is a second barrier behind the rules above, and only `naut run --sim-only` has it: `check`, `build` and `hmi` with `--sim-only` do not.
+  It does not cover files or Unix sockets. Nor does it cover sockets that are open already: native
+  code running inside naut, though nothing in naut itself, could point the listening socket or an
+  accepted connection at another address. Where you do not trust the network, set `NAUTILUS_ADDR` to
+  a loopback address, such as `127.0.0.1:8080`. Where the kernel
+  or a container does not allow it, or on another system, naut runs without it: the banner
+  says `kernel backstop: off` and why. `GET /api/state` has it as
+  `"simOnly": {"kernelBackstop": "on"}`, or `"off"` with a `reason`.
 - **It says what it is.** Each replaced item is a line on stderr, the banner says
   `sim-only`, and every response that naut's handlers give has the header `Naut-Sim-Only: 1`. (A
   request that is not valid HTTP is answered before it gets to them.)
@@ -279,7 +290,7 @@ What a controller that stays up adds:
 - A screen that is not judged in this mode is not shown: the built-in dashboard is at
   `/` instead, and stderr says why.
 
-It is not a sandbox of the operating system. It sets no limit on processor time, on
+Apart from that, it is not a sandbox of the operating system. It sets no limit on processor time, on
 memory or on the disk space the state takes, and the project's pages run their
 JavaScript in the browser of whoever opens them.
 

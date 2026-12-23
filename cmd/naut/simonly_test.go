@@ -26,6 +26,9 @@ const simArgsEnv = "NAUT_TEST_CHECK_ARGS"
 // simStreamsEnv has the child say on descriptor 3 whether its streams are filtered.
 const simStreamsEnv = "NAUT_TEST_SIM_STREAMS"
 
+// simChildStart is what a test for one system does in the child before naut runs.
+var simChildStart = func() {}
+
 // TestSimOnlyChild is naut check in a process of its own: sim-only is a
 // setting of the process that nothing turns back.
 func TestSimOnlyChild(t *testing.T) {
@@ -38,6 +41,7 @@ func TestSimOnlyChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	do := map[string]func([]string) int{"run": runRun, "build": runBuild, "hmi": runHMI, "users": runUsers, "check": runCheck}[args[0]]
+	simChildStart()
 	realOut, realErr := os.Stdout, os.Stderr
 	code := do(args[1:])
 	if os.Getenv(simStreamsEnv) != "" {

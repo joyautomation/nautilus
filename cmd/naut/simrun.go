@@ -1,15 +1,18 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/server"
@@ -219,6 +222,46 @@ func simAuth(sopts *server.Options, proj *project.Project, getenv func(string) s
 	return nil
 }
 
+// simOnlyState is the simOnly block of GET /api/state.
+type simOnlyState struct {
+	KernelBackstop string `json:"kernelBackstop"`   // backstopOn or backstopOff
+	Reason         string `json:"reason,omitempty"` // why it is off
+}
+
+const (
+	backstopOn  = "on"
+	backstopOff = "off"
+)
+
+// simState is that block, nil until simListen has made it.
+var simState atomic.Pointer[simOnlyState]
+
+// simListen binds the tag API in sim-only and then has the kernel refuse every
+// other socket, before anything of the project is read. The address is the
+// starter's or the default, so it does not wait for the project; outside
+// sim-only it can be the project's, and runProject binds later. A kernel that
+// does not take the filter stops nothing: what naut itself keeps from reaching
+// out is the same, and the banner and the API say that the backstop is off.
+func simListen(dir string) (net.Listener, string, error) {
+	if !project.SimOnly() {
+		return nil, "", nil
+	}
+	addr := runEnv("NAUTILUS_ADDR")
+	if addr == "" {
+		addr = project.DefaultAddr
+	}
+	ln, addr, err := bindAPI(addr, dir, false)
+	if err != nil {
+		return nil, "", err
+	}
+	st := &simOnlyState{KernelBackstop: backstopOn}
+	if err := kernelBackstop(); err != nil {
+		st = &simOnlyState{KernelBackstop: backstopOff, Reason: err.Error()}
+	}
+	simState.Store(st)
+	return ln, addr, nil
+}
+
 // simOnlyHeader is on every response of naut run --sim-only.
 const simOnlyHeader = "Naut-Sim-Only"
 
@@ -228,7 +271,49 @@ func simHandler(h http.Handler) http.Handler {
 	if !project.SimOnly() {
 		return h
 	}
-	return simHeader(h)
+	return simHeader(simStateBlock(h, simState.Load()))
+}
+
+// simStateBlock has GET /api/state say st too. It is added here and not in the
+// server, which is also in the browser build, and that is never in sim-only.
+func simStateBlock(h http.Handler, st *simOnlyState) http.Handler {
+	block, err := json.Marshal(st)
+	if st == nil || err != nil {
+		return h
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/state" {
+			w = &simStateWriter{ResponseWriter: w, block: block}
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// simStateWriter puts the block first in the object that a 200 is.
+type simStateWriter struct {
+	http.ResponseWriter
+	block []byte
+	begun bool // the start of the body, or another status than 200, is out
+}
+
+func (w *simStateWriter) WriteHeader(code int) {
+	w.begun = w.begun || code != http.StatusOK
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *simStateWriter) Write(b []byte) (int, error) {
+	if w.begun || len(b) == 0 {
+		return w.ResponseWriter.Write(b)
+	}
+	w.begun = true
+	if b[0] != '{' {
+		return w.ResponseWriter.Write(b)
+	}
+	if _, err := w.ResponseWriter.Write([]byte(`{"simOnly":` + string(w.block) + `,`)); err != nil {
+		return 0, err
+	}
+	n, err := w.ResponseWriter.Write(b[1:])
+	return n + 1, err
 }
 
 func simHeader(h http.Handler) http.Handler {
@@ -247,5 +332,9 @@ func simBanner(addr string, up bool) []string {
 	if up && !loopbackListen(addr) {
 		s += "; other machines can reach this one at " + addr
 	}
-	return []string{s}
+	parts := []string{s}
+	if st := simState.Load(); st != nil && st.KernelBackstop != backstopOn {
+		parts = append(parts, "kernel backstop: "+st.KernelBackstop+", "+st.Reason)
+	}
+	return parts
 }

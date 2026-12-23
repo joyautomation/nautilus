@@ -1111,7 +1111,7 @@ type RBEConfig struct {
 }
 
 type ServerConfig struct {
-	// Addr is the tag-API listen address (default "localhost:8080");
+	// Addr is the tag-API listen address (default DefaultAddr);
 	// NAUTILUS_ADDR overrides at start. The write token is NEVER in the
 	// manifest — set NAUTILUS_TOKEN in the environment.
 	Addr        string   `yaml:"addr"`
@@ -1694,6 +1694,9 @@ func cpuList(cpu *int) []int {
 	}
 	return []int{*cpu}
 }
+
+// DefaultAddr is where the tag API listens when nobody says.
+const DefaultAddr = "localhost:8080"
 
 // Project is a loaded manifest: everything runtime.New and server.New need.
 type Project struct {
@@ -2514,7 +2517,7 @@ func Load(fsys fs.FS, name string) (*Project, error) {
 		}
 	}
 	if addr == "" {
-		addr = "localhost:8080"
+		addr = DefaultAddr
 	}
 	projName := m.Name
 	if projName == "" {
