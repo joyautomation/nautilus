@@ -620,3 +620,26 @@ func (s *Server) recordBy(r *http.Request, typed string) string {
 	}
 	return typed
 }
+
+// alarmJournalCard is the alarm journal's file on the drivers block: nil
+// while it is written and has lost nothing.
+func alarmJournalCard(h alarm.JournalHealth) *DriverStatus {
+	if !h.Failing && h.Dropped == 0 {
+		return nil
+	}
+	d := &DriverStatus{Kind: "alarms", Name: "alarm journal", Detail: h.Path, State: "connected",
+		Message: "the journal's file is written again; the rows that did not fit in memory meanwhile are lost",
+		Metrics: []DriverMetric{
+			{Label: "waiting", Value: float64(h.Waiting), Volatile: true},
+			{Label: "dropped", Value: float64(h.Dropped), Volatile: true},
+		}}
+	if h.Failing {
+		d.State, d.SinceMs = "error", h.Since.UnixMilli()
+		d.Message = "the journal's file cannot be written: rows wait in memory, and are lost once the queue is full or the controller stops. Alarms and pages are not affected"
+		d.LastError = "a write does not end: the disk does not answer"
+		if h.Err != nil {
+			d.LastError = h.Err.Error()
+		}
+	}
+	return d
+}

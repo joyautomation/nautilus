@@ -255,96 +255,6 @@ func bound(from, to time.Time) (lo, hi int64) {
 	return lo, hi
 }
 
-// FileJournal appends events as JSONL and rotates at a size cap, keeping
-// one previous generation. Two files, not n, on purpose: this is the sink
-// for a box with no database, where the point is that the last few days
-// survive a restart — anything wanting real retention wants Postgres.
-type FileJournal struct {
-	mu       sync.Mutex
-	path     string
-	f        *os.File
-	size     int64
-	maxBytes int64
-}
-
-// DefaultFileBytes is the rotation threshold NewFile uses.
-const DefaultFileBytes = 8 << 20 // 8 MiB
-
-// NewFile opens (creating it if needed) an append-only JSONL journal.
-func NewFile(path string) (*FileJournal, error) { return NewFileSize(path, DefaultFileBytes) }
-
-// NewFileSize is NewFile with an explicit rotation threshold; maxBytes <= 0
-// uses DefaultFileBytes.
-func NewFileSize(path string, maxBytes int64) (*FileJournal, error) {
-	if maxBytes <= 0 {
-		maxBytes = DefaultFileBytes
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-	if err != nil {
-		return nil, err
-	}
-	st, err := f.Stat()
-	if err != nil {
-		f.Close()
-		return nil, err
-	}
-	return &FileJournal{path: path, f: f, size: st.Size(), maxBytes: maxBytes}, nil
-}
-
-func (j *FileJournal) Append(e Event) error {
-	b, err := json.Marshal(e)
-	if err != nil {
-		return err
-	}
-	b = append(b, '\n')
-
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if j.size+int64(len(b)) > j.maxBytes && j.size > 0 {
-		if err := j.rotate(); err != nil {
-			return err
-		}
-	}
-	n, err := j.f.Write(b)
-	j.size += int64(n)
-	return err
-}
-
-// rotate moves the current file aside to <path>.1, replacing any previous
-// generation, and starts a fresh one.
-func (j *FileJournal) rotate() error {
-	if err := j.f.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(j.path, j.path+".1"); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(j.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-	if err != nil {
-		return err
-	}
-	j.f, j.size = f, 0
-	return nil
-}
-
-// Query reads the rotated generation and then the live one, so results
-// span a rotation rather than silently losing everything before it.
-func (j *FileJournal) Query(from, to time.Time, f Filter) ([]Event, error) {
-	j.mu.Lock()
-	path := j.path
-	j.mu.Unlock()
-
-	var events []Event
-	for _, p := range []string{path + ".1", path} {
-		got, err := readJSONL(p)
-		if err != nil {
-			return nil, err
-		}
-		events = append(events, got...)
-	}
-	return selectEvents(events, from, to, f), nil
-}
-
 // ReadFileJournal reads a FileJournal's events read-only, oldest first:
 // the rotated generation (<path>.1), if any, then the live file. Unlike
 // NewFile it never creates anything, so a mistyped path is an error and
@@ -394,12 +304,6 @@ func readJSONL(path string) ([]Event, error) {
 		return nil, err
 	}
 	return out, nil
-}
-
-func (j *FileJournal) Close() error {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	return j.f.Close()
 }
 
 // MultiJournal fans an append out to several journals — the intended shape

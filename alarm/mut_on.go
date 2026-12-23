@@ -52,6 +52,14 @@ import "os"
 //     Standing;
 //   - seen_when_unmarked: an activation found as something came back
 //     does not say so (SeenWhen).
+//
+// And of the file journal:
+//
+//   - file_journal_inline: Append writes the file itself, as it did, so a
+//     disk that hangs hangs the scan;
+//   - file_journal_drops_unsaid: a row that did not fit is not counted;
+//   - file_journal_query_behind: a query reads the file without the rows
+//     still queued.
 var mutOn = os.Getenv("QUORUM_MUT")
 
 func mutAlarm(name string) bool { return name == mutOn }

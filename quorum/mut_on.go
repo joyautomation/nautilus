@@ -312,6 +312,9 @@ var Mutations = []string{
 	"standing_sticks",                   // alarm: a false reading does not end a standing condition, so its next activation is not counted (#1249)
 	"unsuppress_always_rebaselines",     // alarm: a return from suppression re-baselines a condition that read false before it (#1249)
 	"standing_unmarked",                 // alarm: an activation detection did not count is journalled unmarked, so the reports count it (#1249)
+	"file_journal_inline",               // alarm: a disk that hangs hangs the scan at the next alarm's row
+	"file_journal_drops_unsaid",         // alarm: rows the file journal lost are not counted or said
+	"file_journal_query_behind",         // alarm: a journal query misses the rows not yet written
 	"seen_when_unmarked",                // alarm: an activation found as a site or equipment came back reads as if it began then (#1249)
 	"carry_detect_unclamped",            // alarm: a carried chatter or flood time ahead of the clock is kept, so the episode outlives a window after the restore (#1249)
 	"takeover_drops_episodes",           // server: a synced takeover carries no flood or chattering episode (#1249)

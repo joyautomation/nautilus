@@ -140,6 +140,9 @@ func TestFileJournalRotatesAndStillQueriesAcross(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := j.Flush(); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(path + ".1"); err != nil {
 		t.Fatalf("expected a rotated generation: %v", err)
 	}

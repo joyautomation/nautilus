@@ -365,6 +365,24 @@ journal: { sink: file, path: alarms.jsonl }        # rotated JSONL
 journal: { sink: postgres, dsn-env: NAUTILUS_ALARM_DB_URL }
 ```
 
+Neither makes the scan wait: rows queue in memory (4096 at most) and a
+background writer takes them from there. For the file sink that means:
+
+- **A controller that is killed or loses power** can lose the rows it had
+  not written yet, on a working disk the last few milliseconds' worth. A
+  power cut can also lose rows the operating system still held: the file is
+  not synced after each one. An orderly stop writes the queue first, and
+  waits for the disk for 2 s at most.
+- **While the file cannot be written** (a full disk, or one that stopped
+  answering), alarms and pages go on. The rows wait in memory and are tried
+  again every second. The alarm `nautilus.alarm-journal` (medium) is raised,
+  at once for a write that fails and after 5 s for one that does not end,
+  and an *alarm journal* card in the driver list counts the rows `waiting`
+  and `dropped`.
+- **Rows that no longer fit in the queue are dropped.** The journal page
+  still shows those the in-memory ring holds. Once the file can be written
+  again, a row in it says how many are missing, and from when.
+
 `dsn-env` names the **environment variable** holding the connection
 string, never the string itself: a manifest is committed, and a database
 password in git is a password you have to rotate. It defaults to
@@ -976,7 +994,3 @@ A controller without `redundancy:` raises one alarm for this by itself,
 
 The API and the HMI's stream keep answering, and say which values are old:
 see [`stuck`](/guides/http-api/#get-apistate).
-
-**One limit:** with `journal: { sink: file }`, a disk that stops answering
-blocks the scan while it writes an alarm's row, and the alarm engine with it.
-That hang raises no alarm. systemd's watchdog still restarts the controller.
