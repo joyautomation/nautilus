@@ -93,27 +93,27 @@ func TestGeneratedScreenRendersWithoutErrors(t *testing.T) {
 	if err != nil || res == nil {
 		t.Fatalf("build: %v", err)
 	}
-	var pages []string
-	for _, p := range res.Pages {
-		switch p {
-		case "/assets/[id]":
-			pages = append(pages, "/assets/T1", "/assets/Well")
-		case "/areas/[id]":
-			pages = append(pages, "/areas/A")
-		default:
-			pages = append(pages, p)
+	var pages []hmicheck.Page
+	real := 0 // addresses of routes with a parameter
+	for _, pg := range pagesOf(res) {
+		at := map[string][]string{"/assets/[id]": {"/assets/T1", "/assets/Well"}, "/areas/[id]": {"/areas/A"}}[pg.ID]
+		for _, a := range at {
+			pages = append(pages, hmicheck.Page{ID: a, Path: a, Route: pg.ID})
+			real++
+		}
+		if at == nil {
+			pages = append(pages, pg)
 		}
 	}
-	if !strings.Contains(strings.Join(pages, " "), "/assets/Well") || !strings.Contains(strings.Join(pages, " "), "/areas/A") {
+	if real != 3 {
 		t.Fatalf("the generated screen has no asset or area page: %v", res.Pages)
 	}
-	res.Pages = pages
 	var errs int
 	out, _ := capture(t, func() int {
 		prev := chk
 		chk = &checkSink{out: os.Stdout} // what runCheck sets up
 		defer func() { chk = prev }()
-		errs, _ = renderHMI("nautilus.yaml", proj, res, false)
+		errs, _ = renderHMI("nautilus.yaml", proj, res, pages, false)
 		return 0
 	})
 	if errs != 0 || !strings.Contains(out, "hmi: rendered") {

@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeBrowsers hands out lookers whose look fails on the URLs failOn says,
@@ -31,7 +34,8 @@ func (f *fakeBrowsers) open() (looker, error) {
 }
 
 func (l *fakeLooker) close() {}
-func (l *fakeLooker) look(_ context.Context, url, page string, v view) ([]Finding, error) {
+func (l *fakeLooker) look(_ context.Context, url string, pg Page, v view) ([]Finding, error) {
+	page := pg.ID
 	if url == "about:blank" {
 		if l.f.blankFails {
 			return nil, errors.New("blank failed")
@@ -162,7 +166,7 @@ func TestRenderOutcomes(t *testing.T) {
 	})
 	t.Run("a page is opened at its path and named by its id", func(t *testing.T) {
 		f := &fakeBrowsers{wrong: map[string]bool{"http://x/pump%20station": true}}
-		r, err := renderWith(ctx, f.open, "http://x", []Page{{"/ok", "/ok"}, {"/(ops)/pump station", "/pump%20station"}})
+		r, err := renderWith(ctx, f.open, "http://x", []Page{{ID: "/ok", Path: "/ok"}, {ID: "/(ops)/pump station", Path: "/pump%20station"}})
 		if err != nil || r.Outcome != PageFailed || len(r.Findings) != 1 || r.Findings[0].Page != "/(ops)/pump station" {
 			t.Errorf("%+v %v", r, err)
 		}
@@ -183,15 +187,53 @@ func TestWrongPage(t *testing.T) {
 		{"the page, then a throw", `{"entered":"/a","status":500}`, ""}, // said as "throws"
 		{"no page", `{"entered":null,"status":404}`, "its address opens \"Not found\""},
 		{"another page", `{"entered":"/(x)/a","status":200}`, "its address opens screen /(x)/a instead"},
-		{"an address of a route with a parameter", `{"entered":"/[id]","status":200}`, ""},
+		{"a route with a parameter took the page's address", `{"entered":"/[id]","status":200}`, "its address opens screen /[id] instead"},
 		{"sent on to nowhere", `{"entered":"/a","status":404}`, "it goes on to an address no page has"},
 	} {
 		var pr probeResult
 		if err := json.Unmarshal([]byte(`{"router":`+c.router+`}`), &pr); err != nil {
 			t.Fatal(err)
 		}
-		if got := wrongPage(pr, "/a"); (got == "") != (c.want == "") || !strings.HasPrefix(got, c.want) {
+		if got := wrongPage(pr, Page{ID: "/a"}); (got == "") != (c.want == "") || !strings.HasPrefix(got, c.want) {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// An address of a route with a parameter opens that route, and only that one.
+func TestWrongPageOfAnAddressWithAParameter(t *testing.T) {
+	pg := Page{ID: "/assets/T1", Path: "/assets/T1", Route: "/assets/[id]"}
+	for entered, wrong := range map[string]bool{"/assets/[id]": false, "/[...rest]": true, "/assets/T1": true} {
+		var pr probeResult
+		if err := json.Unmarshal([]byte(`{"router":{"entered":"`+entered+`","status":200}}`), &pr); err != nil {
+			t.Fatal(err)
+		}
+		if got := wrongPage(pr, pg); (got != "") != wrong {
+			t.Errorf("entered %s: %q, want wrong %v", entered, got, wrong)
+		}
+	}
+}
+
+// The safety net for a router that misses a folder's own page (#2101): beside
+// a sibling [id] route the miss is no "Not found", as /[id] takes the address.
+// In a real browser, with a page that answers as such a router would.
+func TestRenderSeesAParameterRouteTakeAFoldersPage(t *testing.T) {
+	path := FindBrowser()
+	if path == "" || testing.Short() {
+		t.Skip("needs a browser")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><script>globalThis.__nautRouter = { entered: '/[id]', status: 200 }</script><h1>Asset</h1>`))
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	res, err := Render(ctx, path, srv.URL, []Page{{ID: "/pump station", Path: "/pump%20station"}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != PageFailed || len(res.Findings) != 1 || !res.Findings[0].Wrong || !strings.Contains(res.Findings[0].Text, "opens screen /[id] instead") {
+		t.Errorf("%+v: want the wrong page said, and failed", res)
 	}
 }

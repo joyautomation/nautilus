@@ -33,6 +33,11 @@ type Finding struct {
 type Page struct {
 	ID   string // "/pump station", "/(ops)/pumps"
 	Path string // "/pump%20station", "/pumps"
+	// Route is the route id Path must open. Empty: ID, as for every folder.
+	// Set it only for an address of a route with a parameter ("/assets/T1",
+	// of "/assets/[id]"). It is given, never worked out from Path: "/[id]"
+	// fits "/pump station" too, and there it is the wrong page.
+	Route string
 }
 
 func (f Finding) String() string {
@@ -100,7 +105,7 @@ type Result struct {
 
 // looker is the browser as render uses it: look at a page, shut down.
 type looker interface {
-	look(ctx context.Context, url, page string, v view) ([]Finding, error)
+	look(ctx context.Context, url string, pg Page, v view) ([]Finding, error)
 	close()
 }
 
@@ -168,7 +173,7 @@ func renderWith(ctx context.Context, open func() (looker, error), base string, p
 		// the same finding at both sizes is said once, for both
 		at := map[string]int{}
 		for _, v := range views {
-			fs, err := b.look(ctx, base+pg.Path, p, v)
+			fs, err := b.look(ctx, base+pg.Path, pg, v)
 			if err != nil {
 				if ctx.Err() != nil {
 					return budgetOut(i)
@@ -186,14 +191,14 @@ func renderWith(ctx context.Context, open func() (looker, error), base string, p
 					return res, oerr
 				}
 				b = nb
-				if _, cerr := b.look(ctx, "about:blank", "(blank)", v); cerr != nil {
+				if _, cerr := b.look(ctx, "about:blank", Page{ID: "(blank)"}, v); cerr != nil {
 					if ctx.Err() != nil {
 						return budgetOut(i)
 					}
 					res.Outcome = MachineFailed
 					return res, fmt.Errorf("the browser fails on a blank page too: %w", cerr)
 				}
-				if fs, err = b.look(ctx, base+pg.Path, p, v); err != nil {
+				if fs, err = b.look(ctx, base+pg.Path, pg, v); err != nil {
 					if ctx.Err() != nil {
 						return budgetOut(i)
 					}
@@ -230,7 +235,7 @@ func renderWith(ctx context.Context, open func() (looker, error), base string, p
 // closedLooker stands in while a browser is being replaced.
 type closedLooker struct{}
 
-func (*closedLooker) look(context.Context, string, string, view) ([]Finding, error) {
+func (*closedLooker) look(context.Context, string, Page, view) ([]Finding, error) {
 	return nil, errors.New("browser closed")
 }
 func (*closedLooker) close() {}
@@ -293,7 +298,8 @@ type probeResult struct {
 // reads too small: the kit's 14 px text at 0.75 is 10.5 px.
 const SmallScale = 0.75
 
-func (b *browser) look(ctx context.Context, url, page string, v view) ([]Finding, error) {
+func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Finding, error) {
+	page := pg.ID
 	ctx, cancel := context.WithTimeout(ctx, LoadTimeout+2*Settle) // a load, and a reload in the other theme
 	defer cancel()
 	var target struct {
@@ -458,7 +464,7 @@ func (b *browser) look(ctx context.Context, url, page string, v view) ([]Finding
 		out = append(out, Finding{Page: page, View: v.name, Blocked: true, Text: fmt.Sprintf("the page asked for host %q and was refused: the render lets a page reach only its own origin (naut check --render-external lifts that)", h)})
 	}
 	mu.Unlock()
-	if w := wrongPage(pr, page); w != "" {
+	if w := wrongPage(pr, pg); w != "" {
 		out = append(out, Finding{Page: page, View: v.name, Error: true, Wrong: true, Text: w})
 	}
 	if pr.Blank {
@@ -605,18 +611,19 @@ func (b *browser) look(ctx context.Context, url, page string, v view) ([]Finding
 
 // wrongPage says what the address opened when that was not the page: then
 // what was looked at says nothing about it. "" when it was, or when naut's
-// router is not there to tell. A page may be given as an address of a route
-// with a parameter (/assets/T1, of /assets/[id]): that route is its page. It
-// can't hide a folder's own page, which the router tries first (sortRoutes).
-func wrongPage(pr probeResult, page string) string {
-	r := pr.Router
+// router is not there to tell.
+func wrongPage(pr probeResult, pg Page) string {
+	r, want := pr.Router, pg.Route
+	if want == "" {
+		want = pg.ID
+	}
 	switch {
 	case r == nil:
 		return ""
 	case r.Entered == nil:
 		return "its address opens \"Not found\", so the page was not checked and an operator can't open it"
-	case *r.Entered != page && !strings.Contains(*r.Entered, "["):
-		return fmt.Sprintf("its address opens screen %s instead, so the page was not checked and an operator can't open it: two folders have the same address (a (group) is not part of it); rename one", *r.Entered)
+	case *r.Entered != want:
+		return fmt.Sprintf("its address opens screen %s instead, so the page was not checked and an operator can't open it (two folders have the same address if they differ only by a (group): rename one)", *r.Entered)
 	case r.Status == 404:
 		return "it goes on to an address no page has, and shows \"Not found\""
 	}
