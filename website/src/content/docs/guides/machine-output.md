@@ -91,8 +91,10 @@ Exit 0 when there are no errors, 1 when there is at least one.
 - The browser never gets naut's standard output, so it cannot write into the
   JSON. A page can still catch its own errors: `"render": "done"` means every page
   loaded, not that the page works. A page that misbehaves after it was looked at
-  cannot be seen. Pages of one check share the render server's tag state (a tag
-  one page sets is still set for the next).
+  cannot be seen. Each page, at each size, has a browser context of its own and
+  no service worker answers it, so no storage, cookie, cache or worker of one
+  page reaches another. Pages of one check do share the render server's tag
+  state (a tag one page sets is still set for the next).
 - A page that hangs or crashes the browser, before or after it answers naut's
   probe, is an `hmi/render-failed` error, after naut has tried again in a fresh
   browser and checked that a blank page loads. If a blank page fails too, the

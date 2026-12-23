@@ -124,8 +124,14 @@ func TestRenderRefusesAnotherOrigin(t *testing.T) {
 
 	// the same pages with the block lifted do reach it: the count above is real
 	conns.Store(0)
-	if _, err := Render(ctx, path, srv.URL, pagesAt("/fetch", "/rtc"), true); err != nil {
+	lifted, err := Render(ctx, path, srv.URL, pagesAt("/fetch", "/socket", "/rtc"), true)
+	if err != nil {
 		t.Fatal(err)
+	}
+	for _, f := range lifted.Findings {
+		if f.Blocked {
+			t.Errorf("with the block lifted nothing is said to be refused: %s", f)
+		}
 	}
 	time.Sleep(time.Second)
 	if conns.Load() == 0 {

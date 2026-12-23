@@ -70,7 +70,7 @@ func (b *browser) legibility(ctx context.Context, s string, v view, reload func(
 			if second, err := b.textAndShot(ctx, s); err == nil && second.res.Theme == other {
 				themes = append(themes, second)
 			}
-			// leave the choice as it was, for the next page
+			// leave the choice as it was, for what is looked at after this
 			_ = b.eval(ctx, s, fmt.Sprintf("localStorage.setItem('theme', %q)", t), nil)
 		}
 	}
