@@ -61,8 +61,8 @@ func TestCheckRenderDoneIncompleteAndFailedAtTheCLI(t *testing.T) {
 	const fine = "<h1>hello operator</h1><p>all fine here</p>"
 	const spin = "<script>for(;;){}</script><h1>hello</h1>"
 
-	if code, r := run(writeFxProject(t, map[string]string{"+page.svelte": fine})); code != 0 || r.Render != renderDone || len(r.RenderSkipped) != 0 {
-		t.Errorf("a page that loads: code=%d render=%q skipped=%v %+v", code, r.Render, r.RenderSkipped, r.Diagnostics)
+	if code, r := run(writeFxProject(t, map[string]string{"+page.svelte": fine})); code != 0 || r.Render != renderDone || len(r.RenderSkipped) != 0 || r.RenderPages != 1 || r.RenderReason != "" {
+		t.Errorf("a page that loads: code=%d render=%q pages=%d reason=%q skipped=%v %+v", code, r.Render, r.RenderPages, r.RenderReason, r.RenderSkipped, r.Diagnostics)
 	}
 	code, r := run(writeFxProject(t, map[string]string{"+page.svelte": fine, "[id]/+page.svelte": spin}))
 	if code != 0 || r.Render != renderIncomplete || len(r.RenderSkipped) != 1 || r.RenderSkipped[0] != (checkSkip{"/[id]", "route-parameter"}) {
@@ -73,7 +73,7 @@ func TestCheckRenderDoneIncompleteAndFailedAtTheCLI(t *testing.T) {
 	for _, d := range r.Diagnostics {
 		failed = failed || d.ID == "hmi/render-failed"
 	}
-	if code != 1 || r.Render != renderFailed || !failed {
+	if code != 1 || r.Render != renderFailed || !failed || r.RenderPages != 0 {
 		t.Errorf("a page that hangs: code=%d render=%q %+v", code, r.Render, r.Diagnostics)
 	}
 }

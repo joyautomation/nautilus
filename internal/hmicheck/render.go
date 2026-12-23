@@ -111,6 +111,10 @@ type Result struct {
 	Findings []Finding
 	Outcome  Outcome
 	Skipped  []Skip
+	// Opened counts the pages that loaded at both sizes and were what their
+	// address opens. A page that throws counts; one that was skipped, never
+	// finished loading, failed the browser or opened something else does not.
+	Opened int
 }
 
 // looker is the browser as render uses it: look at a page, shut down.
@@ -186,6 +190,7 @@ func renderWith(ctx context.Context, open func() (looker, error), base string, p
 		}
 		// the same finding at both sizes is said once, for both
 		at := map[string]int{}
+		opened := true
 		for _, v := range views {
 			fs, err := b.look(ctx, base+pg.Path, pg, v)
 			if err != nil {
@@ -219,10 +224,14 @@ func renderWith(ctx context.Context, open func() (looker, error), base string, p
 					res.Outcome = PageFailed
 					res.Findings = append(res.Findings, Finding{Page: p, View: v.name, Error: true, Failed: true,
 						Text: fmt.Sprintf("the page fails the browser twice (a hang or a crash; a blank page loads fine): %v", err)})
+					opened = false
 					break
 				}
 			}
 			for _, f := range fs {
+				if f.NoLoad || f.Wrong {
+					opened = false
+				}
 				if f.NoLoad {
 					if ctx.Err() != nil {
 						return budgetOut(i) // the time ended during the load: not the page's doing
@@ -241,6 +250,9 @@ func renderWith(ctx context.Context, open func() (looker, error), base string, p
 				at[f.Text] = len(res.Findings)
 				res.Findings = append(res.Findings, f)
 			}
+		}
+		if opened {
+			res.Opened++
 		}
 	}
 	return res, nil

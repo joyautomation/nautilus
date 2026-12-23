@@ -126,15 +126,32 @@ var handshakeFloor = 10 * time.Second
 
 // startTimeout is StartTimeoutEnv's duration, or DefaultStartTimeout.
 func startTimeout() (time.Duration, error) {
-	v := os.Getenv(StartTimeoutEnv)
+	return durationEnv(StartTimeoutEnv, DefaultStartTimeout)
+}
+
+// durationEnv is the positive duration env names, or def when it is unset.
+func durationEnv(env string, def time.Duration) (time.Duration, error) {
+	v := os.Getenv(env)
 	if v == "" {
-		return DefaultStartTimeout, nil
+		return def, nil
 	}
 	d, err := time.ParseDuration(v)
 	if err != nil || d <= 0 {
-		return 0, fmt.Errorf("%s=%q is not a duration such as 3m or 90s", StartTimeoutEnv, v)
+		return 0, fmt.Errorf("%s=%q is not a duration such as 3m or 90s", env, v)
 	}
 	return d, nil
+}
+
+// RenderTimeoutEnv overrides how long the whole render of one project's
+// screens gets (a Go duration: "10m", "90s").
+const RenderTimeoutEnv = "NAUT_RENDER_TIMEOUT"
+
+// DefaultRenderTimeout is that without RenderTimeoutEnv.
+const DefaultRenderTimeout = 3 * time.Minute
+
+// RenderTimeout is RenderTimeoutEnv's duration, or DefaultRenderTimeout.
+func RenderTimeout() (time.Duration, error) {
+	return durationEnv(RenderTimeoutEnv, DefaultRenderTimeout)
 }
 
 // browserArgs is the headless browser's command line. The render runs without

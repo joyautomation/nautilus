@@ -242,3 +242,24 @@ func TestRenderSeesAParameterRouteTakeAFoldersPage(t *testing.T) {
 		t.Errorf("%+v: want the wrong page said, and failed", res)
 	}
 }
+
+// Result.Opened counts the pages that loaded at both sizes and were the page
+// asked for: not one skipped, one that failed, never loaded or was another.
+func TestRenderCountsThePagesItOpened(t *testing.T) {
+	for name, c := range map[string]struct {
+		f    fakeBrowsers
+		want int
+	}{
+		"all":            {fakeBrowsers{}, 2},
+		"fails twice":    {fakeBrowsers{failures: map[string]int{"/b": -1}}, 1},
+		"fails once":     {fakeBrowsers{failures: map[string]int{"/b": 1}}, 2},
+		"never loads":    {fakeBrowsers{noLoad: map[string]bool{"/b": true}}, 1},
+		"another page":   {fakeBrowsers{wrong: map[string]bool{"/b": true}}, 1},
+		"browser is bad": {fakeBrowsers{launchErr: errors.New("no")}, 0},
+	} {
+		r, _ := renderWith(context.Background(), c.f.open, "http://x", pagesAt("/a", "/b", "/c/[id]"))
+		if r.Opened != c.want {
+			t.Errorf("%s: opened %d pages, want %d", name, r.Opened, c.want)
+		}
+	}
+}
