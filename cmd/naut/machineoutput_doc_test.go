@@ -21,8 +21,8 @@ func docSamples(t *testing.T) []string {
 	for _, m := range regexp.MustCompile("(?s)```json\n(.*?)```").FindAllStringSubmatch(string(raw), -1) {
 		out = append(out, m[1])
 	}
-	if len(out) != 3 {
-		t.Fatalf("want 3 json samples (check, check --sim-only, logix diff), got %d", len(out))
+	if len(out) != 4 {
+		t.Fatalf("want 4 json samples (check, check --sim-only, logix diff, activate refusal), got %d", len(out))
 	}
 	return out
 }

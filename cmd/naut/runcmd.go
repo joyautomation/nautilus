@@ -280,6 +280,17 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		return 1
 	}
 	simProject(proj, os.Stderr)
+	// What it booted from, for program activation: an archive never
+	// changes, a checkout is read now, before anyone edits it.
+	var boot *bootTree
+	var bootHead string
+	switch {
+	case project.SimOnly():
+	case dir == "":
+		boot = &bootTree{manifest: manifest, archive: fsys}
+	default:
+		boot, bootHead, _ = checkoutBootTree(fsys, dir, manifest)
+	}
 	// HTTPS (#708, server.tls): the certificate, re-read on renewal. Loaded
 	// first, so a bad one refuses the start before the pair or the I/O.
 	addr := proj.Addr
@@ -697,15 +708,17 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	// Program provenance: a built binary decodes the history its archive
 	// carries; a checkout captures live from git. Lazy (first request pays,
 	// not startup) and nil-safe — no repo just means an empty history.
-	hist := loadHistory(fsys, dir)
+	ph := historySource(fsys, dir, bootHead)
+	hist := ph.get
 	sopts.History = hist
-	sopts.SourcesAt = func(sha string) (map[string]string, error) {
-		snap, ok := vcs.SnapshotFS(hist(), sha)
-		if !ok {
-			return nil, fmt.Errorf("no file snapshot captured for %s", sha)
-		}
-		return project.Sources(snap, manifest)
+	if ph.refresh != nil {
+		sopts.RefreshHistory = ph.refresh
 	}
+	var ioDiffers func() int
+	if ioc != nil {
+		ioDiffers = func() int { return len(ioc.Differs()) }
+	}
+	sopts.SourcesAt = activateSources(hist, boot, manifest, ioDiffers)
 	// Live I/O configuration (#706): a changed device or driver staged,
 	// validated and applied over /api/io while the scan runs, and what runs
 	// against the manifest on every frame.
@@ -1406,33 +1419,30 @@ const historyMarker = ".history"
 
 // loadHistory resolves where this controller's program history comes from:
 // the archive entry a `naut build` embedded, or a live git capture of
-// the checkout `naut run` was pointed at. The work happens once, on
-// first use — GET /api/program/history triggers it, startup never waits.
-//
-// In sim-only there is none: git is not run, and a file with the archive's
-// name in the project is the project's word about itself.
+// the checkout `naut run` was pointed at. The work happens on first use —
+// GET /api/program/history triggers it, startup never waits.
 func loadHistory(fsys fs.FS, dir string) func() *server.ProgramHistory {
+	return historySource(fsys, dir, "").get
+}
+
+// historySource is loadHistory's history with its refresh (nil when there
+// is nothing to read again). In sim-only there is none: git is not run,
+// and a file with the archive's name in the project is the project's word
+// about itself.
+func historySource(fsys fs.FS, dir, bootHead string) (s struct {
+	get     func() *server.ProgramHistory
+	refresh func()
+}) {
 	if project.SimOnly() {
-		return func() *server.ProgramHistory { return nil }
+		s.get = func() *server.ProgramHistory { return nil }
+		return s
 	}
-	return sync.OnceValue(func() *server.ProgramHistory {
-		if raw, err := fs.ReadFile(fsys, historyMarker); err == nil {
-			var h server.ProgramHistory
-			if json.Unmarshal(raw, &h) == nil {
-				return &h
-			}
-			return nil
-		}
-		if dir == "" {
-			return nil
-		}
-		h, err := vcs.Capture(dir, vcs.DefaultDepth)
-		if err != nil {
-			fprintln(os.Stderr, "program history:", err, "(continuing without it)")
-			return nil
-		}
-		return h // nil when dir isn't a git checkout — an empty history
-	})
+	p := newProgHistory(fsys, dir, bootHead)
+	s.get = p.get
+	if dir != "" {
+		s.refresh = p.refresh
+	}
+	return s
 }
 
 // manifestFlagUsage documents -m on every command that loads a project.

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/joyautomation/nautilus/runtime"
@@ -26,10 +27,52 @@ import (
 // (libraries composed ahead, exactly as boot would) compile and warm-swap
 // like any online edit: state migrates by name and type, a compile failure
 // leaves everything running, and each program keeps its one-step rollback.
-// What activation cannot do is change topology — tasks, tags, drivers, and
-// server config stay as the running manifest booted them. A commit that
-// changed those needs its image deployed, and the handler says so instead
-// of half-applying it.
+// What activation cannot do is change anything else — tasks, tags, alarms,
+// drivers, devices, the HMI and server config stay as the running manifest
+// booted them. A commit that changed those needs its image deployed, and
+// the handler refuses it whole (409, ActivateRefusal) instead of
+// half-applying it.
+
+// ActivateRefusal is why a commit cannot be activated online, as SourcesAt
+// returns it: POST /api/program/activate answers 409 with ID, the message
+// and Files. The IDs are stable (see the machine-output guide):
+//
+//	activate/not-logic  the commit changes a file that is not a program
+//	                    (Files lists them); deploy it instead
+//	activate/io-live    a live I/O apply is in effect, so what runs is not
+//	                    what any commit says
+//	activate/topology   the commit runs other tasks (the handler's own)
+type ActivateRefusal struct {
+	ID      string
+	Message string
+	Files   []ActivateChange
+}
+
+func (e *ActivateRefusal) Error() string { return e.Message }
+
+// ActivateChange is one file a commit changes against what the controller
+// booted from: Change is "added", "removed" or "changed".
+type ActivateChange struct {
+	Path   string `json:"path"`
+	Change string `json:"change"`
+}
+
+// Stable ids of the activation refusals.
+const (
+	ActivateNotLogic = "activate/not-logic"
+	ActivateIOLive   = "activate/io-live"
+	ActivateTopology = "activate/topology"
+)
+
+// refuseActivation answers a refused activation: the error people read,
+// and the id and files a caller acts on.
+func refuseActivation(w http.ResponseWriter, c *ProgramCommit, r *ActivateRefusal) {
+	out := map[string]any{"error": r.Message, "id": r.ID, "sha": c.Sha, "short": c.Short}
+	if len(r.Files) > 0 {
+		out["files"] = r.Files
+	}
+	writeJSON(w, http.StatusConflict, out)
+}
 
 // ProgramHistory is a captured git history of a project: the commits that
 // touched it (newest first) and, for activation, a content-addressed
@@ -176,11 +219,21 @@ func (s *Server) handleActivate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := s.history().Find(req.Sha)
+	if c == nil && s.refreshHist != nil {
+		// A commit made since the history was read: read it again, once.
+		s.refreshHist()
+		c = s.history().Find(req.Sha)
+	}
 	if c == nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no commit " + req.Sha + " in this controller's history"})
 		return
 	}
 	sources, err := s.sourcesAt(c.Sha)
+	var refused *ActivateRefusal
+	if errors.As(err, &refused) {
+		refuseActivation(w, c, refused)
+		return
+	}
 	if err != nil {
 		writeJSON(w, http.StatusConflict, map[string]string{
 			"error": "cannot rebuild sources at " + c.Short + ": " + err.Error(),
@@ -195,9 +248,8 @@ func (s *Server) handleActivate(w http.ResponseWriter, r *http.Request) {
 	running := append([]string{runtime.MainTaskName}, s.rt.TaskNames()...)
 	for _, name := range running {
 		if _, ok := sources[name]; !ok {
-			writeJSON(w, http.StatusConflict, map[string]string{
-				"error": "commit " + c.Short + " has no program for task " + name + " — topology changed; deploy that commit instead",
-			})
+			refuseActivation(w, c, &ActivateRefusal{ID: ActivateTopology,
+				Message: "commit " + c.Short + " has no program for task " + name + " — topology changed; deploy that commit instead"})
 			return
 		}
 	}
@@ -214,10 +266,10 @@ func (s *Server) handleActivate(w http.ResponseWriter, r *http.Request) {
 				extra = append(extra, name)
 			}
 		}
-		writeJSON(w, http.StatusConflict, map[string]string{
-			"error": "commit " + c.Short + " declares tasks this controller does not run (" +
-				strings.Join(extra, ", ") + ") — topology changed; deploy that commit instead",
-		})
+		sort.Strings(extra)
+		refuseActivation(w, c, &ActivateRefusal{ID: ActivateTopology,
+			Message: "commit " + c.Short + " declares tasks this controller does not run (" +
+				strings.Join(extra, ", ") + ") — topology changed; deploy that commit instead"})
 		return
 	}
 

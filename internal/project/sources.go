@@ -63,3 +63,29 @@ func Sources(fsys fs.FS, name string) (map[string]string, error) {
 	}
 	return out, nil
 }
+
+// LogicFiles is the set of the project's files that are logic, which an
+// activation may swap (Sources composes them): every task's program file
+// and every library (the .st, .ld and .fbd files in the root and under
+// lib/), by project-relative path. Any other file, an activation compares
+// and refuses if it changed.
+func LogicFiles(fsys fs.FS, name string) (map[string]bool, error) {
+	m, err := ReadManifest(fsys, name)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, t := range m.Tasks {
+		if t.Program != "" {
+			out[path.Clean(t.Program)] = true
+		}
+	}
+	st, graphical, err := stproject.LibraryPaths(fsys)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range append(st, graphical...) {
+		out[p] = true
+	}
+	return out, nil
+}

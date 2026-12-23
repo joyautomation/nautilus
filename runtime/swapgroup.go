@@ -119,6 +119,14 @@ type instMigration struct {
 }
 
 func (r *Runtime) swapGroup(sources map[string]string, warm, dry bool) (GroupReport, error) {
+	return r.swapGroupAs(sources, warm, dry, false)
+}
+
+// swapGroupAs is swapGroup; replay puts back edits this controller (or its
+// pair) already took, at a restart or a takeover: they are not checked
+// again for reads of no tag, which hangs on what the store holds, and the
+// store may not hold it yet.
+func (r *Runtime) swapGroupAs(sources map[string]string, warm, dry, replay bool) (GroupReport, error) {
 	if src, ok := sources[""]; ok {
 		// Main's empty name, as TaskProgram("") reads it.
 		if _, dup := sources[MainTaskName]; dup {
@@ -147,6 +155,11 @@ func (r *Runtime) swapGroup(sources map[string]string, warm, dry bool) (GroupRep
 			if r.TaskProgram(task) == nil {
 				return GroupReport{}, fmt.Errorf("no task %s", task)
 			}
+		}
+	}
+	if !replay {
+		if err := r.checkReadsAreTags(edits); err != nil {
+			return GroupReport{}, err
 		}
 	}
 	migs, err := r.checkGroup(edits)
@@ -430,13 +443,13 @@ func (r *Runtime) replayEdits(sources map[string]string) error {
 		// The mutant: each edit alone, in task-name order.
 		var errs []error
 		for _, task := range slices.Sorted(maps.Keys(sources)) {
-			if _, err := r.swapGroup(map[string]string{task: sources[task]}, false, false); err != nil {
+			if _, err := r.swapGroupAs(map[string]string{task: sources[task]}, false, false, true); err != nil {
 				errs = append(errs, fmt.Errorf("retained program for task %q: %w", task, err))
 			}
 		}
 		return errors.Join(errs...)
 	}
-	if _, err := r.swapGroup(sources, false, false); err != nil {
+	if _, err := r.swapGroupAs(sources, false, false, true); err != nil {
 		var te *TaskError
 		if errors.As(err, &te) {
 			return fmt.Errorf("retained program for task %q: %w; no retained edit was applied", te.Task, te.Err)

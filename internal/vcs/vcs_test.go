@@ -151,3 +151,34 @@ func TestCaptureNoRepo(t *testing.T) {
 		t.Fatalf("want (nil, nil), got (%v, %v)", h, err)
 	}
 }
+
+// A file Capture keeps no content for (binary, or too big) still has its
+// id in the commit's files, and the id is the one BlobID gives its bytes:
+// an activation sees that it changed. The snapshot leaves it out.
+func TestCaptureKeepsTheIdOfASkippedFile(t *testing.T) {
+	proj, commit := gitRepo(t)
+	write(t, proj, "nautilus.yaml", "name: line1\ntasks:\n  - program: program.st\n")
+	write(t, proj, "program.st", "PROGRAM P\nEND_PROGRAM\n")
+	logo, big := "\x89PNG\xff\xfe", strings.Repeat("x", maxBlob+1)
+	write(t, proj, "logo.png", logo)
+	write(t, proj, "big.txt", big)
+	commit("assets")
+	h, err := Capture(proj, 0)
+	if err != nil || h == nil {
+		t.Fatal(err)
+	}
+	c := h.Commits[0]
+	for name, body := range map[string]string{"logo.png": logo, "big.txt": big, "program.st": "PROGRAM P\nEND_PROGRAM\n"} {
+		id := c.Files[name]
+		if id == "" || id != BlobID([]byte(body), id) {
+			t.Errorf("%s: id %q, want the blob id of its bytes %q", name, id, BlobID([]byte(body), id))
+		}
+		if _, kept := h.Blobs[id]; kept == (name != "program.st") {
+			t.Errorf("%s: content kept %v", name, kept)
+		}
+	}
+	fsys, ok := SnapshotFS(h, c.Sha)
+	if _, has := fsys["logo.png"]; !ok || has {
+		t.Errorf("the snapshot should leave out a file with no content: %v", ok)
+	}
+}

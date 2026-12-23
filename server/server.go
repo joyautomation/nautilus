@@ -456,8 +456,16 @@ type Options struct {
 	// them), keyed by task name — what POST /api/program/activate swaps in.
 	// The runner wires this through the project loader so composition rules
 	// live in one place; nil disables activation while leaving the history
-	// readable.
+	// readable. It returns an *ActivateRefusal for a commit that changes
+	// more than the programs (a tag file, the manifest): activation applies
+	// logic only, so it refuses such a commit whole.
 	SourcesAt func(sha string) (map[string]string, error)
+
+	// RefreshHistory, when set, reads History again: an activation of a
+	// commit History does not hold calls it, then looks once more, so a
+	// commit made after the first read is found. History then returns the
+	// refreshed history.
+	RefreshHistory func()
 
 	// IO, when set, serves the live I/O configuration routes (/api/io*,
 	// ioconfig.go) and puts the config block (what runs against the
@@ -694,6 +702,7 @@ type Server struct {
 	historian   string
 	historyFn   func() *ProgramHistory
 	sourcesAt   func(sha string) (map[string]string, error)
+	refreshHist func()
 	paramWB     *ParamWriteBack // parameter write-back (#718); nil: off
 	push        *pushService    // Web Push subscriptions (push.go); nil: off
 	notes       *notes.Store    // operator notes, standing alone (notes.go)
@@ -890,6 +899,7 @@ func newServer(rt *runtime.Runtime, opts ...Options) *Server {
 		s.historian = opts[0].HistorianURL
 		s.historyFn = opts[0].History
 		s.sourcesAt = opts[0].SourcesAt
+		s.refreshHist = opts[0].RefreshHistory
 		s.io = opts[0].IO
 		s.paramWB = opts[0].ParamWriteBack
 		s.params = opts[0].Params

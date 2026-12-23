@@ -127,8 +127,38 @@ commit.
 
 ## What activation cannot do
 
-Time travel covers **logic only**. The cold plane (tasks, tags, drivers,
-retain and redundancy wiring) is left as the running manifest booted it. A commit that changed topology (added a task, renamed one) is refused
-with a `409` naming the difference: deploy that commit's image instead.
+Time travel covers **logic only**: the task programs, and the libraries
+(the `.st`, `.ld` and `.fbd` files in the project root and under `lib/`).
+Everything else (the manifest with its tasks, scan rates and server
+settings, tag files, alarms, drivers, devices, wiring, the I/O list, the
+plant, mimics and scenes, the HMI) is left as the running manifest booted
+it. So a commit that changes any other file is **refused whole**, with a
+`409` that names each file (`activate/not-logic`): applied, its programs
+would run against tags, alarms and drivers it does not expect. Deploy that
+commit's image instead. Docs (`*.md`) are passed over, and so are the
+files naut writes in a project itself: the audit journal, the retained
+values (`retain.file`) and an OPC UA certificate store.
+
+The comparison is with what the controller **booted from**: for a built
+controller, the commit it was built from; under `naut run`, the checkout as
+it was at start (the files git tracks, and untracked ones it does not
+ignore). Editing the working tree afterwards changes nothing. A controller
+built from a tree with uncommitted changes is compared with its archive
+over that commit, so a file the build picked up that no commit has refuses
+too.
+
+Also refused:
+
+- **While a live I/O change is in effect** (`activate/io-live`): a device
+  or driver applied over [`/api/io`](/guides/http-api/#live-io-configuration),
+  or kept from before a restart, so what runs is no commit's I/O. Revert it,
+  or deploy.
+- **A commit whose tasks differ** (`activate/topology`): it adds, renames or
+  drops a task.
+- **A program that reads a tag that does not exist** (`422`): a name it
+  reads before writing it that no tag file declares, the store does not
+  hold, and no other program writes. It would fault every scan with
+  `undefined tag`. A hand edit (`PUT /api/program`) is refused the same way.
+
 That's the same two-plane rule online edits follow — logic changes live,
 infrastructure ships through [CD](/guides/deployment/).

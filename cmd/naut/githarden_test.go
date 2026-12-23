@@ -269,6 +269,8 @@ func TestOtherGitCallsRunNothingTheRepositoryNames(t *testing.T) {
 		"migrate, tracked": func() { gitTracked(dir) },
 		"build history":    func() { captureHistory(dir) },
 		"live history":     func() { loadHistory(os.DirFS(dir), dir)() },
+		"boot tree":        func() { checkoutBootTree(os.DirFS(dir), dir, "") },
+		"history re-read":  func() { p := newProgHistory(os.DirFS(dir), dir, ""); p.head = "moved"; p.loaded = true; p.refresh() },
 	}
 	_ = exec.Command("git", "-C", dir, "ls-files").Run()
 	if ran() == "" {
@@ -280,7 +282,9 @@ func TestOtherGitCallsRunNothingTheRepositoryNames(t *testing.T) {
 			t.Errorf("%s ran the planted command:\n%s", name, got)
 		}
 	}
-	if !inGitWorktree(dir) || gitHead(dir) == "" || gitDescribe(dir) == "" || gitClean(dir) != nil || !gitTracked(dir)["modbus.yaml"] {
+	boot, _, booted := checkoutBootTree(os.DirFS(dir), dir, "")
+	if !inGitWorktree(dir) || gitHead(dir) == "" || gitDescribe(dir) == "" || gitClean(dir) != nil || !gitTracked(dir)["modbus.yaml"] ||
+		!booted || boot.files["modbus.yaml"] == "" {
 		t.Error("a call no longer answers")
 	}
 }

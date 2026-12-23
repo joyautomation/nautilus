@@ -1217,7 +1217,7 @@ it would be (its `resets` and `instanceResets`, or its refusal), with
 | `403` | `online-edits` is off | `{"error":"online edits are disabled on this controller (set server.online-edits: true in nautilus.yaml)"}` |
 | `404` | No such task or POU | `{"error":"no task named nope"}` |
 | `409` | `baseHash` is not the running hash | `{"error":"controller program changed since your base — refresh and re-apply","hash":"b983f85adadc","task":"main"}` |
-| `422` | The source does not compile, or breaks a global instance's rules (another program calls it, or binds it as the block it runs now); the old program keeps running | `{"error":"line 2: unexpected token \";\""}` |
+| `422` | The source does not compile, breaks a global instance's rules (another program calls it, or binds it as the block it runs now), or reads a name before writing it that is no tag of this controller (it would fault every scan with `undefined tag`; a new tag comes with its tag file, by a deploy); the old program keeps running | `{"error":"line 2: unexpected token \";\""}` |
 | `503` | A planned switchover is under way | |
 | `401`, `403` | Authorization | |
 
@@ -1275,11 +1275,28 @@ may carry `resets`, and the response `instanceResets` (as a `PUT`'s).
 | `200` | Every program swapped | |
 | `400` | No `sha` | `{"error":"body must be {\"sha\": \"\u003ccommit\u003e\"}"}` |
 | `403` | `online-edits` is off | |
-| `404` | No such commit in the history | `{"error":"no commit 0000000 in this controller's history"}` |
-| `409` | The commit's sources cannot be rebuilt, or its tasks differ from the running ones | |
-| `422` | A program at that commit does not compile, or the programs together break a global instance's rules; nothing was swapped | |
+| `404` | No such commit in the history, read again first (see below) | `{"error":"no commit 0000000 in this controller's history"}` |
+| `409` | The commit changes more than the programs, a live I/O change is in effect, its tasks differ from the running ones, or its sources cannot be rebuilt; nothing was swapped | see below |
+| `422` | A program at that commit does not compile, reads a name that is no tag of this controller, or the programs together break a global instance's rules; nothing was swapped | |
 | `503` | The server cannot rebuild sources from history (`naut run` and built controllers always can; an embedded Go server may not), or a planned switchover is under way | |
 | `401`, `403` | Authorization | |
+
+Activation applies **logic only**: a commit that changes any file other
+than a program or a library, against what the controller booted from, is
+refused whole. The `409` carries a stable `id` (see
+[machine-readable output](/guides/machine-output/#post-apiprogramactivate-refusals))
+and, for `activate/not-logic`, the files:
+
+```json
+{"error":"commit 747473c changes more than the programs: tags/plant.yaml (changed); activation applies logic only, so deploy that commit instead",
+ "id":"activate/not-logic","sha":"747473c656725a3891b80c1f90548f0668d2d4c3","short":"747473c",
+ "files":[{"path":"tags/plant.yaml","change":"changed"}]}
+```
+
+Under `naut run` in a git checkout, a sha the history does not hold makes
+the controller read the history again (when `HEAD` moved since the last
+read), so a commit made after the first read activates. `built` still
+names the commit the controller booted from.
 
 ## Live I/O configuration
 

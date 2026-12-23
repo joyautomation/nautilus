@@ -16,6 +16,9 @@
 package vcs
 
 import (
+	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"testing/fstest"
@@ -66,6 +69,7 @@ func Capture(dir string, depth int) (*server.ProgramHistory, error) {
 		h.BuiltDirty = true
 	}
 
+	skipped := map[string]bool{} // blob ids whose content is not kept
 	log, err := git("log", "-n", fmt.Sprint(depth),
 		"--format=%H%x00%h%x00%an%x00%aI%x00%s", "--", ".")
 	if err != nil {
@@ -107,17 +111,21 @@ func Capture(dir string, depth int) (*server.ProgramHistory, error) {
 				continue
 			}
 			id := f[2]
-			if _, have := h.Blobs[id]; !have {
+			// A file too big or not text keeps its id with no content:
+			// the snapshot cannot rebuild it, but an activation still sees
+			// that it changed.
+			c.Files[path] = id
+			if _, have := h.Blobs[id]; !have && !skipped[id] {
 				content, err := git("cat-file", "blob", id)
 				if err != nil {
 					return nil, err
 				}
 				if len(content) > maxBlob || !utf8.ValidString(content) {
+					skipped[id] = true
 					continue
 				}
 				h.Blobs[id] = content
 			}
-			c.Files[path] = id
 		}
 		h.Commits = append(h.Commits, c)
 	}
@@ -160,3 +168,25 @@ func SnapshotFS(h *server.ProgramHistory, sha string) (fstest.MapFS, bool) {
 	}
 	return fsys, true
 }
+
+// BlobID is the id git gives data as a blob: like gives the length of an id
+// of the repository's object format (40 hex digits for SHA-1, 64 for
+// SHA-256), so a file read from disk or an archive compares with the ids a
+// history holds.
+func BlobID(data []byte, like string) string {
+	head := fmt.Sprintf("blob %d\x00", len(data))
+	if len(like) == 64 {
+		h := sha256.New()
+		h.Write([]byte(head))
+		h.Write(data)
+		return hex.EncodeToString(h.Sum(nil))
+	}
+	h := sha1.New()
+	h.Write([]byte(head))
+	h.Write(data)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// Captured reports whether Capture keeps path in a commit's files: what a
+// baseline compared with a commit must leave out too.
+func Captured(path string) bool { return !skipPath(path) }
