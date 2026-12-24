@@ -373,7 +373,11 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 				rep.add(kind, name, "SAME", rec.Asides[name]...)
 				next.carry(rec, name)
 			case len(added) > 0 && !asked[name]:
-				rep.add(kind, name, "STOPPED", append(append([]string{"changed on the controller since the last deploy, by what this file cannot hold"}, added...), "take the tag out in Studio 5000 or give it another type and pull again, or take the controller's file whole with --take "+name)...)
+				out := "--take " + name + " leaves the tag there and this file as it is, and later pulls say it"
+				if isMerged {
+					out = "take the controller's file whole with --take " + name + ", which replaces its comments and rung names"
+				}
+				rep.add(kind, name, "STOPPED", append(append([]string{"changed on the controller since the last deploy, by what this file cannot hold"}, added...), "take the tag out in Studio 5000 or give it another type and pull again, or "+out)...)
 			case same:
 				rep.add(kind, name, "KEPT", "changed in the project only; the controller's is as at the last deploy")
 				next.carry(rec, name)
@@ -384,6 +388,9 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 			case !isMerged && agree().file(name, p.RoutineResults):
 				rep.add(kind, name, "SAME", append([]string{"both sides hold the change"}, agree().asides(name, p.RoutineResults)...)...)
 				next.settle(name, ctl, sumIf(cur, rerr), agree().asides(name, p.RoutineResults))
+				if len(added) > 0 {
+					delete(asked, name) // it took the tag into the record
+				}
 			case mine:
 				rep.add(kind, name, "STOPPED", "changed on both sides since the last deploy: put the controller's change in the project by hand and pull again")
 			case rerr != nil:
@@ -397,7 +404,7 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 				}
 				rep.add(kind, name, "STOPPED", "changed on the controller only, but this file is the project's own text, and the change could not be put into it: "+why, "put the change in by hand and pull again, or take the controller's file whole with --take "+name+", which replaces its comments and rung names")
 			default:
-				rep.add(kind, name, "TAKEN", "changed on the controller only")
+				rep.add(kind, name, "TAKEN", append([]string{"changed on the controller only"}, agree().asides(name, p.RoutineResults)...)...)
 				take = append(take, name)
 				delete(asked, name)
 			}

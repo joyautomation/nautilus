@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -288,10 +289,29 @@ func TestLogixPullProgramTagAdded(t *testing.T) {
 	}
 	// It does not hide behind a rung that changed too.
 	h.f.controllerL5X = strings.Replace(h.f.controllerL5X, stepRung, "XIC(Done)MOVE(2,Step)", 1)
-	if p, code := h.pull(); code != exitPullStopped || !strings.Contains(p.details("Fill.ld"), "AddedInStudio") {
+	if p, code := h.pull(); code != exitPullStopped || !strings.Contains(p.details("Fill.ld"), "AddedInStudio") || !strings.Contains(p.details("Fill.ld"), "file whole with --take") {
 		t.Fatalf("with a rung: exit %d\n%s", code, said(p))
 	}
+	whole := *h
+	whole.dir = t.TempDir()
+	if err := os.CopyFS(whole.dir, os.DirFS(h.dir)); err != nil {
+		t.Fatal(err)
+	}
+	if p, code := whole.pull("--take", "Fill.ld"); code != 0 || p.verdict("Fill.ld") != "TAKEN" || !strings.Contains(p.details("Fill.ld"), "AddedInStudio") || !strings.Contains(whole.read("Fill.ld"), "Step := 2") {
+		t.Fatalf("with a rung, --take: exit %d\n%s", code, said(p))
+	}
 	h.f.controllerL5X = addTag(t, built, "LINT")
+	// --take is a way out: the file is as it was, and the tag stays in sight.
+	taken := *h
+	taken.dir = t.TempDir()
+	if err := os.CopyFS(taken.dir, os.DirFS(h.dir)); err != nil {
+		t.Fatal(err)
+	}
+	for i, args := range [][]string{{"--take", "Fill.ld"}, nil, nil} {
+		if p, code := taken.pull(args...); code != 0 || p.verdict("Fill.ld") != "SAME" || !strings.Contains(p.details("Fill.ld"), "AddedInStudio") || taken.read("Fill.ld") != handLadder {
+			t.Fatalf("pull %d, %v: exit %d\n%s", i, args, code, said(p))
+		}
+	}
 	newDeployRecord(h.dir).settle(&deploy.Report{Same: true, Held: []byte(h.f.controllerL5X)}, nil)
 	for range 2 {
 		if p, code := h.pull(); code != 0 || p.verdict("Fill.ld") != "SAME" || !strings.Contains(p.details("Fill.ld"), "AddedInStudio") {

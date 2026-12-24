@@ -220,6 +220,9 @@ take the controller's version of the whole file, which replaces your comments an
 naut logix pull --project plant --take Fill.ld
 ```
 
+For a tag nautilus cannot write, `--take` is enough: when the rungs are the same on
+both sides your file stays as it is, and every later pull names the tag.
+
 A timer's or counter's preset that no project file states (its `PT` is a tag,
 say) is a warning when it changed since the last download, because no file can take it.
 
