@@ -72,6 +72,24 @@ func TestCheckJSONComplete(t *testing.T) {
 	}
 }
 
+// With -m, the manifest named and one beside it are the same project.
+func TestCheckJSONCompleteNamedManifest(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		"beside nautilus.yaml": {"nautilus.yaml": completeManifest, "sim.yaml": completeManifest, "main.st": completeST},
+		"in a directory":       {"cfg/sim.yaml": completeManifest, "main.st": completeST},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := "sim.yaml"
+			if files["cfg/sim.yaml"] != "" {
+				m = "cfg/sim.yaml"
+			}
+			if r := completeReport(t, files, []string{"-m", m}); !r.Complete {
+				t.Errorf("complete = false: %+v", r.Diagnostics)
+			}
+		})
+	}
+}
+
 // Every way the check can end without having looked at everything. want is
 // the finding that shows the case took the path it names.
 func TestCheckJSONIncomplete(t *testing.T) {
@@ -112,6 +130,17 @@ func TestCheckJSONIncomplete(t *testing.T) {
 		"logix hardware unreadable": {
 			files: project("target:\n  logix:\n    processor: 1769-L16ER-BB1B\n    revision: \"38.11\"\n    hardware: hw.L5X\n"),
 			want:  writer.HardwareRule},
+		"logix definitions unreadable": {
+			files: project("target:\n  logix:\n    processor: 1769-L16ER-BB1B\n    revision: \"38.11\"\n    definitions: { file: defs.L5X, sha256: \"00\" }\n"),
+			want:  writer.DefinitionsRule},
+		"-m, a project below": {
+			files: map[string]string{"prod.yaml": completeManifest, "main.st": completeST,
+				"sub/prod.yaml": completeManifest, "sub/main.st": completeST},
+			args: []string{"-m", "prod.yaml"}},
+		"-m, a project below under the usual name": {
+			files: map[string]string{"prod.yaml": completeManifest, "main.st": completeST,
+				"sub/nautilus.yaml": completeManifest, "sub/main.st": completeST},
+			args: []string{"-m", "prod.yaml"}},
 		"siemens writer input": {
 			files: map[string]string{"nautilus.yaml": goodSiemensManifest + checkPumpWiring, "types.st": checkPumpTypes,
 				"main.st": "PROGRAM main\nVAR r : BOOL; END_VAR\nr := P101.Running;\nEND_PROGRAM\n"},

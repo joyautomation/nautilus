@@ -153,6 +153,7 @@ func runCheckBody(args []string) int {
 	defer func() { chk.files = len(files) }()
 	var manifestDirs []string // every directory holding a manifest: the named-files rule runs on each
 	var deviceDirs []string   // directories that may have virtual devices: a virtual-devices.yaml or a nautilus.yaml
+	var walked []string       // every manifest the walk sees, for "complete"
 	for _, p := range paths {
 		info, err := os.Stat(p)
 		if err != nil {
@@ -180,6 +181,9 @@ func runCheckBody(args []string) int {
 			}
 			if d.Name() == project.ManifestName && *manifest == "" {
 				manifestDirs = appendDeviceDir(manifestDirs, filepath.Dir(path))
+			}
+			if d.Name() == project.ManifestName || d.Name() == filepath.Base(manifestLabel(*manifest)) {
+				walked = append(walked, path)
 			}
 			if d.Name() == virtdev.FileName || d.Name() == project.ManifestName || (*manifest != "" && d.Name() == filepath.Base(*manifest)) {
 				deviceDirs = appendDeviceDir(deviceDirs, filepath.Dir(path))
@@ -309,7 +313,7 @@ func runCheckBody(args []string) int {
 		files = kept
 	}
 
-	chk.manifests = manifestDirs
+	chk.manifests = manifestsInScope(manifestDirs, walked, *manifest)
 	if len(files) == 0 {
 		if plantBad > 0 || namedBad > 0 {
 			say("naut check: 0 file(s), %d with errors\n", plantBad+namedBad)
@@ -916,17 +920,19 @@ func logixAliasDiags(dir string, loc manifestLoc, m *project.Manifest) []Diag {
 // table. A diagnostic with no line (a task, a block name) is reported
 // against the manifest. Returns the number of errors.
 func checkSiemensTarget(dir, manifestName, manifestFile string) int {
-	in, err := siemensWriterInput(dir, manifestName)
-	if err != nil {
-		emit(Diag{File: manifestFile, Sev: sevError, Implicit: true, Prefix: "siemens target: ", ID: "siemens/input", Msg: err.Error()})
+	// Either failure means the writer's rules did not run.
+	fail := func(d Diag) int {
+		emit(d)
 		chk.stopped()
 		return 1
 	}
+	in, err := siemensWriterInput(dir, manifestName)
+	if err != nil {
+		return fail(Diag{File: manifestFile, Sev: sevError, Implicit: true, Prefix: "siemens target: ", ID: "siemens/input", Msg: err.Error()})
+	}
 	out, diags, err := swriter.Write(in)
 	if err != nil {
-		emit(Diag{File: manifestFile, Sev: sevError, Implicit: true, Prefix: "siemens target: ", ID: "siemens/write", Msg: err.Error()})
-		chk.stopped()
-		return 1
+		return fail(Diag{File: manifestFile, Sev: sevError, Implicit: true, Prefix: "siemens target: ", ID: "siemens/write", Msg: err.Error()})
 	}
 	report := func(d swriter.Diag) {
 		where := d.Path
@@ -1861,6 +1867,24 @@ func manifestDir(paths []string, manifestName string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// manifestsInScope is the directories whose manifest a complete check has
+// cross-checked: manifestDirs, and the directory of every other manifest the
+// walk saw. With -m those include manifests manifestDirs leaves out: a
+// nested project's, under either name.
+func manifestsInScope(manifestDirs, walked []string, manifestName string) []string {
+	named := map[string]bool{}
+	for _, dir := range manifestDirs {
+		named[filepath.Join(dir, filepath.FromSlash(manifestLabel(manifestName)))] = true
+	}
+	out := slices.Clone(manifestDirs)
+	for _, file := range walked {
+		if !named[filepath.Clean(file)] {
+			out = appendDeviceDir(out, filepath.Dir(file))
+		}
+	}
+	return out
 }
 
 func manifestLabel(manifestName string) string {

@@ -82,13 +82,16 @@ It is `false` when:
 - the project stops loading or composing (`manifest/load`, `tags/invalid`,
   `alarms/invalid` and the like);
 - one set of rules cannot run while the others do: the Siemens writer cannot
-  read the project, `target.logix.hardware` does not read, or the requirements
-  file does not read or has the wrong shape;
+  read the project, `target.logix.hardware` or `target.logix.definitions` does
+  not read, or the requirements file does not read or has the wrong shape;
 - there is a manifest in scope that was not cross-checked. `naut check` checks
   one project: the first directory given that holds a manifest. A second
   project, named or found below, has its files compiled but not its manifest
   checked;
 - `--sim-only` refuses the tree before reading it.
+
+Sources under `.git`, `node_modules` and `vendor` that no manifest names are not
+part of what is asked: `naut check` does not walk them.
 
 A directory with no sources and no manifest is `true`: there was nothing to
 look at. Naming files (`naut check main.st`) asks about those files only, so
