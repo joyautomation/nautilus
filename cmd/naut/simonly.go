@@ -14,13 +14,13 @@ import (
 	"github.com/joyautomation/nautilus/internal/vcs"
 )
 
-// lateSimOnly finds --sim-only, and --state-dir that goes with it, among the
+// lateSimOnly finds --sim-only, and the flags that go with it, among the
 // arguments after the first path, where the flag package no longer reads
 // flags. Left alone it would be a path at best and nothing at worst, and the
 // person would believe they had what it promises.
 func lateSimOnly(args []string) string {
 	for _, a := range args {
-		if name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "="); strings.HasPrefix(a, "-") && (name == "sim-only" || name == "state-dir") {
+		if name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "="); strings.HasPrefix(a, "-") && (name == "sim-only" || name == "state-dir" || name == "sim-drivers") {
 			return a
 		}
 	}

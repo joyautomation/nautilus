@@ -93,7 +93,11 @@ func runCheckBody(args []string) int {
 		return 2
 	}
 	if late := lateSimOnly(fset.Args()); late != "" {
-		fprintf(os.Stderr, "naut check: %s after the path has no effect: write it before (naut check --sim-only DIR)\n", late)
+		if strings.Contains(late, "sim-only") {
+			fprintf(os.Stderr, "naut check: %s after the path has no effect: write it before (naut check --sim-only DIR)\n", late)
+		} else {
+			fprintf(os.Stderr, "naut check: %s is a flag of naut run, not of naut check\n", late)
+		}
 		return 2
 	}
 	renderScreens = *render

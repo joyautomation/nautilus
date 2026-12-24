@@ -243,7 +243,7 @@ info each, and in the JSON:
 | `off` | The key has no effect. |
 | `state-dir` | The path is not used. Only the person who starts naut says where this is kept; a check keeps nothing. |
 | `simulated` | A simulated driver takes the driver's place. Its inputs hold their `init:` values. |
-| `offline` | The channel reaches no peer: `READ` and `WRITE` report `STATUS` -2. |
+| `offline` | The channel reaches no peer: `READ` and `WRITE` report `STATUS` -2. For a driver, only from `naut run` with [`--sim-drivers=offline`](#running-a-project-you-do-not-trust): it is not connected. |
 
 A manifest key or a driver type that naut has no decision for is an error when a
 project uses it (`sim/undecided-key`, `sim/undecided-driver`), not a guess.
@@ -261,7 +261,7 @@ it also sets no limit on time or memory.
 
 ### Running a project you do not trust
 
-`naut run --sim-only [--state-dir STATE] DIR` starts the controller under the same
+`naut run --sim-only [--state-dir STATE] [--sim-drivers=offline] DIR` starts the controller under the same
 rules: the project is looked at first, nothing is started when a link leads out of
 it, and everything in the section above holds for as long as it runs. A file that
 naut reads later, such as a page it serves, is judged when it is read, so a link
@@ -284,6 +284,22 @@ What a controller that stays up adds:
   online, and the next start runs that one in place of the project's file until the
   edit is rolled back. When other users of the machine have access to a directory
   you named, naut says so.
+- **You say whether the devices answer.** By default each simulated driver does: its
+  inputs hold their `init:` values with good quality, and its `__Online` tags read TRUE. With
+  `--sim-drivers=offline` it was never reached, as in a plain run with no network, so you see
+  what the program does then: `__Online` (and a `siemens` driver's `__Run`) reads FALSE, the
+  driver's other inputs and its outputs have the quality `notConnected`, what the program
+  writes goes nowhere, and `GET /api/drivers` has a row for each driver with the state
+  `offline`. It differs from a plain run in what only the driver's own manifest could say,
+  because naut does not read that here. Every input and output that no `runtime` or
+  `replay` driver has counts as one of the driver's, also one that no driver delivers. An
+  output reads `notConnected` for every kind, where some real drivers report on inputs only. An
+  input reads its `init:` (or zero) for every kind, where a plain run stops the scan with a
+  fault for one that a `plcnext` or `optommp` driver has not delivered. A connection tag that the
+  manifest gives a name not ending in `__Online` reads its `init:` too, and any input whose name
+  ends in `__Outages`, `__WatchdogTrips`, `__LastPollMs` or `__LastBirthMs` counts as the driver's
+  own counter and reads 0. `memory`, `runtime` and
+  `replay` drivers run as they are.
 - **What is read outside `DIR` is yours or naut's own**: the state directory, the
   certificate and key of `NAUTILUS_TLS_CERT` and `NAUTILUS_TLS_KEY`, and the HMI
   packages that come with naut. Naut unpacks those once to `nautilus/hmi-packs` in

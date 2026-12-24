@@ -26,6 +26,15 @@ import (
 // the retained values, the audit journal, the users, the notes. "" outside it.
 var simStateDir string
 
+// simDrivers is --sim-drivers: whether the replaced drivers answer
+// (simDriversOnline, the default) or were never reached.
+var simDrivers = simDriversOnline
+
+const (
+	simDriversOnline  = "online"
+	simDriversOffline = "offline"
+)
+
 // enterSimRun is naut run's --sim-only and --state-dir, once the flags are
 // read and before anything of the project is. ok is false when the run ends
 // here, with the exit code to end it with; else done is called at the end.
@@ -187,9 +196,14 @@ func runEnv(name string) string {
 // simProject points a loaded project's state at the state directory, also what
 // it has no key for, since the defaults are the working directory and the
 // user's home. It says what does something else than the project asks for.
-func simProject(proj *project.Project, stderr io.Writer) {
+func simProject(proj *project.Project, stderr io.Writer) error {
 	if !project.SimOnly() {
-		return
+		return nil
+	}
+	if simDrivers == simDriversOffline {
+		if err := proj.SimDriversOffline(); err != nil {
+			return err
+		}
 	}
 	proj.AuthStateDir = simStateDir
 	a := project.AuditConfig{}
@@ -201,6 +215,7 @@ func simProject(proj *project.Project, stderr io.Writer) {
 	for _, r := range proj.SimReplaced {
 		fprintln(stderr, "sim-only:", r)
 	}
+	return nil
 }
 
 // simAuth is withAuth in sim-only. The project chooses its service tokens'
@@ -329,6 +344,9 @@ func simBanner(addr string, up bool) []string {
 		return nil
 	}
 	s := "sim-only: simulated I/O, nothing real is reached"
+	if simDrivers == simDriversOffline {
+		s = "sim-only: drivers not connected, nothing real is reached"
+	}
 	if up && !loopbackListen(addr) {
 		s += "; other machines can reach this one at " + addr
 	}

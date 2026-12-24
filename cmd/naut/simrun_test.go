@@ -319,6 +319,56 @@ drivers:
 	}
 }
 
+// --sim-drivers=offline is what a reviewer sees of lost devices: in the tags,
+// the alarms, the driver rows, the banner and on stderr. Without it the same
+// project's devices answer.
+func TestSimRunDriversOffline(t *testing.T) {
+	proj := filepath.Join(t.TempDir(), "proj")
+	simTree(t, proj, map[string]string{
+		"p.st": "PROGRAM P\nVAR_EXTERNAL a__Online, Lost : BOOL; END_VAR\nLost := NOT a__Online;\nEND_PROGRAM\n",
+		"nautilus.yaml": simYAML + `  - {name: a__Online, role: input, type: BOOL}
+  - {name: Lost, role: state, type: BOOL, init: false}
+alarms: {defs: [{id: lost, tag: Lost, name: Comms lost}]}
+driver: {type: eip, name: a, host: 192.0.2.77}
+`,
+	})
+	for _, mode := range []string{"", "online", "offline"} {
+		args := []string{"--sim-only", "--sim-drivers=" + mode, proj}
+		if mode == "" {
+			args = slices.Delete(args, 1, 2)
+		}
+		p := nautRun(t, proj, nil, args...)
+		p.scanned()
+		_, _, state := p.do("GET", "/api/state", "", "")
+		_, _, rows := p.do("GET", "/api/drivers", "", "")
+		off, alarms := mode == "offline", ""
+		for range 100 { // the alarms follow the scan
+			if _, _, alarms = p.do("GET", "/api/alarms", "", ""); !off || strings.Contains(alarms, `"cond":true`) {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		p.stop()
+		for what, c := range map[string]struct{ in, want string }{
+			"the companion": {state, `"a__Online":false`},
+			"the logic":     {state, `"Lost":true`},
+			"an input":      {state, `"Level":"notConnected"`},
+			"an output":     {state, `"Pump":"notConnected"`},
+			"the row":       {rows, `"kind":"ethernet-ip","name":"a","detail":"","state":"offline","message":"not connected: sim-only"`},
+			"the alarm":     {alarms, `"cond":true`},
+			"the banner":    {p.banner, "drivers not connected"},
+			"stderr":        {p.stderr(), `driver "a" (eip) is not connected`},
+		} {
+			if strings.Contains(c.in, c.want) != off {
+				t.Errorf("mode %q: %s: %s\nhas %s: %v", mode, what, c.in, c.want, !off)
+			}
+		}
+		if strings.Contains(state+rows+alarms+p.stderr(), "192.0.2.77") {
+			t.Errorf("mode %q: the driver's address is shown", mode)
+		}
+	}
+}
+
 func mustJSON(v any) []byte {
 	b, err := json.Marshal(v)
 	if err != nil {

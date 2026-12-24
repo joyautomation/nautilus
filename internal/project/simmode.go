@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -16,6 +17,8 @@ import (
 
 	"github.com/joyautomation/nautilus/internal/stproject"
 	nio "github.com/joyautomation/nautilus/io"
+	"github.com/joyautomation/nautilus/runtime"
+	"github.com/joyautomation/nautilus/server"
 )
 
 // Sim-only, acted on: simonly.go has the decisions, this file applies them.
@@ -70,7 +73,7 @@ const (
 	SimActionOff       = "off"       // the key has no effect
 	SimActionState     = "state-dir" // kept where the person who starts naut says
 	SimActionSimulated = "simulated" // a simulated driver takes its place
-	SimActionOffline   = "offline"   // the channel reaches no peer
+	SimActionOffline   = "offline"   // the channel reaches no peer, the driver no device
 )
 
 // String says it for a person.
@@ -79,6 +82,9 @@ func (r SimReplaced) String() string {
 	case SimActionSimulated:
 		return fmt.Sprintf("driver %q (%s) is simulated: its inputs hold their init: values and its __Online tags read TRUE; its own settings are not checked here", r.Name, r.Type)
 	case SimActionOffline:
+		if r.Key == "drivers" {
+			return fmt.Sprintf("driver %q (%s) is not connected: its inputs hold their init: values and read as not connected, and its __Online tags read FALSE; its own settings are not checked here", r.Name, r.Type)
+		}
 		return fmt.Sprintf("channel %q (%s) reaches no peer: its READ and WRITE blocks report STATUS -2", r.Name, r.Type)
 	case SimActionState:
 		return r.Key + ": the path is not used: naut keeps this only where the person who starts it says"
@@ -523,6 +529,118 @@ func simBuildDriver(d DriverConfig) (drv nio.Driver, handled bool, err error) {
 		return nil, false, nil
 	}
 	return newSimulated(d), true, nil
+}
+
+// simOffline is what stands in for the simulated drivers of a project whose
+// person wants them not connected (SimDriversOffline): one driver that never
+// reached its devices. It delivers the companions a real one owns, and says of
+// every other tag that nothing has arrived. What the program writes goes
+// nowhere: there is no device to read it back from.
+type simOffline struct {
+	in  []string
+	own nio.Values
+	q   map[string]nio.Quality
+}
+
+func (d *simOffline) ReadInputs() (nio.Values, error) { return maps.Clone(d.own), nil }
+func (d *simOffline) WriteOutputs(nio.Values) error   { return nil }
+func (d *simOffline) Quality() map[string]nio.Quality { return d.q }
+func (d *simOffline) InputNames() []string            { return d.in }
+
+// simOfflineBeside is simOffline in a set that has others too, as
+// simulatedBeside is simulated.
+type simOfflineBeside struct {
+	*simOffline
+	outputs []string
+}
+
+func (d *simOfflineBeside) OutputNames() []string { return d.outputs }
+
+// simOwn is what a driver that never reached its device delivers of itself,
+// by the end of a companion's name. The driver's own manifest can give one
+// another name, and nobody reads that here: such a tag is an input like any.
+var simOwn = map[string]any{
+	"__Online":        false,
+	"__Outages":       int64(0),
+	"__WatchdogTrips": int64(0),
+	"__LastPollMs":    int64(0),
+	"__LastBirthMs":   int64(0),
+}
+
+// SimDriversOffline turns a loaded project's simulated drivers over, from
+// devices that answer to devices that were never reached. It is for the person
+// who starts naut to choose, and nothing in the project can.
+func (p *Project) SimDriversOffline() error {
+	d := &simOffline{own: nio.Values{}, q: map[string]nio.Quality{}}
+	running := map[string]bool{}
+	// The first one stands in for them all: oneSimulated and simulateDrivers
+	// give it every input that no other driver has, so its inputs are all there are.
+	var sim *simulated
+	for _, n := range p.drivers {
+		if s, ok := n.Driver.(*simulated); ok {
+			if sim == nil {
+				sim = s
+			}
+			for _, r := range s.running {
+				running[r] = true
+			}
+		}
+	}
+	if sim == nil {
+		return nil
+	}
+	d.in = sim.inputs
+	for _, name := range d.in {
+		if running[name] {
+			d.own[name] = false
+		} else if v, ok := simOwn[name[max(strings.LastIndex(name, "__"), 0):]]; ok {
+			d.own[name] = v
+		} else {
+			d.q[name] = nio.NotConnected
+		}
+	}
+	if multi, ok := p.Runtime.Driver.(*nio.Multi); ok {
+		for _, c := range multi.Children() {
+			if b, ok := c.Driver.(*simulatedBeside); ok {
+				for _, name := range b.outputs {
+					d.q[name] = nio.NotConnected
+				}
+				if _, err := multi.Replace(c.Name, &simOfflineBeside{d, b.outputs}); err != nil {
+					return err
+				}
+			}
+		}
+	} else {
+		for _, def := range p.Runtime.Tags {
+			if def.Role == runtime.RoleOutput {
+				d.q[def.Name] = nio.NotConnected
+			}
+		}
+		p.Runtime.Driver = d
+	}
+	for i, r := range p.SimReplaced {
+		if r.Key == "drivers" {
+			p.SimReplaced[i].Action = SimActionOffline
+		}
+	}
+	return nil
+}
+
+// simOfflineRows is a status row for each driver SimDriversOffline turned over.
+// It has the kind and the name, and nothing of the driver's own settings.
+func simOfflineRows(list []SimReplaced) []func() server.DriverStatus {
+	var out []func() server.DriverStatus
+	for _, r := range list {
+		if r.Key != "drivers" || r.Action != SimActionOffline {
+			continue
+		}
+		s := server.DriverStatus{Kind: r.Type, Name: r.Name, State: "offline", Message: "not connected: sim-only"}
+		if s.Kind == "eip" {
+			s.Kind = "ethernet-ip" // as eipStatus has it
+		}
+		out = append(out, func() server.DriverStatus { return s })
+	}
+	return out
 }
 
 // errSimLiveIO: a live I/O change reads the manifest's drivers anew, as they

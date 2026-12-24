@@ -41,6 +41,7 @@ func (p *Project) DriverStatus(node *sparkplug.Node, opc *opcuaserver.Server) fu
 			return s
 		}
 	}
+	rows = append(rows, simOfflineRows(p.SimReplaced)...)
 	if len(rows) == 0 && node == nil && opc == nil {
 		return nil
 	}
