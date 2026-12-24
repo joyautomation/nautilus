@@ -293,6 +293,13 @@ func heldPresets(presets []writer.CodeValue, after *l5x.File) map[string]string 
 	return out
 }
 
+// HeldPresets is what a one-routine project's base holds once its program
+// is the controller's own (a pull): of the project's code values, each
+// preset the controller holds at the project's value.
+func HeldPresets(code []writer.CodeValue, have *l5x.File) map[string]string {
+	return heldPresets(presetsOf(code), have)
+}
+
 // presetsOf is the presets among a project's code values.
 func presetsOf(code []writer.CodeValue) []writer.CodeValue {
 	var out []writer.CodeValue

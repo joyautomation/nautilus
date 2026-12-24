@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing/fstest"
@@ -22,6 +23,7 @@ import (
 	"github.com/joyautomation/nautilus/logix/diff"
 	"github.com/joyautomation/nautilus/logix/importer"
 	"github.com/joyautomation/nautilus/logix/logixd"
+	"github.com/joyautomation/nautilus/logix/writer"
 )
 
 // pullRecordName is the file beside nautilus.yaml that says what the
@@ -404,8 +406,18 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, uf *l5x.File, 
 	// logix-base.json takes each routine pulled, as base --accept does. It
 	// holds fingerprints of routines, block settings and the names of what
 	// the controller had; it keeps no text of tags, types or Add-On
-	// Instructions, so those need nothing more than the files.
-	if b, err := deploy.ReadBase(dir); err == nil && b != nil && len(take) > 0 {
+	// Instructions, so those need nothing more than the files. A project of
+	// one routine records none: its base holds presets only.
+	if b, err := deploy.ReadBase(dir); err == nil && b != nil && len(take) > 0 && !recordsPrograms(dir) {
+		wrote, perr := pullPresets(dir, b, uf, take)
+		if perr != nil {
+			// The next edit of a preset is then refused, never sent.
+			rep.Warnings = append(rep.Warnings, fmt.Sprintf("%s is not updated with the presets pulled: %v", deploy.BaseName, perr))
+		}
+		if wrote {
+			rep.Written = append(rep.Written, deploy.BaseName)
+		}
+	} else if err == nil && b != nil && len(take) > 0 {
 		m, merr := recordedProject(dir)
 		if merr != nil {
 			return 1, fmt.Errorf("files written, but logix-base.json could not be updated: %w; run naut logix base --accept for each routine pulled", merr)
@@ -431,6 +443,35 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, uf *l5x.File, 
 	}
 	rep.Written = append(rep.Written, pullRecordName)
 	return 0, nil
+}
+
+// pullPresets puts the presets of the one-routine project in dir, whose
+// program a pull just took, into its base b: both sides hold them now. It
+// says whether it wrote the base.
+func pullPresets(dir string, b *deploy.Base, uf *l5x.File, take []string) (bool, error) {
+	p, err := loadLogixProject(dir)
+	if err != nil {
+		return false, err
+	}
+	rel, err := filepath.Rel(dir, p.program)
+	if err != nil {
+		return false, err
+	}
+	if !slices.Contains(take, filepath.ToSlash(rel)) {
+		return false, nil // the project's own program: who set its presets is as it was
+	}
+	code, err := writer.CodeValues(p.program, p.source, logixWriterOptions(p, p.target.Program, p.target.Routine, uf, &diff.Options{Refuse: map[string]string{}}))
+	if err != nil {
+		return false, err
+	}
+	if !b.HoldPresets(deploy.HeldPresets(code, uf)) {
+		return false, nil
+	}
+	b.MadeFrom(uf)
+	if err := b.Write(dir); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // writeAllOrNone writes every file to a temporary file in its own directory
@@ -571,6 +612,9 @@ func emitPull(rep *pullReport, asJSON bool) {
 		for _, d := range it.Details {
 			fmt.Println("    " + d)
 		}
+	}
+	for _, w := range rep.Warnings {
+		fmt.Fprintln(os.Stderr, "naut logix pull: warning:", w)
 	}
 	switch {
 	case rep.Error != "":
