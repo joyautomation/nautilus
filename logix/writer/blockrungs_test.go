@@ -51,7 +51,7 @@ func TestWrittenRungsBesideADeclarationRefusal(t *testing.T) {
 	if err != nil || len(diags) != 1 || diags[0].Rule != ruleInit || diags[0].Rung != "" {
 		t.Fatalf("want the string's value refused: %v %v", err, diags)
 	}
-	if len(rungs) == 0 || rungs[0] != (WrittenRung{Text: "XIC(a)OTE(y)", Source: "r0"}) {
+	if len(rungs) == 0 || rungs[0] != (WrittenRung{Text: "XIC(a)OTE(y)", Source: "r0", Line: 9}) {
 		t.Errorf("rungs %v, want XIC(a)OTE(y) first", rungs)
 	}
 	lad := "FUNCTION_BLOCK Rep\nVAR_INPUT a : BOOL; END_VAR\nVAR_OUTPUT y : BOOL; END_VAR\nVAR Buf : STRING := 'ab'; END_VAR\nLD\n  RUNG r0 a ( y )\nEND_LD\nEND_FUNCTION_BLOCK\n"

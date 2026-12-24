@@ -259,6 +259,10 @@ type agreement struct {
 	routines map[string]bool     // "program/routine", folded: same logic, same block settings
 	differs  map[string][]string // by class (agreeTags, ...): what differs, one line each
 	unsure   map[string][]string // by class: what is not compared
+	// aside are, by routine as routines has them, the tags of its program
+	// that one side alone has: nothing the other side holds uses them, or
+	// the routine would differ. Said, never in the way.
+	aside map[string][]string
 }
 
 const (
@@ -286,7 +290,34 @@ func agreementOf(dir string, raw []byte, textToo bool) (*agreement, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &agreement{routines: map[string]bool{}, differs: map[string][]string{}, unsure: map[string][]string{}}
+	uf, err := l5x.Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	// A program's routines. The tags of a program of one are its file's own;
+	// those of any other may be in the project's tag file.
+	programs := map[string][]string{}
+	onController := map[string]string{}
+	if uf.Controller != nil {
+		for _, p := range uf.Controller.Programs {
+			for _, r := range p.Routines {
+				programs[strings.ToLower(p.Name)] = append(programs[strings.ToLower(p.Name)], strings.ToLower(p.Name+"/"+r.Name))
+			}
+		}
+		for _, t := range uf.Controller.Tags {
+			onController[t.Name] = t.DataType
+		}
+	}
+	// A render leaves out a tag no program uses, which the project has all
+	// the same.
+	declared := map[string]string{}
+	if m, err := project.ReadManifest(os.DirFS(dir), ""); err == nil {
+		if types, err := logixTagTypes(m); err == nil {
+			declared = types
+		}
+	}
+	a := &agreement{routines: map[string]bool{}, differs: map[string][]string{}, unsure: map[string][]string{}, aside: map[string][]string{}}
+	var changed []string // routines whose program's tags are not the same
 	for _, it := range rep.Items {
 		// Logix Designer writes attributes that are off without them too
 		// (OpcUaAccess="None") into every export: nobody's change.
@@ -315,11 +346,35 @@ func agreementOf(dir string, raw []byte, textToo bool) (*agreement, error) {
 		if len(it.Details) > 0 {
 			line += ": " + it.Details[0]
 		}
+		if it.Kind == "tag" && it.InUpload && !it.InProject {
+			if ty := declared[it.Name]; ty != "" && strings.EqualFold(ty, onController[it.Name]) {
+				continue
+			}
+		}
+		if prog, tag, scoped := strings.Cut(strings.ToLower(it.Name), "."); it.Kind == "tag" && scoped && it.Verdict != diff.Refused && it.Verdict != diff.NotCarried {
+			rs := programs[prog]
+			if it.InUpload && it.InProject {
+				changed = append(changed, rs...)
+			} else if len(rs) == 1 {
+				name := it.Name[len(it.Name)-len(tag):]
+				say := "the controller's program has a tag " + name + " that this file does not declare; none of its rungs uses it"
+				if it.InProject {
+					say = "this file declares " + name + ", which the controller's program no longer has; none of its rungs uses it"
+				}
+				a.aside[rs[0]] = append(a.aside[rs[0]], say)
+			}
+			if len(rs) == 1 {
+				continue
+			}
+		}
 		if it.Verdict == diff.Refused || it.Verdict == diff.NotCarried {
 			a.unsure[class] = append(a.unsure[class], line)
 		} else {
 			a.differs[class] = append(a.differs[class], line)
 		}
+	}
+	for _, r := range changed {
+		a.routines[r] = false
 	}
 	settings, unread := logixSettingDiffs(dir, raw)
 	for _, s := range settings {
@@ -341,6 +396,16 @@ func (a *agreement) file(name string, results []importer.RoutineResult) bool {
 	}
 	c := pullClass(name)
 	return len(a.differs[c]) == 0 && len(a.unsure[c]) == 0
+}
+
+// asides are what to say of a routine's file that agrees.
+func (a *agreement) asides(name string, results []importer.RoutineResult) []string {
+	for _, rr := range results {
+		if rr.File == name {
+			return a.aside[strings.ToLower(rr.Program+"/"+rr.Routine)]
+		}
+	}
+	return nil
 }
 
 // lines are the first few differences in an imported file that is no

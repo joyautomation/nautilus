@@ -30,9 +30,11 @@ func RungTexts(src, block, program string, own map[string]ProgramTag, libs ...st
 // WrittenRung is one rung the writer makes: its Logix text, with no ';',
 // and the name of the nautilus rung it came from (a rung the writer adds
 // for one, a preset's MOVE or an Add-On Instruction's enable, has that
-// rung's name).
+// rung's name). Comment is its rung comment, and Line the line of the
+// nautilus rung's header.
 type WrittenRung struct {
-	Text, Source string
+	Text, Source, Comment string
+	Line                  int
 }
 
 // WrittenRungs is RungTexts with each rung's source, and the writer's
@@ -77,7 +79,7 @@ func written(rungs []rungOut) []WrittenRung {
 	}
 	out := make([]WrittenRung, len(rungs))
 	for i, r := range rungs {
-		out[i] = WrittenRung{Text: r.Text, Source: r.Source}
+		out[i] = WrittenRung{Text: r.Text, Source: r.Source, Comment: r.Comment, Line: r.Line}
 	}
 	return out
 }

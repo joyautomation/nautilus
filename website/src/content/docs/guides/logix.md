@@ -186,7 +186,7 @@ the project:
 | `SAME` | The project has what the controller has. |
 | `TAKEN` / `ADDED` | Only the controller changed it: the file is rewritten (and `logix-base.json` takes the routine, as `naut logix base --accept` does). |
 | `KEPT` | Only you changed it: left alone. |
-| `STOPPED` | You and the controller both changed it, or the file differs and no record says who changed it, or only the controller changed a file you wrote yourself (below). A file you deleted is `KEPT`, or `STOPPED` when the controller changed it too. |
+| `STOPPED` | You and the controller both changed it, or the file differs and no record says who changed it, or the controller's change could not be put into a file you wrote yourself (below). A file you deleted is `KEPT`, or `STOPPED` when the controller changed it too. |
 | `GONE` | The controller no longer has a file the last import or pull made (a routine, the tag file, a type): delete it here, and its entry in `nautilus.yaml`, and pull again. It stays in `logix-pulled.json` until then. |
 | `MANIFEST` | `nautilus.yaml` would need an edit: another controller name, a program, routine or task added or gone. |
 
@@ -200,10 +200,17 @@ difference the deploy left in place (a routine somebody changed in Studio, a
 preset tuned on the controller) is not recorded either, so the next pull still
 shows it.
 
-When Studio then changes a routine you wrote by hand, the pull stops and names the file.
-Taking the controller's version whole would replace your comments and rung
-names with the import's. Either put the change in by hand and pull again, which
-then sees that both sides hold it, or ask for the controller's file:
+When Studio then changes a ladder routine you wrote by hand, the pull puts in only the
+rungs that changed. Every other line of the file stays as it is. A changed rung
+keeps its name, and its header if its comment is the same; its elements are laid
+out as an import writes them, and a comment inside them is dropped, which the pull says.
+Before anything is written, the merged project is compared with the upload, and
+it must come out the same.
+
+The pull stops and names the file when that cannot be done: the comparison still
+differs, a comment that changed carries an `@allow` or `@logix` setting here, or
+the file is not ladder. Put the change in by hand and pull again, or
+take the controller's version of the whole file, which replaces your comments and rung names:
 
 ```bash
 naut logix pull --project plant --take Fill.ld

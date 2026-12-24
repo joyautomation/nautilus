@@ -100,8 +100,9 @@ Usage:
                                        each only the project changed, and STOPS
                                        (exit 5, nothing written) when both did or
                                        nautilus.yaml would need an edit, which it
-                                       never rewrites. A file written by hand
-                                       is never replaced unless --take names it.
+                                       never rewrites. A ladder file written
+                                       by hand gets only the rungs that changed;
+                                       --take <file> takes the import's whole.
                                        Ends with the diff.
                                        Reads the controller only.
   naut logix base --accept <PROGRAM/ROUTINE> --from <upload.L5X> [--project <dir>]

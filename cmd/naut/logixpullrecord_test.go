@@ -147,8 +147,8 @@ func laterScan(t *testing.T, doc string) string {
 
 // Whichever way the program went to the controller, a pull with nothing
 // changed there writes no project file and leaves the record as it was, over
-// and over; then a preset changed in Studio stops the pull, by name, and is
-// taken only when asked for.
+// and over; then a preset changed in Studio is put into its rung, and nothing
+// else of the file changes.
 func TestLogixPullAfterADeploy(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -190,39 +190,32 @@ func TestLogixPullAfterADeploy(t *testing.T) {
 
 			h.f.controllerL5X = laterScan(t, strings.NewReplacer("[0,2000,0]", "[0,5000,0]", `Name="PRE" DataType="DINT" Radix="Decimal" Value="2000"`, `Name="PRE" DataType="DINT" Radix="Decimal" Value="5000"`).Replace(h.built))
 			p, code := h.pull()
-			if code != exitPullStopped || p.verdict("Fill.ld") != "STOPPED" || !strings.Contains(p.details("Fill.ld"), "--take Fill.ld") || p.verdict("tags/logix.yaml") != "SAME" {
+			if code != 0 || p.verdict("Fill.ld") != "TAKEN" || p.verdict("tags/logix.yaml") != "SAME" {
 				t.Fatalf("pull of a preset changed in Studio: exit %d\n%s", code, said(p))
 			}
-			if !pullSameTree(tree, treeOf(t, h.dir)) {
-				t.Fatal("a stopped pull changed the project")
-			}
-			p, code = h.pull("--take", "Fill.ld")
-			if code != 0 || p.verdict("Fill.ld") != "TAKEN" || !strings.Contains(h.read("Fill.ld"), "T#5S") {
-				t.Fatalf("pull --take: exit %d\n%s\n%s", code, said(p), h.read("Fill.ld"))
+			if want := strings.Replace(timerFillEdited, "RUNG wait Start d:TON(PT := T#2S) ( Done )", "RUNG wait\n    Start d:TON(PT := T#5S) ( Done )", 1); h.read("Fill.ld") != want {
+				t.Fatalf("Fill.ld:\n%s\nwant:\n%s", h.read("Fill.ld"), want)
 			}
 			if p, code = h.pull(); code != 0 || p.verdict("Fill.ld") != "SAME" {
-				t.Fatalf("the pull after --take: exit %d\n%s", code, said(p))
+				t.Fatalf("the pull after it: exit %d\n%s", code, said(p))
 			}
 		})
 	}
 }
 
-// The change put in by hand, as the stop says to: the next pull sees both
+// The change put in by hand: the next pull sees both
 // sides hold it, keeps the project's text, and knows the next change again.
 func TestLogixPullTakesAChangePutInByHand(t *testing.T) {
 	h := newHandProject(t)
 	h.download(timerFillSrc)
 	h.f.controllerL5X = tuned(t, h.built)
-	if p, code := h.pull(); code != exitPullStopped {
-		t.Fatalf("exit %d\n%s", code, said(p))
-	}
 	mine := strings.Replace(timerFillSrc, "T#2S", "T#7S", 1)
 	h.write(mine)
 	if p, code := h.pull(); code != 0 || p.verdict("Fill.ld") != "SAME" || h.read("Fill.ld") != mine {
 		t.Fatalf("exit %d\n%s", code, said(p))
 	}
 	h.f.controllerL5X = h.built // back at 2000 in Studio: a change on the controller only
-	if p, code := h.pull(); code != exitPullStopped || !strings.Contains(p.details("Fill.ld"), "changed on the controller only") {
+	if p, code := h.pull(); code != 0 || p.verdict("Fill.ld") != "TAKEN" || !strings.Contains(h.read("Fill.ld"), "T#2S") {
 		t.Fatalf("exit %d\n%s", code, said(p))
 	}
 }
@@ -525,7 +518,7 @@ func TestLogixPullAfterARecordedDownloadKeepsAStudioTagInSight(t *testing.T) {
 	}
 }
 
-// A comment changed in Studio is a change: shown, not taken for the same.
+// A comment changed in Studio is a change: taken, not called the same.
 func TestLogixPullAfterADeployCommentChanged(t *testing.T) {
 	h := newHandProject(t)
 	h.download(strings.Replace(timerFillSrc, "RUNG step Start", "RUNG step (* Step on *) Start", 1))
@@ -533,7 +526,7 @@ func TestLogixPullAfterADeployCommentChanged(t *testing.T) {
 		t.Fatal("no comment in the build")
 	}
 	h.f.controllerL5X = strings.Replace(h.built, "Step on", "Step off", 1)
-	if p, code := h.pull(); code != exitPullStopped || p.verdict("Fill.ld") != "STOPPED" {
+	if p, code := h.pull(); code != 0 || p.verdict("Fill.ld") != "TAKEN" || !strings.Contains(h.read("Fill.ld"), "RUNG step (* Step off *)") {
 		t.Fatalf("exit %d\n%s", code, said(p))
 	}
 }

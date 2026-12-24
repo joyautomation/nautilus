@@ -295,11 +295,28 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 	if err != nil {
 		return 1, err
 	}
+	asked := map[string]bool{}
+	for _, name := range takeWhole {
+		asked[name] = true
+	}
+	// Ladder files of the project's own that only the controller changed get
+	// its changed rungs. What the project would then be is what is compared.
+	merges := mergePulled(dir, handChanged(dir, p, rec, asked), p, uf, upRaw, local)
+	compared := dir
+	if len(merges.files) > 0 {
+		staged, done, err := stagedProject(dir, merges.files)
+		if err != nil {
+			return 1, err
+		}
+		defer done()
+		compared = staged
+	}
 	// Compared once, and only when a file's text does not settle it.
 	var agreed *agreement
 	agree := func() *agreement {
 		if agreed == nil {
-			if agreed, err = agreementOf(dir, upRaw, true); err != nil {
+			var err error
+			if agreed, err = agreementOf(compared, upRaw, true); err != nil {
 				agreed = &agreement{} // agrees on nothing
 			}
 		}
@@ -308,10 +325,6 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 	next := newPullRecord(uf.Controller.Name)
 	if rec != nil {
 		next.Presets = rec.Presets
-	}
-	asked := map[string]bool{}
-	for _, name := range takeWhole {
-		asked[name] = true
 	}
 	var take []string
 	for _, name := range pullSortedKeys(p.Files) {
@@ -336,10 +349,11 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 				curSum = sumOf(cur)
 			}
 			mine := curSum != rec.Project[name]
-			same := sumOf(ctl) == was || pullShape(name, ctl) == rec.Shapes[name]
+			same := controllerSame(rec, name, ctl)
 			// An import's own file is taken as any; a hand-written one
 			// only when it is asked for by name.
-			ours := rerr == nil && curSum != was && pullShape(name, cur) != rec.Shapes[name]
+			ours := rerr == nil && handWritten(rec, name, cur)
+			_, isMerged := merges.files[name]
 			switch {
 			case same && !mine:
 				rep.add(kind, name, "SAME")
@@ -347,15 +361,23 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 			case same:
 				rep.add(kind, name, "KEPT", "changed in the project only; the controller's is as at the last deploy")
 				next.carry(rec, name)
-			case agree().file(name, p.RoutineResults):
-				rep.add(kind, name, "SAME", "both sides hold the change")
+			case isMerged && agree().file(name, p.RoutineResults):
+				rep.add(kind, name, "TAKEN", append([]string{"changed on the controller only; the rungs it did not change are as they were"}, append(merges.did[name], agree().asides(name, p.RoutineResults)...)...)...)
+				take = append(take, name)
+				next.settle(name, ctl, sumOf(merges.files[name]))
+			case !isMerged && agree().file(name, p.RoutineResults):
+				rep.add(kind, name, "SAME", append([]string{"both sides hold the change"}, agree().asides(name, p.RoutineResults)...)...)
 				next.settle(name, ctl, sumIf(cur, rerr))
 			case mine:
 				rep.add(kind, name, "STOPPED", "changed on both sides since the last deploy: put the controller's change in the project by hand and pull again")
 			case rerr != nil:
 				rep.add(kind, name, "STOPPED", append([]string{"changed on the controller since the last deploy, and the project keeps this in files of its own: put the change in by hand and pull again"}, agree().lines(name)...)...)
 			case ours && !asked[name]:
-				rep.add(kind, name, "STOPPED", "changed on the controller only, but this file is the project's own text, and taking the controller's whole would lose its comments and rung names: put the change in by hand and pull again, or take the controller's file with --take "+name)
+				why := merges.failed[name]
+				if isMerged {
+					why = "with the controller's rungs put in, it still does not compare the same as the controller"
+				}
+				rep.add(kind, name, "STOPPED", "changed on the controller only, but this file is the project's own text, and the change could not be put into it: "+why, "put the change in by hand and pull again, or take the controller's file whole with --take "+name+", which replaces its comments and rung names")
 			default:
 				rep.add(kind, name, "TAKEN", "changed on the controller only")
 				take = append(take, name)
@@ -388,7 +410,7 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 			rep.add(kind, name, "TAKEN", "changed on the controller only")
 			take = append(take, name)
 		case kind == "routine" && agree().file(name, p.RoutineResults):
-			rep.add(kind, name, "SAME", "written differently, and the same on both sides")
+			rep.add(kind, name, "SAME", append([]string{"written differently, and the same on both sides"}, agree().asides(name, p.RoutineResults)...)...)
 			next.settle(name, ctl, sumOf(cur))
 		case was == "":
 			rep.add(kind, name, "STOPPED", "it differs from the controller's, and "+pullRecordName+" does not say who changed it: import the project again from a fresh upload, or take the controller's by deleting the file and pulling")
@@ -427,7 +449,9 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 	// write the base and the record last.
 	files := map[string][]byte{}
 	for _, name := range take {
-		files[name] = p.Files[name]
+		if files[name] = p.Files[name]; merges.files[name] != nil {
+			files[name] = merges.files[name]
+		}
 	}
 	if err := writeAllOrNone(dir, files); err != nil {
 		return 1, err
@@ -473,6 +497,36 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 	}
 	rep.Written = append(rep.Written, pullRecordName)
 	return 0, nil
+}
+
+// controllerSame says the controller's side of a file a deploy recorded is as
+// it was then, but for its values.
+func controllerSame(rec *pullRecord, name string, ctl []byte) bool {
+	return sumOf(ctl) == rec.Files[name] || pullShape(name, ctl) == rec.Shapes[name]
+}
+
+// handWritten says the project's file, of those a deploy recorded, is not
+// the import's text.
+func handWritten(rec *pullRecord, name string, cur []byte) bool {
+	return sumOf(cur) != rec.Files[name] && pullShape(name, cur) != rec.Shapes[name]
+}
+
+// handChanged are the project's own files that only the controller changed
+// since the last deploy, but for those asked for whole.
+func handChanged(dir string, p *importer.Project, rec *pullRecord, whole map[string]bool) []string {
+	var out []string
+	for _, rr := range p.RoutineResults {
+		name := rr.File
+		if name == "" || whole[name] || !rec.deployed(name) || !filepath.IsLocal(filepath.FromSlash(name)) {
+			continue
+		}
+		cur, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+		if err != nil || sumOf(cur) != rec.Project[name] || controllerSame(rec, name, p.Files[name]) || !handWritten(rec, name, cur) {
+			continue
+		}
+		out = append(out, name)
+	}
+	return out
 }
 
 // sumIf is a file's SHA-256, "" for one that did not read.
