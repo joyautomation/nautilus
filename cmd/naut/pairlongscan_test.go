@@ -16,6 +16,7 @@ import (
 	"github.com/joyautomation/nautilus/internal/project"
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/leader"
+	"github.com/joyautomation/nautilus/quorum"
 	"github.com/joyautomation/nautilus/quorum/node"
 	"github.com/joyautomation/nautilus/runtime"
 )
@@ -82,16 +83,21 @@ func (r *pairRig) writeUntilTaken(t *testing.T, tag string, v int) (by string) {
 	return by
 }
 
-// With scans of 0.7 of the lease the lead stays. The standby stays in sync,
-// and a write the leader answered 204 stands after the leader is killed,
-// retained or not. stream_by_the_write_gate turns it red.
+// With scans of 0.7 of the lease the lead stays and the standby stays in
+// sync. A 204 does not promise that the standby holds the write. A write
+// that reached it survives a hot takeover, and a retained tag's write
+// survives any takeover, once streamed. A cold takeover sets a tag that is
+// not retained back to its initial value. The takeover here may go cold
+// only because the old leader's last word was that the standby was behind.
+// stream_by_the_write_gate turns it red.
 func TestPairLongScansKeepAnAcknowledgedWrite(t *testing.T) {
 	testPairFiles = longScanFiles
 	t.Cleanup(func() { testPairFiles = nil })
 	r := newPairRigFull(t, nil, nil)
 	lead := r.leader()
 	r.shadowed(t, lead)
-	r.set(t, lead, "Busy", int(pairLease/time.Millisecond)*7/10)
+	busy := int(pairLease/time.Millisecond) * 7 / 10
+	r.set(t, lead, "Busy", busy)
 	n := r.num(lead, "N")
 	pairWait(t, "four long scans", 15*time.Second, func() bool { return r.num(lead, "N") >= n+4 })
 
@@ -111,14 +117,22 @@ func TestPairLongScansKeepAnAcknowledgedWrite(t *testing.T) {
 	r.nodes[lead].crash()
 	s = r.tookOverSince(t, stand, was)
 	t.Logf("takeover %s (%s), image %d ms old", s.Takeover, s.TakeoverCold, s.TakeoverImageAgeMs)
-	if s.Takeover != "hot" {
-		t.Errorf("takeover %q (%s), want hot", s.Takeover, s.TakeoverCold)
+	mode := 7
+	switch {
+	case s.Takeover == "hot":
+	case s.Takeover == "cold" && strings.Contains(s.TakeoverCold, coldWhy(quorum.ColdNotCurrent)):
+		mode = 1 // its initial value
+	default:
+		t.Errorf("takeover %q (%s), want hot, or cold: %s", s.Takeover, s.TakeoverCold, coldWhy(quorum.ColdNotCurrent))
+	}
+	if v := r.num(stand, "Busy"); v != busy {
+		t.Errorf("Busy %d on the new leader, want %d: it is retained", v, busy)
 	}
 	if v := r.num(stand, "Op"); v != 42 {
-		t.Errorf("Op %d on the new leader, want 42: the write was answered 204", v)
+		t.Errorf("Op %d on the new leader, want 42: it is retained and was streamed", v)
 	}
-	if v := r.num(stand, "Mode"); v != 7 {
-		t.Errorf("Mode %d on the new leader, want 7: the write was answered 204", v)
+	if v := r.num(stand, "Mode"); v != mode {
+		t.Errorf("Mode %d on the new leader after a %s takeover, want %d", v, s.Takeover, mode)
 	}
 }
 
@@ -328,11 +342,11 @@ func (r *pairRig) longScans(t *testing.T, busy time.Duration) (lead string) {
 	return lead
 }
 
-// A write the leader answers 204 in the middle of a scan stands after the
-// leader dies before that scan ends: a retained tag, one that is not, and
-// one the program itself counts up in that scan. The image that carries it
-// is sent during the scan. With a pause between the scans, and with scans
-// back to back.
+// A write the leader answers 204 in the middle of a scan, and that reached
+// the standby, stands after a hot takeover from a leader that died before
+// that scan ended: a retained tag, one that is not, and one the program
+// itself counts up in that scan. The image that carries it is sent during
+// the scan. With a pause between the scans, and with scans back to back.
 func TestPairAWriteDuringAScanStandsWhenTheLeaderDiesInThatScan(t *testing.T) {
 	for _, busy := range []time.Duration{pairLease * 7 / 10, pairLease * 4 / 10} {
 		t.Run(busy.String(), func(t *testing.T) {
@@ -398,9 +412,10 @@ func TestPairAWriteDuringAScanStandsWhenTheLeaderDiesInThatScan(t *testing.T) {
 	}
 }
 
-// A pair in sync whose scans turn longer than the lease: a write the leader
-// answered 204 in a scan is on the next leader. (Only the first move: the
-// takeovers after it can go cold, and lose writes.)
+// A pair in sync whose scans turn longer than the lease: here a write the
+// leader answered 204 in a scan is on the next leader. A 204 does not
+// promise it: Mode is not retained, so a cold takeover would lose it.
+// (Only the first move is checked: the takeovers after it can go cold.)
 func TestPairAWriteStandsWithScansOverTheLease(t *testing.T) {
 	testPairFiles = longScanFiles
 	t.Cleanup(func() { testPairFiles = nil })

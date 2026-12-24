@@ -1,6 +1,6 @@
 ---
 title: Redundancy & retained state
-description: Run two controllers and a witness that elect one scanning leader and keep operator state across a takeover, or run replicas on Kubernetes; and keep setpoints and online edits across restarts.
+description: Run two controllers and a witness that elect one scanning leader and keep retained state across a takeover, or run replicas on Kubernetes; and keep setpoints and online edits across restarts.
 ---
 
 Two manifest sections turn a single controller into something you can
@@ -14,7 +14,7 @@ redundancy: {}   # elect one scanning leader (add peers: for a pair, below)
 The way to run `redundancy:` without a cluster is **a pair**: two controllers on two
 boxes and a small third voter, `naut witness`, with no cluster to install.
 One controller scans (the leader), the other stands by with the leader's
-state, and a takeover keeps what operators entered. That mode, with its
+state, and a takeover keeps the retained values, such as setpoints. That mode, with its
 commissioning, is [A redundant pair without Kubernetes](#a-redundant-pair-without-kubernetes).
 
 `redundancy:` also has a Kubernetes mode: replicas of one Deployment elect
@@ -562,7 +562,8 @@ one image; a hot takeover from it resets the instance to its declaration
 re-running up to that much of the logic after a takeover is worse for
 your process than a cold start; 0 makes every takeover cold.
 
-**What a takeover can lose.** A setpoint the leader accepted in the last
+**What a takeover can lose.** The API answers a write without waiting for
+the standby. A setpoint the leader accepted in the last
 quarter of a second or so before it crashed may not have reached the
 standby. (Longest measured over 120 kills on one machine, with scans of 0.4
 to 0.9 s and a 1 s lease: 0.26 s.) A `stream-budget` that spaces the images further apart widens
@@ -572,8 +573,11 @@ that to its interval.
 middle of a scan, the leader sends that task's state as its last scan left
 it, and the tags as they are now. So the standby has what operators wrote
 since, also to a tag that program writes, and nothing of the scan in
-progress. After a takeover it is as if that scan had not begun: the new
+progress. After a hot takeover it is as if that scan had not begun: the new
 leader runs it from the start, with the operator's value already in place.
+Of the tags, a cold takeover keeps only the retained ones. So a write to a tag that is
+not retained is lost in any cold takeover, even if the API accepted it long
+before.
 
 Three cases still wait for a scan to end, and a crash or a lost lease
 before that can undo the setpoints accepted in it:

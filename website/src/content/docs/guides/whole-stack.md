@@ -142,8 +142,8 @@ that is not tamper protection.
 
 **You can** run two controllers and a witness (a small third program,
 `naut witness`, that breaks a tie so the two never both scan) so that one
-scans and the other stands by with its state. A takeover keeps what operators
-entered, including setpoints, substitutes and alarm acknowledgements, and an
+scans and the other stands by with its state. A takeover keeps
+retained tags (every setpoint is one), substitutes and alarm acknowledgements, and an
 optional floating address lets clients keep one URL.
 
 ```yaml

@@ -1713,7 +1713,7 @@ timers do count it.
   leader's clock: an image sent during a long scan holds the frame of the scan before (§4.1).
 - `hot-max-age` defaults to `3 × lease + 2 × stream interval`. While `RTT + f` stays under half
   a lease, that covers every one of those terms, the restarted voter included. A crash, a kill
-  or an isolation of the leader therefore stays hot.
+  or an isolation of the leader therefore does not go cold for the image's age.
 - **When the vote round runs slower,** an isolation can land past the default and go cold. It
   goes cold with the alarm, never hot on a stale image. The test plan's F21 and F24 measure
   that edge.
@@ -1807,7 +1807,9 @@ a hot takeover into a cold one.
   after a cold takeover or an online edit it is that whole scan. With scans over the lease
   nothing bounds it (#2141): the lead moves in every scan, a new leader's standby has often not
   followed it yet, and after one cold takeover each leadership's first scan has no copy to send,
-  so the next is cold too. The guide says so. Acks and shelves are not
+  so the next is cold too. Of the tags, a cold takeover (§4.3) keeps only the retained ones, so a write
+  to a tag that is not retained is lost in any cold takeover, even one streamed long before.
+  The guide says so. Acks and shelves are not
   affected: they go through `oplog` (§1). Moving setpoint writes through `oplog` too is left to
   #709, whose entries already go that way.
 
