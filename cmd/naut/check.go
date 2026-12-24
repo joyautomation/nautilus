@@ -309,6 +309,7 @@ func runCheckBody(args []string) int {
 		files = kept
 	}
 
+	chk.manifests = manifestDirs
 	if len(files) == 0 {
 		if plantBad > 0 || namedBad > 0 {
 			say("naut check: 0 file(s), %d with errors\n", plantBad+namedBad)
@@ -320,6 +321,7 @@ func runCheckBody(args []string) int {
 		// with no manifest may be clean for having no sources.
 		if !hasPrimary {
 			fprintln(os.Stderr, "naut check: no .st, .fbd, .ld, or .sfc files found")
+			chk.swept = true // there was nothing to look at
 			return 0
 		}
 		if _, err := project.ReadManifest(project.DirFS(primary), *manifest); err != nil {
@@ -788,6 +790,7 @@ func runCheckBody(args []string) int {
 	if bad == 0 {
 		manifestErrs, manifestWarns = checkManifest(paths, *manifest, *target)
 		bad += manifestErrs
+		chk.swept = true
 	} else if hasPrimary {
 		chk.setRender(renderOff) // errors stopped the check before the screens: they were not looked at
 	}
@@ -876,6 +879,7 @@ func logixAliasDiags(dir string, loc manifestLoc, m *project.Manifest) []Diag {
 		hw, err = logixHardware(dir, m.Target.Logix)
 	}
 	if err != nil {
+		chk.stopped() // the alias rules need the hardware
 		return []Diag{{File: loc.file, Sev: sevError, Implicit: true, Prefix: "logix target: ", ID: simID(err, writer.HardwareRule), Msg: err.Error(), ShowID: true}}
 	}
 	rows := map[string]Diag{}
@@ -915,11 +919,13 @@ func checkSiemensTarget(dir, manifestName, manifestFile string) int {
 	in, err := siemensWriterInput(dir, manifestName)
 	if err != nil {
 		emit(Diag{File: manifestFile, Sev: sevError, Implicit: true, Prefix: "siemens target: ", ID: "siemens/input", Msg: err.Error()})
+		chk.stopped()
 		return 1
 	}
 	out, diags, err := swriter.Write(in)
 	if err != nil {
 		emit(Diag{File: manifestFile, Sev: sevError, Implicit: true, Prefix: "siemens target: ", ID: "siemens/write", Msg: err.Error()})
+		chk.stopped()
 		return 1
 	}
 	report := func(d swriter.Diag) {
@@ -1756,6 +1762,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 			}
 		}
 	}
+	chk.crossed = append(chk.crossed, dir) // the last line: a return above leaves it out
 	return errs, warns
 }
 
