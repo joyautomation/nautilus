@@ -28,8 +28,8 @@ type leaveAt struct {
 type LeftOut struct {
 	Page   string // the route id
 	Reason string // "file:line:col: the rule"
-	// Partly: the page asks for the module only by import() or require(), so
-	// it opens, unless it does so at once, and what needs the module fails.
+	// Partly: the page asks for the module only by import(), so it opens,
+	// unless it waits for that at once, and what needs the module fails.
 	Partly bool
 }
 
@@ -143,7 +143,8 @@ func (a *appSource) leftOut(metafile string, reasons []string) ([]LeftOut, error
 				return "" // $app/state and the like: the router asks for every page, when it is opened
 			}
 			for _, e := range g.Inputs[node].Imports {
-				if e.Kind == "import-statement" || late && (e.Kind == "dynamic-import" || e.Kind == "require-call") {
+				// The bundler does not say where a require() is; most run at once.
+				if e.Kind == "import-statement" || e.Kind == "require-call" || late && e.Kind == "dynamic-import" {
 					if why := walk(e.Path); why != "" {
 						return why
 					}

@@ -630,6 +630,8 @@ func TestSimRunLeavesOutOnlyTheUnjudgedPages(t *testing.T) {
 		"hmi/src/lib/good.js":                   "export const good = 'fine';\n",
 		"hmi/src/routes/+page.svelte":           page("import { good } from '$lib/good.js';", "home {good}"),
 		"hmi/src/routes/out/+page.svelte":       page("import { good } from '$lib/good.js'; import { twice } from '$lib/uses.js';", "out {good} {twice}"),
+		"hmi/src/lib/old.cjs":                   "exports.g = require('./gauge.js').gauge;\n",
+		"hmi/src/routes/require/+page.svelte":   page("import { g } from '$lib/old.cjs';", "require {g}"),
 		"hmi/src/routes/load/+page.svelte":      page("", "load"),
 		"hmi/src/routes/load/+page.js":          "import { gauge } from '$lib/gauge.js'; export const load = () => ({ gauge });\n",
 		"hmi/src/routes/part/+page.svelte":      page("const f = () => import('$lib/gauge.js');", "part") + "<button onclick={f}>later</button>\n",
@@ -644,13 +646,13 @@ func TestSimRunLeavesOutOnlyTheUnjudgedPages(t *testing.T) {
 		t.Fatalf("the state: %v\n%.600s", err, got)
 	}
 	const why = "hmi/src/lib/gauge.js:1:49: import() or require() of something that is not a plain string (import.meta.glob finds files by a pattern)"
-	want := []simLeftOut{{"/(a)/under", why, false}, {"/load", why, false}, {"/out", why, false}, {"/part", why, true}}
+	want := []simLeftOut{{"/(a)/under", why, false}, {"/load", why, false}, {"/out", why, false}, {"/part", why, true}, {"/require", why, false}}
 	left := st.SimOnly.Screens.LeftOut
 	slices.SortFunc(left, func(a, b simLeftOut) int { return strings.Compare(a.Page, b.Page) })
 	if !slices.Equal(left, want) {
 		t.Errorf("left out %+v\nwant %+v", left, want)
 	}
-	if said := p.stderr(); !strings.Contains(said, "hmi: hmi/: 3 not shown, 1 shown in part in sim-only:") || !strings.Contains(p.banner, "5 pages, 3 not shown, 1 shown in part") {
+	if said := p.stderr(); !strings.Contains(said, "hmi: hmi/: 4 not shown, 1 shown in part in sim-only:") || !strings.Contains(p.banner, "6 pages, 4 not shown, 1 shown in part") {
 		t.Errorf("stderr and banner:\n%s\n%s", said, p.banner)
 	}
 	browser := hmicheck.FindBrowser()
@@ -663,7 +665,7 @@ func TestSimRunLeavesOutOnlyTheUnjudgedPages(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	var pages []hmicheck.Page
-	for _, id := range []string{"/", "/out", "/load", "/part", "/(a)/under", "/nothere"} {
+	for _, id := range []string{"/", "/out", "/load", "/part", "/require", "/(a)/under", "/nothere"} {
 		pages = append(pages, hmicheck.Page{ID: id, Path: hmibuild.PagePath(id), Built: id != "/nothere"})
 	}
 	rr, err := hmicheck.Render(ctx, browser, p.url, pages, false)
@@ -681,8 +683,37 @@ func TestSimRunLeavesOutOnlyTheUnjudgedPages(t *testing.T) {
 			t.Errorf("a page fails otherwise: %s", f)
 		}
 	}
-	if !notFound || !maps.Equal(says, map[string]bool{"/out": true, "/load": true, "/(a)/under": true}) {
+	if !notFound || !maps.Equal(says, map[string]bool{"/out": true, "/load": true, "/require": true, "/(a)/under": true}) {
 		t.Errorf("the pages that say they are not shown: %v, an address with no page %v\n%+v", says, notFound, rr.Findings)
+	}
+}
+
+// With auth: the state says why only to who may read it; the scripts of the
+// screens, with the reason in them, are open to all, as the docs say.
+func TestSimRunLeftOutWithAuth(t *testing.T) {
+	proj := t.TempDir()
+	simTree(t, proj, map[string]string{"nautilus.yaml": simYAML + "server: {hmi: hmi}\nauth: {token-role: administrator}\n", "p.st": simST,
+		"hmi/src/routes/+page.svelte":     "<p>home</p>\n",
+		"hmi/src/routes/out/+page.svelte": "<script>import '#SECRET';</script>\n"})
+	p := nautRun(t, proj, []string{"NAUTILUS_TOKEN=starter"}, "--sim-only", ".")
+	const file = "out/+page.svelte"
+	if code, _, got := p.do("GET", "/api/state", "", ""); code != 401 || strings.Contains(got, file) {
+		t.Errorf("the state without a token: %d %s", code, got)
+	}
+	if code, _, got := p.do("GET", "/api/state", "starter", ""); code != 200 || !strings.Contains(got, file) {
+		t.Errorf("the state with one: %d %.400s", code, got)
+	}
+	_, _, app := p.do("GET", "/app.js", "", "")
+	found := false
+	for _, chunk := range regexp.MustCompile(`_app/[\w.+-]+\.js`).FindAllString(app, -1) {
+		code, _, got := p.do("GET", "/"+chunk, "", "")
+		if code != 200 || strings.Contains(got, "SECRET") {
+			t.Errorf("%s: %d\n%.300s", chunk, code, got)
+		}
+		found = found || strings.Contains(got, "not%20shown%20in%20sim-only")
+	}
+	if !found {
+		t.Errorf("no script has the reason:\n%.600s", app)
 	}
 }
 

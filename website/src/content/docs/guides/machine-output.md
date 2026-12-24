@@ -345,8 +345,8 @@ What a controller that stays up adds:
   `load` or a file one of them imports is not judged in this mode (see above), naut puts a module of
   its own in that file's or import's place, which only throws. At its address the page says
   `not shown in sim-only:`, the file, the line where it is known, and the rule; the other
-  pages run. A page that asks for such a module only later, with `import()` or `require()`, opens
-  without it. stderr lists the pages, and `GET /api/state` has them as `simOnly.screens`:
+  pages run. A page that asks for such a module only with `import()` opens without it, unless it
+  waits for it at once. stderr lists the pages, and `GET /api/state` has them as `simOnly.screens`:
   `{"built": true, "leftOut": [{"page": "/trend", "message": "hmi/src/lib/x.js:3:9: …"}]}`, with
   `"partly": true` for one that opens. naut's own `/components` page has the components
   of the project's mimics in it, so one that is not judged takes it out too. The built-in dashboard is at `/` instead when the
