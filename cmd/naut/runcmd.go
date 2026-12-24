@@ -708,6 +708,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	if camOpts != nil {
 		camOpts.Install(&sopts)
 	}
+	simCameras(&sopts, proj)
 	// Program provenance: a built binary decodes the history its archive
 	// carries; a checkout captures live from git. Lazy (first request pays,
 	// not startup) and nil-safe — no repo just means an empty history.

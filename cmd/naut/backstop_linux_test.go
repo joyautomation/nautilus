@@ -211,7 +211,7 @@ func TestKernelBackstop(t *testing.T) {
 			t.Errorf("%s: %q, want %q", what, after[what], w)
 		}
 	}
-	if got := simOnlyBlock(p); got != (simOnlyState{KernelBackstop: backstopOn}) {
+	if got := simOnlyBlock(p); got.KernelBackstop != backstopOn || got.Reason != "" {
 		t.Errorf("the API says %+v", got)
 	}
 	if strings.Contains(p.banner, "backstop") {
@@ -244,7 +244,7 @@ func TestKernelBackstopRefused(t *testing.T) {
 		t.Errorf("tcp: %q: the kernel was to refuse the filter", after["tcp"])
 	}
 	const why = "seccomp: operation not permitted"
-	if got := simOnlyBlock(p); got != (simOnlyState{KernelBackstop: backstopOff, Reason: why}) {
+	if got := simOnlyBlock(p); got.KernelBackstop != backstopOff || got.Reason != why {
 		t.Errorf("the API says %+v", got)
 	}
 	if !strings.Contains(p.banner, "kernel backstop: off, "+why) {

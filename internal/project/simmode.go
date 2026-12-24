@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/joyautomation/nautilus/camera"
 	"github.com/joyautomation/nautilus/internal/stproject"
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/runtime"
@@ -67,6 +68,8 @@ type SimReplaced struct {
 	Name   string `json:"name,omitempty"`
 	Type   string `json:"type,omitempty"`
 	Action string `json:"action"`
+
+	cameras []server.CameraOff // of the key "cameras": SimCameras
 }
 
 // What SimReplaced.Action says.
@@ -371,10 +374,47 @@ func simManifest(m *Manifest, name string) error {
 	for _, r := range m.sim {
 		w.seen[r.Key] = true
 	}
+	cameras := simCameras(m.Cameras) // before the walk unsets them
 	if err := w.value(reflect.ValueOf(m).Elem(), "", "", nil); err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
+	for i := range w.out {
+		if w.out[i].Key == "cameras" {
+			w.out[i].cameras = cameras
+		}
+	}
 	m.sim = append(m.sim, w.out...)
+	return nil
+}
+
+// SimSwitchedOff is what the API says of a camera and of the Sparkplug node.
+const SimSwitchedOff = "switched off in sim-only"
+
+// simCameras is what may be said of the manifest's cameras, though the key is
+// off: that they are there, by id, label and equipment, and nothing of where
+// they are or how to sign in. A row whose id or asset a plain run refuses is
+// left out: the id is a part of the API's paths.
+func simCameras(rows CameraRows) []server.CameraOff {
+	var out []server.CameraOff
+	seen := map[string]bool{}
+	for _, c := range rows {
+		bare := camera.Camera{ID: c.ID, Asset: c.Asset, Kind: camera.KindVirtual}
+		if seen[c.ID] || len(camera.Validate([]camera.Camera{bare})) > 0 {
+			continue
+		}
+		seen[c.ID] = true
+		out = append(out, server.CameraOff{ID: c.ID, Label: c.Label, Asset: c.Asset})
+	}
+	return out
+}
+
+// SimCameras is the project's cameras that sim-only switched off.
+func (p *Project) SimCameras() []server.CameraOff {
+	for _, r := range p.SimReplaced {
+		if r.Key == "cameras" {
+			return r.cameras
+		}
+	}
 	return nil
 }
 
@@ -650,8 +690,10 @@ func (p *Project) SimDriversOffline() error {
 	return nil
 }
 
-// simOfflineRows is a status row for each driver SimDriversOffline turned over.
-// It has the kind and the name, and nothing of the driver's own settings.
+// simOfflineRows is a status row for each driver SimDriversOffline turned over,
+// and one for a Sparkplug node, which is always off. A driver's has the kind and
+// the name, and nothing of its own settings; the node's has nothing of the
+// project at all.
 func simOfflineRows(list []SimReplaced) []func() server.DriverStatus {
 	var out []func() server.DriverStatus
 	for _, r := range list {
@@ -663,6 +705,11 @@ func simOfflineRows(list []SimReplaced) []func() server.DriverStatus {
 			s.Kind = "ethernet-ip" // as eipStatus has it
 		}
 		out = append(out, func() server.DriverStatus { return s })
+	}
+	if slices.ContainsFunc(list, func(r SimReplaced) bool { return r.Key == "sparkplug" }) {
+		out = append(out, func() server.DriverStatus {
+			return server.DriverStatus{Kind: "sparkplug", Name: "sparkplug", State: "offline", Message: SimSwitchedOff}
+		})
 	}
 	return out
 }

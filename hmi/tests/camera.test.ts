@@ -16,7 +16,7 @@ function fake(answers: Array<Response | Error>) {
 	}) as unknown as typeof fetch;
 	return { sent, client: new CameraClient({ fetch: f }) };
 }
-const cam = (o: Partial<Camera> = {}): Camera => ({ id: 'c1', label: 'Wet well', asset: 'p1', kind: 'mjpeg', interval: 5, maxViewers: 2, view: true, live: true, hls: false, ptz: false, local: false, snapshot: true, watching: 0, bps: 0, ...o });
+const cam = (o: Partial<Camera> = {}): Camera => ({ id: 'c1', label: 'Wet well', asset: 'p1', kind: 'mjpeg', interval: 5, maxViewers: 2, view: true, live: true, hls: false, ptz: false, local: false, snapshot: true, off: false, reason: '', watching: 0, bps: 0, ...o });
 
 describe('formatBps', () => {
 	it('names the unit', () => {
@@ -157,6 +157,12 @@ describe('pan, tilt and zoom', () => {
 	it('reads whether a camera is the playground\'s own', async () => {
 		const a = fake([json({ cameras: [{ id: 'a', local: true }, { id: 'b' }] })]);
 		expect((await a.client.list()).map((c) => c.local)).toEqual([true, false]);
+	});
+	it('reads that a camera is off and why, and asks nothing of it', async () => {
+		const a = fake([json({ cameras: [{ id: 'a', label: 'Wet well', asset: 'p1', view: true, off: true, reason: 'switched off in sim-only' }, { id: 'b', reason: 'x' }] })]);
+		const [off, on] = await a.client.list();
+		expect([off.off, off.reason, off.view, off.snapshot, off.live, off.ptz]).toEqual([true, 'switched off in sim-only', true, false, false, false]);
+		expect([on.off, on.reason]).toEqual([false, '']);
 	});
 	it('reads whether a camera pans', async () => {
 		const a = fake([json({ cameras: [{ id: 'a', ptz: true }, { id: 'b' }] })]);
