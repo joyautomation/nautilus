@@ -392,8 +392,8 @@ const SimSwitchedOff = "switched off in sim-only"
 
 // simCameras is what may be said of the manifest's cameras, though the key is
 // off: that they are there, by id, label and equipment, and nothing of where
-// they are or how to sign in. A row whose id or asset a plain run refuses is
-// left out: the id is a part of the API's paths.
+// they are or how to sign in. A row with no usable id, a repeated one or no
+// asset is left out: the id is a part of the API's paths.
 func simCameras(rows CameraRows) []server.CameraOff {
 	var out []server.CameraOff
 	seen := map[string]bool{}

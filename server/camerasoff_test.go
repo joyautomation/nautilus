@@ -1,6 +1,8 @@
 package server
 
 import (
+	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -37,6 +39,21 @@ func TestCamerasOff(t *testing.T) {
 		if rec := call(t, srv, "GET", "/api/cameras/nope"+p, "", bearer(toks["akhan"])); rec.Code != 404 {
 			t.Errorf("an unknown camera: %s: %d", p, rec.Code)
 		}
+	}
+	// The live views asked for above, and no still, are in the journal: one
+	// refused and one that could not start for each of the two live routes.
+	got := map[string]int{}
+	for _, e := range srv.audit.ring.Recent() {
+		if e.Action == "camera.view" {
+			got[fmt.Sprint(e.Target, " ", e.User, " ", e.Result, " ", e.Detail["event"], " ", e.Detail["asset"], " ", e.Detail["reason"], " ", e.Detail["error"])]++
+		}
+	}
+	want := map[string]int{
+		"dock user:jsmith refused start A2 " + noView + " <nil>":     2,
+		"dock user:akhan error start A2 <nil> this camera is " + why: 2,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("journalled views: %v\nwant %v", got, want)
 	}
 	for who, code := range map[string]int{"ghost": 403, "": 401} {
 		mod := func(*http.Request) {}

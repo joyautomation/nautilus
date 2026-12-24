@@ -5,6 +5,7 @@ package server
 import (
 	"net/http"
 
+	"github.com/joyautomation/nautilus/audit"
 	"github.com/joyautomation/nautilus/auth"
 )
 
@@ -44,12 +45,24 @@ func (co CamerasOff) mount(s *Server, mux *http.ServeMux) {
 	refuse := func(w http.ResponseWriter, r *http.Request) {
 		code, msg := http.StatusNotFound, "no such camera"
 		for _, c := range co.Cameras {
-			if c.ID == r.PathValue("id") {
-				code, msg = http.StatusServiceUnavailable, "this camera is "+co.Reason
+			if c.ID != r.PathValue("id") {
+				continue
 			}
-		}
-		if code != http.StatusNotFound && !a.mayView(r) {
-			code, msg = http.StatusForbidden, noView
+			// journalled as the live view of a real camera that is refused, or
+			// that cannot start
+			if !a.mayView(r) {
+				code, msg = http.StatusForbidden, noView
+				if asksLive(r) {
+					s.journalNoView(r, c.ID, c.Asset)
+				}
+				break
+			}
+			code, msg = http.StatusServiceUnavailable, "this camera is "+co.Reason
+			if asksLive(r) {
+				s.audit.record(audit.Entry{Action: "camera.view", Target: c.ID, User: s.principalOf(r), Source: audit.SourceHMI, Result: audit.ResultError,
+					From: s.clientAddr(r), Session: s.sessionOfEntry(r), Detail: map[string]any{"event": "start", "asset": c.Asset, "error": msg}})
+			}
+			break
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, code, map[string]string{"error": msg})
