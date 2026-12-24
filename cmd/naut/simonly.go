@@ -20,7 +20,7 @@ import (
 // person would believe they had what it promises.
 func lateSimOnly(args []string) string {
 	for _, a := range args {
-		if name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "="); strings.HasPrefix(a, "-") && (name == "sim-only" || name == "state-dir" || name == "sim-drivers") {
+		if name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "="); strings.HasPrefix(a, "-") && (name == "sim-only" || name == "state-dir" || name == "sim-drivers" || name == "retain-from-project") {
 			return a
 		}
 	}

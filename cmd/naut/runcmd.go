@@ -344,6 +344,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 			fprintf(os.Stderr, "naut run: redundancy: the pair advertises a tag API at %s, which NAUTILUS_ALLOWED_HOSTS does not list: a browser HMI that follows the leader there is refused (403). Add it to NAUTILUS_ALLOWED_HOSTS on both controllers, or name the controllers by IP in redundancy.peers\n", h)
 		}
 	}
+	simRetain(proj, dir, os.Stderr)
 	if proj.Retain != nil {
 		if project.SimOnly() {
 			proj.Runtime.Retain = retain.NewFile(filepath.Join(simStateDir, "retain.json"))
@@ -745,7 +746,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	// app from the mimics): served at "/", the dashboard moves to /_nautilus/
 	builtHMI := buildHMIForRun(proj, dir, os.Stderr)
 	sopts.HMI = proj.Server.HMI // nil too, when naut refused to serve it
-	sopts.HMINotice = proj.Server.HMINotice
+	sopts.HMINotice = simRetainNotice(proj.Server.HMINotice)
 	if msg := authNotice(proj); msg != "" {
 		fmt.Fprint(os.Stderr, msg)
 	}
@@ -1385,6 +1386,7 @@ func runRun(args []string) int {
 	simOnly := fs.Bool("sim-only", false, "touch nothing real, whatever the project says: its drivers are simulated, its peers, servers and senders are off, nothing outside its directory is read and nothing in it is written. Takes one directory, the one with the manifest. What the project asks for and does not get is listed")
 	stateDir := fs.String("state-dir", "", "with --sim-only: where to keep the retained values, the audit journal, the users and the notes (default: a temporary directory, removed at the end)")
 	drivers := fs.String("sim-drivers", simDriversOnline, "with --sim-only: online has the simulated drivers answer, with inputs at their init; offline leaves them not connected, as devices that were never reached: __Online is FALSE and the inputs are not good")
+	fromProject := fs.Bool("retain-from-project", false, "with --sim-only: start from the values in the project's own retain file (retain.file, relative to the project), when the state directory has none yet. Tags, instance members and program locals are copied; online edits and the rest are not. The file is never written")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -1406,7 +1408,11 @@ func runRun(args []string) int {
 		fprintf(os.Stderr, "naut run: --sim-drivers %q: online or offline\n", *drivers)
 		return 2
 	}
-	simDrivers = *drivers
+	if *fromProject && !*simOnly {
+		fprintln(os.Stderr, "naut run: --retain-from-project goes with --sim-only; without it the project's retained values are read from where its manifest says")
+		return 2
+	}
+	simDrivers, simRetainWanted = *drivers, *fromProject
 	switch {
 	case *simOnly:
 		end, err := plainOutput()
