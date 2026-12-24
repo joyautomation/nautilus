@@ -117,6 +117,11 @@ func checkTakeoverHoldConfig(*TakeoverHoldConfig) error { return nil }
 // has no project directory and reaches nothing anyway.
 func simManifest(*Manifest, string) error { return nil }
 
+// simMembers: the playground does not run instances beside the runtime's status
+// driver yet, and the runtime says so at the start. simmode.go's costs more of
+// the size limit (.github/wasm-budget.txt) than is left.
+func simMembers(*simulatedBeside, *wirebind.Set) {}
+
 func simReplaced(*Manifest, []nio.NamedDriver) []SimReplaced { return nil }
 
 // DirFS is a project's directory.

@@ -9,6 +9,7 @@ import (
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/runtime"
+	"github.com/joyautomation/nautilus/wirebind"
 )
 
 // The simulated driver and the offline channel: what stands in for a field
@@ -68,7 +69,7 @@ func (offlineChannel) Close() error                                          { r
 // stands in for them all: the first, which claims every declared input and
 // reads every __Online TRUE (simulateDrivers), as a lone driver does. Beside
 // others it takes what they do not. It is false for a set with none.
-func oneSimulated(named []nio.NamedDriver, tags []TagConfig) (nio.Driver, bool, error) {
+func oneSimulated(named []nio.NamedDriver, tags []TagConfig, wired *wirebind.Set) (nio.Driver, bool, error) {
 	var sim *simulated
 	var name string
 	var others []nio.NamedDriver
@@ -101,6 +102,7 @@ func oneSimulated(named []nio.NamedDriver, tags []TagConfig) (nio.Driver, bool, 
 			beside.outputs = append(beside.outputs, d.Name)
 		}
 	}
+	simMembers(beside, wired)
 	m, err := nio.NewMulti(append([]nio.NamedDriver{{Name: name, Driver: beside}}, others...)...)
 	if err != nil {
 		return nil, true, err
