@@ -118,6 +118,8 @@ func TestPairLongScansKeepAnAcknowledgedWrite(t *testing.T) {
 	s = r.tookOverSince(t, stand, was)
 	t.Logf("takeover %s (%s), image %d ms old", s.Takeover, s.TakeoverCold, s.TakeoverImageAgeMs)
 	mode := 7
+	// A broken stream or acknowledgement would go cold for this same reason,
+	// so only the in-sync check before the kill guards against one here.
 	switch {
 	case s.Takeover == "hot":
 	case s.Takeover == "cold" && strings.Contains(s.TakeoverCold, coldWhy(quorum.ColdNotCurrent)):

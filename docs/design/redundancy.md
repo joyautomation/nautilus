@@ -1713,7 +1713,7 @@ timers do count it.
   leader's clock: an image sent during a long scan holds the frame of the scan before (§4.1).
 - `hot-max-age` defaults to `3 × lease + 2 × stream interval`. While `RTT + f` stays under half
   a lease, that covers every one of those terms, the restarted voter included. A crash, a kill
-  or an isolation of the leader therefore does not go cold for the image's age.
+  or an isolation of the leader therefore does not go cold because the image is too old.
 - **When the vote round runs slower,** an isolation can land past the default and go cold. It
   goes cold with the alarm, never hot on a stale image. The test plan's F21 and F24 measure
   that edge.
