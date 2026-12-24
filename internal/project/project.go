@@ -3178,7 +3178,7 @@ func buildDrivers(fsys fs.FS, m Manifest) (nio.Driver, []nio.NamedDriver, error)
 	if err := oneDriverPerModbusDevice(fsys, named, configs); err != nil {
 		return nil, nil, fmt.Errorf("drivers: %w", err)
 	}
-	if d, ok, err := oneSimulated(named, m.Tags); ok {
+	if d, ok, err := oneSimulated(named, m.Tags, m.wired); ok {
 		if err != nil {
 			return nil, nil, fmt.Errorf("drivers: %w", err)
 		}

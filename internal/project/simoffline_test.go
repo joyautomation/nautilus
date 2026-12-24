@@ -4,10 +4,10 @@ package project
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"net"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -58,14 +58,10 @@ func TestSimOfflineReadsAsAPlainRunThatReachesNothing(t *testing.T) {
   - { type: prometheus, manifest: prom.yaml }
   - { type: runtime, name: health, tags: [{ name: Faulting, task: main, status: faulting }] }
 ` + offlineTags + "  - {name: Faulting, role: input, type: BOOL}\n  - {name: Node, role: input, type: Server}\n" +
-			"  - {name: node__Online, role: input, type: BOOL, init: true}\n  - {name: node__LastPollMs, role: input, type: LINT, init: 5}\n",
+			"  - {name: node__Online, role: input, type: BOOL, init: true}\n  - {name: node__LastPollMs, role: input, type: LINT, init: 5}\n" + pump,
 	} {
 		t.Run(name, func(t *testing.T) {
-			program := offlineProgram
-			if !strings.Contains(manifest, "instances:") {
-				program = regexp.MustCompile(`(?m)^.*P101.*\n`).ReplaceAllString(program, "")
-			}
-			files := wiredProject(manifest, program)
+			files := wiredProject(manifest, offlineProgram)
 			files["server.st"] = &fstest.MapFile{Data: []byte("TYPE Server : STRUCT\n  Load1 : REAL;\nEND_STRUCT; END_TYPE\n")}
 			files["m.yaml"] = &fstest.MapFile{Data: []byte("sources:\n  - { id: plc, host: 127.0.0.1, port: " + port + ", unitid: 1 }\ntags:\n" +
 				"  - { name: Speed, source: plc, table: holding, address: 4, format: int16 }\n" +
@@ -125,6 +121,86 @@ func TestSimOfflineReadsAsAPlainRunThatReachesNothing(t *testing.T) {
 				t.Errorf("tags %v\nquality %v", tags, q)
 			}
 		})
+	}
+}
+
+// Instances start beside a driver that runs as it is, which has none of their
+// members: the simulated one takes every key of theirs and no other, or
+// runtime.New refuses the project. What is sent reaches it.
+func TestSimInstancesBesideADriverThatRuns(t *testing.T) {
+	const health = "  - { type: runtime, name: health, tags: [{ name: Faulting, task: main, status: faulting }] }\n"
+	const tags = "tags:\n  - { name: Faulting, role: input, type: BOOL }\n"
+	const plc = `  - { type: eip, name: line-plc, host: 192.0.2.1, manifest: eip.yaml }` + "\n"
+	const extra = "TYPE Tank : STRUCT\n  Levels : ARRAY[1..3] OF INT;\n  SP : ARRAY[1..2] OF INT;\n  Far__Online : BOOL;\nEND_STRUCT; END_TYPE\n"
+	for name, c := range map[string]struct{ drivers, wiring, program, sent string }{
+		"members": {"  - { type: modbus }\n", pumpWiring + "instances:\n  - { name: P101, type: Pump, params: { endpoint: 192.0.2.1 } }\n",
+			"P101.Cmd.Start := TRUE;", "P101.Cmd.Start"},
+		"array elements, a member named like a companion": {"  - { type: modbus }\n", `wirings:
+  - type: Tank
+    sources: { io: { driver: modbus, endpoint: 192.0.2.1 } }
+    members:
+      Levels[1]: { from: io, table: holding, address: 1, format: int16 }
+      Far__Online: { from: io, table: coil, address: 3 }
+      SP[02]: { to: io, table: holding, address: 2, format: int16 }
+instances: [{ name: T1, type: Tank }]
+`, "T1.SP[2] := 7;", "T1.SP[2]"},
+		"a fill": {plc, logixWiring, "", ""},
+		"a struct both ways": {plc, `wirings:
+  - type: Wrapped
+    sources: { plc: { driver: line-plc } }
+    fill: { from: plc, member: Plc, tag: M2Tag }
+    members:
+      Plc: { both: plc }
+instances: [{ name: W2, type: Wrapped }]
+`, "", ""},
+	} {
+		files := map[string]string{
+			"nautilus.yaml": "tasks: [{ program: main.st }]\ndrivers:\n" + c.drivers + health + tags + c.wiring,
+			"main.st":       "PROGRAM Main\nVAR n : INT; END_VAR\nn := n + 1;\n" + c.program + "\nEND_PROGRAM\n",
+			"types.st":      pumpTypes + logixTypes + extra,
+			"eip.yaml":      logixManifest,
+		}
+		for _, offline := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, offline=%v", name, offline), func(t *testing.T) {
+				plain, err := Load(mapProject(files), "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := runtime.New(plain.Runtime); err != nil {
+					t.Fatalf("a plain run does not start it: %v", err)
+				}
+				proj, err := simLoad(t, files)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if offline {
+					if err := proj.SimDriversOffline(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				rt, err := runtime.New(proj.Runtime)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for range 3 {
+					rt.Scan()
+				}
+				if in, _ := proj.wired.DriverKeys(); offline {
+					for _, key := range in {
+						if q := rt.Quality()[key]; q != nio.NotConnected {
+							t.Errorf("%s is %s, from a device that was never reached", key, q)
+						}
+					}
+				}
+				multi := proj.Runtime.Driver.(*nio.Multi)
+				if lost := multi.Unclaimed(); len(lost) > 0 {
+					t.Errorf("sent to no driver: %v", lost)
+				}
+				if in, err := multi.ReadInputs(); err != nil || c.sent != "" && (in[c.sent] != nil) == offline {
+					t.Errorf("the simulated device has %v (%v)", in, err)
+				}
+			})
+		}
 	}
 }
 

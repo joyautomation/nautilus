@@ -19,6 +19,7 @@ import (
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/runtime"
 	"github.com/joyautomation/nautilus/server"
+	"github.com/joyautomation/nautilus/wirebind"
 )
 
 // Sim-only, acted on: simonly.go has the decisions, this file applies them.
@@ -547,6 +548,16 @@ func (d *simOffline) WriteOutputs(nio.Values) error   { return nil }
 func (d *simOffline) Quality() map[string]nio.Quality { return d.q }
 func (d *simOffline) InputNames() []string            { return d.in }
 
+// simMembers gives the simulated driver of a set every key of the instances'
+// members, which no driver that runs as it is has. The runtime refuses an
+// instance with a key that no driver has, and a driver with one that is no key
+// (runtime's instanceKeysClaimed).
+func simMembers(s *simulatedBeside, wired *wirebind.Set) {
+	in, out := wired.DriverKeys()
+	s.inputs = append(s.inputs, in...)
+	s.outputs = append(s.outputs, out...)
+}
+
 // simOfflineBeside is simOffline in a set that has others too, as
 // simulatedBeside is simulated.
 type simOfflineBeside struct {
@@ -590,7 +601,14 @@ func (p *Project) SimDriversOffline() error {
 		return nil
 	}
 	d.in = sim.inputs
+	// A key of an instance's member is in these lists too, beside others. The
+	// runtime itself says that nothing has arrived for one, and one that ends
+	// in __Online is the device's, not a companion.
+	member := func(name string) bool { return strings.Contains(name, ".") }
 	for _, name := range d.in {
+		if member(name) {
+			continue
+		}
 		if running[name] {
 			d.own[name] = false
 		} else if v, ok := simOwn[name[max(strings.LastIndex(name, "__"), 0):]]; ok {
@@ -603,7 +621,9 @@ func (p *Project) SimDriversOffline() error {
 		for _, c := range multi.Children() {
 			if b, ok := c.Driver.(*simulatedBeside); ok {
 				for _, name := range b.outputs {
-					d.q[name] = nio.NotConnected
+					if !member(name) {
+						d.q[name] = nio.NotConnected
+					}
 				}
 				if _, err := multi.Replace(c.Name, &simOfflineBeside{d, b.outputs}); err != nil {
 					return err
