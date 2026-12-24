@@ -6,8 +6,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/joyautomation/nautilus/logix/deploy"
 )
 
 // pullDoc is the export of controller Tank; side is Side's first rung.
@@ -27,8 +30,10 @@ type pulled struct {
 		Kind, Name, Verdict string
 		Details             []string
 	} `json:"items"`
-	Written []string        `json:"written"`
-	Diff    json.RawMessage `json:"diff"`
+	Written  []string        `json:"written"`
+	Warnings []string        `json:"warnings"`
+	Error    string          `json:"error"`
+	Diff     json.RawMessage `json:"diff"`
 }
 
 // runPull pulls into dir from a controller holding doc; stdout must be one
@@ -376,5 +381,41 @@ func TestWriteAllOrNoneFailureMidwayThroughTheRenames(t *testing.T) {
 		if strings.HasPrefix(e.Name(), ".pull-") {
 			t.Errorf("temporary file left: %s", e.Name())
 		}
+	}
+}
+
+// A one-routine project whose base holds presets only (what a deploy
+// leaves): a pull that takes its program ends well, with the base at the
+// preset both sides hold now and a record the next pull believes.
+func TestLogixPullOneRoutineWithAPresetBase(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	was, now := builtTimerFill(t, timerFillSrc), builtTimerFill(t, strings.Replace(timerFillSrc, "T#2S", "T#5S", 1))
+	dir := filepath.Join(t.TempDir(), "line")
+	if p, code := pullFrom(t, dir, was); code != 0 {
+		t.Fatalf("fresh pull: exit %d %+v", code, p)
+	}
+	if recordsPrograms(dir) {
+		t.Fatal("not a one-routine project")
+	}
+	b := deploy.NewBase()
+	b.Controller = "Line"
+	b.Settings["Fill.d.PRE"] = "2000"
+	if err := b.Write(dir); err != nil {
+		t.Fatal(err)
+	}
+	// Nothing changed: the base is left alone.
+	if p, code := pullFrom(t, dir, was); code != 0 || slices.Contains(p.Written, deploy.BaseName) || presetBaseFile(t, dir) != "2000" {
+		t.Fatalf("pull of the same: exit %d %+v", code, p)
+	}
+	p, code := pullFrom(t, dir, now)
+	if code != 0 || !p.OK || p.Error != "" || len(p.Warnings) != 0 || p.verdict("Fill.ld") != "TAKEN" {
+		t.Fatalf("pull of the changed preset: exit %d %+v", code, p)
+	}
+	if got := presetBaseFile(t, dir); got != "5000" || !slices.Contains(p.Written, deploy.BaseName) {
+		t.Errorf("the base holds d at %q, want 5000; written %v", got, p.Written)
+	}
+	tree := treeOf(t, dir)
+	if p, code = pullFrom(t, dir, now); code != 0 || p.verdict("Fill.ld") != "SAME" || !pullSameTree(tree, treeOf(t, dir)) {
+		t.Errorf("the pull after it: exit %d %+v", code, p.Items)
 	}
 }
