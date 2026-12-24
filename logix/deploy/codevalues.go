@@ -300,6 +300,10 @@ func HeldPresets(code []writer.CodeValue, have *l5x.File) map[string]string {
 	return heldPresets(presetsOf(code), have)
 }
 
+// PresetsWritten is the blocks whose preset some routine's logic writes, by
+// lower-cased tag name: a preset of theirs moves as the controller runs.
+func PresetsWritten(f *l5x.File) map[string]bool { return preWrites(l5x.LogicOf(f).Routines) }
+
 // presetsOf is the presets among a project's code values.
 func presetsOf(code []writer.CodeValue) []writer.CodeValue {
 	var out []writer.CodeValue

@@ -553,6 +553,16 @@ func runLogixDeploy(args []string) (code int) {
 		}
 	}
 	guard := &presetGuard{dir: dir}
+	pulled := newDeployRecord(dir)
+	notePulled := func(rep *deploy.Report, err error) {
+		line, warning := pulled.settle(rep, err)
+		if warning != "" {
+			fmt.Fprintln(os.Stderr, "naut logix deploy: warning:", warning)
+		}
+		if line != "" {
+			fmt.Println(line)
+		}
+	}
 	if !records {
 		opts.PresetBase = presetBaseOf(dir)
 		// Last, after the audit record: the preset record is cleared
@@ -623,6 +633,7 @@ func runLogixDeploy(args []string) (code int) {
 			}
 			refusal = strings.Replace(refusal, " --confirm ", named+" --confirm ", 1)
 			if err == nil && rep.Same {
+				notePulled(rep, err)
 				fmt.Println("nothing to download: the project changes nothing on the controller")
 				return 0
 			}
@@ -670,6 +681,9 @@ func runLogixDeploy(args []string) (code int) {
 		if line != "" {
 			fmt.Println(line)
 		}
+	}
+	if *online || *download { // a preview writes nothing
+		notePulled(rep, err)
 	}
 	if err != nil {
 		var fr *deploy.FlagDownloadsRefusedError

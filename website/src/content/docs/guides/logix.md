@@ -177,24 +177,47 @@ It uploads (reads only), then brings the project up to what it found. Into a
 directory with no `nautilus.yaml` it is `naut logix import --project` of a fresh
 upload. Into an existing project it judges each generated file (routines, the
 tag file, the types, Add-On Instructions, `definitions.L5X`) against
-`logix-pulled.json`, which `import` and `pull` write and records what the
-controller held of each file at the last time:
+`logix-pulled.json`, which records what the controller held of each file the
+last time the two agreed. `import`, `pull` and a deploy write it; commit it with
+the project:
 
 | Verdict | Meaning |
 |---|---|
 | `SAME` | The project has what the controller has. |
 | `TAKEN` / `ADDED` | Only the controller changed it: the file is rewritten (and `logix-base.json` takes the routine, as `naut logix base --accept` does). |
 | `KEPT` | Only you changed it: left alone. |
-| `STOPPED` | You and the controller both changed it, or the file differs and no record says who changed it. A file you deleted is `KEPT`, or `STOPPED` when the controller changed it too. |
+| `STOPPED` | You and the controller both changed it, or the file differs and no record says who changed it, or only the controller changed a file you wrote yourself (below). A file you deleted is `KEPT`, or `STOPPED` when the controller changed it too. |
 | `GONE` | The controller no longer has a file the last import or pull made (a routine, the tag file, a type): delete it here, and its entry in `nautilus.yaml`, and pull again. It stays in `logix-pulled.json` until then. |
 | `MANIFEST` | `nautilus.yaml` would need an edit: another controller name, a program, routine or task added or gone. |
+
+**After a deploy.** A verified download or online edit, from the command line or
+the editor, writes the record too, so a project written in nautilus from the
+start can be pulled into. So does a deploy that finds nothing to send, when it
+compared the project with an upload of its own. The next pull compares without
+the tags' values, which move as the controller runs. An online edit records only
+the routine it sent, and a refused or doubtful deploy records nothing. A
+difference the deploy left in place (a routine somebody changed in Studio, a
+preset tuned on the controller) is not recorded either, so the next pull still
+shows it.
+
+When Studio then changes a routine you wrote by hand, the pull stops and names the file.
+Taking the controller's version whole would replace your comments and rung
+names with the import's. Either put the change in by hand and pull again, which
+then sees that both sides hold it, or ask for the controller's file:
+
+```bash
+naut logix pull --project plant --take Fill.ld
+```
+
+A timer's or counter's preset that no project file states (its `PT` is a tag,
+say) is a warning when it changed since the last download, because no file can take it.
 
 `STOPPED`, `GONE` and `MANIFEST` stop the whole pull: exit 5, **nothing is written**,
 and the JSON names each one. `nautilus.yaml` is never rewritten, so `writes:`
 and `downloads:` stay as you set them. To take the controller's change to a
 file you also changed, put it in by hand and pull again, or accept a routine
 with `naut logix base --accept`. A project imported before `logix-pulled.json`
-existed has no record: import it again from a fresh upload. The report ends
+existed has no record: import it again from a fresh upload, or deploy it. The report ends
 with the `naut logix diff --json --ignore-values` of the project against the
 upload. Files are staged beside their places and renamed together, then
 `logix-base.json` and the record are written last; a failure in any of them is

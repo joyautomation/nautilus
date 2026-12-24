@@ -355,6 +355,16 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			logf("%s", line)
 		}
 	}
+	// pulled notes it in logix-pulled.json, for the next pull.
+	pulled := func(d *deployRecord, rep *deploy.Report, err error) {
+		line, warning := d.settle(rep, err)
+		if warning != "" {
+			logf("warning: %s", warning)
+		}
+		if line != "" {
+			logf("%s", line)
+		}
+	}
 	// The Download button is the warm path: one project held open and
 	// online, an edit is one rung import. The session opens on the first
 	// edit and reopens itself if the agent drops it.
@@ -443,6 +453,7 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 				return &deploy.Report{}, err
 			}
 			guard := &presetGuard{dir: dir}
+			record := newDeployRecord(dir).source(fresh.program, src)
 			rep, err := func() (*deploy.Report, error) {
 				if followManifest(&dopts, &signalAt, fresh) && sess != nil {
 					logf("nautilus.yaml changed: opening the online session again with it")
@@ -463,6 +474,7 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			}()
 			rec.editOutcome(rep, err)
 			hold(guard, rep, err)
+			pulled(record, rep, err)
 			return rep, err
 		},
 		Download: func(ctx context.Context, src string, do facade.DownloadOptions, progress func(string)) (*deploy.Report, error) {
@@ -521,9 +533,11 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			}
 			guard := &presetGuard{dir: dir}
 			o.BeforeDownload = guard.before(o.BeforeDownload)
+			record := newDeployRecord(dir).source(fresh.program, src)
 			rep, err := deploy.Run(rec.withRef(ctx), src, o)
 			rec.deployOutcome(rep, err)
 			hold(guard, rep, err)
+			pulled(record, rep, err)
 			code = exitOf(err)
 			if err != nil {
 				return rep, err

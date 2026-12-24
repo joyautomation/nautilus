@@ -515,6 +515,14 @@ type Report struct {
 	Replaced              uint32
 	Verified              bool
 	Elapsed               time.Duration
+	// Held is the controller's whole export as this run itself read it: the
+	// upload that verified the transfer, or, with Same, the one the project
+	// was compared with. nil when there was none. Before is the upload the
+	// transfer was planned against. HeldFile stands in for Held after an
+	// online session's edit: the session's upload with the routine as read
+	// back, its tag data as old as the session.
+	Held, Before []byte
+	HeldFile     *l5x.File
 	// Values is what a download did with the controller's tag values (for
 	// a build, what one would do); nil when they were not looked at — an
 	// online edit, a reset, or a controller with nothing to upload.
@@ -941,6 +949,7 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 			}
 		}
 	}
+	rep.Before = beforeRaw
 	want := l5x.LogicOf(gen)
 	if o.Mode == Online {
 		want = l5x.LogicOf(t.withKept(src, wopts, gen))
@@ -1008,6 +1017,7 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 		rep.Plan.Diffs = append([]string{}, rep.Diffs...)
 	}
 	if rep.Same && o.Mode == Online {
+		rep.Held = beforeRaw
 		return done(nil)
 	}
 	if o.Mode == Online && (rep.TagsChanged || rep.RoutineMissing || len(rep.CodeDiffs) > 0) {
@@ -1064,7 +1074,7 @@ func uploader(c *logixd.Client, commPath string, rel func(string) string, keep f
 // verifyAgainst is step 4. Verify, after the write: on the write's
 // context, and a failure is in doubt.
 func verifyAgainst(ctx context.Context, commPath string, rep *Report, want *l5x.Logic, extra func(*l5x.File) []string, upload func(context.Context, string) (*l5x.File, []byte, error), logf func(string, ...any), done func(error) (*Report, error)) (*Report, error) {
-	after, _, err := upload(ctx, "after")
+	after, raw, err := upload(ctx, "after")
 	if err != nil {
 		return done(&OutcomeUnknownError{Step: "verify", Err: err})
 	}
@@ -1078,7 +1088,7 @@ func verifyAgainst(ctx context.Context, commPath string, rep *Report, want *l5x.
 	for _, n := range notes {
 		logf("%s", n)
 	}
-	rep.Verified = true
+	rep.Verified, rep.Held = true, raw
 	if rep.records {
 		rep.HeldPresets = rep.judged
 		if rep.HeldPresets == nil {

@@ -777,7 +777,7 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 		s.log("%s", strings.Replace(n, "routine r:", "routine "+s.prog+"/"+s.rout+":", 1))
 	}
 	s.adopt(&nowCmp)
-	rep.Verified = true
+	rep.Verified, rep.HeldFile = true, s.ctrl
 	rep.Warnings = append(rep.Warnings, stays...)
 	// An online edit writes no tag data: what the controller held before
 	// it, it holds still.

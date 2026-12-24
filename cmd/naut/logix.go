@@ -92,7 +92,7 @@ Usage:
                                        refused by name. --overwrite NAME sends
                                        one it cannot tell about. With -o it notes
                                        in logix-base.json what it sent.
-  naut logix pull --project <dir> [--comm-path <p>] [--json]
+  naut logix pull --project <dir> [--comm-path <p>] [--take <file>] [--json]
                                        Upload what the controller runs and bring
                                        the project up to it: a fresh directory is
                                        imported; an existing project takes each
@@ -100,7 +100,9 @@ Usage:
                                        each only the project changed, and STOPS
                                        (exit 5, nothing written) when both did or
                                        nautilus.yaml would need an edit, which it
-                                       never rewrites. Ends with the diff.
+                                       never rewrites. A file written by hand
+                                       is never replaced unless --take names it.
+                                       Ends with the diff.
                                        Reads the controller only.
   naut logix base --accept <PROGRAM/ROUTINE> --from <upload.L5X> [--project <dir>]
                                        Record that the project has taken in the

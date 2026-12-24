@@ -82,10 +82,18 @@ func recordedProgramPlane(dir string, p *logixProject, client *logixd.Client) (p
 		}
 		o := sessionOptions(client, fresh, logf)
 		o.BeforeEdit = editHook(rec)
+		pulled := newDeployRecord(dir)
 		rep, err := pe.Send(ctx, o, edit)
 		rec.editOutcome(rep, err)
 		for _, w := range rep.Warnings {
 			logf("warning: %s", w)
+		}
+		line, warning := pulled.settle(rep, err)
+		if warning != "" {
+			logf("warning: %s", warning)
+		}
+		if line != "" {
+			logf("%s", line)
 		}
 		return rep, err
 	}
