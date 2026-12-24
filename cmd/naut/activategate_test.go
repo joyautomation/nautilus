@@ -18,7 +18,7 @@ import (
 // every file it changes against the boot is a program or a library; any
 // other file refuses it, a kind nobody listed included.
 
-const gateManifest = "name: g\ntag-files: [tags/plant.yaml]\ntasks:\n  - program: main.st\n    scan: 20ms\n  - name: aux\n    program: aux.ld\n    scan: 1s\n"
+const gateManifest = "name: g\nretain: {file: retain.json}\nserver: {hmi: hmi/build}\ntag-files: [tags/plant.yaml]\ntasks:\n  - program: main.st\n    scan: 20ms\n  - name: aux\n    program: aux.ld\n    scan: 1s\n"
 
 var gateBoot = map[string]string{
 	"nautilus.yaml":               gateManifest,
@@ -59,7 +59,7 @@ func gateTree(t *testing.T, files map[string]string) *bootTree {
 	for p, body := range files {
 		fsys[p] = &fstest.MapFile{Data: []byte(body)}
 	}
-	b := &bootTree{manifest: "", files: map[string]string{}, state: stateFiles(fsys, "", "")}
+	b := &bootTree{manifest: "", files: map[string]string{}, state: stateFiles(fsys, "", "", nil), hmiOut: hmiOutDir(fsys, "")}
 	for p, body := range files {
 		b.files[p] = vcs.BlobID([]byte(body), "")
 	}
@@ -144,8 +144,10 @@ func TestActivateGateRefusesWhileIOIsLive(t *testing.T) {
 }
 
 // A built binary's archive holds files git ignored (a built HMI, a retain
-// file): from a clean build they are no commit's, so they do not count;
-// from a dirty one nothing says so, and they do.
+// file): from a clean build they are no commit's, so they do not count. A
+// dirty build is compared by the archive's bytes: its built HMI (server.hmi)
+// does not count either, what the build leaves out is the commit's, and a
+// file the dirty tree deleted did not boot.
 func TestActivateGateArchive(t *testing.T) {
 	archive := fstest.MapFS{}
 	for p, body := range gateBoot {
@@ -157,22 +159,37 @@ func TestActivateGateArchive(t *testing.T) {
 	for _, dirty := range []bool{false, true} {
 		h.BuiltDirty = dirty
 		boot := &bootTree{archive: archive}
-		_, err := activateSources(func() *server.ProgramHistory { return h }, boot, "", nil)(commit.Sha)
-		var r *server.ActivateRefusal
-		refused := errors.As(err, &r)
-		if refused != dirty || (dirty && (len(r.Files) != 1 || r.Files[0].Path != "hmi/build/index.html" || r.Files[0].Change != "removed")) {
-			t.Errorf("dirty build %v: %v (%+v), want refused %v", dirty, err, r, dirty)
+		if _, err := activateSources(func() *server.ProgramHistory { return h }, boot, "", nil)(commit.Sha); err != nil {
+			t.Errorf("dirty build %v, its own commit with a built HMI packed: %v, want it to activate", dirty, err)
 		}
 	}
+	// A file the dirty tree deleted did not boot: a commit that has it
+	// adds it.
+	gone := maps.Clone(archive)
+	delete(gone, "alarms.yaml")
+	h.BuiltDirty = true
+	_, err := activateSources(func() *server.ProgramHistory { return h }, &bootTree{archive: gone}, "", nil)(commit.Sha)
+	var r *server.ActivateRefusal
+	if !errors.As(err, &r) || len(r.Files) != 1 || r.Files[0].Path != "alarms.yaml" || r.Files[0].Change != "added" {
+		t.Errorf("dirty build without alarms.yaml, a commit that has it: %v (%+v), want it refused, alarms.yaml added", err, r)
+	}
+	h.BuiltDirty = false
 	// What the build leaves out of the archive (requirements, vendor/) is
 	// the built commit's still: a clean build activates its own commit.
 	withOut := maps.Clone(gateBoot)
+	withOut["nautilus.yaml"] = gateManifest + "requirements: requirements.yaml\n"
 	withOut["requirements.yaml"] = "- id: R1\n"
 	withOut["vendor/x/y.st"] = "FUNCTION_BLOCK Y\nEND_FUNCTION_BLOCK\n"
+	withOut["virtual-devices.yaml"] = "devices: []\n"
 	hb, cb := gateCommit(withOut)
 	hb.Built = cb.Sha
-	if _, err := activateSources(func() *server.ProgramHistory { return hb }, &bootTree{archive: archive}, "", nil)(cb.Sha); err != nil {
-		t.Errorf("a clean build, its own commit with files the archive leaves out: %v, want it to activate", err)
+	packed := maps.Clone(archive)
+	packed["nautilus.yaml"] = &fstest.MapFile{Data: []byte(withOut["nautilus.yaml"])}
+	for _, dirty := range []bool{false, true} {
+		hb.BuiltDirty = dirty
+		if _, err := activateSources(func() *server.ProgramHistory { return hb }, &bootTree{archive: packed}, "", nil)(cb.Sha); err != nil {
+			t.Errorf("dirty build %v, its own commit with files the archive leaves out: %v, want it to activate", dirty, err)
+		}
 	}
 	// A clean build still sees a change to a file its commit holds.
 	files := maps.Clone(gateBoot)
@@ -182,8 +199,7 @@ func TestActivateGateArchive(t *testing.T) {
 	maps.Copy(h2.Blobs, h.Blobs)
 	h2.Built = h.Commits[0].Sha
 	h2.Commits[0].Sha, h2.Commits[0].Short = "dddd111122223333dddd111122223333dddd1111", "dddd111"
-	_, err := activateSources(func() *server.ProgramHistory { return h2 }, &bootTree{archive: archive}, "", nil)("dddd111")
-	var r *server.ActivateRefusal
+	_, err = activateSources(func() *server.ProgramHistory { return h2 }, &bootTree{archive: archive}, "", nil)("dddd111")
 	if !errors.As(err, &r) || len(r.Files) != 1 || r.Files[0].Path != "tags/plant.yaml" {
 		t.Errorf("clean build, a commit with a changed tag file: %v (%+v), want it refused naming tags/plant.yaml", err, r)
 	}
@@ -199,23 +215,12 @@ func TestActivateGateCheckoutAsItBoots(t *testing.T) {
 		t.Skip("git not installed")
 	}
 	dir := t.TempDir()
-	for k, v := range map[string]string{"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
-		"GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "t@example.com"} {
-		t.Setenv(k, v)
-	}
-	git := func(args ...string) string {
-		t.Helper()
-		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	git("init", "-q", "-b", "main")
+	t.Chdir(dir) // naut run's working directory: where the certificate store goes
+	git := gitCheckout(t, dir)
 	git("config", "core.autocrlf", "true")
-	manifest := "name: g\r\nretain: {file: retain.json}\r\ntag-files: [tags/plant.yaml]\r\ntasks:\r\n  - program: main.st\r\n"
+	manifest := "name: g\r\nretain: {file: retain.json}\r\nopcua: {pki: pki}\r\ntag-files: [tags/plant.yaml]\r\ntasks:\r\n  - program: main.st\r\n"
 	simTree(t, dir, map[string]string{"nautilus.yaml": manifest, "main.st": "PROGRAM Main\r\nEND_PROGRAM\r\n",
-		"tags/plant.yaml": "- { name: SP, role: setpoint, init: 5.0 }\r\n"})
+		"tags/plant.yaml": "- { name: SP, role: setpoint, init: 5.0 }\r\n", "docs/pläne.txt": "plan\r\n"})
 	git("add", "-A")
 	git("commit", "-q", "-m", "one")
 	var footer [16]byte
@@ -244,5 +249,245 @@ func TestActivateGateCheckoutAsItBoots(t *testing.T) {
 	var r *server.ActivateRefusal
 	if !errors.As(err, &r) || len(r.Files) != 1 || r.Files[0].Path != "tags/plant.yaml" {
 		t.Errorf("a commit that changes the tag file: %v, want it refused naming tags/plant.yaml", err)
+	}
+}
+
+// gitCheckout is a git checkout at dir, with a git runner, isolated from
+// the machine's git config.
+func gitCheckout(t *testing.T, dir string) func(...string) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	for k, v := range map[string]string{"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
+		"GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "t@example.com"} {
+		t.Setenv(k, v)
+	}
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q", "-b", "main")
+	return git
+}
+
+// What naut run writes in a project is passed over where the manifest
+// puts it, and only there: the retained values and the file a save writes
+// first, the audit journal, the OPC UA certificate store. Left untracked
+// at boot, none of it refuses the commit the controller booted from. A
+// directory shaped like a certificate store anywhere else hides nothing:
+// a commit that adds tags/own/private/x and changes the tag file is
+// refused, naming both.
+func TestActivateGateStateIsWhereNautWritesIt(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir) // naut run's working directory: where retain, audit and pki go
+	git := gitCheckout(t, dir)
+	manifest := "name: g\nretain: {file: retain.json}\nopcua: {pki: pki}\ntag-files: [tags/plant.yaml]\ntasks:\n  - program: main.st\n"
+	simTree(t, dir, map[string]string{"nautilus.yaml": manifest, "main.st": "PROGRAM Main\nEND_PROGRAM\n",
+		"tags/plant.yaml": "- { name: SP, role: setpoint, init: 5.0 }\n"})
+	git("add", "-A")
+	git("commit", "-q", "-m", "one")
+	simTree(t, dir, map[string]string{"retain.json": "{}\n", "retain.json.tmp": "{\n", "audit/audit-20261223.jsonl": "{}\n",
+		"pki/own/private/key.pem": "k\n", "pki/own/certs/cert.pem": "c\n"})
+	boot, head, ok := checkoutBootTree(os.DirFS(dir), dir, "")
+	if !ok || boot.err != nil {
+		t.Fatalf("boot tree: ok %v, err %v", ok, boot.err)
+	}
+	var h *server.ProgramHistory
+	gate := activateSources(func() *server.ProgramHistory { return h }, boot, "", nil)
+	capture := func() {
+		t.Helper()
+		var err error
+		if h, err = vcs.Capture(dir, 0); err != nil || h == nil {
+			t.Fatal(err)
+		}
+	}
+	capture()
+	if _, err := gate(head); err != nil {
+		t.Errorf("the commit it booted from, with naut's own files beside it: %v, want it to activate", err)
+	}
+	simTree(t, dir, map[string]string{"tags/plant.yaml": "- { name: SP, role: setpoint, init: 6.0 }\n", "tags/own/private/x": "x\n"})
+	git("add", "-A")
+	git("commit", "-q", "-m", "two")
+	capture()
+	_, err := gate(git("rev-parse", "HEAD"))
+	var r *server.ActivateRefusal
+	if !errors.As(err, &r) || len(r.Files) != 2 || r.Files[0].Path != "tags/own/private/x" || r.Files[1].Path != "tags/plant.yaml" {
+		t.Errorf("a commit that changes the tag file beside a fake certificate store: %v (%+v), want it refused naming both", err, r)
+	}
+}
+
+// The state files are the manifest's, not names that look like them: with
+// no retain: section a retain.json is the project's, and a journal's name
+// outside the journal's directory is too.
+func TestActivateGateStateIsWhatTheManifestNames(t *testing.T) {
+	plain := maps.Clone(gateBoot)
+	plain["nautilus.yaml"] = strings.Replace(gateManifest, "retain: {file: retain.json}\n", "", 1)
+	for _, c := range []struct {
+		name, path string
+		refused    bool
+	}{
+		{"retain.json with no retain: section", "retain.json", true},
+		{"a journal's name outside the journal's directory", "tags/audit-20261223.jsonl", true},
+		{"the journal", "audit/audit-20261223.jsonl", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			files := maps.Clone(plain)
+			files[c.path] = "{}\n"
+			h, commit := gateCommit(files)
+			_, err := activateSources(func() *server.ProgramHistory { return h }, gateTree(t, plain), "", nil)(commit.Sha)
+			var r *server.ActivateRefusal
+			if got := errors.As(err, &r) && len(r.Files) == 1 && r.Files[0].Path == c.path; got != c.refused {
+				t.Errorf("%s added: %v (%+v), want refused %v", c.path, err, r, c.refused)
+			}
+		})
+	}
+}
+
+// A clean build of a HEAD that is no listed commit (a merge git log -- .
+// passes over, a commit to another directory) compares with the newest
+// listed commit, which holds the project as HEAD does: what the build left
+// out of the archive, and a built HMI packed in it, do not refuse it, and
+// an older commit with another tag file is still refused.
+func TestActivateGateCleanBuildOfAnUnlistedHead(t *testing.T) {
+	archive := fstest.MapFS{"hmi/build/index.html": &fstest.MapFile{Data: []byte("<html>")}}
+	for p, body := range gateBoot {
+		archive[p] = &fstest.MapFile{Data: []byte(body)}
+	}
+	// The commits hold what the build leaves out (vendor/): the archive
+	// does not, so only the commit compares it.
+	head := maps.Clone(gateBoot)
+	head["vendor/x/y.st"] = "FUNCTION_BLOCK Y\nEND_FUNCTION_BLOCK\n"
+	older := maps.Clone(head)
+	older["tags/plant.yaml"] = "- { name: SP, role: setpoint, init: 4.0 }\n"
+	h, newest := gateCommit(head)
+	ho, old := gateCommit(older)
+	old.Sha, old.Short = "dddd111122223333dddd111122223333dddd1111", "dddd111"
+	h.Commits = append(h.Commits, *old)
+	maps.Copy(h.Blobs, ho.Blobs)
+	h.Built = "eeee111122223333eeee111122223333eeee1111" // the merge
+	gate := activateSources(func() *server.ProgramHistory { return h }, &bootTree{archive: archive}, "", nil)
+	if _, err := gate(newest.Sha); err != nil {
+		t.Errorf("the newest commit, HEAD's project: %v, want it to activate", err)
+	}
+	_, err := gate("dddd111")
+	var r *server.ActivateRefusal
+	if !errors.As(err, &r) || len(r.Files) != 1 || r.Files[0].Path != "tags/plant.yaml" {
+		t.Errorf("an older commit with another tag file: %v (%+v), want it refused naming tags/plant.yaml", err, r)
+	}
+}
+
+// A certificate store git tracks is the project's: a commit that changes
+// it is refused. A client driver's pki-dir is a store as opcua.pki is. And
+// naut run resolves these paths against its working directory: run from
+// the project's parent, a pki named through the project's directory is
+// the project's pki/, and a plain "pki" is not in the project at all.
+func TestActivateGateStoresAsNautRunFindsThem(t *testing.T) {
+	for _, c := range []struct {
+		name, pki string
+		fromParent bool
+		track      bool // the store's files are committed
+		refused    string
+	}{
+		{"opcua.pki, untracked", "opcua: {pki: pki}", false, false, ""},
+		{"opcua.pki, tracked", "opcua: {pki: pki}", false, true, "pki/own/certs/cert.pem"},
+		{"a client driver's pki-dir", "drivers: [{name: c, type: opcua-client, endpoint: \"opc.tcp://192.0.2.1:4840\", pki-dir: pki}]", false, false, ""},
+		{"run from the parent, through the project's name", "opcua: {pki: PROJ/pki}", true, false, ""},
+		{"run from the parent, a plain pki", "opcua: {pki: pki}", true, false, "pki/own/certs/cert.pem"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			parent := t.TempDir()
+			dir := parent + string(os.PathSeparator) + "proj"
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if c.fromParent {
+				t.Chdir(parent)
+			} else {
+				t.Chdir(dir)
+			}
+			git := gitCheckout(t, dir)
+			manifest := "name: g\n" + strings.ReplaceAll(c.pki, "PROJ", "proj") + "\ntag-files: [tags/plant.yaml]\ntasks:\n  - program: main.st\n"
+			simTree(t, dir, map[string]string{"nautilus.yaml": manifest, "main.st": "PROGRAM Main\nEND_PROGRAM\n",
+				"tags/plant.yaml": "- { name: SP, role: setpoint, init: 5.0 }\n", "pki/own/certs/cert.pem": "c\n"})
+			if !c.track {
+				simTree(t, dir, map[string]string{".gitignore": "pki/\n"})
+			}
+			git("add", "-A")
+			git("commit", "-q", "-m", "one")
+			if !c.track {
+				if err := os.Remove(dir + "/.gitignore"); err != nil {
+					t.Fatal(err)
+				}
+				git("rm", "-q", "--cached", ".gitignore")
+				git("commit", "-q", "-m", "store untracked, not ignored")
+			}
+			boot, head, ok := checkoutBootTree(os.DirFS(dir), dir, "")
+			if !ok || boot.err != nil {
+				t.Fatalf("boot tree: ok %v, err %v", ok, boot.err)
+			}
+			h, err := vcs.Capture(dir, 0)
+			if err != nil || h == nil {
+				t.Fatal(err)
+			}
+			gate := activateSources(func() *server.ProgramHistory { return h }, boot, "", nil)
+			if c.track {
+				simTree(t, dir, map[string]string{"pki/own/certs/cert.pem": "c2\n"})
+				git("commit", "-q", "-am", "a new certificate")
+				if h, err = vcs.Capture(dir, 0); err != nil {
+					t.Fatal(err)
+				}
+				head = git("rev-parse", "HEAD")
+			}
+			_, err = gate(head)
+			var r *server.ActivateRefusal
+			if c.refused == "" {
+				if err != nil {
+					t.Errorf("%v, want it to activate", err)
+				}
+				return
+			}
+			if !errors.As(err, &r) || len(r.Files) != 1 || r.Files[0].Path != c.refused {
+				t.Errorf("%v (%+v), want it refused naming %s", err, r, c.refused)
+			}
+		})
+	}
+}
+
+// A history read again after HEAD moved keeps the commits it held: after a
+// branch switch the commit the controller booted from, and one it
+// activated, are still found.
+func TestHistoryReadAgainKeepsWhatItHeld(t *testing.T) {
+	dir := t.TempDir()
+	git := gitCheckout(t, dir)
+	simTree(t, dir, map[string]string{"nautilus.yaml": "name: g\ntasks:\n  - program: main.st\n", "main.st": "PROGRAM Main\nEND_PROGRAM\n"})
+	git("add", "-A")
+	git("commit", "-q", "-m", "one")
+	one := git("rev-parse", "HEAD")
+	simTree(t, dir, map[string]string{"main.st": "PROGRAM Main\n(* two *)\nEND_PROGRAM\n"})
+	git("commit", "-q", "-am", "two")
+	two := git("rev-parse", "HEAD")
+	p := newProgHistory(os.DirFS(dir), dir, two)
+	if p.get().Find(two) == nil {
+		t.Fatal("the first read does not hold two")
+	}
+	git("checkout", "-q", "-b", "other", one)
+	simTree(t, dir, map[string]string{"main.st": "PROGRAM Main\n(* three *)\nEND_PROGRAM\n"})
+	git("commit", "-q", "-am", "three")
+	three := git("rev-parse", "HEAD")
+	p.refresh()
+	h := p.get()
+	for name, c := range map[string]struct{ sha, mark string }{"one": {one, "PROGRAM Main\nEND"}, "two (the other branch)": {two, "two"}, "three": {three, "three"}} {
+		snap, ok := vcs.SnapshotFS(h, c.sha)
+		if f := snap["main.st"]; !ok || f == nil || !strings.Contains(string(f.Data), c.mark) {
+			t.Errorf("after a branch switch, %s is not held with its files", name)
+		}
+	}
+	if h.Built != two {
+		t.Errorf("built %q, want the boot's %s", h.Built, two)
 	}
 }

@@ -1217,7 +1217,7 @@ it would be (its `resets` and `instanceResets`, or its refusal), with
 | `403` | `online-edits` is off | `{"error":"online edits are disabled on this controller (set server.online-edits: true in nautilus.yaml)"}` |
 | `404` | No such task or POU | `{"error":"no task named nope"}` |
 | `409` | `baseHash` is not the running hash | `{"error":"controller program changed since your base — refresh and re-apply","hash":"b983f85adadc","task":"main"}` |
-| `422` | The source does not compile, breaks a global instance's rules (another program calls it, or binds it as the block it runs now), or reads a name before writing it that is no tag of this controller (it would fault every scan with `undefined tag`; a new tag comes with its tag file, by a deploy); the old program keeps running | `{"error":"line 2: unexpected token \";\""}` |
+| `422` | The source does not compile, breaks a global instance's rules (another program calls it, or binds it as the block it runs now), or reads a name before writing it that holds no value and that no other program writes (no tag of this controller, or a tag with no type and no `init:`: it would fault every scan with `undefined tag`; a new tag comes with its tag file, by a deploy); the old program keeps running | `{"error":"line 2: unexpected token \";\""}` |
 | `503` | A planned switchover is under way | |
 | `401`, `403` | Authorization | |
 
@@ -1277,7 +1277,7 @@ may carry `resets`, and the response `instanceResets` (as a `PUT`'s).
 | `403` | `online-edits` is off | |
 | `404` | No such commit in the history, read again first (see below) | `{"error":"no commit 0000000 in this controller's history"}` |
 | `409` | The commit changes more than the programs, a live I/O change is in effect, its tasks differ from the running ones, or its sources cannot be rebuilt; nothing was swapped | see below |
-| `422` | A program at that commit does not compile, reads a name that is no tag of this controller, or the programs together break a global instance's rules; nothing was swapped | |
+| `422` | A program at that commit does not compile, reads a name that holds no value (as for `PUT`), or the programs together break a global instance's rules; nothing was swapped | |
 | `503` | The server cannot rebuild sources from history (`naut run` and built controllers always can; an embedded Go server may not), or a planned switchover is under way | |
 | `401`, `403` | Authorization | |
 
@@ -1295,8 +1295,10 @@ and, for `activate/not-logic`, the files:
 
 Under `naut run` in a git checkout, a sha the history does not hold makes
 the controller read the history again (when `HEAD` moved since the last
-read), so a commit made after the first read activates. `built` still
-names the commit the controller booted from.
+read), so a commit made after the first read activates. The commits it
+held stay: after a branch switch or a reset, the commit it booted from and
+one it activated are still found. `built` still names the commit the
+controller booted from.
 
 ## Live I/O configuration
 

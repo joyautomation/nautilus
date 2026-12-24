@@ -16,7 +16,9 @@ import (
 	"github.com/joyautomation/nautilus/audit"
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/internal/vcs"
+	opcuaserver "github.com/joyautomation/nautilus/opcua/server"
 	"github.com/joyautomation/nautilus/server"
+	"github.com/joyautomation/nautilus/virtdev"
 )
 
 // POST /api/program/activate applies logic only. A commit that
@@ -97,6 +99,25 @@ func (p *progHistory) captureLocked() {
 	p.head = h.Built
 	// built is what booted: HEAD at boot. A first capture made after HEAD
 	// moved cannot say the boot tree was clean.
+	if p.h != nil {
+		// A read again keeps what it held: after a branch switch, a reset
+		// or more than the depth of new commits, the boot's commit and one
+		// activated before are still found.
+		have := map[string]bool{}
+		for _, c := range h.Commits {
+			have[c.Sha] = true
+		}
+		for _, c := range p.h.Commits {
+			if !have[c.Sha] {
+				h.Commits = append(h.Commits, c)
+			}
+		}
+		for id, b := range p.h.Blobs {
+			if _, ok := h.Blobs[id]; !ok {
+				h.Blobs[id] = b
+			}
+		}
+	}
 	switch {
 	case p.h != nil:
 		h.Built, h.BuiltDirty = p.h.Built, p.h.BuiltDirty
@@ -125,9 +146,13 @@ type bootTree struct {
 	manifest string
 	logic    map[string]bool // the boot's own program and library files
 	// state is a file naut itself writes in a project (the retained
-	// values, the audit journal, an OPC UA certificate store): no program,
-	// and no commit is expected to hold it.
+	// values, the audit journal, an OPC UA certificate store), where the
+	// boot manifest puts it: no program, and no commit is expected to
+	// hold it.
 	state func(p string) bool
+	// hmiOut is server.hmi's directory ("" when unset): a built HMI's
+	// output, there at boot (an archive packs it) and in no commit.
+	hmiOut string
 
 	// checkout: the files git sees as the controller boots (tracked, and
 	// untracked but not ignored). An unchanged tracked file has its index
@@ -159,14 +184,26 @@ func checkoutBootTree(fsys fs.FS, dir, manifest string) (t *bootTree, head strin
 	if err1 != nil || err2 != nil {
 		return nil, "", false
 	}
-	t = &bootTree{manifest: manifest, files: map[string]string{}, state: stateFiles(fsys, manifest, dir)}
+	t = &bootTree{manifest: manifest, files: map[string]string{}, hmiOut: hmiOutDir(fsys, manifest)}
 	like := ""
+	var tracked []string
 	for _, e := range strings.Split(staged, "\x00") {
 		meta, p, ok := strings.Cut(e, "\t") // <mode> SP <id> SP <stage> TAB <path>
+		if ok {
+			tracked = append(tracked, p)
+		}
 		if f := strings.Fields(meta); ok && len(f) == 3 && vcs.Captured(p) {
 			t.files[p], like = f[1], f[1]
 		}
 	}
+	t.state = stateFiles(fsys, manifest, dir, func(d string) bool {
+		for _, p := range tracked {
+			if strings.HasPrefix(p, d+"/") {
+				return true
+			}
+		}
+		return false
+	})
 	hash := func(list string, untracked bool) {
 		for _, p := range strings.Split(list, "\x00") {
 			if p == "" || !vcs.Captured(p) {
@@ -196,30 +233,92 @@ func builtBinary(raw []byte) bool {
 	return ok
 }
 
-// stateFiles is the predicate for the files naut writes in a project dir:
-// the audit journal and its lock, the retained values' file
-// (retain.file, as the manifest names it), and, in a checkout, an OPC UA
-// certificate store (a directory holding own/private).
-func stateFiles(fsys fs.FS, manifest, dir string) func(string) bool {
-	retainFile := "retain.json"
-	if m, err := project.ReadManifest(fsys, manifest); err == nil && m.Retain != nil && m.Retain.File != "" {
-		retainFile = m.Retain.File
+// stateFiles is the predicate for the files naut writes in the project at
+// dir, where the boot manifest puts them and nowhere else: the retained
+// values' file (retain.file, with no retain: section none) and the file a
+// save writes first (<file>.tmp), the audit journal's files in audit.path,
+// and the OPC UA certificate stores (opcua.pki, a client driver's
+// pki-dir). naut run resolves those paths against its working directory,
+// so they are resolved so here and count only when they fall inside the
+// project; a store git tracks counts as the project's. In an archive (dir
+// "") the paths are as the manifest writes them.
+func stateFiles(fsys fs.FS, manifest, dir string, tracked func(dir string) bool) func(string) bool {
+	in := func(p string) (string, bool) {
+		if p == "" {
+			return "", false
+		}
+		if dir == "" {
+			c := path.Clean(filepath.ToSlash(p))
+			return c, filepath.IsLocal(filepath.FromSlash(c))
+		}
+		abs, err := filepath.Abs(p)
+		root, rerr := filepath.Abs(dir)
+		if err != nil || rerr != nil {
+			return "", false
+		}
+		rel, err := filepath.Rel(root, abs)
+		if err != nil || !filepath.IsLocal(rel) {
+			return "", false
+		}
+		return filepath.ToSlash(rel), true
 	}
-	retainFile = path.Clean(filepath.ToSlash(retainFile))
+	files := map[string]bool{}
+	var stores []string
+	journal, journalIn := in("audit")
+	if m, err := project.ReadManifest(fsys, manifest); err == nil {
+		if m.Retain != nil {
+			f := m.Retain.File
+			if f == "" {
+				f = "retain.json"
+			}
+			if r, ok := in(f); ok {
+				files[r], files[r+".tmp"] = true, true
+			}
+		}
+		if m.Audit != nil && m.Audit.Path != "" {
+			journal, journalIn = in(m.Audit.Path)
+		}
+		var pki []string
+		if m.OPCUA != nil {
+			d := m.OPCUA.PKI
+			if d == "" {
+				d = opcuaserver.DefaultPKI
+			}
+			pki = append(pki, d)
+		}
+		for _, d := range append([]project.DriverConfig{m.Driver}, m.Drivers...) {
+			pki = append(pki, d.PKIDir)
+		}
+		for _, d := range pki {
+			if r, ok := in(d); ok && r != "." && (tracked == nil || !tracked(r)) {
+				stores = append(stores, r)
+			}
+		}
+	}
 	return func(p string) bool {
-		base := path.Base(p)
-		if audit.IsJournalFile(base) || base == audit.LockName || p == retainFile {
+		if files[p] || journalIn && path.Dir(p) == journal && audit.IsJournalFile(path.Base(p)) {
 			return true
 		}
-		if dir != "" {
-			for d := path.Dir(p); d != "." && d != "/"; d = path.Dir(d) {
-				if isPKIStore(filepath.Join(dir, filepath.FromSlash(d))) {
-					return true
-				}
+		for _, d := range stores {
+			if strings.HasPrefix(p, d+"/") {
+				return true
 			}
 		}
 		return false
 	}
+}
+
+// hmiOutDir is server.hmi's directory as the manifest names it, "" when it
+// names none (or the project itself).
+func hmiOutDir(fsys fs.FS, manifest string) string {
+	m, err := project.ReadManifest(fsys, manifest)
+	if err != nil || m.Server.HMI == "" {
+		return ""
+	}
+	if d := path.Clean(filepath.ToSlash(m.Server.HMI)); d != "." && filepath.IsLocal(filepath.FromSlash(d)) {
+		return d
+	}
+	return ""
 }
 
 // load hashes an archive's files and reads its manifest, once.
@@ -228,7 +327,8 @@ func (t *bootTree) load() error {
 		if t.archive == nil {
 			return
 		}
-		t.state = stateFiles(t.archive, t.manifest, "")
+		t.state = stateFiles(t.archive, t.manifest, "", nil)
+		t.hmiOut = hmiOutDir(t.archive, t.manifest)
 		t.archived = map[string][2]string{}
 		t.err = fs.WalkDir(t.archive, ".", func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !vcs.Captured(p) {
@@ -252,22 +352,61 @@ func (t *bootTree) base(h *server.ProgramHistory, like string) map[string]string
 	if t.archive == nil {
 		return t.files
 	}
-	out := map[string]string{}
-	if b := h.Find(h.Built); b != nil {
-		maps.Copy(out, b.Files)
-		if !h.BuiltDirty {
-			// The archive is the built commit's tree, less what the build
-			// leaves out (suites, requirements, vendor/), plus what git
-			// ignores: compared as the commit, not by its bytes.
-			return out
-		}
+	built := h.Find(h.Built)
+	if built == nil && len(h.Commits) > 0 && h.Commits[0].Files != nil {
+		// HEAD is no listed commit (a merge git log -- . passes over, a
+		// commit to another directory): the newest listed one holds the
+		// project as HEAD does.
+		built = &h.Commits[0]
+	}
+	if built != nil && !h.BuiltDirty {
+		// The archive is the built commit's tree, less what the build
+		// leaves out (suites, requirements, vendor/), plus what git
+		// ignores: compared as the commit, not by its bytes.
+		return maps.Clone(built.Files)
 	}
 	format := 0
 	if len(like) == 64 {
 		format = 1
 	}
+	out := map[string]string{}
 	for p, ids := range t.archived {
 		out[p] = ids[format]
+	}
+	if built != nil {
+		// A dirty build is the archive's bytes. What the build leaves out
+		// of it is the built commit's still; any other file the commit
+		// has and the archive does not was deleted before the build, and
+		// did not boot.
+		fixtures := buildFixtures(h, built.Sha, t.manifest)
+		for p, id := range built.Files {
+			if _, packed := out[p]; packed {
+				continue
+			}
+			if body, kept := h.Blobs[id]; buildLeavesOut(p, fixtures) || kept && pemPrivateKey([]byte(body)) {
+				out[p] = id
+			}
+		}
+	}
+	return out
+}
+
+// buildFixtures is what `naut build` left out of the commit sha's project as
+// fixtures, as project paths: the virtual devices' files and the
+// requirements, as the commit's manifest and virtual-devices file name them.
+func buildFixtures(h *server.ProgramHistory, sha, manifest string) map[string]bool {
+	snap, ok := vcs.SnapshotFS(h, sha)
+	if !ok {
+		return nil
+	}
+	out := map[string]bool{virtdev.FileName: true}
+	if m, err := project.ReadManifest(snap, manifest); err == nil && m.Requirements != "" {
+		out[path.Clean(filepath.ToSlash(m.Requirements))] = true
+	}
+	if raw, err := fs.ReadFile(snap, virtdev.FileName); err == nil {
+		for _, f := range virtdev.Files(raw) {
+			out[path.Clean(filepath.ToSlash(f))] = true
+		}
 	}
 	return out
 }
@@ -298,6 +437,9 @@ func (t *bootTree) changes(h *server.ProgramHistory, c *server.ProgramCommit, lo
 		}
 		boot, had := base[p]
 		id, has := c.Files[p]
+		if !has && t.hmiOut != "" && strings.HasPrefix(p, t.hmiOut+"/") {
+			continue // a built HMI: there at boot, in no commit
+		}
 		switch {
 		case !has:
 			out = append(out, server.ActivateChange{Path: p, Change: "removed"})

@@ -95,7 +95,9 @@ func Capture(dir string, depth int) (*server.ProgramHistory, error) {
 		// run with -C dir it lists only entries under dir, with paths
 		// relative to dir — project-relative whether the project is the
 		// repo root or a monorepo subdirectory.
-		tree, err := git("ls-tree", "-r", c.Sha)
+		// -z: each path as it is spelled, not quoted (a non-ASCII letter,
+		// a quote), as `ls-files -z` lists a checkout's.
+		tree, err := git("ls-tree", "-r", "-z", c.Sha)
 		if err != nil {
 			// The project directory may not exist at an old commit that
 			// only touched a since-moved path; diff-only is fine.
@@ -103,7 +105,7 @@ func Capture(dir string, depth int) (*server.ProgramHistory, error) {
 			h.Commits = append(h.Commits, c)
 			continue
 		}
-		for _, entry := range strings.Split(strings.TrimSpace(tree), "\n") {
+		for _, entry := range strings.Split(tree, "\x00") {
 			// <mode> SP <type> SP <objid> TAB <path>
 			meta, path, ok := strings.Cut(entry, "\t")
 			f := strings.Fields(meta)

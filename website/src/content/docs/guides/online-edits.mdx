@@ -12,9 +12,10 @@ the way you online-edit a traditional PLC. Because the program is data on a
 VM, a warm swap carries retained state (PID integrals, timers, counters)
 across by name and type; a failed compile leaves the running program
 untouched, so a typo can never fault the controller. The same goes for an
-edit that reads a name before writing it that is no tag of the controller
-(a new tag comes with its tag file, through a deploy): it is refused with
-`422`, since every scan would fault with `undefined tag`.
+edit that reads a name before writing it that holds no value (no tag of
+the controller, or a tag with no type and no `init:`) and that no other
+program writes: it is refused with `422`, since every scan would fault with
+`undefined tag`. A new tag comes with its tag file, through a deploy.
 
 Enable it per controller (off by default — pushing logic is code execution
 on a control system):

@@ -144,3 +144,27 @@ func TestSwapReadsCheckLetsWhatRunsIn(t *testing.T) {
 		t.Errorf("a replay of a taken edit: %v, want it put back", err)
 	}
 }
+
+// A declared tag that holds no value and that no program writes is no more
+// there than an undeclared one: an output with no type and no init, read
+// by a seal-in, faults every scan with "undefined tag". Refused.
+func TestSwapRefusesAReadOfADeclaredTagThatHoldsNothing(t *testing.T) {
+	rt, err := New(Options{
+		Program: "PROGRAM Test\nVAR b : BOOL; END_VAR\nb := TRUE;\nEND_PROGRAM\n",
+		Driver:  nio.NewMemory(),
+		Tags:    []TagDef{Output("Q")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, held := rt.Tags().Canonical("Q"); held {
+		t.Fatal("the store holds Q: the case below proves nothing")
+	}
+	src := "PROGRAM Test\nVAR_EXTERNAL Q : BOOL; END_VAR\nVAR b : BOOL; END_VAR\nb := TRUE;\nQ := b OR Q;\nEND_PROGRAM\n"
+	if _, err := rt.Program().SwapWarm(src); err == nil || !strings.Contains(err.Error(), "Q ") {
+		t.Errorf("a seal-in on Q, declared and holding nothing: %v, want a refusal naming Q", err)
+	}
+	if err := rt.Program().Run(rt.Tags()); err != nil {
+		t.Errorf("the running program faults after a refused edit: %v", err)
+	}
+}
