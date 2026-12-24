@@ -69,6 +69,31 @@ func (r *Runtime) restoreTag(name string, v any) *refusedValue {
 	return nil
 }
 
+// dropNulls is a saved value without the null members of its mappings, at
+// any depth. A REAL member that was NaN when it was saved is a null, and as
+// a value it would fit nothing and cost the whole struct its saved values;
+// left out, only that member keeps what it has. A list keeps its null
+// elements, which ir.SetFieldTyped skips the same way. raw is not changed.
+func dropNulls(raw any) any {
+	switch x := raw.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, v := range x {
+			if v != nil {
+				out[k] = dropNulls(v)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, v := range x {
+			out[i] = dropNulls(v)
+		}
+		return out
+	}
+	return raw
+}
+
 // noteRefusedTags reports the retained tags one load refused: a line each
 // in the log, one retain error for the load naming them all, and
 // __Substitute_Fault, since the logic runs on another value than the one

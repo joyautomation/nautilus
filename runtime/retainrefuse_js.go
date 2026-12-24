@@ -10,3 +10,5 @@ func (r *Runtime) restoreTag(string, any) *refusedValue { return nil }
 func (r *Runtime) noteRefusedTags([]*refusedValue, bool) {}
 
 func (r *Runtime) warnRefused(string, string, []error) {}
+
+func dropNulls(raw any) any { return raw }

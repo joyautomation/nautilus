@@ -114,31 +114,6 @@ func (p *Program) RestoreLocals(vals map[string]any) []error {
 	return errs
 }
 
-// dropNulls is a saved value without the null members of its mappings, at
-// any depth. A REAL member that was NaN when it was saved is a null, and as
-// a value it would fit nothing and cost the whole struct its saved values;
-// left out, only that member keeps what it has. A list keeps its null
-// elements, which ir.SetFieldTyped skips the same way. raw is not changed.
-func dropNulls(raw any) any {
-	switch x := raw.(type) {
-	case map[string]any:
-		out := make(map[string]any, len(x))
-		for k, v := range x {
-			if v != nil {
-				out[k] = dropNulls(v)
-			}
-		}
-		return out
-	case []any:
-		out := make([]any, len(x))
-		for i, v := range x {
-			out[i] = dropNulls(v)
-		}
-		return out
-	}
-	return raw
-}
-
 // restoreLocal assigns raw onto cur, an FB instance variable by variable,
 // anything else through ir.SetFieldTyped (each leaf coerced to the kind it
 // has, so a DINT stays a DINT and an enumeration comes back named). It
