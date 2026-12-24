@@ -447,10 +447,8 @@ func TestImageRetainIsOfTheTakesInstant(t *testing.T) {
 	}
 }
 
-// An SFC command an operator gives between two scans is in an image taken
-// during the next one.
-func TestMidScanImageHoldsAnSFCCommand(t *testing.T) {
-	const chart = `PROGRAM Main
+// midChart is two steps, each of which stands in the middle of its scan.
+const midChart = `PROGRAM Main
 VAR_EXTERNAL Mode : INT; END_VAR
 VAR clk : LOCAL_TIME; END_VAR
 SFC
@@ -471,7 +469,11 @@ TRANSITION FROM S1 TO S0
 END_TRANSITION
 END_SFC
 END_PROGRAM`
-	m := newMidRig(t, chart)
+
+// An SFC command an operator gives between two scans is in an image taken
+// during the next one.
+func TestMidScanImageHoldsAnSFCCommand(t *testing.T) {
+	m := newMidRig(t, midChart)
 	m.lead.RequestImage()
 	scanBoth(t, m.lead, m.lc, 2)
 	m.image(t, 4)
@@ -718,4 +720,37 @@ func TestMidScanImageRefusedRoundEndsWithTheScan(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An SFC command given while no stream asks for copies has no copy made for
+// it. The one from before the command never goes out: the image waits for the
+// end of the scan, and holds the command.
+func TestMidScanImageHoldsAnSFCCommandGivenAfterEndImages(t *testing.T) {
+	m := newMidRig(t, midChart)
+	m.lead.RequestImage()
+	scanBoth(t, m.lead, m.lc, 2)
+	m.image(t, 4)
+	p := m.lead.TaskProgram(MainTaskName)
+	m.lead.EndImages()
+	if _, err := p.SetStep("S1"); err != nil {
+		t.Fatal(err)
+	}
+	holds := func(img *Image) {
+		t.Helper()
+		img.Term, img.Build = 4, "b"
+		if _, err := m.sh.Apply(img); err != nil {
+			t.Fatal(err)
+		}
+		f, _ := m.sh.frameOf(MainTaskName)
+		i, ok := p.stepSlotLocked("S1") // slots are only looked up
+		if !ok || !f.Slots[i].B {
+			t.Error("step S1 is not active in the image: the operator's command is lost")
+		}
+	}
+	m.halt(t)
+	if img := (&Image{}); m.tryImage(t, img) {
+		holds(img)
+	}
+	m.end()
+	holds(m.image(t, 4))
 }

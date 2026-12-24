@@ -53,7 +53,8 @@ func (p *Program) imageScanEnds(tags *Tags, began time.Time) {
 }
 
 // dropCopies makes every copy of the frame so far unusable for an image: the
-// frame was reset, installed or migrated.
+// frame was reset, installed or migrated, or an operator changed it and no
+// new copy was made (frameChangedLocked).
 func (p *Program) dropCopies() {
 	if mutRuntime("kept_copy_survives_reset") {
 		return
@@ -65,11 +66,18 @@ func (p *Program) dropCopies() {
 
 // frameChangedLocked makes the kept copy anew after an operator changed the
 // frame between two scans (an SFC command), so an image taken during the next
-// scan holds the change. The caller holds p.mu.
+// scan holds the change. With no stream asking, or before the first scan
+// after a hot takeover, it makes no copy and drops the kept one, which lacks
+// the change: the next image waits for a scan's end. The caller holds p.mu.
 func (p *Program) frameChangedLocked() {
-	if p.img.keep.Load() && p.ran && p.view != nil && !mutRuntime("sfc_command_not_kept") {
-		p.captureLocked(p.view.store)
+	if mutRuntime("sfc_command_not_kept") {
+		return
 	}
+	if p.img.keep.Load() && p.ran && p.view != nil {
+		p.captureLocked(p.view.store)
+		return
+	}
+	p.dropCopies()
 }
 
 // refreshKept makes the newest copy the kept one and reports whether there

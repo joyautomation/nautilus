@@ -1602,7 +1602,9 @@ The leader streams **images** of its state to the standby (#710 S1; rulings 2026
     - Where the program and an operator both write a tag in that scan, the operator's value
       stands, as on one controller (`runtime/outside.go`).
     - The copy is dropped when the frame is reset or an edit is installed, so the first scan
-      after a cold takeover or an online edit has none, and its image waits for its end. A hot
+      after a cold takeover or an online edit has none, and its image waits for its end. An
+      SFC command given while no stream runs, or before the first scan after a hot takeover,
+      drops it too; at other times the copy is made anew with the command in it. A hot
       takeover keeps a copy of what it installed.
     - It needs no new wire format: an older standby reads these images as any other.
   - The stream's goroutine reads the retain section from what the image copied
