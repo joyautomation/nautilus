@@ -301,7 +301,7 @@ What a controller that stays up adds:
     project's own screens are at `/`.
   - `GET /api/state` has it as `simOnly.retained`: `used`, `file`, `copied` (how many `tags`,
     `instances` and `programs` the file has), `dropped` (the `name` and `reason` of what was not
-    copied, without its values) and, when `used` is false, the `reason`. For a broken file that is
+    copied, without its values; a key that naut does not know is not listed) and, when `used` is false, the `reason`. For a broken file that is
     the line and what is wrong, not what is written there. Without the flag there is no
     `simOnly.retained`.
 - **You say whether the devices answer.** By default each simulated driver does: its

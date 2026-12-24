@@ -379,3 +379,86 @@ func TestSimRetainNeverLooksOutside(t *testing.T) {
 		})
 	}
 }
+
+// What the file has under a name can be of another kind than the project
+// declares. The twin then does what a plain run of the same file does, and runs.
+func TestSimRunRetainOfAnotherKind(t *testing.T) {
+	for name, set := range map[string]string{"text": `"x"`, "a truth value": `true`, "a mapping": `{"a": 1}`, "a list": `[1]`, "null": `null`} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			box := t.TempDir()
+			files := map[string]string{"nautilus.yaml": strings.Replace(retainYAML, "p.st", "p.st, name: main", 1) + "retain: {}\n",
+				"p.st":        strings.NewReplacer("Out : REAL;", "Out : REAL; Set : REAL;", "Out := Kept", "Out := Kept + Set").Replace(retainST),
+				"retain.json": `{"tags": {"Set": ` + set + `}, "locals": {"main": {"Kept": ` + set + `}, "gone": {"x": ` + set + `}}, "members": {"gone": {"x": {"type": "REAL", "value": ` + set + `}}}}`}
+			var got []string
+			for i, args := range [][]string{{"."}, {"--sim-only", "--retain-from-project", "."}} {
+				dir := filepath.Join(box, fmt.Sprint(i))
+				simTree(t, dir, files)
+				p := nautRun(t, dir, nil, args...)
+				p.scanned()
+				_, _, state := p.do("GET", "/api/state", "", "")
+				if i == 1 {
+					if r := retainedOf(t, state); r == nil || !r.Used {
+						t.Errorf("not used: %+v", r)
+					}
+				}
+				var all struct {
+					Tags map[string]any `json:"tags"`
+					Scan map[string]any `json:"scan"`
+				}
+				if err := json.Unmarshal([]byte(state), &all); err != nil {
+					t.Fatal(err)
+				}
+				tags, _ := json.Marshal(all.Tags)
+				got = append(got, string(tags)+fmt.Sprint(" errors: ", all.Scan["retainErrors"], all.Scan["logicErrors"], all.Scan["ioHealthy"]))
+				if code := p.stop(); code != 0 {
+					t.Errorf("%v: exit %d", args, code)
+				}
+			}
+			if got[0] != got[1] || !strings.HasSuffix(got[1], " 0 true") { // the logic runs
+				t.Errorf("a plain run: %s\nthe twin:    %s", got[0], got[1])
+			}
+		})
+	}
+}
+
+// The state directory gets the three kinds of value and nothing else.
+func TestSimRetainSavesOnlyValues(t *testing.T) {
+	box := t.TempDir()
+	proj, state := filepath.Join(box, "proj"), filepath.Join(box, "state")
+	simTree(t, box, map[string]string{"state/keep": ""})
+	simTree(t, proj, map[string]string{"p.st": retainST, "retain.json": retainFull(t), "nautilus.yaml": retainYAML + "retain: {}\n"})
+	if r := nautIn(t, box, nil, "retain", proj, state); r.code != 0 {
+		t.Fatalf("exit %d\n%s%s", r.code, r.out, r.errOut)
+	}
+	raw, err := os.ReadFile(filepath.Join(state, "retain.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got["tags"] == nil || got["members"] == nil || got["locals"] == nil {
+		t.Errorf("saved:\n%s", raw)
+	}
+}
+
+// A link that leads out, or a named pipe, in place of the file ends the run
+// before anything is read, as it does anywhere in the project.
+func TestSimRunRetainFileThatLeadsOut(t *testing.T) {
+	box := t.TempDir()
+	read := tripwire(t, filepath.Join(box, "out", "pipe"))
+	simTree(t, box, map[string]string{"link/retain.json": "-> ../out/pipe"})
+	inside := tripwire(t, filepath.Join(box, "pipe", "retain.json"))
+	for _, dir := range []string{"link", "pipe"} {
+		simTree(t, filepath.Join(box, dir), map[string]string{"p.st": retainST, "nautilus.yaml": retainYAML + "retain: {}\n"})
+		r := nautIn(t, box, []string{"NAUTILUS_ADDR=127.0.0.1:0"}, "run", "--sim-only", "--retain-from-project", dir)
+		if r.code != 1 || !strings.Contains(r.errOut, "nothing was started") || !strings.Contains(r.errOut, "retain.json") {
+			t.Errorf("%s: exit %d\n%s", dir, r.code, r.errOut)
+		}
+	}
+	if read() || inside() {
+		t.Error("the pipe was opened")
+	}
+}
