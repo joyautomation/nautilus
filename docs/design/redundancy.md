@@ -1579,9 +1579,11 @@ The leader streams **images** of its state to the standby (#710 S1; rulings 2026
     The standby's own term check (§4.1, `ImageTermOK`) does not depend on it.
   - **An image in the middle of a scan** (pair-image-midscan). A task that has made no copy
     100 ms after it was asked and is still in its scan goes into the image with the last copy
-    it made, which the stream keeps (`Runtime.KeepImagesMoving`, `runtime/imagekeep.go`). A
-    scan of 50 ms or more is copied at its end unasked, so that copy is of the scan just
-    before. The live frame is never read during a scan.
+    it made, which the stream keeps (`Runtime.KeepImagesMoving`, `runtime/imagekeep.go`).
+    While a stream runs, a scan is copied at its end unasked if it took 50 ms or more, or if an
+    image was taken in the middle of it. So in a slow task that copy is of the scan just
+    before; after a short scan that was not copied it is of an older one. The live frame is
+    never read during a scan.
     - The store holds only committed scans and outside writes, so the image is the state as if
       the scan in progress had not begun, plus the writes accepted since: a state one
       controller could be in, had the write landed between its last two scans.
@@ -1590,6 +1592,13 @@ The leader streams **images** of its state to the standby (#710 S1; rulings 2026
       store lock its commit needs. Otherwise they stay as copied with the frame: never the
       frame of one scan with the tags of the next. The takeover puts the image's tags over the
       retained ones, so this holds for a retained tag too.
+    - **A later image never takes back a write an earlier one carried.** A kept copy that went
+      out once with the store's tags never goes out again with the tags copied with it. If that
+      is all there is, the image waits for the task's own copy, at the end of its scan.
+      Checked under the same store lock.
+    - With a kept copy older than the scan before, the retain section has the retained tags as
+      they are now and the `VAR RETAIN` locals of that older frame: a cold takeover from it
+      starts from values further apart in time than the saver's own file holds.
     - Where the program and an operator both write a tag in that scan, the operator's value
       stands, as on one controller (`runtime/outside.go`).
     - The copy is dropped when the frame is reset or an edit is installed, so the first scan

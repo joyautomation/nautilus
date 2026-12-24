@@ -419,8 +419,9 @@ func TestPairAWriteStandsWithScansOverTheLease(t *testing.T) {
 
 // A standby of an earlier nautilus asks for the formats it reads, and is
 // sent the newest of them in the middle of a scan too: the frames it knows,
-// of a kind it knows. (It takes the retained values from them.)
-func TestPairAnOlderStandbyReadsTheImagesOfALongScan(t *testing.T) {
+// of a kind it knows. (It takes the retained values from them.) This checks
+// the leader's side: no older binary reads them here.
+func TestPairLongScanImagesInTheFormatsAnOlderStandbyAsksFor(t *testing.T) {
 	testPairFiles = longScanFiles
 	t.Cleanup(func() { testPairFiles = nil })
 	r := newPairRigFull(t, nil, nil)

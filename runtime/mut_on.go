@@ -63,6 +63,9 @@ import "os"
 //   - image_waits_for_the_scan: an image waits for the end of a scan in progress, however long (pair-image-midscan).
 //   - mid_scan_tags_not_refreshed: an image taken during a scan has the tags that program writes as of the scan before, without an outside write since (pair-image-midscan).
 //   - kept_frame_with_later_tags: an image taken as a scan commits has the frame of the scan before with that scan's tags, or an older kept frame with the store's (pair-image-midscan).
+//   - mid_scan_image_goes_back: an image taken during a scan has a kept frame with the tags copied with it, though an earlier image had it with the store's (pair-image-midscan).
+//   - mid_scan_end_not_kept: the end of a short scan an image was taken in the middle of is not copied (pair-image-midscan).
+//   - mid_scan_stamp_by_phase: a task taken in the middle of its scan is asked for a second-phase copy nobody requested, once that scan ends (pair-image-midscan).
 //   - kept_copy_survives_reset: an image taken during the first scan of a reset or edited program has its old frame (pair-image-midscan).
 //   - long_scan_end_not_kept: the end of a long scan is copied only when an image was asked for (pair-image-midscan).
 //   - sfc_command_not_kept: an image taken during a scan lacks the SFC command given just before it (pair-image-midscan).

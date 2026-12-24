@@ -101,6 +101,24 @@ type TaskImage struct {
 	frame         *ir.Frame
 }
 
+// frameCopy is one copy of a program's frame and of the carried tags it
+// writes.
+type frameCopy struct {
+	leaves []ir.Leaf
+	prog   *ir.Program
+	nowMs  int64
+	scans  uint64
+	src    string    // the program's source at the copy (hashed by the stream)
+	tags   TagValues // the carried tags the program writes, after its commit
+	idx    []int     // their places in the carried set
+	run    uint64    // Program.runs at the copy: the scan it followed
+	gen    uint64    // imageCap.gen at the copy
+	// live: the kept copy went into an image with the store's tags, writes
+	// made after the copy included. It can then never go out with the tags
+	// copied with it: that would take those writes back (takeTags).
+	live bool
+}
+
 // imageCap is one program's frame copy: requested by the stream, taken by
 // the scan at its end (captureLocked, a copy of values and nothing else) or
 // by the stream while the task waits for its next scan (CopyIdleTasks),
@@ -115,6 +133,10 @@ type imageCap struct {
 
 	// keep says a stream runs: the end of a long scan is copied unasked.
 	keep atomic.Bool
+	// midway asks the scan in progress for a copy at its end, however short
+	// it is: an image has it in the middle (KeepImagesMoving). It is not a
+	// round's request, so taking that image leaves it standing.
+	midway atomic.Bool
 
 	mu    sync.Mutex
 	ready bool
@@ -166,12 +188,13 @@ func (p *Program) captureLocked(tags *Tags) {
 	// meanwhile sets want again and the next scan serves it, and one that
 	// came before is the stamp this copy carries.
 	c.want.Store(false)
+	c.midway.Store(false)
 	c.mu.Lock()
 	c.stamp, c.order = c.reqStamp.Load(), imageCopyOrder.Add(1)
 	n := &c.next
 	n.leaves = ir.FlattenInto(n.leaves, p.frame)
 	n.prog, n.nowMs, n.scans, n.src, c.ready = p.prog, tags.NowMs(), p.scans, p.source, true
-	n.run, n.gen, n.idx = p.runs.Load(), c.gen, p.carryIdx
+	n.run, n.gen, n.idx, n.live = p.runs.Load(), c.gen, p.carryIdx, false
 	// The tags the program writes, as its commit just left them: one
 	// instant with the frame, so a latch in the frame and the state tag it
 	// set never come from two different scans.
@@ -182,6 +205,13 @@ func (p *Program) captureLocked(tags *Tags) {
 		tags.mu.RUnlock()
 	}
 	c.mu.Unlock()
+}
+
+// moveKeptLocked makes the waiting copy the kept one. The caller holds the
+// runtime's imgMu, which guards kept, and c.mu.
+func (c *imageCap) moveKeptLocked() {
+	c.next, c.kept = c.kept, c.next
+	c.ready = false
 }
 
 // requestImage asks for a copy at the end of the next scan, stamped so.
@@ -328,23 +358,28 @@ func (r *Runtime) RequestImage() {
 func (r *Runtime) requestImageLocked() {
 	r.imgRound++
 	r.imgPhase = 0
-	r.imgSlowest = -1
 	r.imgAsked = time.Now()
 	r.imgMid = append(r.imgMid[:0], make([]bool, 1+len(r.tasks))...)
 	st := imageStamp(r.imgRound, 0)
+	r.imgStamps = r.imgStamps[:0]
+	for range r.imgMid {
+		r.imgStamps = append(r.imgStamps, st)
+	}
 	r.prog.requestImage(st)
 	for _, tr := range r.tasks {
 		tr.prog.requestImage(st)
 	}
 }
 
-// imageStampOf is the stamp of the copy the round wants of task i. The
-// caller holds imgMu.
+// imageStampOf is the stamp of the copy the round wants of task i: the one
+// it was last asked with. A task that was in the middle of its scan when the
+// others were asked again was not, so the copy at that scan's end is of the
+// round's first request, and is taken. The caller holds imgMu.
 func (r *Runtime) imageStampOf(i int) uint64 {
-	if r.imgPhase == 1 && i != r.imgSlowest && !r.imgMid[i] {
+	if mutRuntime("mid_scan_stamp_by_phase") && r.imgPhase == 1 && !r.imgMid[i] {
 		return imageStamp(r.imgRound, 1)
 	}
-	return imageStamp(r.imgRound, 0)
+	return r.imgStamps[i]
 }
 
 // TakeImage moves the frame copies into img once every task has made one
@@ -394,10 +429,11 @@ func (r *Runtime) TakeImage(img *Image) bool {
 	}
 	if r.imgPhase == 0 && len(progs) > 1 && mids < len(progs) && !mutRuntime("copy_first_scan_only") {
 		// Every task has copied, the slowest last: ask the others again.
-		r.imgPhase, r.imgSlowest, r.imgAsked = 1, slowest, time.Now()
+		r.imgPhase, r.imgAsked = 1, time.Now()
 		st := imageStamp(r.imgRound, 1)
 		for i, np := range progs {
 			if i != slowest && !r.imgMid[i] {
+				r.imgStamps[i] = st
 				np.prog.requestImage(st)
 			}
 		}
@@ -408,7 +444,7 @@ func (r *Runtime) TakeImage(img *Image) bool {
 	}
 	img.Tasks = img.Tasks[:len(progs)]
 	if !r.takeTags(img, progs) {
-		return false // a scan ended just now: its own copy is next
+		return false // a scan ended just now: its own copy is waited for
 	}
 	for i, np := range progs {
 		if r.imgMid[i] {
@@ -438,8 +474,10 @@ func (r *Runtime) TakeImage(img *Image) bool {
 // takeTags fills the image's tag sections that are not a scan's: the
 // carried tags no program writes, from the store now, those of each task the
 // round takes in the middle of its scan (imgMid), and the retained tags'
-// values, all under one store lock. False, with nothing to undo, when such a
-// task's scan has just ended. The caller holds imgMu; progs is nil for an
+// values, all under one store lock. False when such a task's kept copy may not
+// go in: its scan has just ended, or its next one runs already and an image
+// had this copy with the store's tags. The round then waits for the task's
+// own copy. The caller holds imgMu; progs is nil for an
 // image not of a round (ImageNow). (Under the mutation image_tags_at_take,
 // every task's tags too, from the store now rather than at its scan's end.)
 func (r *Runtime) takeTags(img *Image, progs []namedProgram) bool {
@@ -473,10 +511,17 @@ func (r *Runtime) takeTags(img *Image, progs []namedProgram) bool {
 		if mutRuntime("kept_frame_with_later_tags") {
 			current = true
 		}
+		if !current && k.live && !mutRuntime("mid_scan_image_goes_back") {
+			r.imgMid[i] = false
+			return false
+		}
 		if r.carried == nil || !current || mutRuntime("mid_scan_tags_not_refreshed") {
 			dst.copyFrom(&k.tags)
 			continue
 		}
+		// Set even if the image is not taken after all: that costs at most
+		// a wait for the end of a scan.
+		k.live = true
 		dst.reset()
 		r.tags.copyTagsLocked(r.carried, k.idx, dst)
 	}

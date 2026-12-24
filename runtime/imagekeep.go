@@ -1,3 +1,5 @@
+//go:build !js
+
 package runtime
 
 import (
@@ -23,28 +25,31 @@ import (
 // that one has not committed. Both are read under the store's lock, which a
 // commit needs, so an image never has the frame of one scan with the tags of
 // the next. With an older kept frame those tags stay as they were copied
-// with it.
+// with it: unless an image had that kept frame with the store's tags before.
+// The tags copied with it would take back the writes that image carried, so
+// the task's next own copy is waited for (frameCopy.live).
 
 // longScan is the least a scan takes for its end to be copied unasked while
 // a stream runs: such a scan can be the one an image is taken in the middle
 // of, and the next image then needs its frame. At about 4 ns a variable the
-// copy is nothing beside it. It is under the time after which an image goes
-// on without a task's copy (KeepImagesMoving), so an image taken during a
-// scan is always followed by that scan's own.
+// copy is nothing beside it. A shorter scan is copied at its end if an image
+// was taken in the middle of it (imageCap.midway).
 const longScan = 50 * time.Millisecond
 
-// frameCopy is one copy of a program's frame and of the carried tags it
-// writes.
-type frameCopy struct {
-	leaves []ir.Leaf
-	prog   *ir.Program
-	nowMs  int64
-	scans  uint64
-	src    string    // the program's source at the copy (hashed by the stream)
-	tags   TagValues // the carried tags the program writes, after its commit
-	idx    []int     // their places in the carried set
-	run    uint64    // Program.runs at the copy: the scan it followed
-	gen    uint64    // imageCap.gen at the copy
+// imageScanBegins returns when this scan began, zero while no stream runs.
+func (p *Program) imageScanBegins() time.Time {
+	if !p.img.keep.Load() {
+		return time.Time{}
+	}
+	return time.Now()
+}
+
+// imageScanEnds copies the frame when an image asked for it, and after a long
+// scan, or one an image was taken in the middle of, unasked. The caller holds p.mu, right after the commit.
+func (p *Program) imageScanEnds(tags *Tags, began time.Time) {
+	if p.img.want.Load() || p.img.midway.Load() || !began.IsZero() && time.Since(began) >= longScan {
+		p.captureLocked(tags)
+	}
 }
 
 // dropCopies makes every copy of the frame so far unusable for an image: the
@@ -65,13 +70,6 @@ func (p *Program) frameChangedLocked() {
 	if p.img.keep.Load() && p.ran && p.view != nil && !mutRuntime("sfc_command_not_kept") {
 		p.captureLocked(p.view.store)
 	}
-}
-
-// moveKeptLocked makes the waiting copy the kept one. The caller holds the
-// runtime's imgMu, which guards kept, and c.mu.
-func (c *imageCap) moveKeptLocked() {
-	c.next, c.kept = c.kept, c.next
-	c.ready = false
 }
 
 // refreshKept makes the newest copy the kept one and reports whether there
@@ -139,19 +137,14 @@ func (r *Runtime) KeepImagesMoving(term uint64, after time.Duration) {
 			continue
 		}
 		v := np.prog.scanned.Load()
-		r.imgMid[i] = v != nil && v.scanning.Load() && np.prog.refreshKept()
+		if v == nil || !v.scanning.Load() || !np.prog.refreshKept() {
+			continue
+		}
+		// The next image may be in the middle of the scan after this one,
+		// and then needs this one's end.
+		np.prog.img.midway.Store(!mutRuntime("mid_scan_end_not_kept"))
+		r.imgMid[i] = true
 	}
-}
-
-// retainRead is where a retain section's values come from: the live store
-// and frames (the saver's), or what an image copied.
-type retainRead struct {
-	tag    func(name string) (ir.Value, error)
-	locals func(task string, p *Program) map[string]any
-}
-
-func (r *Runtime) liveRetain() retainRead {
-	return retainRead{tag: r.tags.readActual, locals: func(_ string, p *Program) map[string]any { return p.RetainedLocals() }}
 }
 
 // copyRetainedLocked copies the retained tags' values into the image, all
@@ -212,6 +205,15 @@ func (r *Runtime) imageRetainState(img *Image) retain.State {
 			return nil
 		},
 	})
+}
+
+// EndImages says no stream asks for images any more: the ends of long scans
+// are not copied from now on. RequestImage starts it again, so a stream that
+// ends after the next one began does no harm. Experimental, like Image.
+func (r *Runtime) EndImages() {
+	for _, np := range r.namedPrograms() {
+		np.prog.img.keep.Store(false)
+	}
 }
 
 // retainedLocals is Program.RetainedLocals of the image's frame.

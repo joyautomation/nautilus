@@ -582,7 +582,8 @@ before that can undo the setpoints accepted in it:
   earlier state to send;
 - **the first scan after an online edit**;
 - **a sudden long scan in a task that is normally quick:** only for the
-  tags that this program writes itself.
+  tags that this program writes itself. (In a quick scan that wait is
+  short: the scan soon ends.)
 
 **With scans longer than the lease, do not count on any write:** the lead
 moves before the scan ends, the takeovers soon go cold, and a setpoint the

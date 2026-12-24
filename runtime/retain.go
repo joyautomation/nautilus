@@ -906,6 +906,17 @@ func (r *Runtime) retainStateFor(pending bool) retain.State {
 	return r.retainStateFrom(pending, r.liveRetain())
 }
 
+// retainRead is where a retain section's values come from: the live store
+// and frames (the saver's), or what an image copied.
+type retainRead struct {
+	tag    func(name string) (ir.Value, error)
+	locals func(task string, p *Program) map[string]any
+}
+
+func (r *Runtime) liveRetain() retainRead {
+	return retainRead{tag: r.tags.readActual, locals: func(_ string, p *Program) map[string]any { return p.RetainedLocals() }}
+}
+
 // retainStateFrom is retainStateFor with the values read from src.
 func (r *Runtime) retainStateFrom(pending bool, src retainRead) retain.State {
 	st := retain.State{}

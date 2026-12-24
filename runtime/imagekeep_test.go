@@ -268,6 +268,7 @@ func TestMidScanImageNeverMixesTwoScans(t *testing.T) {
 	// copy is not.
 	p.img.want.Store(false)
 	p.img.keep.Store(false)
+	p.img.midway.Store(false)
 	m.end()
 	for range 3 {
 		if m.lead.TakeImage(img) {
@@ -487,5 +488,234 @@ END_PROGRAM`
 	i, ok := p.stepSlotLocked("S1") // the scan holds the lock; slots are only looked up
 	if !ok || !f.Slots[i].B {
 		t.Error("step S1 is not active in the image: the operator's command is lost")
+	}
+}
+
+// shadowState is what the standby would go on from: a and N.
+func (m *midRig) shadowState(t *testing.T, img *Image) (a, n int64) {
+	t.Helper()
+	if _, err := m.sh.Apply(img); err != nil {
+		t.Fatal(err)
+	}
+	f, _ := m.sh.frameOf(MainTaskName)
+	return f.Slots[slotOf(t, m.stby.TaskProgram(MainTaskName), "a")].I, m.sh.tagsOf()[ir.NameKey("N")].I
+}
+
+// carried stops the leader in a scan and gives the standby an image of its
+// middle with an operator's N = 1000.
+func (m *midRig) carried(t *testing.T) {
+	t.Helper()
+	m.halt(t)
+	operatorWrite(t, m.lead, "N", int64(1000))
+	if _, n := m.shadowState(t, m.image(t, 4)); n != 1000 {
+		t.Fatalf("setup: the first image has N %d", n)
+	}
+}
+
+// A write one image carried is in every later one. The scan the first image
+// was taken in the middle of has ended, and the next image is taken in the
+// middle of the scan after it: after a scan too short to be copied for its
+// length, and after a long one that began before the stream asked for
+// anything, as a hot takeover's first scan can.
+func TestMidScanImagesNeverTakeAWriteBack(t *testing.T) {
+	for what, c := range map[string]struct {
+		before func(*midRig)
+		scan   time.Duration
+	}{
+		"a short scan": {func(*midRig) {}, 0},
+		"a hot takeover's first scan": {func(m *midRig) {
+			m.image(t, 4)
+			m.lead.EndImages() // no stream has asked yet
+			m.lead.keepInstalled()
+		}, longScan + 10*time.Millisecond},
+	} {
+		t.Run(what, func(t *testing.T) {
+			m := newMidRig(t, midMain)
+			m.scans(t, 4)
+			c.before(m)
+			m.carried(t)
+			time.Sleep(c.scan)
+			m.end() // no round is open: nothing asked for this scan's end
+			m.halt(t)
+			defer m.end()
+			if a, n := m.shadowState(t, m.image(t, 4)); a != 5 || n != 1000 {
+				t.Errorf("the next image: a %d, N %d; want 5 and the operator's 1000", a, n)
+			}
+		})
+	}
+}
+
+// The scan ends, and the next one begins, between TakeImage's look for the
+// scan's own copy and takeTags. The kept copy is then of two scans ago, and
+// an image had it with the store's tags: it does not go in again, and the
+// image that follows has the scan's own copy. (The test makes TakeImage's
+// two steps itself, as nothing can stop it between them.)
+func TestMidScanImageDoesNotGoBackWhenAScanEndsMeanwhile(t *testing.T) {
+	m := newMidRig(t, midMain)
+	m.scans(t, 4)
+	m.carried(t)
+	m.lead.RequestImage()
+	img := &Image{}
+	for range 5 { // up to the last look, which finds main still in its scan
+		m.lead.CopyIdleTasks(0, time.Hour)
+		m.lead.KeepImagesMoving(0, 0)
+		if m.lead.imgPhase == 1 {
+			break
+		}
+		if m.lead.TakeImage(img) {
+			t.Fatal("setup: the round ended")
+		}
+	}
+	if !m.lead.imgMid[0] || m.lead.imgPhase != 1 {
+		t.Fatalf("setup: mid %v, phase %d", m.lead.imgMid, m.lead.imgPhase)
+	}
+	m.end()
+	m.halt(t)
+	defer m.end()
+	progs := m.lead.namedPrograms()
+	img.Tasks = make([]TaskImage, len(progs))
+	m.lead.imgMu.Lock()
+	took := m.lead.takeTags(img, progs)
+	m.lead.imgMu.Unlock()
+	if took {
+		t.Error("an image with the kept frame of two scans ago, though one before it had that frame with later tags")
+	}
+	// The same round goes on, and ends with the scan's own copy.
+	for i := 0; !m.lead.TakeImage(img); i++ {
+		if i == 5 {
+			t.Fatal("the round never ends")
+		}
+		m.lead.CopyIdleTasks(0, time.Hour)
+		m.lead.KeepImagesMoving(0, 0)
+	}
+	img.Term, img.Build = 4, "b"
+	if a, n := m.shadowState(t, img); a != 5 || n != 1000 {
+		t.Errorf("the next image: a %d, N %d; want 5 and the operator's 1000", a, n)
+	}
+}
+
+// With two tasks, the scan a task was taken in the middle of ends while the
+// round waits for the other task's second copy. Its own copy goes in, and
+// the round ends without another scan of it, which can be seconds away.
+func TestMidScanImageRoundEndsWhenTheScanEndsInItsSecondPhase(t *testing.T) {
+	m := newMidRig(t, midMain)
+	m.scans(t, 4)
+	m.image(t, 4)
+	m.halt(t)
+	m.lead.RequestImage()
+	img := &Image{}
+	if m.lead.TakeImage(img) {
+		t.Fatal("setup: an image before any copy")
+	}
+	m.lead.KeepImagesMoving(0, 0) // aux is copied, main goes in mid-scan
+	if m.lead.TakeImage(img) || m.lead.imgPhase != 1 {
+		t.Fatalf("setup: phase %d", m.lead.imgPhase)
+	}
+	m.end()
+	for i := 0; !m.lead.TakeImage(img); i++ {
+		if i == 200 {
+			t.Fatalf("no image while main is between scans: mid %v, phase %d", m.lead.imgMid, m.lead.imgPhase)
+		}
+		m.lead.CopyIdleTasks(0, 100*time.Millisecond)
+		m.lead.KeepImagesMoving(0, 0)
+	}
+	img.Term, img.Build = 4, "b"
+	if a, _ := m.shadowState(t, img); a != 5 {
+		t.Errorf("a %d in the image, want 5, the scan that ended", a)
+	}
+}
+
+// While a stream asks, the end of a long scan is copied though no image was
+// taken in the middle of it; once none does, it costs no copy.
+func TestEndImagesStopsTheCopiesOfLongScans(t *testing.T) {
+	m := newMidRig(t, midMain)
+	m.scans(t, 2)
+	m.image(t, 4)
+	copied := func() bool {
+		m.halt(t)
+		time.Sleep(longScan + 10*time.Millisecond)
+		m.end()
+		c := &m.lead.TaskProgram(MainTaskName).img
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.ready
+	}
+	m.lead.EndImages()
+	if copied() {
+		t.Error("a long scan's end is copied with no stream")
+	}
+	m.image(t, 4) // a stream asks again
+	if !copied() {
+		t.Error("a long scan's end is not copied while a stream asks")
+	}
+}
+
+// A round that refuses the kept copy ends with the copy of the very next
+// scan end, with no scan of any task after that: a task of a long period
+// does not hold the stream up for its period. Until then the standby has the
+// image before, one scan older. A takeover is hot at the default hot-max-age
+// (1 s lease) and has the write, from either image.
+func TestMidScanImageRefusedRoundEndsWithTheScan(t *testing.T) {
+	const scan = 900 * time.Millisecond
+	const hotMaxAge = 3*time.Second + 200*time.Millisecond
+	for _, ends := range []bool{false, true} {
+		t.Run(map[bool]string{false: "the leader dies while the round waits", true: "the scan ends"}[ends], func(t *testing.T) {
+			m := newMidRig(t, midMain)
+			m.scans(t, 4)
+			m.halt(t)
+			operatorWrite(t, m.lead, "N", int64(1000))
+			img := m.image(t, 4)
+			// Scan 5 ends and its copy is lost, so nothing but the kept
+			// copy, sent once already, is there in scan 6.
+			c := &m.lead.TaskProgram(MainTaskName).img
+			c.midway.Store(false)
+			m.end()
+			if c.ready {
+				t.Fatal("setup: scan 5 was copied")
+			}
+			m.halt(t)
+			next := &Image{}
+			m.lead.RequestImage()
+			poll := func(n int) bool {
+				for range n {
+					if m.lead.TakeImage(next) {
+						return true
+					}
+					m.lead.CopyIdleTasks(0, 100*time.Millisecond)
+					m.lead.KeepImagesMoving(0, 0)
+				}
+				return false
+			}
+			if poll(50) {
+				t.Fatal("setup: the kept copy was not refused")
+			}
+			m.lc.step(scan)
+			m.end()
+			if ends {
+				// Both tasks are between scans from here on.
+				if !poll(10) {
+					t.Fatal("no image once the scan ended: the round waits for another scan")
+				}
+				ret, err := m.lead.ImageRetain(next)
+				if err != nil {
+					t.Fatal(err)
+				}
+				next.Term, next.Build, next.Retain = 4, "b", ret
+				if a, n := m.shadowState(t, next); a != 6 || n < 1000 {
+					t.Errorf("the image after the wait: a %d, N %d; want 6 and at least 1000", a, n)
+				}
+				img = next
+			} else if _, err := m.sh.Apply(img); err != nil {
+				t.Fatal(err)
+			}
+			m.hotRig.img = img
+			m.flush = m.take(hotMaxAge, nil)
+			if rep := m.takeOver(t); !rep.Hot {
+				t.Errorf("takeover: %+v, want hot", rep)
+			}
+			if n := globalI(t, m.stby, "N"); n < 1000 {
+				t.Errorf("N %d after the takeover, want the operator's 1000 or more", n)
+			}
+		})
 	}
 }

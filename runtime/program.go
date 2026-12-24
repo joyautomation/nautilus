@@ -430,11 +430,7 @@ func (p *Program) Run(tags *Tags) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.runs.Add(1)
-	keep := p.img.keep.Load()
-	var began time.Time
-	if keep {
-		began = time.Now()
-	}
+	began := p.imageScanBegins()
 	if p.view == nil || p.view.store != tags {
 		if p.view != nil {
 			p.view.store.dropView(p.view)
@@ -474,9 +470,7 @@ func (p *Program) Run(tags *Tags) error {
 		p.tookOver, p.tookOverHot = false, false
 	}
 	p.view.commit()
-	if p.img.want.Load() || keep && time.Since(began) >= longScan {
-		p.captureLocked(tags)
-	}
+	p.imageScanEnds(tags, began)
 	if err != nil {
 		p.lastErr = err.Error()
 		p.publishStatusLocked()

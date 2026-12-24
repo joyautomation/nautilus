@@ -522,6 +522,9 @@ var Mutations = []string{
 	"mid_scan_tags_not_refreshed",       // runtime: an image taken during a scan has the tags that program writes as of the scan before, without an outside write since (pair-image-midscan)
 	"kept_frame_with_later_tags",        // runtime: an image taken as a scan commits has the frame of the scan before with that scan's tags, or an older kept frame with the store's (pair-image-midscan)
 	"kept_copy_survives_reset",          // runtime: an image taken during the first scan of a reset or edited program has its old frame (pair-image-midscan)
+	"mid_scan_image_goes_back",
+	"mid_scan_end_not_kept",
+	"mid_scan_stamp_by_phase",
 	"long_scan_end_not_kept",            // runtime: the end of a long scan is copied only when an image was asked for (pair-image-midscan)
 	"sfc_command_not_kept",              // runtime: an image taken during a scan lacks the SFC command given just before it (pair-image-midscan)
 	"hot_first_scan_not_kept",           // runtime: an image waits for the end of a hot takeover's first scan (pair-image-midscan)

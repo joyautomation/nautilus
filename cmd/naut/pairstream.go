@@ -468,6 +468,7 @@ func (s *pairStream) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	s.sending.Add(1)
 	defer s.sending.Add(-1)
+	defer s.rt.EndImages()
 	bw := bufio.NewWriterSize(w, 64<<10)
 	var img runtime.Image
 	var buf []byte
