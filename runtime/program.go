@@ -103,6 +103,8 @@ type Program struct {
 	// img is the frame copy a pair's state stream asks for (image.go):
 	// taken at the end of a scan, outside of it encoded.
 	img imageCap
+	// scanned is view, for the stream, which never waits for mu.
+	scanned atomic.Pointer[scanView]
 
 	// swapCheck, set by New, refuses a Rollback that would break a global
 	// block instance's rules across programs (instanceSwapCheck); an edit
@@ -385,6 +387,7 @@ func (p *Program) installLocked(e edit, warm bool) []string {
 		p.ran = false
 	}
 	p.setWrittenLocked(e.written)
+	p.dropCopies()
 	p.source, p.compiledAt, p.scans, p.lastErr = e.src, time.Now(), 0, ""
 	p.tookOver, p.tookOverHot = false, false // an edit's first scan is not a takeover's
 	p.lastLocals.Store(nil)                  // another program's
@@ -427,12 +430,18 @@ func (p *Program) Run(tags *Tags) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.runs.Add(1)
+	keep := p.img.keep.Load()
+	var began time.Time
+	if keep {
+		began = time.Now()
+	}
 	if p.view == nil || p.view.store != tags {
 		if p.view != nil {
 			p.view.store.dropView(p.view)
 		}
 		p.view = newScanView(tags)
 		p.view.pushed = p.pushed
+		p.scanned.Store(p.view)
 		p.callsFor = nil
 	}
 	if p.extsFor != p.prog {
@@ -465,7 +474,7 @@ func (p *Program) Run(tags *Tags) error {
 		p.tookOver, p.tookOverHot = false, false
 	}
 	p.view.commit()
-	if p.img.want.Load() {
+	if p.img.want.Load() || keep && time.Since(began) >= longScan {
 		p.captureLocked(tags)
 	}
 	if err != nil {
@@ -588,6 +597,7 @@ func (p *Program) Rollback() (SwapReport, error) {
 	}
 	p.source, p.prog, p.frame = p.prevSource, p.prevProg, p.prevFrame
 	p.setWrittenLocked(writtenOf(p.prog))
+	p.dropCopies()
 	p.prevSource, p.prevProg, p.prevFrame = "", nil, nil
 	p.compiledAt, p.scans, p.lastErr = time.Now(), 0, ""
 	p.tookOver, p.tookOverHot = false, false
@@ -637,6 +647,7 @@ func (p *Program) ResetFrame() {
 	if !mutRuntime("takeover_keeps_first_scan") {
 		p.ran = false
 	}
+	p.dropCopies()
 	// A frame copy made before the reset is of the old frame: a pair's
 	// stream must never send it as this leadership's (#710 S1b).
 	if !mutRuntime("stream_stale_capture_sent") {

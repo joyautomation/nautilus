@@ -29,7 +29,7 @@ import (
 // not yet acknowledged went out no longer ago than streamAckCap times the
 // measured send-to-send time. A time-only rule (an acknowledgement within
 // two stream intervals) went out of sync whenever a long scan stretched
-// the capture (a task is never copied in the middle of one) or the budget
+// the capture (a first scan, which has no earlier copy to send) or the budget
 // stretched the interval.
 
 // streamAckCap is how many measured send-to-send times the oldest

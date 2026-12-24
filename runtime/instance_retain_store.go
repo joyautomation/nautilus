@@ -21,14 +21,14 @@ import (
 // memory leaf's actual value (a force is not retained) and its type. The
 // second result is the same values by full path ("P102.SpeedSP"), for the
 // parameters' bases.
-func (r *Runtime) retainedMembers() (map[string]map[string]retain.Member, map[string]any) {
+func (r *Runtime) retainedMembers(read func(string) (ir.Value, error)) (map[string]map[string]retain.Member, map[string]any) {
 	var out map[string]map[string]retain.Member
 	var flat map[string]any
 	for _, in := range r.tags.instList {
 		if len(in.retained) == 0 {
 			continue
 		}
-		v, err := r.tags.readActual(in.name)
+		v, err := read(in.name)
 		if err != nil {
 			continue
 		}

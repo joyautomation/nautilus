@@ -191,6 +191,7 @@ func (p *Program) SetStep(step string) (string, error) {
 		}
 	}
 	p.frame.Slots[ti] = ir.BoolVal(true)
+	p.frameChangedLocked()
 	return target.Name, nil
 }
 
@@ -244,6 +245,7 @@ func (p *Program) FireTransition(id string) (string, error) {
 	for _, i := range to {
 		p.frame.Slots[i] = ir.BoolVal(true)
 	}
+	p.frameChangedLocked()
 	return id, nil
 }
 

@@ -15,7 +15,8 @@ import (
 // Hot only when ALL of these hold:
 //   - an image exists, its every task's frame and its tags applied;
 //   - the image is of this build (the pair checks, HotImage.Cold);
-//   - it was at most MaxAge old at the election (hot-max-age; 0 = never);
+//   - its oldest task's frame was at most MaxAge old at the election
+//     (hot-max-age; 0 = never);
 //   - the flush ended in time, and kept the image in the retain file or
 //     found this controller's own store unreadable (ErrRetainUnreadable);
 //   - after the retain load (which may swap in a carried online edit),
@@ -64,6 +65,20 @@ type HotImage struct {
 // electionAge is how old the image was when this controller was elected.
 func (h *HotImage) electionAge() time.Duration { return max(h.Age-h.SinceElection, 0) }
 
+// frameLag is how much older than the image its oldest task's frame is, on
+// the leader's clock: an image taken during a scan holds the frame of the
+// scan before (imagekeep.go).
+func (h *HotImage) frameLag() time.Duration {
+	lag := int64(0)
+	for _, t := range h.tasks {
+		lag = max(lag, h.refMs-t.nowMs)
+	}
+	if h.refMs == 0 || mutRuntime("hot_resent_frame_fresh") {
+		return 0
+	}
+	return time.Duration(lag) * time.Millisecond
+}
+
 // hotTask is one task's frame in a candidate, by value.
 type hotTask struct {
 	layout string
@@ -83,12 +98,12 @@ type TakeoverReport struct {
 	Hot    bool
 	Reason string
 	Image  bool
-	// ImageAge is the image's age at the election, -1 without one: what
-	// hot-max-age judged. OldestFrameAge is, on a hot takeover, how old
+	// ImageAge is the image's age at the election, -1 without one.
+	// hot-max-age judges it plus how much older the image's oldest frame
+	// is (frameLag). OldestFrameAge is, on a hot takeover, how old
 	// the oldest task's frame was at the install, on the leader's clock
-	// carried over (the tasks copy their frames one after another):
-	// hot-max-age is judged on the image, and a task's state can be older
-	// by up to one of its own periods.
+	// carried over (the tasks copy their frames one after another, and an
+	// image taken during a scan holds the frame of the scan before).
 	ImageAge       time.Duration
 	OldestFrameAge time.Duration
 	// RetainFromImage: this controller's own retain store could not be

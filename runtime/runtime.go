@@ -386,7 +386,8 @@ type Runtime struct {
 	imgRound   uint64
 	imgPhase   int
 	imgSlowest int
-	imgStamps  []uint64
+	imgMid     []bool    // by task: goes in with its kept copy (imagekeep.go)
+	imgAsked   time.Time // when the round, or its second phase, began
 	// carried is the tags a state image carries (imagetags.go), fixed in New.
 	carried *carrySet
 	// ready is the driver as an io.InputsReadier (nil when it is not one),

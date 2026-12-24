@@ -903,6 +903,11 @@ func (r *Runtime) retainState() retain.State { return r.retainStateFor(true) }
 // retainStateFor is retainState, with the substitute starts still being
 // saved (pending) or without them (a self-load, selfload.go).
 func (r *Runtime) retainStateFor(pending bool) retain.State {
+	return r.retainStateFrom(pending, r.liveRetain())
+}
+
+// retainStateFrom is retainStateFor with the values read from src.
+func (r *Runtime) retainStateFrom(pending bool, src retainRead) retain.State {
 	st := retain.State{}
 	for _, name := range r.retainTags {
 		// The ACTUAL value, not a forced one: forces are not retained
@@ -910,7 +915,7 @@ func (r *Runtime) retainStateFor(pending bool) retain.State {
 		// the force back after a restart in all but name. For an array with
 		// a forced element, that is the element's actual value too: the
 		// force table holds the whole tag's actual beside the forced view.
-		v, err := r.tags.readActual(name)
+		v, err := src.tag(name)
 		if err != nil {
 			continue
 		}
@@ -942,7 +947,7 @@ func (r *Runtime) retainStateFor(pending bool) retain.State {
 	}
 	// The instances' retained memory members (instance_retain.go): their
 	// own section, never under Tags.
-	members, memberVals := r.retainedMembers()
+	members, memberVals := r.retainedMembers(src.tag)
 	st.Members = members
 	pvals := st.Tags
 	if len(memberVals) > 0 {
@@ -975,7 +980,7 @@ func (r *Runtime) retainStateFor(pending bool) retain.State {
 	// VAR RETAIN locals, per task. The live frame: a forced value lives in
 	// the tag store, never in a program's own variables.
 	locals := func(task string, p *Program) {
-		if m := p.RetainedLocals(); len(m) > 0 {
+		if m := src.locals(task, p); len(m) > 0 {
 			if st.Locals == nil {
 				st.Locals = map[string]map[string]any{}
 			}
