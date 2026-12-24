@@ -32,6 +32,10 @@ export interface Camera {
 	ptz: boolean;
 	/** A still exists. */
 	snapshot: boolean;
+	/** The controller lists the camera and serves nothing of it (`naut run --sim-only`): show `reason`, ask for no picture. */
+	off: boolean;
+	/** Why it is off, in the controller's words; empty when it is not. */
+	reason: string;
 	/** How many are watching live now. */
 	watching: number;
 	/** Bits per second the relay carries (0 when nobody watches). */
@@ -73,6 +77,8 @@ function normalize(j: any): Camera | null {
 		ptz: j.ptz === true,
 		local: j.local === true,
 		snapshot: j.snapshot === true,
+		off: j.off === true,
+		reason: j.off === true && typeof j.reason === 'string' ? j.reason : '',
 		watching: n(j.watching, 0),
 		bps: n(j.bps, 0)
 	};

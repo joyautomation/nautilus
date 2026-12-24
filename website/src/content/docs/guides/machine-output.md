@@ -331,6 +331,15 @@ What a controller that stays up adds:
   or a container does not allow it, or on another system, naut runs without it: the banner
   says `kernel backstop: off` and why. `GET /api/state` has it as
   `"simOnly": {"kernelBackstop": "on"}`, or `"off"` with a `reason`.
+- **What is off is listed as off.** `GET /api/state` has `simOnly.replaced`, the list that
+  `naut check --sim-only --json` prints as `sim_only.replaced` (with `--sim-drivers=offline`, a driver's `action` is `offline`). `GET /api/cameras` lists the
+  project's cameras with `id`, `label`, `asset`, `view`, `"off": true` and a `reason`; a snapshot,
+  a stream and an HLS file of one answer 503, and naut's camera panel says why there is no picture. A
+  row with no usable `id`, with the `id` of a row before it, or with no `asset` is not in the list. The others are as the project writes them, so
+  an `asset` that `plant.yaml` does not have, which a plain check refuses, is listed too. A live view that is asked for is in the audit journal as `camera.view`, `refused` or `error`. The routes that move a camera
+  and those of the pictures kept for alarms are not there (404). A project with `sparkplug:` has a
+  row in `GET /api/drivers` with the state `offline` and the message `switched off in sim-only`. None
+  of them has an address, a broker or a user name, nor the Sparkplug group and node names.
 - **It says what it is.** Each replaced item is a line on stderr, the banner says
   `sim-only`, and every response that naut's handlers give has the header `Naut-Sim-Only: 1`. (A
   request that is not valid HTTP is answered before it gets to them.)

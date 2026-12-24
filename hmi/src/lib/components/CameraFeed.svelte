@@ -105,10 +105,12 @@
 <figure class="feed">
 	<figcaption>
 		<span class="name">{camera.label}</span>
-		<span class="mode">{live ? 'Live video' : camera.snapshot ? 'Still image, refreshes every ' + camera.interval + ' s' : 'No still image from this camera'}</span>
+		<span class="mode">{camera.off ? 'Off' : live ? 'Live video' : camera.snapshot ? 'Still image, refreshes every ' + camera.interval + ' s' : 'No still image from this camera'}</span>
 	</figcaption>
 	{#if !camera.view}
 		<p class="msg bad" role="status">{NO_VIEW}</p>
+	{:else if camera.off}
+		<p class="msg bad" role="status">No picture: this camera is {camera.reason || 'switched off'}.</p>
 	{:else}
 	{#if live && hls}
 		<!-- svelte-ignore a11y_media_has_caption -->

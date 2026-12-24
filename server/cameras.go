@@ -215,14 +215,24 @@ func (a *cameraAPI) camera(w http.ResponseWriter, r *http.Request) (camera.Camer
 	if !a.mayView(r) {
 		// a refused live view is journalled; the still the page asks for every few
 		// seconds is not (a refusal flood is coalesced by the recorder either way)
-		if strings.HasSuffix(r.URL.Path, "/stream") || strings.HasSuffix(r.URL.Path, "/hls/index.m3u8") {
-			a.s.audit.record(audit.Entry{Action: "camera.view", Target: c.ID, User: a.s.principalOf(r), Source: audit.SourceHMI, Result: audit.ResultRefused,
-				From: a.s.clientAddr(r), Session: a.s.sessionOfEntry(r), Detail: map[string]any{"event": "start", "asset": c.Asset, "reason": noView, "class": audit.ClassAuth}})
+		if asksLive(r) {
+			a.s.journalNoView(r, c.ID, c.Asset)
 		}
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": noView})
 		return camera.Camera{}, false
 	}
 	return c, true
+}
+
+// asksLive reports whether a camera request starts a live view.
+func asksLive(r *http.Request) bool {
+	return strings.HasSuffix(r.URL.Path, "/stream") || strings.HasSuffix(r.URL.Path, "/hls/index.m3u8")
+}
+
+// journalNoView journals a live view refused to a person who may not view.
+func (s *Server) journalNoView(r *http.Request, id, asset string) {
+	s.audit.record(audit.Entry{Action: "camera.view", Target: id, User: s.principalOf(r), Source: audit.SourceHMI, Result: audit.ResultRefused,
+		From: s.clientAddr(r), Session: s.sessionOfEntry(r), Detail: map[string]any{"event": "start", "asset": asset, "reason": noView, "class": audit.ClassAuth}})
 }
 
 // A still is fetched at most once a second per camera, whoever asks: the page

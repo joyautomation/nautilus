@@ -217,7 +217,20 @@ func simProject(proj *project.Project, stderr io.Writer) error {
 	for _, r := range proj.SimReplaced {
 		fprintln(stderr, "sim-only:", r)
 	}
+	if was := simState.Load(); was != nil {
+		st := *was
+		st.Replaced = append([]project.SimReplaced{}, proj.SimReplaced...)
+		simState.Store(&st)
+	}
 	return nil
+}
+
+// simCameras lists the project's cameras as off. cameraOptions sees none of
+// them, so nothing that could reach one is built.
+func simCameras(sopts *server.Options, proj *project.Project) {
+	if list := proj.SimCameras(); len(list) > 0 {
+		server.CamerasOff{Cameras: list, Reason: project.SimSwitchedOff}.Install(sopts)
+	}
 }
 
 // simAuth is withAuth in sim-only. The project chooses its service tokens'
@@ -243,6 +256,9 @@ func simAuth(sopts *server.Options, proj *project.Project, getenv func(string) s
 type simOnlyState struct {
 	KernelBackstop string `json:"kernelBackstop"`   // backstopOn or backstopOff
 	Reason         string `json:"reason,omitempty"` // why it is off
+	// Replaced is what does something else than the project says, as naut check
+	// --sim-only --json lists it.
+	Replaced []project.SimReplaced `json:"replaced"`
 	// Screens is there when the project has screens that naut builds.
 	Screens *simScreensState `json:"screens,omitempty"`
 }

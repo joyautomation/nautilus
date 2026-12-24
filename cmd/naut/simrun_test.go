@@ -225,6 +225,9 @@ redundancy: {lease: x}
 parameters: {writeBack: commit}
 alarms: {journal: {sink: postgres, dsn-env: SIM_DSN}, notify: [{webhook: "http://AT/x"}], defs: [{id: lo, tag: Pump, name: Pump}]}
 channels: [{name: press, type: cip, host: HOST, port: PORT}]
+cameras:
+  - {id: x, asset: A1, kind: mjpeg, url: "http://AT/live", snapshot-url: "http://AT/still", credentials: true, snapshot-on-alarm: true}
+  - {id: y, asset: A1, kind: rtsp, url: "rtsp://AT/live"}
 drivers:
   - {type: eip, name: a, host: "AT", manifest: OUT/secret}
   - {type: opcua-client, name: b, endpoint: "opc.tcp://AT", manifest: ../out/secret}
@@ -277,6 +280,8 @@ drivers:
 		fire(r)
 	}
 	for r, want := range map[string]int{"POST /api/tags": 204, "PUT /api/program": 200, "GET /": 200, "GET /api/program/history": 200,
+		"GET /api/cameras": 200, "GET /api/cameras/{id}/snapshot": 503, "GET /api/cameras/{id}/stream": 503, "GET /api/cameras/{id}/hls/{name}": 503,
+		"POST /api/cameras/{id}/ptz": 404, "GET /api/camera-snapshots": 404,
 		"POST /api/io/staged": 503, "GET /api/io": 503, "POST /api/program/activate": 404} {
 		if codes[r] != want {
 			t.Errorf("%s: %d, want %d", r, codes[r], want)
@@ -359,6 +364,7 @@ driver: {type: eip, name: a, host: 192.0.2.77}
 			"an input":      {state, `"Level":"notConnected"`},
 			"an output":     {state, `"Pump":"notConnected"`},
 			"the row":       {rows, `"kind":"ethernet-ip","name":"a","detail":"","state":"offline","message":"not connected: sim-only"`},
+			"the list":      {state, `{"key":"drivers","name":"a","type":"eip","action":"offline"}`},
 			"the alarm":     {alarms, `"cond":true`},
 			"the banner":    {p.banner, "drivers not connected"},
 			"stderr":        {p.stderr(), `driver "a" (eip) is not connected`},
@@ -793,7 +799,7 @@ func TestSimStateBlock(t *testing.T) {
 		path, body, want string
 		code             int
 	}{
-		{"/api/state", `{"a":{"ts":1}}`, `{"simOnly":{"kernelBackstop":"off","reason":"a \"b\""},"a":{"ts":1}}`, 200},
+		{"/api/state", `{"a":{"ts":1}}`, `{"simOnly":{"kernelBackstop":"off","reason":"a \"b\"","replaced":[]},"a":{"ts":1}}`, 200},
 		{"/api/state", `{"error":"x"}`, `{"error":"x"}`, 401},
 		{"/api/state", "plain text", "plain text", 200},
 		{"/api/drivers", `{"ts":1}`, `{"ts":1}`, 200},
@@ -809,7 +815,7 @@ func TestSimStateBlock(t *testing.T) {
 				}
 			}
 		})
-		simStateBlock(h, &simOnlyState{KernelBackstop: backstopOff, Reason: `a "b"`}).ServeHTTP(w, httptest.NewRequest("GET", c.path, nil))
+		simStateBlock(h, &simOnlyState{KernelBackstop: backstopOff, Reason: `a "b"`, Replaced: []project.SimReplaced{}}).ServeHTTP(w, httptest.NewRequest("GET", c.path, nil))
 		if w.Code != c.code || w.Body.String() != c.want {
 			t.Errorf("%s: %d %s, want %d %s", c.path, w.Code, w.Body, c.code, c.want)
 		}
