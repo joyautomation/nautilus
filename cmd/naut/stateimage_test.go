@@ -61,6 +61,28 @@ func imageOf(t *testing.T, name string) *exampleImage {
 	return ex
 }
 
+// wireFields is img with its exported fields only: the unexported ones are
+// the leader's own and never on the wire.
+func wireFields(img runtime.Image) runtime.Image {
+	out := exportedOf(img)
+	out.Tasks = nil
+	for _, ti := range img.Tasks {
+		out.Tasks = append(out.Tasks, exportedOf(ti))
+	}
+	return out
+}
+
+func exportedOf[T any](v T) T {
+	var out T
+	from, to := reflect.ValueOf(v), reflect.ValueOf(&out).Elem()
+	for i := range from.NumField() {
+		if from.Type().Field(i).IsExported() {
+			to.Field(i).Set(from.Field(i))
+		}
+	}
+	return out
+}
+
 // Every example's image decodes to what was encoded and applies, every
 // task, to a shadow of a second runtime of the same build: the frames of
 // real ladder, FBD and SFC programs fit leaf for leaf.
@@ -77,7 +99,7 @@ func TestStateImageOfEveryExampleFitsItsOwnBuild(t *testing.T) {
 					got.Tasks[i].Leaves = ex.img.Tasks[i].Leaves
 				}
 			}
-			if !reflect.DeepEqual(got, ex.img) {
+			if !reflect.DeepEqual(wireFields(got), wireFields(ex.img)) {
 				t.Fatal("decoded image differs from the encoded one")
 			}
 			proj, err := project.Load(os.DirFS(filepath.Join("..", "..", "examples", name)), "nautilus.yaml")

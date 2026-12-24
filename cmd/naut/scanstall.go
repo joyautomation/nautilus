@@ -150,8 +150,8 @@ func (s *scanStall) movingText(tasks []runtime.StalledTask) string {
 }
 
 // leadMovingWrites warns of what no controller can promise while the lead
-// moves in the middle of scans: a write reaches the standby with the state
-// image made at the end of a scan (#2141).
+// moves in the middle of scans: the takeovers soon go cold, and the first
+// scan after a cold one sends the standby no image before it ends (#2141).
 const leadMovingWrites = "A write made now may be undone, even one that was accepted."
 
 // stallWhat says which tasks stalled, and by what limit.

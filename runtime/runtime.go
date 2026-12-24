@@ -382,11 +382,12 @@ type Runtime struct {
 	// imgMu guards the round the state image is in (RequestImage,
 	// TakeImage): its number, its phase (0 first copies, 1 the re-copy of
 	// the faster tasks, 2 taken) and the task that copied last.
-	imgMu      sync.Mutex
-	imgRound   uint64
-	imgPhase   int
-	imgSlowest int
-	imgStamps  []uint64
+	imgMu     sync.Mutex
+	imgRound  uint64
+	imgPhase  int
+	imgStamps []uint64  // by task: the stamp it was last asked with
+	imgMid    []bool    // by task: goes in with its kept copy (imagekeep.go)
+	imgAsked  time.Time // when the round, or its second phase, began
 	// carried is the tags a state image carries (imagetags.go), fixed in New.
 	carried *carrySet
 	// ready is the driver as an io.InputsReadier (nil when it is not one),

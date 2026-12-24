@@ -546,10 +546,13 @@ takeover is a `failover` and raises the alarm, at a new pair's first start
 too. A controller that gives way during that brief start and dies before
 the other has taken over still reads as a yield, with no alarm.
 
-hot-max-age is judged on the image, at the election. The new leader
+hot-max-age is judged at the election, on the oldest task state in the
+image: the image's own age, and how much older that task's state was when
+the image was taken. The new leader
 starts at its first scan after that, so when every task has a long period
 it starts up to the shortest one later. Each task's state is at most one of
-its own scan periods older than the image. The journal entry and `GET /api/cluster`
+its own scan periods older than the image, or, for a task in the middle of
+a long scan, as old as the end of its last one. The journal entry and `GET /api/cluster`
 (`stream.takeoverOldestFrameMs`) give the oldest task state a hot
 takeover installed. A global block instance that gained its calling
 program in an online edit while the image was being taken is not in that
@@ -560,25 +563,32 @@ re-running up to that much of the logic after a takeover is worse for
 your process than a cold start; 0 makes every takeover cold.
 
 **What a takeover can lose.** A setpoint the leader accepted in the last
-stream interval before it crashed (about 100 ms) never reached the
-standby. **Slow scans widen that to as much as three scans**, the pauses
-between them included. The leader copies its state at the end of a scan, and
-the copy goes out late when the next scan starts at once or the project has
-more than one task. Measured on a pair with a 1 s lease, the longest
-time from an accepted setpoint until the standby had it:
+quarter of a second or so before it crashed may not have reached the
+standby. (Longest measured over 120 kills on one machine, with scans of 0.4
+to 0.9 s and a 1 s lease: 0.26 s.) A `stream-budget` that spaces the images further apart widens
+that to its interval.
 
-| Tasks | The slow task's scans | Longest |
-|---|---|---|
-| One | 0.7 s, then a pause of 0.2 s | 0.7 s |
-| The same, and a 50 ms task | 0.7 s, then a pause of 0.2 s | 1.3 s |
-| The same, and a 1 s task | 0.7 s, then a pause of 0.2 s | 2.3 s |
-| One | 0.4 s, one straight after another | 1.2 s |
+**A slow scan does not hold the images back.** While a task is in the
+middle of a scan, the leader sends that task's state as its last scan left
+it, and the tags as they are now. So the standby has what operators wrote
+since, also to a tag that program writes, and nothing of the scan in
+progress. After a takeover it is as if that scan had not begun: the new
+leader runs it from the start, with the operator's value already in place.
 
-A crash can undo a setpoint accepted within that time before it.
+Three cases still wait for a scan to end, and a crash or a lost lease
+before that can undo the setpoints accepted in it:
+
+- **the first scan after a cold start or a cold takeover**, as there is no
+  earlier state to send;
+- **the first scan after an online edit**;
+- **a sudden long scan in a task that is normally quick:** only for the
+  tags that this program writes itself. (In a quick scan that wait is
+  short: the scan soon ends.)
 
 **With scans longer than the lease, do not count on any write:** the lead
-moves before the scan ends, so a setpoint the controller accepted may go
-back to an older value. The alarm `nautilus.pair-lead-moving` says so ([Scan time and the
+moves before the scan ends, the takeovers soon go cold, and a setpoint the
+controller accepted may go back to an older value. The alarm
+`nautilus.pair-lead-moving` says so ([Scan time and the
 lease](#scan-time-and-the-lease)). When the leader is cut off rather than killed, it keeps
 scanning, and accepting writes, until its lease ends, so up to a lease
 of writes is lost on an isolation. Counts go the same way: a hot

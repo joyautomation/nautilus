@@ -195,6 +195,11 @@ func TestImageRoundTripToAStandbysShadow(t *testing.T) {
 	if err := DecodeImage(wire, &got); err != nil {
 		t.Fatal(err)
 	}
+	// The leader's own, not on the wire (ImageRetain).
+	img.retained = nil
+	for i := range img.Tasks {
+		img.Tasks[i].prog = nil
+	}
 	if !reflect.DeepEqual(&got, img) {
 		t.Fatalf("decoded image differs:\n got %+v\nwant %+v", got, *img)
 	}

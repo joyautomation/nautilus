@@ -1,7 +1,10 @@
 package main
 
 import (
+	"context"
+	"encoding/binary"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +15,9 @@ import (
 
 	"github.com/joyautomation/nautilus/internal/project"
 	nio "github.com/joyautomation/nautilus/io"
+	"github.com/joyautomation/nautilus/leader"
+	"github.com/joyautomation/nautilus/quorum/node"
+	"github.com/joyautomation/nautilus/runtime"
 )
 
 // A pair whose scans run past the leader's own limit (a quarter of the
@@ -78,8 +84,7 @@ func (r *pairRig) writeUntilTaken(t *testing.T, tag string, v int) (by string) {
 
 // With scans of 0.7 of the lease the lead stays. The standby stays in sync,
 // and a write the leader answered 204 stands after the leader is killed,
-// retained or not. stream_by_the_write_gate and ack_by_the_write_gate turn
-// it red.
+// retained or not. stream_by_the_write_gate turns it red.
 func TestPairLongScansKeepAnAcknowledgedWrite(t *testing.T) {
 	testPairFiles = longScanFiles
 	t.Cleanup(func() { testPairFiles = nil })
@@ -102,12 +107,9 @@ func TestPairLongScansKeepAnAcknowledgedWrite(t *testing.T) {
 	if s.State != "in-sync" {
 		t.Errorf("the standby is %s (%s), want in-sync", s.State, s.Detail)
 	}
+	was := r.nodes[stand].rt.LastTakeover().At
 	r.nodes[lead].crash()
-	pairWait(t, "the new leader's takeover", 15*time.Second, func() bool {
-		s := r.streamStatus(stand)
-		return s != nil && s.Takeover != ""
-	})
-	s = r.streamStatus(stand)
+	s = r.tookOverSince(t, stand, was)
 	t.Logf("takeover %s (%s), image %d ms old", s.Takeover, s.TakeoverCold, s.TakeoverImageAgeMs)
 	if s.Takeover != "hot" {
 		t.Errorf("takeover %q (%s), want hot", s.Takeover, s.TakeoverCold)
@@ -118,6 +120,14 @@ func TestPairLongScansKeepAnAcknowledgedWrite(t *testing.T) {
 	if v := r.num(stand, "Mode"); v != 7 {
 		t.Errorf("Mode %d on the new leader, want 7: the write was answered 204", v)
 	}
+}
+
+// tookOverSince waits for n's first takeover after the one at was: it may
+// have led before the test's leader did.
+func (r *pairRig) tookOverSince(t *testing.T, n string, was time.Time) *leader.StreamStatus {
+	t.Helper()
+	pairWait(t, "the new leader's takeover", 15*time.Second, func() bool { return r.nodes[n].rt.LastTakeover().At.After(was) })
+	return r.streamStatus(n)
 }
 
 // heldDriver is a member's field driver whose read waits while held is
@@ -304,5 +314,166 @@ func TestCaptureWaitCoversAScanOfALease(t *testing.T) {
 		if w := captureWait(l); w < l || l >= 4*time.Second && w >= 2*l+time.Second {
 			t.Errorf("lease %s: a copy is waited for %s", l, w)
 		}
+	}
+}
+
+// longScans has the leader's main scan compute for busy.
+func (r *pairRig) longScans(t *testing.T, busy time.Duration) (lead string) {
+	t.Helper()
+	lead = r.leader()
+	r.shadowed(t, lead)
+	r.set(t, lead, "Busy", int(busy/time.Millisecond))
+	n := r.num(lead, "N")
+	pairWait(t, "four long scans", 15*time.Second, func() bool { return r.num(lead, "N") >= n+4 })
+	return lead
+}
+
+// A write the leader answers 204 in the middle of a scan stands after the
+// leader dies before that scan ends: a retained tag, one that is not, and
+// one the program itself counts up in that scan. The image that carries it
+// is sent during the scan. With a pause between the scans, and with scans
+// back to back.
+func TestPairAWriteDuringAScanStandsWhenTheLeaderDiesInThatScan(t *testing.T) {
+	for _, busy := range []time.Duration{pairLease * 7 / 10, pairLease * 4 / 10} {
+		t.Run(busy.String(), func(t *testing.T) {
+			testPairFiles = longScanFiles
+			t.Cleanup(func() { testPairFiles = nil })
+			r := newPairRigFull(t, nil, nil)
+			lead := r.longScans(t, busy)
+			stand := other(lead)
+			ls, ss := r.nodes[lead].m.stream, r.nodes[stand].m.stream
+			scans := func() uint64 { return r.nodes[lead].rt.TaskProgram(runtime.MainTaskName).Status().Scans }
+			// try writes in a scan and reports whether two images made
+			// after the write reached the standby before that scan ended.
+			try := func(v int) bool {
+				at := scans()
+				pairWait(t, "a scan to end", 5*time.Second, func() bool { return scans() > at })
+				if busy > 300*time.Millisecond+pairLease/10 {
+					time.Sleep(200 * time.Millisecond) // the pause until the next one begins
+				}
+				at = scans()
+				time.Sleep(20 * time.Millisecond)
+				for tag, v := range map[string]int{"Op": v, "Mode": v, "N": 1000 * v} {
+					if code, body, _ := r.call(lead, "POST", "/api/tags", fmt.Sprintf(`{"name":%q,"value":%d}`, tag, v)); code != http.StatusNoContent {
+						t.Logf("%s: %d %s", tag, code, body)
+						return false
+					}
+				}
+				seq := ls.lastSent()
+				for scans() == at {
+					if _, got := ss.taken(); got >= seq+2 {
+						ls.m.streamStop() // a power cut: the scan's end sends nothing
+						return scans() == at
+					}
+					time.Sleep(time.Millisecond)
+				}
+				return false
+			}
+			v := 0
+			for i := 1; v == 0 && i <= 6; i++ {
+				if try(i) {
+					v = i
+				}
+			}
+			if v == 0 {
+				t.Fatal("no image of a write reached the standby before the scan it came in ended")
+			}
+			was := r.nodes[stand].rt.LastTakeover().At
+			r.nodes[lead].crash()
+			s := r.tookOverSince(t, stand, was)
+			t.Logf("takeover %s (%s), image %d ms old", s.Takeover, s.TakeoverCold, s.TakeoverImageAgeMs)
+			if s.Takeover != "hot" {
+				t.Errorf("takeover %q (%s), want hot", s.Takeover, s.TakeoverCold)
+			}
+			if got := r.num(stand, "Op"); got != v {
+				t.Errorf("Op %d on the new leader, want %d", got, v)
+			}
+			if got := r.num(stand, "Mode"); got != v {
+				t.Errorf("Mode %d on the new leader, want %d", got, v)
+			}
+			if got := r.num(stand, "N"); got < 1000*v || got > 1000*v+50 {
+				t.Errorf("N %d on the new leader, want it counted on from %d", got, 1000*v)
+			}
+		})
+	}
+}
+
+// A pair in sync whose scans turn longer than the lease: a write the leader
+// answered 204 in a scan is on the next leader. (Only the first move: the
+// takeovers after it can go cold, and lose writes.)
+func TestPairAWriteStandsWithScansOverTheLease(t *testing.T) {
+	testPairFiles = longScanFiles
+	t.Cleanup(func() { testPairFiles = nil })
+	r := newPairRigFull(t, nil, nil)
+	lead := r.leader()
+	r.shadowed(t, lead)
+	r.set(t, lead, "Busy", int(pairLease/time.Millisecond)*13/10)
+	lead = r.writeUntilTaken(t, "Mode", 7)
+	next := other(lead)
+	s := r.tookOverSince(t, next, r.nodes[next].rt.LastTakeover().At)
+	t.Logf("takeover %s (%s), image %d ms old", s.Takeover, s.TakeoverCold, s.TakeoverImageAgeMs)
+	if got := r.num(next, "Mode"); got != 7 {
+		t.Errorf("Mode %d on the next leader, want 7", got)
+	}
+}
+
+// A standby of an earlier nautilus asks for the formats it reads, and is
+// sent the newest of them in the middle of a scan too: the frames it knows,
+// of a kind it knows. (It takes the retained values from them.) This checks
+// the leader's side: no older binary reads them here.
+func TestPairLongScanImagesInTheFormatsAnOlderStandbyAsksFor(t *testing.T) {
+	testPairFiles = longScanFiles
+	t.Cleanup(func() { testPairFiles = nil })
+	r := newPairRigFull(t, nil, nil)
+	lead := r.longScans(t, pairLease*7/10)
+	stand := r.nodes[other(lead)]
+	client, url, token := stand.m.stream.client, stand.m.stream.url, stand.m.o.Token
+	stand.crash() // the older one stands in for it
+	for _, c := range []struct {
+		asks string
+		want byte
+	}{{"1,2,3", 3}, {"", 1}} {
+		func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set(node.TokenHeader, token)
+			if c.asks != "" {
+				req.Header.Set(streamFormatsHeader, c.asks)
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("formats %q: %s", c.asks, resp.Status)
+			}
+			begun, seq := r.nodes[lead].rt.TaskProgram(runtime.MainTaskName).Status().Scans, uint64(0)
+			for n := 0; n < 12; n++ {
+				var hdr [9]byte
+				if _, err := io.ReadFull(resp.Body, hdr[:]); err != nil {
+					t.Fatal(err)
+				}
+				body := make([]byte, binary.BigEndian.Uint32(hdr[5:]))
+				if _, err := io.ReadFull(resp.Body, body); err != nil {
+					t.Fatal(err)
+				}
+				var img runtime.Image
+				if err := runtime.DecodeImage(body, &img); err != nil || hdr[0] != streamImage || img.Format != c.want {
+					t.Fatalf("formats %q: frame %q, format %d, %v; want an image of format %d", c.asks, hdr[0], img.Format, err, c.want)
+				}
+				if img.Seq <= seq || !strings.Contains(string(img.Retain), `"Op":`) {
+					t.Fatalf("image %d after %d, retain %s", img.Seq, seq, img.Retain)
+				}
+				seq = img.Seq
+			}
+			if got := r.nodes[lead].rt.TaskProgram(runtime.MainTaskName).Status().Scans - begun; got > 6 {
+				t.Errorf("formats %q: 12 images took %d scans, want some in the middle of one", c.asks, got)
+			}
+		}()
 	}
 }

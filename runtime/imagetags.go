@@ -64,6 +64,11 @@ func (tv *TagValues) leavesOf(i int) []ir.Leaf {
 	return tv.Leaves[start:tv.Ends[i]]
 }
 
+// copyFrom makes tv a copy of o, in its own buffers.
+func (tv *TagValues) copyFrom(o *TagValues) {
+	tv.Idx, tv.Ends, tv.Leaves = append(tv.Idx[:0], o.Idx...), append(tv.Ends[:0], o.Ends...), append(tv.Leaves[:0], o.Leaves...)
+}
+
 func (tv *TagValues) reset() {
 	tv.Idx, tv.Ends, tv.Leaves = tv.Idx[:0], tv.Ends[:0], tv.Leaves[:0]
 }

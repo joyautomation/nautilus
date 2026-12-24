@@ -169,6 +169,7 @@ func (r *Runtime) hotTakeover(h *HotImage, why string, had bool) bool {
 		p.ran = !mutRuntime("hot_first_scan_true")
 		// A frame copy made before the install is of the old frame: never
 		// this leadership's to send (as ResetFrame).
+		p.dropCopies()
 		p.img.mu.Lock()
 		p.img.ready = false
 		p.img.mu.Unlock()
@@ -227,6 +228,7 @@ func (r *Runtime) hotTakeover(h *HotImage, why string, had bool) bool {
 		}
 	}
 	r.pendingInsts = nil
+	r.keepInstalled()
 	rep.Hot = true
 	slog.Info("runtime: hot takeover: the old leader's frames and tags go on from its newest image",
 		"term", h.Term, "seq", h.Seq, "age", h.Age.Round(time.Millisecond), "since_arrival", time.Duration(since)*time.Millisecond)

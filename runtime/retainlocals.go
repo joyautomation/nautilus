@@ -24,12 +24,22 @@ import (
 func (p *Program) RetainedLocals() map[string]any {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return retainedLocalsOf(p.prog, p.frame)
+}
+
+// retainedSlot reports whether a slot is a VAR RETAIN local.
+func retainedSlot(s *ir.VarSlot) bool {
+	return s.Retained && s.Kind == ir.VarLocal && !s.Temp && !s.Constant
+}
+
+// retainedLocalsOf is RetainedLocals of a frame of prog.
+func retainedLocalsOf(prog *ir.Program, frame *ir.Frame) map[string]any {
 	var out map[string]any
-	for i, s := range p.prog.Slots {
-		if !s.Retained || s.Kind != ir.VarLocal || s.Temp || s.Constant || i >= len(p.frame.Slots) {
+	for i, s := range prog.Slots {
+		if !retainedSlot(&s) || i >= len(frame.Slots) {
 			continue
 		}
-		v, ok := retainLocal(p.frame.Slots[i])
+		v, ok := retainLocal(frame.Slots[i])
 		if !ok {
 			continue
 		}

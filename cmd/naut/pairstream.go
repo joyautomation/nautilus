@@ -63,7 +63,8 @@ const (
 	streamTooBigEvery  = 5 * time.Second
 	streamPersistEvery = 2 * time.Second
 	// streamCaptureWait is the least the leader waits for a frame copy
-	// (captureWait).
+	// (captureWait): of a task with no earlier copy to send, in its first
+	// scan after a cold takeover or an online edit.
 	streamCaptureWait = 5 * time.Second
 	// streamIdleAfter is how long the leader waits for the slow tasks'
 	// scans to copy their frames before it copies them between two scans
@@ -467,6 +468,7 @@ func (s *pairStream) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	s.sending.Add(1)
 	defer s.sending.Add(-1)
+	defer s.rt.EndImages()
 	bw := bufio.NewWriterSize(w, 64<<10)
 	var img runtime.Image
 	var buf []byte
@@ -532,7 +534,7 @@ func (s *pairStream) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			img.Term, img.Build = term, s.build
 			img.EdgeSession = s.edgeSession()
-			ret, err := s.rt.RetainImage()
+			ret, err := s.rt.ImageRetain(&img)
 			if err != nil {
 				slog.Warn("redundancy: state stream: the retain section could not be read", "err", err)
 				return
@@ -617,7 +619,9 @@ func captureWait(lease time.Duration) time.Duration { return max(streamCaptureWa
 
 // capture asks every task for a frame copy and takes it once each has
 // made one, while this controller leads in term. A slow task that has not
-// scanned within streamIdleAfter is copied between its scans. A switchover of term
+// scanned within streamIdleAfter is copied between its scans, and one that
+// is still in a scan by then goes in with its last copy and the store as it
+// is now (Runtime.KeepImagesMoving). A switchover of term
 // stops the scans, so no copy comes: the final image does.
 func (s *pairStream) capture(ctx context.Context, term uint64, img *runtime.Image) int {
 	s.rt.RequestImage()
@@ -632,6 +636,7 @@ func (s *pairStream) capture(ctx context.Context, term uint64, img *runtime.Imag
 		}
 		if !time.Now().Before(idle) && !mutNaut("stream_waits_for_slow_scans") {
 			s.rt.CopyIdleTasks(term, streamIdleAfter)
+			s.rt.KeepImagesMoving(term, streamIdleAfter)
 		}
 		time.Sleep(2 * time.Millisecond)
 	}

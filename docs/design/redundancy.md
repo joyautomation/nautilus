@@ -1577,14 +1577,40 @@ The leader streams **images** of its state to the standby (#710 S1; rulings 2026
     the term with the fence margin left, no release, no hand-back, no spare. Everything that
     reaches the field, every client write, a switchover and a hand-back stay on the write gate.
     The standby's own term check (§4.1, `ImageTermOK`) does not depend on it.
-  - A write taken during a scan therefore reaches the standby at that scan's end at the
-    earliest. It can take up to about three scans (measured, #2143): `RetainImage` reads the
-    retained variables under the program's lock, so with scans back to back it waits for one or
-    two more to end; and with more than one task `TakeImage` asks the others to copy again,
-    which they do once the gate is open (it opened within about 120 ms of the scan's end at a
-    1 s lease) and their own next scan is over. When the scan outlasts the lease there is no
-    such end within the leadership, and the write can be lost; `nautilus.pair-lead-moving`
-    says so.
+  - **An image in the middle of a scan** (pair-image-midscan). A task that has made no copy
+    100 ms after it was asked and is still in its scan goes into the image with the last copy
+    it made, which the stream keeps (`Runtime.KeepImagesMoving`, `runtime/imagekeep.go`).
+    While a stream runs, a scan is copied at its end unasked if it took 50 ms or more, or if an
+    image was taken in the middle of it. So in a slow task that copy is of the scan just
+    before; after a short scan that was not copied it is of an older one. The live frame is
+    never read during a scan.
+    - The store holds only committed scans and outside writes, so the image is the state as if
+      the scan in progress had not begun, plus the writes accepted since: a state one
+      controller could be in, had the write landed between its last two scans.
+    - The tags that program writes are read from the store only when the kept copy is of the
+      scan just before and the scan in progress has not committed, both checked under the
+      store lock its commit needs. Otherwise they stay as copied with the frame: never the
+      frame of one scan with the tags of the next. The takeover puts the image's tags over the
+      retained ones, so this holds for a retained tag too.
+    - **A later image never takes back a write an earlier one carried.** A kept copy that went
+      out once with the store's tags never goes out again with the tags copied with it. If that
+      is all there is, the image waits for the task's own copy, at the end of its scan.
+      Checked under the same store lock.
+    - With a kept copy older than the scan before, the retain section has the retained tags as
+      they are now and the `VAR RETAIN` locals of that older frame: a cold takeover from it
+      starts from values further apart in time than the saver's own file holds.
+    - Where the program and an operator both write a tag in that scan, the operator's value
+      stands, as on one controller (`runtime/outside.go`).
+    - The copy is dropped when the frame is reset or an edit is installed, so the first scan
+      after a cold takeover or an online edit has none, and its image waits for its end. An
+      SFC command given while no stream runs, or before the first scan after a hot takeover,
+      drops it too; at other times the copy is made anew with the command in it. A hot
+      takeover keeps a copy of what it installed.
+    - It needs no new wire format: an older standby reads these images as any other.
+  - The stream's goroutine reads the retain section from what the image copied
+    (`ImageRetain`): the retained tags under the one store lock of the image's other tags, the
+    `VAR RETAIN` locals from its frames. This replaces ruling 8 of S1b, under which it called
+    `RetainImage`, which waits for each program's scan. The saver still does.
   - The stream's goroutine collects the copies (`TakeImage`), adds the retain section, and
     encodes them.
   - So the frames of two tasks are not of one instant, as their scans never are.
@@ -1683,6 +1709,8 @@ timers do count it.
   - one vote round with fsync, `RTT + f`;
   - a just-restarted voter's wait, `W_r ≤ lease`;
   - stream jitter.
+- The age judged is the image's plus how much older than the image its oldest frame is, on the
+  leader's clock: an image sent during a long scan holds the frame of the scan before (§4.1).
 - `hot-max-age` defaults to `3 × lease + 2 × stream interval`. While `RTT + f` stays under half
   a lease, that covers every one of those terms, the restarted voter included. A crash, a kill
   or an isolation of the leader therefore stays hot.
@@ -1774,9 +1802,12 @@ a hot takeover into a cold one.
 - **Events can be lost.** An input pulse that came and went inside the window is never seen,
   so a counter can end short by the pulses in the window.
 - **Operator writes can be lost silently.** A setpoint the old leader acknowledged through the
-  API but had not yet streamed is gone on failover. On a crash that is up to one stream
-  interval, or up to about three scans when they are slow (§4.1); on an isolation, up to a lease. With
-  scans over the lease nothing bounds it (#2141). The guide says so. Acks and shelves are not
+  API but had not yet streamed is gone on failover. On a crash that is up to about two stream
+  intervals, however slow the scans (§4.1), and on an isolation up to a lease. In the first scan
+  after a cold takeover or an online edit it is that whole scan. With scans over the lease
+  nothing bounds it (#2141): the lead moves in every scan, a new leader's standby has often not
+  followed it yet, and after one cold takeover each leadership's first scan has no copy to send,
+  so the next is cold too. The guide says so. Acks and shelves are not
   affected: they go through `oplog` (§1). Moving setpoint writes through `oplog` too is left to
   #709, whose entries already go that way.
 
