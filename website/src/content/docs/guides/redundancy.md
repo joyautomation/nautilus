@@ -68,6 +68,20 @@ retain:
   cannot hold a function-block instance: the tag model refuses an `ARRAY
   OF TON`, or a struct with a TON member, as a tag's type, whether the
   manifest or a program's `VAR_EXTERNAL` declares it.
+- **A value that no longer fits:** a tag, a `VAR RETAIN` variable or a
+  block's variable takes its saved value only if the value fits the
+  declared type. After a deploy that changes a setpoint from `STRING` to
+  `REAL`, the saved text is not restored: the setpoint starts from its
+  `init:`, and everything that does fit is restored. Each one is a warning
+  in the log with the saved value, and counts in `retainErrors`. A refused
+  tag also raises `__Substitute_Fault` in a project with substitutable
+  inputs. The next save writes the value in use over the saved one, so
+  rolling the project back does not bring it back. The store keeps no type
+  for a tag, so a change between types that share a value goes unnoticed:
+  a `REAL` saved as 12 is a valid `DINT`.
+- **Not a number:** a `VAR RETAIN` `REAL` saved as NaN comes back NaN; a
+  tag saved as NaN starts from its `init:`. A struct saved with a NaN
+  member does not fit, so the whole struct starts from its initial values.
 - **When:** every 2 seconds, only when something changed, and only by the
   leader. An orderly stop (Ctrl+C, or SIGTERM from systemd or Kubernetes)
   saves once more after the last scan, so what was written before the stop
@@ -96,7 +110,7 @@ retain:
   recovery. A build that already contains the edit just clears it from the
   store.
 
-Store failures surface in the dashboard's diagnostics (`retainErrors`,
+Store failures surface in `GET /api/state` under `scan` (`retainErrors`,
 `lastRetainError`) — a save that keeps failing is invisible exactly until
 the restart that needed it, so it must be visible while it is fixable.
 

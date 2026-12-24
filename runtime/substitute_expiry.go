@@ -69,7 +69,8 @@ const (
 	SubstituteExpiredTag = "__Substitute_Expired"
 	// SubstituteFaultTag is true while a substitute needs a person: an
 	// entry's remainder was capped against a stepped clock, or the retain
-	// store could not be loaded, so substitutes it held may be missing.
+	// store could not be loaded, so substitutes it held may be missing, or
+	// held a tag's value that does not fit its type.
 	// It is not latched (the alarm layer latches); every set and clear is
 	// an event (fault, fault-clear) and a log line, so a transient fault
 	// is never invisible.
@@ -114,8 +115,9 @@ const (
 	// journalled, since in the second case nobody else recorded its end.
 	SubstituteReasonSuperseded = "superseded"
 	// SubstituteReasonRetainLoadFailed: the retain store could not be
-	// loaded, so substitutes it held may be missing (a fault with no
-	// entry).
+	// loaded, so substitutes it held may be missing, or a retained tag's
+	// saved value did not fit its type, so the logic runs on another one
+	// (a fault with no entry; the log and lastRetainError say which).
 	SubstituteReasonRetainLoadFailed = "retain-load-failed"
 )
 

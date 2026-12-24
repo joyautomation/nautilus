@@ -157,7 +157,9 @@ A substitute survives a restart; the plant should not lose it in a deploy.
   Ids then start again from zero, and any substitute that was running is
   gone.
 - A retain store that cannot be read leaves the table as it is and raises
-  `__Substitute_Fault` (`retain-load-failed`).
+  `__Substitute_Fault` (`retain-load-failed`). So does a retained tag whose
+  saved value no longer fits its type; the substitutes themselves then load
+  as usual.
 
 ## A redundant pair
 

@@ -95,7 +95,7 @@ func (r *Runtime) LoadRetained() {
 		r.retainLoadFailed(err)
 	}
 	if !mutRuntime("preload_instance_seed_shown") {
-		_ = r.restoreInstancesFrom(r.pendingInsts) // the takeover reports an error
+		r.restoreInstancesFrom(r.pendingInsts) // the takeover reports an error
 	}
 	r.retainPreloaded = true
 }
@@ -598,6 +598,7 @@ func (r *Runtime) applyRetainedFrom(st retain.State, full bool) error {
 		r.applyMembers(st.Members)
 	}
 	var errs []error
+	var refused []*refusedValue
 	r.pendingInsts = nil
 	for name, v := range st.Tags {
 		if !allowed[name] {
@@ -612,63 +613,9 @@ func (r *Runtime) applyRetainedFrom(st retain.State, full bool) error {
 			r.pendingInsts[inst] = v
 			continue
 		}
-		// A retained STRUCT or ARRAY tag: JSON collapsed it to a plain
-		// map[string]any or []any (see retainState), which setAny has no
-		// case for — a flat write must never conjure a tag from nothing
-		// (see Tags.Set), so a composite there is silently dropped.
-		// Restoring configuration is different: the tag already exists,
-		// seeded from the manifest (with its StructDef and declared type
-		// attached) before takeover ever runs, so it is read-modify-written
-		// through ir.SetFieldTyped exactly like an operator's whole-tag
-		// write (Tags.SetPath) is. An empty path assigns the whole value: a
-		// mapping merges member by member onto a struct, a list element by
-		// element onto an array from its declared lower bound — recursively,
-		// so an array of structs and an ARRAY[..,..] (an array of arrays)
-		// restore the same way. Every leaf is coerced to the kind it
-		// already has, so an INT element stays an INT and an enumeration
-		// element comes back named.
-		//
-		// A retained list LONGER than the declared array (the project
-		// shrank it) is an error and the tag keeps its seed: dropping the
-		// tail would be a guess about which elements still mean what. A
-		// shorter one (the array grew) restores its prefix and the new
-		// elements keep their seeds.
-		switch v.(type) {
-		case map[string]any, []any:
-			cur, err := r.tags.ReadGlobal(name)
-			if err != nil {
-				errs = append(errs, fmt.Errorf("retained tag %q: %w", name, err))
-				continue
-			}
-			nv, err := ir.SetFieldTyped(cur, r.tags.TypeOf(name), nil, v, "tag "+name)
-			if err != nil {
-				errs = append(errs, fmt.Errorf("retained tag %q: %w", name, err))
-				continue
-			}
-			r.tags.setAny(name, nv)
-			continue
+		if bad := r.restoreTag(name, v); bad != nil {
+			refused = append(refused, bad)
 		}
-		// JSON collapses every number to float64. If the tag is currently an
-		// integer kind (seeded from the manifest), restore it as one — the
-		// store must not silently retype a DINT setpoint into a REAL, nor a
-		// TIME into an INT, nor drop an enumeration's member name. The
-		// coercion is the same one an element of a retained array gets.
-		if f, isNum := v.(float64); isNum {
-			if cur, err := r.tags.ReadGlobal(name); err == nil &&
-				(cur.Kind == ir.TypeInt || cur.Kind == ir.TypeTime) {
-				nv, err := ir.SetFieldTyped(cur, r.tags.TypeOf(name), nil, f, "tag "+name)
-				if err != nil {
-					errs = append(errs, fmt.Errorf("retained tag %q: %w", name, err))
-					continue
-				}
-				r.tags.setAny(name, nv)
-				continue
-			}
-		}
-		// setAny: a restore puts a declared tag's own value back under its
-		// own name — it is configuration, not an operator write, so it does
-		// not go through Set's member-path guard.
-		r.tags.setAny(name, v)
 	}
 	// Operator alarm state — acknowledgement and shelf — goes back to the
 	// engine before the first Evaluate of this leadership term. Doing it
@@ -746,6 +693,12 @@ func (r *Runtime) applyRetainedFrom(st retain.State, full bool) error {
 	if full {
 		r.loadSubstitutes(st.Substitutes)
 	}
+	// Not an error of the load: the store was read, and every value that
+	// fits is back. After the substitutes, whose load clears the fault a
+	// refused tag raises.
+	if len(refused) > 0 {
+		r.noteRefusedTags(refused, full)
+	}
 	return errors.Join(errs...)
 }
 
@@ -763,7 +716,9 @@ func (r *Runtime) restoreLocals() error {
 		if p == nil {
 			continue // the task is gone; its locals went with it
 		}
-		errs = append(errs, p.RestoreLocals(vals)...)
+		bad := p.RestoreLocals(vals)
+		r.warnRefused("variable", task, bad)
+		errs = append(errs, bad...)
 	}
 	return errors.Join(errs...)
 }
@@ -1100,8 +1055,6 @@ func retainable(v ir.Value) bool {
 	return false
 }
 
-// noteRetainError folds a store failure into the diagnostics the dashboard
-// already shows, the same way I/O errors surface.
 // retainLoadFailed reports a retain store that could not be loaded: the
 // tags start from their initial values, which an operator must hear about
 // at once, not find later as a counter. (The file store has already moved
@@ -1113,6 +1066,8 @@ func (r *Runtime) retainLoadFailed(err error) {
 	r.substituteLoadFailed()
 }
 
+// noteRetainError folds a retain failure into the scan diagnostics
+// (GET /api/state), the same way I/O errors surface.
 func (r *Runtime) noteRetainError(err error) {
 	r.mu.Lock()
 	r.stats.RetainErrors++

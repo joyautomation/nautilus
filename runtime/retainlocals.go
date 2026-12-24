@@ -129,7 +129,7 @@ func restoreLocal(cur ir.Value, t *ir.Type, raw any, what string) (ir.Value, []e
 		}
 		nv, err := ir.SetFieldTyped(cur, t, nil, raw, "retained "+what)
 		if err != nil {
-			return cur, []error{err}
+			return cur, []error{&refusedValue{name: what, typ: t, saved: raw, keeps: cur, err: err}}
 		}
 		return nv, nil
 	}
@@ -138,7 +138,8 @@ func restoreLocal(cur ir.Value, t *ir.Type, raw any, what string) (ir.Value, []e
 	}
 	m, ok := raw.(map[string]any)
 	if !ok {
-		return cur, []error{fmt.Errorf("retained %s: a function-block instance is kept as a mapping of its variables", what)}
+		return cur, []error{&refusedValue{name: what, typ: t, saved: raw, keeps: cur,
+			err: fmt.Errorf("retained %s: a function-block instance is kept as a mapping of its variables", what)}}
 	}
 	var errs []error
 	for i, s := range cur.FB.Def.AllSlots() {

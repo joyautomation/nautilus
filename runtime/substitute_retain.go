@@ -297,7 +297,8 @@ func (r *Runtime) subLoadFaulted() bool {
 
 // substituteLoadFailed raises __Substitute_Fault for a retain store that
 // could not be loaded: substitutes it held may be missing, and the table
-// runs on as it is. A project with no substitutable input has nothing to
+// runs on as it is. Also for a retained tag whose saved value did not fit
+// (noteRefusedTags): the logic runs on another value than the operator's. A project with no substitutable input has nothing to
 // flag.
 func (r *Runtime) substituteLoadFailed() {
 	if len(r.subRoots) == 0 {
