@@ -49,6 +49,8 @@ func TestLeaveOutEachKind(t *testing.T) {
 		"a data: module":          {script: `import "data:text/javascript,console.log('SECRET')"`, reason: page + ": " + unknown},
 		"a directory":             {script: `import x from "./SECRET"; console.log(x)`, reason: page + ": " + byJSON, files: map[string]string{"app/src/routes/x/SECRET/package.json": `{"main": "a.js"}`}},
 		"required":                {script: `import "./x.cjs"`, reason: "app/src/routes/x/x.cjs:1:9: " + unknown, files: map[string]string{"app/src/routes/x/x.cjs": "require('#SECRET')"}},
+		"an import of nothing":    {script: `import ""; console.log("SECRET".length > 9)`, reason: page + ": " + unknown},
+		"waited for at once":      {script: `import "./x.js"`, reason: "app/src/routes/x/x.js:1:14: " + unknown, partly: true, files: map[string]string{"app/src/routes/x/x.js": "await import('#SECRET')"}}, // partly says "may": this one does not open
 		"imported later":          {script: `const f = () => import("#SECRET"); console.log(f)`, reason: page + ": " + unknown, partly: true},
 	} {
 		t.Run(name, func(t *testing.T) {

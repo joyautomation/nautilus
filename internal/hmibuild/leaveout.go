@@ -19,17 +19,18 @@ import (
 // leaveAt is where an unjudged module is asked for: a file, whoever asks for
 // it, or one import of a file, which names nothing the build knows.
 type leaveAt struct {
-	file string // the module, or with name the importer
-	name string // what the import says
-	kind api.ResolveKind
+	file string          // the module, or with name the importer
+	name string          // what the import says; it may be ""
+	kind api.ResolveKind // ResolveNone for a file
 }
 
 // LeftOut is a page that needs a module the build does not judge.
 type LeftOut struct {
 	Page   string // the route id
 	Reason string // "file:line:col: the rule"
-	// Partly: the page asks for the module only by import(), so it opens,
-	// unless it waits for that at once, and what needs the module fails.
+	// Partly: the page asks for the module only by import(), so it may open,
+	// without what needs the module. Not when it waits for that at once, which
+	// the bundler does not say.
 	Partly bool
 }
 
@@ -75,14 +76,22 @@ func throwing(text string) string {
 	return "throw new Error(decodeURIComponent(" + jsq(encodeSegment(strings.ToValidUTF8(text, "\uFFFD"))) + ")); module.exports = {};"
 }
 
-// reasonOf is the reason of a refusal with its place. An import's is the
-// message's; that of a .svelte is a line of what it compiles to, so it is left out.
+// reasonOf is the reason of a NotJudged refusal with its place. An import's is
+// the message's; that of a .svelte is a line of what it compiles to, so it is left out.
 func (b *builder) reasonOf(k *kinded, m api.Message) string {
-	if k.site.name == "" {
+	var file string
+	switch {
+	case k.site != nil && k.site.kind == api.ResolveNone:
 		return k.reason // errorAt has put it there
+	case k.site != nil:
+		file = k.site.file
+	case m.Location != nil: // in a style sheet
+		file = b.abs(m.Location.File)
+	default:
+		return k.reason
 	}
-	at := b.rel(k.site.file)
-	if m.Location != nil && !svelteFile.MatchString(k.site.file) {
+	at := b.rel(file)
+	if m.Location != nil && !svelteFile.MatchString(file) {
 		at += fmt.Sprintf(":%d:%d", m.Location.Line, m.Location.Column+1)
 	}
 	return at + ": " + k.reason
@@ -155,7 +164,7 @@ func (a *appSource) leftOut(metafile string, reasons []string) ([]LeftOut, error
 		return walk(node)
 	}
 	var out []LeftOut
-	runs := false // a page that is more than naut's list of the components
+	runs := false // a page that at least may open, and is more than naut's list of the components
 	for _, r := range a.routes {
 		var parts []string
 		for _, i := range r.Layouts {

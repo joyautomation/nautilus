@@ -583,13 +583,15 @@ func (b *builder) failure(errs []api.Message) (e *Error, left map[leaveAt]string
 		if err, ok := m.Detail.(error); ok {
 			kind = kindOf(err)
 			var k *kinded
-			if errors.As(err, &k) && k.site != nil && left != nil {
+			if errors.As(err, &k) && k.kind == NotJudged {
 				reason = b.reasonOf(k, m)
+			}
+			if reason == "" || k.site == nil {
+				left = nil
+			} else if left != nil {
 				if _, again := left[*k.site]; !again {
 					left[*k.site] = reason
 				}
-			} else {
-				left = nil
 			}
 		} else {
 			left = nil

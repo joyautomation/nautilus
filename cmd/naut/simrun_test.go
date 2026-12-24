@@ -591,9 +591,13 @@ func TestSimRunTakesNoLaterManifest(t *testing.T) {
 // With no page left, or with a mistake, there is no screen: the dashboard is
 // there instead, and naut says why on stderr, on that page and in the state.
 func TestSimRunSaysWhyThereIsNoScreen(t *testing.T) {
-	const rule = "import() or require() of something that is not a plain string"
+	const (
+		rule   = "import() or require() of something that is not a plain string"
+		noFile = "an import that names no file of the project"
+	)
 	for name, c := range map[string]struct{ script, says, notice, state string }{
-		"no page is judged": {`import("./" + location.hash)`, "hmi: hmi/ is not judged in sim-only, so the built-in dashboard", rule, rule},
+		"no page is judged": {`import("./PLANTED/" + location.hash)`, "hmi: hmi/ is not judged in sim-only, so the built-in dashboard", rule, rule},
+		"a style sheet":     {"import './x\u202e.css'", "hmi: hmi/ is not judged in sim-only, so the built-in dashboard", `hmi/src/routes/x\u202e.css:1:9: ` + noFile, "is not a file of the project"},
 		"wrong":             {`import "./nothere.js"`, "hmi: hmi/ didn't build, so the built-in dashboard", "could not find &#34;./nothere.js&#34;", `could not find \"./nothere.js\"`},
 		"outside":           {`import "../../../../out/x.js"`, "hmi: hmi/ didn't build, so the built-in dashboard", "a file outside the project", "is outside the project"},
 	} {
@@ -603,12 +607,13 @@ func TestSimRunSaysWhyThereIsNoScreen(t *testing.T) {
 			simTree(t, box, map[string]string{"out/x.js": "export default '" + simMarker + "'\n"})
 			simTree(t, proj, map[string]string{"nautilus.yaml": simYAML + "server: {hmi: hmi}\n", "p.st": simST,
 				"hmi/src/lib/C.svelte": "<p>c</p>\n", "hmi/src/lib/C.component.json": `{"examples": {"a": {}}}`, // so there is a components page
+				"hmi/src/routes/x\u202e.css":  "@import '#PLANTED';\n",
 				"hmi/src/routes/+page.svelte": "<script>" + c.script + "</script><p>own page</p>\n", "hmi/src/routes/b/+page.svelte": `<script>import("./" + location.hash)</script>`})
 			p := nautRun(t, proj, nil, "--sim-only", ".")
 			if said := p.stderr(); !strings.Contains(said, c.says) || strings.Contains(said, simMarker) {
 				t.Errorf("want %q:\n%s", c.says, said)
 			}
-			if code, _, got := p.do("GET", "/", "", ""); code != 200 || strings.Contains(got, "own page") || strings.Contains(got, simMarker) || !strings.Contains(got, `<div id="hmi-warn" role="alert">This project's screens are not shown`) && !strings.Contains(got, `role="alert">This project&#39;s screens are not shown`) || !strings.Contains(got, c.notice) {
+			if code, _, got := p.do("GET", "/", "", ""); code != 200 || strings.Contains(got, "own page") || strings.Contains(got, simMarker) || !strings.Contains(got, `<div id="hmi-warn" role="alert">This project's screens are not shown`) && !strings.Contains(got, `role="alert">This project&#39;s screens are not shown`) || !strings.Contains(got, c.notice) || strings.Contains(got, "PLANTED") || strings.Contains(got, "\u202e") {
 				t.Errorf("GET /, want %q: %d\n%.300s", c.notice, code, got)
 			}
 			if _, _, got := p.do("GET", "/api/state", "", ""); !strings.Contains(got, `"screens":{"built":false,"errors":["`) || !strings.Contains(got, c.state) || strings.Contains(got, simMarker) {
@@ -624,6 +629,14 @@ func TestSimRunSaysWhyThereIsNoScreen(t *testing.T) {
 func TestSimRunLeavesOutOnlyTheUnjudgedPages(t *testing.T) {
 	proj := t.TempDir()
 	page := func(script, text string) string { return "<script>" + script + "</script>\n<h1>" + text + "</h1>\n" }
+	// The module throws each time it is needed, not only the first: a page that
+	// is opened after another one that needs it must not run without it.
+	const again = `const f = () => import('$lib/gauge.js');
+		(async () => {
+			for (const one of [() => import('$lib/uses.js'), () => import('$lib/old.cjs'), f]) {
+				if (await one().then(() => true, () => false)) throw new Error('RAN_WITHOUT_IT');
+			}
+		})();`
 	simTree(t, proj, map[string]string{"nautilus.yaml": simYAML + "server: {hmi: hmi}\n", "p.st": simST,
 		"hmi/src/lib/gauge.js":                  "export const gauge = 1; export const f = (n) => import('./SECRET_SOURCE/' + n + '.js');\n",
 		"hmi/src/lib/uses.js":                   "import { gauge } from './gauge.js'; export const twice = gauge * 2;\n",
@@ -634,7 +647,7 @@ func TestSimRunLeavesOutOnlyTheUnjudgedPages(t *testing.T) {
 		"hmi/src/routes/require/+page.svelte":   page("import { g } from '$lib/old.cjs';", "require {g}"),
 		"hmi/src/routes/load/+page.svelte":      page("", "load"),
 		"hmi/src/routes/load/+page.js":          "import { gauge } from '$lib/gauge.js'; export const load = () => ({ gauge });\n",
-		"hmi/src/routes/part/+page.svelte":      page("const f = () => import('$lib/gauge.js');", "part") + "<button onclick={f}>later</button>\n",
+		"hmi/src/routes/part/+page.svelte":      page(again, "part") + "<button onclick={f}>later</button>\n",
 		"hmi/src/routes/(a)/+layout.svelte":     "<script>import '$lib/gauge.js'; let { children } = $props();</script>\n{@render children()}\n",
 		"hmi/src/routes/(a)/under/+page.svelte": page("", "under"),
 	})
@@ -652,7 +665,7 @@ func TestSimRunLeavesOutOnlyTheUnjudgedPages(t *testing.T) {
 	if !slices.Equal(left, want) {
 		t.Errorf("left out %+v\nwant %+v", left, want)
 	}
-	if said := p.stderr(); !strings.Contains(said, "hmi: hmi/: 4 not shown, 1 shown in part in sim-only:") || !strings.Contains(p.banner, "6 pages, 4 not shown, 1 shown in part") {
+	if said := p.stderr(); !strings.Contains(said, "hmi: hmi/: 4 not shown, 1 may show in part in sim-only:") || !strings.Contains(p.banner, "6 pages, 4 not shown, 1 may show in part") {
 		t.Errorf("stderr and banner:\n%s\n%s", said, p.banner)
 	}
 	browser := hmicheck.FindBrowser()

@@ -258,7 +258,7 @@ type simScreensState struct {
 type simLeftOut struct {
 	Page    string `json:"page"`
 	Message string `json:"message"`
-	Partly  bool   `json:"partly,omitempty"` // it opens, without what it asks for later
+	Partly  bool   `json:"partly,omitempty"` // it may open, without what it asks for later
 }
 
 // notShownInSim is the start of what a page says that is left out.
@@ -283,7 +283,7 @@ func simScreens(proj *project.Project, res *hmibuild.Result, err error) {
 				why += fmt.Sprintf(" (and %d more)", n)
 			}
 		}
-		proj.Server.HMINotice = "This project's screens are " + notShownInSim + why + ". This is the built-in dashboard."
+		proj.Server.HMINotice = "This project's screens are " + notShownInSim + escaped(why) + ". This is the built-in dashboard."
 	} else {
 		for _, l := range res.LeftOut {
 			s.LeftOut = append(s.LeftOut, simLeftOut{l.Page, l.Reason, l.Partly})
@@ -309,7 +309,7 @@ func leftOutText(res *hmibuild.Result) string {
 		parts = append(parts, fmt.Sprintf("%d not shown", whole))
 	}
 	if partly > 0 {
-		parts = append(parts, fmt.Sprintf("%d shown in part", partly))
+		parts = append(parts, fmt.Sprintf("%d may show in part", partly))
 	}
 	return strings.Join(parts, ", ")
 }

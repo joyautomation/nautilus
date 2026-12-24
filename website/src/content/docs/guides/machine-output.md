@@ -345,13 +345,15 @@ What a controller that stays up adds:
   `load` or a file one of them imports is not judged in this mode (see above), naut puts a module of
   its own in that file's or import's place, which only throws. At its address the page says
   `not shown in sim-only:`, the file, the line where it is known, and the rule; the other
-  pages run. A page that asks for such a module only with `import()` opens without it, unless it
-  waits for it at once. stderr lists the pages, and `GET /api/state` has them as `simOnly.screens`:
+  pages run. What such a page imports before that module has run by then. A page that asks for the
+  module only with `import()` may open without it: naut cannot tell whether the page waits for it at once,
+  and then it is not shown either. stderr lists the pages, and `GET /api/state` has them as `simOnly.screens`:
   `{"built": true, "leftOut": [{"page": "/trend", "message": "hmi/src/lib/x.js:3:9: …"}]}`, with
-  `"partly": true` for one that opens. naut's own `/components` page has the components
+  `"partly": true` for one that may open. naut's own `/components` page has the components
   of the project's mimics in it, so one that is not judged takes it out too. The built-in dashboard is at `/` instead when the
-  screens cannot be built: a mistake in them, a file outside the project, an import in a style sheet or
-  in the project's `node_modules` that is not judged, or no page left.
+  screens cannot be built: a mistake in them, a file outside the project, an import in a style sheet
+  that is not judged, a package in the project's `node_modules` that does not build, or every page needs
+  such a module at once.
   It says why, stderr does too, and `simOnly.screens` has `"built": false` and the `errors`.
   With `auth:` on, `/api/state` needs a sign-in, and so does opening a page, but the scripts of the
   screens, with these reasons in them, do not.
