@@ -261,6 +261,8 @@ type simOnlyState struct {
 	Replaced []project.SimReplaced `json:"replaced"`
 	// Screens is there when the project has screens that naut builds.
 	Screens *simScreensState `json:"screens,omitempty"`
+	// Retained is there with --retain-from-project.
+	Retained *simRetainedState `json:"retained,omitempty"`
 }
 
 // simScreensState is what became of the project's screens.
@@ -440,6 +442,13 @@ func simBanner(addr string, up bool) []string {
 	parts := []string{s}
 	if st := simState.Load(); st != nil && st.KernelBackstop != backstopOn {
 		parts = append(parts, "kernel backstop: "+st.KernelBackstop+", "+st.Reason)
+	}
+	if st := simState.Load(); st != nil && st.Retained != nil {
+		s := "retained values: the project's"
+		if !st.Retained.Used {
+			s = "retained values: not the project's (why is said above)"
+		}
+		parts = append(parts, s)
 	}
 	return parts
 }

@@ -3,6 +3,7 @@
 package project
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -69,7 +70,8 @@ type SimReplaced struct {
 	Type   string `json:"type,omitempty"`
 	Action string `json:"action"`
 
-	cameras []server.CameraOff // of the key "cameras": SimCameras
+	cameras    []server.CameraOff // of the key "cameras": SimCameras
+	retainFile string             // of the key "retain": SimRetainFile
 }
 
 // What SimReplaced.Action says.
@@ -245,6 +247,10 @@ func (s *simRoot) rel(p string) (string, bool) {
 
 func simSkips(rel string) bool { return slices.ContainsFunc(strings.Split(rel, "/"), simSkipped) }
 
+// SimSkips reports whether name, a path inside the project, is in a directory
+// that sim-only does not read: SimPath refuses that too.
+func SimSkips(name string) bool { return simSkips(path.Clean(filepath.ToSlash(name))) }
+
 // SimPath checks a path a file of the project names, relative to the
 // directory dir of the project: nil when it stays inside, and always nil
 // outside sim-only.
@@ -374,13 +380,19 @@ func simManifest(m *Manifest, name string) error {
 	for _, r := range m.sim {
 		w.seen[r.Key] = true
 	}
-	cameras := simCameras(m.Cameras) // before the walk unsets them
+	cameras, retainFile := simCameras(m.Cameras), "" // before the walk unsets them
+	if m.Retain != nil {
+		retainFile = m.Retain.File
+	}
 	if err := w.value(reflect.ValueOf(m).Elem(), "", "", nil); err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
 	for i := range w.out {
-		if w.out[i].Key == "cameras" {
+		switch w.out[i].Key {
+		case "cameras":
 			w.out[i].cameras = cameras
+		case "retain":
+			w.out[i].retainFile = retainFile
 		}
 	}
 	m.sim = append(m.sim, w.out...)
@@ -416,6 +428,18 @@ func (p *Project) SimCameras() []server.CameraOff {
 		}
 	}
 	return nil
+}
+
+// SimRetainFile is the file that the manifest keeps its retained values in,
+// as it is written there, though sim-only keeps them elsewhere. ok is false
+// for a project that has no retain: section.
+func (p *Project) SimRetainFile() (name string, ok bool) {
+	for _, r := range p.SimReplaced {
+		if r.Key == "retain" {
+			return cmp.Or(r.retainFile, "retain.json"), true
+		}
+	}
+	return "", false
 }
 
 type simWalk struct {

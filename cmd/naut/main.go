@@ -43,7 +43,8 @@ Usage:
                           -sim-only runs one somebody else wrote: simulated
                           I/O, nothing real is reached (-state-dir: where
                           its state is kept; -sim-drivers=offline: its
-                          devices do not answer).
+                          devices do not answer; -retain-from-project:
+                          start from its retained values).
   naut hmi build [dir]  Build the operator screen naut run serves (the
                           server.hmi app, or a page per *.mimic.json) with
                           no npm, and list what's wrong with it (-o dir).

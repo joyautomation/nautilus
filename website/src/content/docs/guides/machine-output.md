@@ -261,7 +261,7 @@ it also sets no limit on time or memory.
 
 ### Running a project you do not trust
 
-`naut run --sim-only [--state-dir STATE] [--sim-drivers=offline] DIR` starts the controller under the same
+`naut run --sim-only [--state-dir STATE] [--sim-drivers=offline] [--retain-from-project] DIR` starts the controller under the same
 rules: the project is looked at first, nothing is started when a link leads out of
 it, and everything in the section above holds for as long as it runs. A file that
 naut reads later, such as a page it serves, is judged when it is read, so a link
@@ -284,6 +284,26 @@ What a controller that stays up adds:
   online, and the next start runs that one in place of the project's file until the
   edit is rolled back. When other users of the machine have access to a directory
   you named, naut says so.
+- **You say whether it starts from the project's retained values.** By default a twin starts at the
+  `init:` values. With `--retain-from-project` it starts from the values in the file that
+  `retain.file` names (`retain.json` without one), such as setpoints committed with the project.
+  naut copies them into the state directory, once: when that already has a `retain.json`, that
+  one counts, and stderr, the banner and `GET /api/state` say so. The project's file is only read, never written.
+  - Copied are the tags, the retained members of wired instances and the `VAR RETAIN` locals of
+    programs. As at any start, a value counts only where the project still declares it retained.
+  - Not copied is everything else: programs edited online, so that the project's own source runs,
+    the I/O configuration, acknowledged and shelved alarms, substitutes, and the state of a
+    redundant pair, of push messages and of the parameters' write-back.
+  - The path is relative to `DIR`, where a plain run takes it relative to the directory it is
+    started in. A path outside the project, which an absolute one always is here, is not looked at.
+  - A file that is outside, missing or broken stops nothing: the twin starts at `init:`, and
+    stderr, the banner and the built-in dashboard at `/` say so. The dashboard does not when the
+    project's own screens are at `/`.
+  - `GET /api/state` has it as `simOnly.retained`: `used`, `file`, `copied` (how many `tags`,
+    `instances` and `programs` the file has), `dropped` (the `name` and `reason` of what was not
+    copied, without its values; a key that naut does not know is not listed) and, when `used` is false, the `reason`. For a broken file that is
+    the line and what is wrong, not what is written there. Without the flag there is no
+    `simOnly.retained`.
 - **You say whether the devices answer.** By default each simulated driver does: its
   inputs hold their `init:` values with good quality, and its `__Online` tags read TRUE. With
   `--sim-drivers=offline` it was never reached, as in a plain run with no network, so you see

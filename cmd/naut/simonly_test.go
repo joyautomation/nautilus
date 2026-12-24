@@ -42,7 +42,7 @@ func TestSimOnlyChild(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &args); err != nil {
 		t.Fatal(err)
 	}
-	do := map[string]func([]string) int{"run": runRun, "build": runBuild, "hmi": runHMI, "users": runUsers, "check": runCheck, "screens": simScreensChild}[args[0]]
+	do := map[string]func([]string) int{"run": runRun, "build": runBuild, "hmi": runHMI, "users": runUsers, "check": runCheck, "screens": simScreensChild, "retain": simRetainChild}[args[0]]
 	simChildStart()
 	realOut, realErr := os.Stdout, os.Stderr
 	code := do(args[1:])
@@ -401,6 +401,9 @@ func TestSimOnlyFlag(t *testing.T) {
 		"run, state-dir after":    {[]string{"run", "--sim-only", "proj", "--state-dir", "s"}, 2, "after the path"},
 		"run, state-dir alone":    {[]string{"run", "--state-dir", "s", "proj"}, 2, "goes with --sim-only"},
 		"run, sim-drivers alone":  {[]string{"run", "--sim-drivers=online", "proj"}, 2, "goes with --sim-only"},
+		"run, retain alone":       {[]string{"run", "--retain-from-project", "proj"}, 2, "goes with --sim-only"},
+		"run, retain after":       {[]string{"run", "--sim-only", "proj", "--retain-from-project"}, 2, "after the path"},
+		"check, retain":           {[]string{"check", "--sim-only", "proj", "--retain-from-project"}, 2, "a flag of naut run"},
 		"run, sim-drivers empty":  {[]string{"run", "--sim-drivers=", "proj"}, 2, "goes with --sim-only"},
 		"run, empty in sim-only":  {[]string{"run", "--sim-only", "--sim-drivers=", "proj"}, 2, "online or offline"},
 		"check, sim-drivers":      {[]string{"check", "--sim-only", "proj", "--sim-drivers=offline"}, 2, "a flag of naut run"},
