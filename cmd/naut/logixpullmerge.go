@@ -83,7 +83,14 @@ func mergePulledFile(dir, name string, p *importer.Project, uf *l5x.File, local 
 			tuned = append(tuned, strings.ToLower(s.Name))
 		}
 	}
-	return mergeLadder(lp.source, string(p.Files[name]), tuned, written)
+	merged, did, err := mergeLadder(lp.source, string(p.Files[name]), tuned, written)
+	if err != nil {
+		return "", nil, err
+	}
+	if _, err := written(merged); err != nil {
+		return "", nil, fmt.Errorf("with the controller's rungs put in, it does not build: %w", err)
+	}
+	return merged, did, nil
 }
 
 // ladderRung is one rung of a file being merged.
@@ -91,6 +98,7 @@ type ladderRung struct {
 	ld.RungSpan
 	from    int    // the first line of the notes that are its comment, or Line
 	comment string // as the controller has it
+	text    string // its Logix text, that of every rung the writer makes of it
 	key     string // what the writer makes of it; two rungs with one key are the same rung
 }
 
@@ -103,12 +111,13 @@ func ladderRungs(src string, tuned []string, written func(string) ([]writer.Writ
 	if err != nil {
 		return nil, nil, err
 	}
-	keys, comments := map[int]string{}, map[int]string{}
+	keys, comments, texts := map[int]string{}, map[int]string{}, map[int]string{}
 	for _, w := range made {
 		if keys[w.Line] == "" {
 			comments[w.Line] = w.Comment
 		}
 		keys[w.Line] += w.Comment + "\x00" + w.Text + "\x00"
+		texts[w.Line] += w.Text + "\n"
 	}
 	graph := map[int]ld.Rung{}
 	for _, r := range m.Rungs {
@@ -123,7 +132,7 @@ func ladderRungs(src string, tuned []string, written func(string) ([]writer.Writ
 		if sp.POU != "" {
 			continue
 		}
-		r := ladderRung{RungSpan: sp, from: sp.Line, comment: comments[sp.Line], key: keys[sp.Line]}
+		r := ladderRung{RungSpan: sp, from: sp.Line, comment: comments[sp.Line], text: texts[sp.Line], key: keys[sp.Line]}
 		if r.key == "" {
 			return nil, nil, fmt.Errorf("rung %s has no rung of its own on the controller", sp.Name)
 		}
@@ -189,6 +198,24 @@ func pairRungs(a, b []ladderRung, same func(x, y ladderRung) bool) [][2]int {
 	return out
 }
 
+var rungWordRe = regexp.MustCompile(`[A-Za-z0-9_.:]+`)
+
+// alikeRungs says two rungs' Logix texts share half their words or more.
+func alikeRungs(a, b string) bool {
+	x, y := rungWordRe.FindAllString(a, -1), rungWordRe.FindAllString(b, -1)
+	have, n := map[string]int{}, 0
+	for _, w := range x {
+		have[w]++
+	}
+	for _, w := range y {
+		if have[w] > 0 {
+			have[w]--
+			n++
+		}
+	}
+	return 4*n >= len(x)+len(y)
+}
+
 // lineEdit replaces lines from..to (1-based, inclusive) by text; to is
 // from-1 for an insertion ahead of from.
 type lineEdit struct {
@@ -221,7 +248,15 @@ func mergeLadder(mine, theirs string, tuned []string, written func(string) ([]wr
 	}
 	var edits []lineEdit
 	var used []string // the controller's text put in: what it names must be declared
+	kept := false     // some of it is Logix text, whose tags the file itself must declare
+	uses := func(text []string) {
+		used = append(used, text...)
+		kept = kept || verbatimRe.MatchString(strings.Join(text, "\n"))
+	}
 	replace := func(m, t ladderRung) error {
+		if n := noteIn(bodyOf(ml, m)); n != "" {
+			return fmt.Errorf("the controller changed rung %s, and the comment inside it here would be lost: %s", m.Name, n)
+		}
 		text, err := graftRung(ml, tl, m, t)
 		if err != nil {
 			return err
@@ -231,12 +266,8 @@ func mergeLadder(mine, theirs string, tuned []string, written func(string) ([]wr
 			from = m.from
 		}
 		edits = append(edits, lineEdit{from, m.EndLine, text})
-		used = append(used, text...)
-		what := "rung " + m.Name + " takes the controller's change"
-		if strings.Contains(bodyOf(ml, m), "(*") || strings.Contains(bodyOf(ml, m), "//") {
-			what += "; the comment inside it is dropped"
-		}
-		did = append(did, what)
+		uses(text)
+		did = append(did, "rung "+m.Name+" takes the controller's change")
 		return nil
 	}
 	insert := func(at int, t ladderRung) {
@@ -246,7 +277,7 @@ func mergeLadder(mine, theirs string, tuned []string, written func(string) ([]wr
 		}
 		names[strings.ToLower(name)] = true
 		text := renamedRung(tl, t, name)
-		used = append(used, text...)
+		uses(text)
 		if at < len(a) {
 			edits = append(edits, lineEdit{a[at].from, a[at].from - 1, append(text, "")})
 		} else {
@@ -257,14 +288,23 @@ func mergeLadder(mine, theirs string, tuned []string, written func(string) ([]wr
 	}
 	gap := func(a0, a1, b0, b1 int) error {
 		ga, gb := a[a0:a1], b[b0:b1]
+		// Which rung is which: the one that kept its comment. Between those,
+		// as many on both sides are one another's, but for two that share
+		// neither comment nor text: one went and another came.
 		var pairs [][2]int
-		if len(ga) == len(gb) {
-			for i := range ga {
-				pairs = append(pairs, [2]int{i, i})
+		i0, j0 := 0, 0
+		for _, pr := range append(pairRungs(ga, gb, func(x, y ladderRung) bool { return x.comment != "" && x.comment == y.comment }), [2]int{len(ga), len(gb)}) {
+			if pr[0]-i0 == pr[1]-j0 {
+				for ; i0 < pr[0]; i0, j0 = i0+1, j0+1 {
+					if ga[i0].comment == gb[j0].comment || alikeRungs(ga[i0].text, gb[j0].text) {
+						pairs = append(pairs, [2]int{i0, j0})
+					}
+				}
 			}
-		} else {
-			// Which rung is which: the one that kept its comment.
-			pairs = pairRungs(ga, gb, func(x, y ladderRung) bool { return x.comment != "" && x.comment == y.comment })
+			if pr[0] < len(ga) {
+				pairs = append(pairs, pr)
+			}
+			i0, j0 = pr[0]+1, pr[1]+1
 		}
 		i, j := 0, 0
 		for _, pr := range append(pairs, [2]int{len(ga), len(gb)}) {
@@ -300,7 +340,7 @@ func mergeLadder(mine, theirs string, tuned []string, written func(string) ([]wr
 	if len(edits) == 0 {
 		return "", nil, fmt.Errorf("its rungs are the controller's; what changed is elsewhere")
 	}
-	decls, added, err := mergeDecls(mm, tm, ml, tl, strings.Join(used, "\n"))
+	decls, added, err := mergeDecls(mm, tm, ml, tl, strings.Join(used, "\n"), kept)
 	if err != nil {
 		return "", nil, err
 	}
@@ -332,6 +372,19 @@ func bodyOf(lines []string, r ladderRung) string {
 	first := lines[r.BodyLine-1]
 	body := first[min(r.BodyCol-1, len(first)):]
 	return strings.Join(append([]string{body}, lines[r.BodyLine:r.EndLine]...), "\n")
+}
+
+var noteRe = regexp.MustCompile(`(?s)'(?:[^'$\n]|\$.)*'|\(\*.*?\*\)|//[^\r\n]*`)
+
+// noteIn is the first comment in a rung's elements, "" for none. An @logix
+// mark is none: the import writes its own.
+func noteIn(body string) string {
+	for _, s := range noteRe.FindAllString(body, -1) {
+		if s[0] != '\'' && !strings.Contains(s, "@logix") {
+			return s
+		}
+	}
+	return ""
 }
 
 // graftRung is the controller's rung t in the place of the project's m.
@@ -387,8 +440,10 @@ func renamedRung(lines []string, r ladderRung, name string) []string {
 }
 
 // mergeDecls declares what the controller's rungs put in name and mine does
-// not: as the import declares it, in mine's block of that kind.
-func mergeDecls(mm, tm *ld.Model, ml, tl []string, used string) (edits []lineEdit, did []string, err error) {
+// not: as the import declares it, in mine's block of that kind. kept says one
+// of them is kept Logix text, which names only what the file declares: a file
+// with no VAR_EXTERNAL then gets one.
+func mergeDecls(mm, tm *ld.Model, ml, tl []string, used string, kept bool) (edits []lineEdit, did []string, err error) {
 	has, first := map[string]bool{}, map[string]int{}
 	for _, v := range mm.Vars {
 		if v.POU != "" {
@@ -399,6 +454,7 @@ func mergeDecls(mm, tm *ld.Model, ml, tl []string, used string) (edits []lineEdi
 			first[v.Section] = v.Line
 		}
 	}
+	var external []string
 	for _, v := range tm.Vars {
 		if v.POU != "" || has[strings.ToLower(v.Name)] || !regexp.MustCompile(`(?i)\b`+regexp.QuoteMeta(v.Name)+`\b`).MatchString(used) {
 			continue
@@ -406,7 +462,11 @@ func mergeDecls(mm, tm *ld.Model, ml, tl []string, used string) (edits []lineEdi
 		at := first[v.Section]
 		if at == 0 {
 			if strings.EqualFold(v.Section, "VAR_EXTERNAL") {
-				continue // the project does without: a tag resolves by its name
+				// The project does without: a tag resolves by its name.
+				if kept {
+					external = append(external, "    "+strings.TrimSpace(tl[v.Line-1]))
+				}
+				continue
 			}
 			return nil, nil, fmt.Errorf("the controller's rungs use %s, a tag of its program that this file does not declare, and there is no VAR block to put it in", v.Name)
 		}
@@ -417,8 +477,27 @@ func mergeDecls(mm, tm *ld.Model, ml, tl []string, used string) (edits []lineEdi
 			did = append(did, "declares "+v.Name+", a tag of the controller's program")
 		}
 	}
+	if len(external) > 0 {
+		at := 0
+		for i, l := range ml {
+			if ldBodyRe.MatchString(l) {
+				at = i + 1
+				break
+			}
+		}
+		if at == 0 {
+			return nil, nil, fmt.Errorf("a rung of the controller's is kept as Logix text, and there is no line LD to declare its tags ahead of")
+		}
+		edits = append(edits, lineEdit{at, at - 1, append(append([]string{"VAR_EXTERNAL"}, external...), "END_VAR")})
+		did = append(did, "declares the controller tags that a rung kept as Logix text names")
+	}
 	return edits, did, nil
 }
+
+var (
+	ldBodyRe   = regexp.MustCompile(`(?i)^\s*LD\s*(?:\(\*.*|//.*)?$`)
+	verbatimRe = regexp.MustCompile(`(?i)@logix\s+verbatim\b`)
+)
 
 // stagedProject is a copy of the project's source files with some replaced,
 // for a comparison before anything is written.

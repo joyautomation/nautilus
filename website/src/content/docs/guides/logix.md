@@ -194,7 +194,8 @@ the project:
 the editor, writes the record too, so a project written in nautilus from the
 start can be pulled into. So does a deploy that finds nothing to send, when it
 compared the project with an upload of its own. The next pull compares without
-the tags' values, which move as the controller runs. An online edit records only
+the tags' values, which move as the controller runs: a value changed in Studio
+and nothing else is not a change to pull. An online edit records only
 the routine it sent, and a refused or doubtful deploy records nothing. A
 difference the deploy left in place (a routine somebody changed in Studio, a
 preset tuned on the controller) is not recorded either, so the next pull still
@@ -203,13 +204,16 @@ shows it.
 When Studio then changes a ladder routine you wrote by hand, the pull puts in only the
 rungs that changed. Every other line of the file stays as it is. A changed rung
 keeps its name, and its header if its comment is the same; its elements are laid
-out as an import writes them, and a comment inside them is dropped, which the pull says.
+out as an import writes them.
 Before anything is written, the merged project is compared with the upload, and
 it must come out the same.
 
 The pull stops and names the file when that cannot be done: the comparison still
-differs, a comment that changed carries an `@allow` or `@logix` setting here, or
-the file is not ladder. Put the change in by hand and pull again, or
+differs, a comment that changed carries an `@allow` or `@logix` setting here, a
+rung that changed has a comment inside it here, the logic writes a timer's
+preset as it runs, or the file is not ladder. A tag file with comments or a
+layout of your own stops too, and so does a tag added to the program in Studio
+of a type nautilus cannot write (`LINT`, say). Put the change in by hand and pull again, or
 take the controller's version of the whole file, which replaces your comments and rung names:
 
 ```bash

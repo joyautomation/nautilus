@@ -5,6 +5,9 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/joyautomation/nautilus/logix/deploy"
+	"github.com/joyautomation/nautilus/logix/importer"
 )
 
 // A program as somebody writes one: names, notes, a layout of its own.
@@ -136,6 +139,15 @@ func TestLogixPullMergesIntoAHandWrittenFile(t *testing.T) {
 			more: [2]string{"    Start   { Speed := 5 }\n", "    Start { Speed := 6 }\n"}},
 		{name: "the rung of a storage bit gone", studio: func(t *testing.T, doc string) string { return strings.Replace(doc, rungOf(t, doc, countRung), "", 1) },
 			old: "  RUNG count (* Count each start *) +Start { Count := Count + 1 }\n\n", new: "", says: "has a tag rt_count_Start that this file does not declare", left: true},
+		{name: "a rung the import keeps as Logix text", studio: func(t *testing.T, doc string) string {
+			return strings.Replace(doc, countRung, "XIO(Start)ONS(rt_count_Start)ADD(Count,1,Count)", 1)
+		},
+			old: "RUNG count (* Count each start *) +Start { Count := Count + 1 }\n", new: "RUNG count (* @logix verbatim text: 'XIO(Start)ONS(rt_count_Start)ADD(Count,1,Count);', operands: 'Start, rt_count_Start, Count', comment: 'Count each start', reason: 'self-check: rung 1 comes back as XIC(Start)OSF(ft_count_Start,ft_count_Start_Q)' *)\n",
+			more: [2]string{handLadder[strings.Index(handLadder, "    Step :"):strings.Index(handLadder, "LD\n")], "    rt_count_Start : BOOL := TRUE;\n" + handLadder[strings.Index(handLadder, "    Step :"):strings.Index(handLadder, "LD\n")] + "VAR_EXTERNAL\n    Count : DINT;\n    Start : BOOL;\nEND_VAR\n"}, says: "kept as Logix text"},
+		{name: "a rung gone and another at the end", studio: func(t *testing.T, doc string) string {
+			return strings.Replace(doc, rungOf(t, doc, stepRung), l5xRung("Added", "XIO(Start)MOVE(0,Speed)"), 1)
+		},
+			old: "\n  RUNG step (* Next step *)\n    Done { Step := 1 }\n", new: "\n\n  RUNG r3 (* Added *)\n    /Start { Speed := 0 }\n", says: "rung step is gone"},
 		{name: "a tag of its program", studio: func(t *testing.T, doc string) string {
 			i := strings.Index(doc, `<Tag Name="Done"`)
 			doc = doc[:i] + strings.Replace(studioTag, "AddedInStudio", "Extra", 1) + doc[i:]
@@ -203,6 +215,10 @@ func TestLogixPullMergeStops(t *testing.T) {
 			func(t *testing.T, doc string) string {
 				return strings.Replace(doc, "Count each start", "Starts today", 1)
 			}},
+		{"a comment inside the rung that changed", strings.Replace(handLadder, "Step := 1 }", "Step := 1 (* the pump *) }", 1), "the comment inside it here would be lost: (* the pump *)",
+			func(t *testing.T, doc string) string {
+				return strings.Replace(doc, stepRung, "XIC(Done)MOVE(2,Step)", 1)
+			}},
 		{"a tag of its program of another type", handLadder, "still does not compare the same",
 			func(t *testing.T, doc string) string {
 				doc = strings.Replace(doc, stepRung, "XIC(Done)MOVE(2,Step)", 1)
@@ -237,9 +253,67 @@ func TestLogixPullProgramTagChanged(t *testing.T) {
 	h.download(handLadder)
 	i := strings.Index(h.built, `<Tag Name="Step"`)
 	j := i + strings.Index(h.built[i:], "</Tag>")
-	h.f.controllerL5X = h.built[:i] + strings.ReplaceAll(h.built[i:j], `"DINT"`, `"INT"`) + h.built[j:]
-	if p, code := h.pull(); code != exitPullStopped || p.verdict("Fill.ld") != "STOPPED" {
-		t.Fatalf("exit %d\n%s", code, said(p))
+	for _, ty := range []string{"INT", "LINT"} {
+		h.f.controllerL5X = h.built[:i] + strings.ReplaceAll(h.built[i:j], `"DINT"`, `"`+ty+`"`) + h.built[j:]
+		if p, code := h.pull(); code != exitPullStopped || p.verdict("Fill.ld") != "STOPPED" {
+			t.Fatalf("%s: exit %d\n%s", ty, code, said(p))
+		}
+	}
+}
+
+// addTag puts studioTag, of type ty, into program Fill.
+func addTag(t *testing.T, doc, ty string) string {
+	t.Helper()
+	i := strings.Index(doc, `<Tag Name="Step"`)
+	if i < 0 {
+		t.Fatal("no tag Step in the build")
+	}
+	return doc[:i] + strings.ReplaceAll(studioTag, "DINT", ty) + doc[i:]
+}
+
+// A tag added to the program in Studio. One nautilus cannot write stops the
+// pull, named, until a deploy notes it; any that is known is said by every
+// pull after.
+func TestLogixPullProgramTagAdded(t *testing.T) {
+	h := newHandProject(t)
+	h.download(handLadder)
+	built := h.built
+	h.f.controllerL5X = addTag(t, built, "LINT")
+	tree := treeOf(t, h.dir)
+	for range 2 {
+		p, code := h.pull()
+		if code != exitPullStopped || p.verdict("Fill.ld") != "STOPPED" || !strings.Contains(p.details("Fill.ld"), "AddedInStudio") || !strings.Contains(p.details("Fill.ld"), "LINT") || !pullSameTree(tree, treeOf(t, h.dir)) {
+			t.Fatalf("exit %d\n%s", code, said(p))
+		}
+	}
+	// It does not hide behind a rung that changed too.
+	h.f.controllerL5X = strings.Replace(h.f.controllerL5X, stepRung, "XIC(Done)MOVE(2,Step)", 1)
+	if p, code := h.pull(); code != exitPullStopped || !strings.Contains(p.details("Fill.ld"), "AddedInStudio") {
+		t.Fatalf("with a rung: exit %d\n%s", code, said(p))
+	}
+	h.f.controllerL5X = addTag(t, built, "LINT")
+	newDeployRecord(h.dir).settle(&deploy.Report{Same: true, Held: []byte(h.f.controllerL5X)}, nil)
+	for range 2 {
+		if p, code := h.pull(); code != 0 || p.verdict("Fill.ld") != "SAME" || !strings.Contains(p.details("Fill.ld"), "AddedInStudio") {
+			t.Fatalf("after the deploy: exit %d\n%s", code, said(p))
+		}
+	}
+	// One the project could declare is no reason to stop.
+	h = newHandProject(t)
+	h.download(handLadder)
+	h.f.controllerL5X = addTag(t, h.built, "DINT")
+	for range 3 {
+		if p, code := h.pull(); code != 0 || p.verdict("Fill.ld") != "SAME" || !strings.Contains(p.details("Fill.ld"), "AddedInStudio") {
+			t.Fatalf("a DINT: exit %d\n%s", code, said(p))
+		}
+	}
+}
+
+// A routine the import does not carry whole is not merged.
+func TestLogixPullMergesNoPartOfARoutine(t *testing.T) {
+	p := &importer.Project{Files: map[string][]byte{"Fill.ld": nil}, RoutineResults: []importer.RoutineResult{{Program: "Fill", Routine: "Main", File: "Fill.ld"}}}
+	if _, _, err := mergePulledFile(t.TempDir(), "Fill.ld", p, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "does not carry all") {
+		t.Fatalf("got %v", err)
 	}
 }
 

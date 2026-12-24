@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -48,6 +49,9 @@ type pullRecord struct {
 	// deploy of the whole project, by "Program.Tag.PRE": the only record of
 	// one no project file states.
 	Presets map[string]string `json:"presets,omitempty"`
+	// Asides are, by file, the tags of its program that one side alone had
+	// when the two agreed: said at every pull for as long as they hold.
+	Asides map[string][]string `json:"asides,omitempty"`
 }
 
 // noProjectFile is pullRecord.Project's value for a file the project does
@@ -75,7 +79,7 @@ func newPullRecord(controller string) *pullRecord {
 	return &pullRecord{About: pullRecordAbout, Controller: controller, Files: map[string]string{}, Project: map[string]string{}, Shapes: map[string]string{}}
 }
 
-func (r *pullRecord) write(dir string) error {
+func (r *pullRecord) save(dir string) error {
 	raw, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
 		return err
@@ -90,7 +94,7 @@ func (r *pullRecord) deployed(name string) bool {
 
 // settle records a file the two sides agree on: the import's text of it and
 // the project's own, "" for none.
-func (r *pullRecord) settle(name string, controller []byte, projectSum string) {
+func (r *pullRecord) settle(name string, controller []byte, projectSum string, asides []string) {
 	if projectSum == "" {
 		projectSum = noProjectFile
 	}
@@ -104,13 +108,30 @@ func (r *pullRecord) settle(name string, controller []byte, projectSum string) {
 		r.Shapes = map[string]string{}
 	}
 	r.Files[name], r.Project[name], r.Shapes[name] = sumOf(controller), projectSum, pullShape(name, controller)
+	delete(r.Asides, name)
+	if len(asides) > 0 {
+		if r.Asides == nil {
+			r.Asides = map[string][]string{}
+		}
+		r.Asides[name] = asides
+	}
 }
 
 // carry copies what old says of a file.
 func (r *pullRecord) carry(old *pullRecord, name string) {
 	r.Files[name] = old.Files[name]
 	if old.deployed(name) {
-		r.Project[name], r.Shapes[name] = old.Project[name], old.Shapes[name]
+		r.settledAs(old, name)
+	}
+}
+
+func (r *pullRecord) settledAs(old *pullRecord, name string) {
+	r.Project[name], r.Shapes[name] = old.Project[name], old.Shapes[name]
+	if a := old.Asides[name]; len(a) > 0 {
+		if r.Asides == nil {
+			r.Asides = map[string][]string{}
+		}
+		r.Asides[name] = a
 	}
 }
 
@@ -123,7 +144,7 @@ func writePullRecord(dir, controller string, files map[string][]byte) error {
 			r.Files[name] = sumOf(b)
 		}
 	}
-	return r.write(dir)
+	return r.save(dir)
 }
 
 var (
@@ -131,28 +152,24 @@ var (
 	// scalarInitRe is a declaration's plain start value. A block's settings
 	// (T1 : TONR := (PT := T#2S)) are the program's, and stay.
 	scalarInitRe = regexp.MustCompile(`\s*:=\s*(?:-?[0-9][0-9A-Fa-f_#.]*(?:[eE][-+]?[0-9]+)?|TRUE|FALSE|'(?:[^'$\n]|\$.)*')\s*;`)
-	l5xDataRe    = regexp.MustCompile(`(?s)<Data\b.*?</Data>`)
+	// importSourceRe is where an imported file's first line says it is from: a
+	// file name after an import, the controller after a pull.
+	importSourceRe = regexp.MustCompile("(?m)^(\\(\\* @allow [^\n]*: imported from )[^\n]*( by `naut logix import`; )")
+	l5xDataRe      = regexp.MustCompile(`(?s)<Data\b.*?</Data>`)
 )
 
 // pullShape is the SHA-256 of an imported file without the values a running
 // controller moves: a tag's init:, a program variable's plain start value, a
 // kept tag's data. What is configuration in it stays: a block's settings, an
-// Add-On Instruction's defaults, a tag's type, alias and attributes.
+// Add-On Instruction's defaults, a tag's type, alias and attributes. So does
+// what a person adds: a comment, or a tag file's style. A file of the project
+// with the shape of an import's is therefore the import's own.
 func pullShape(name string, b []byte) string {
+	b = importSourceRe.ReplaceAll(b, []byte("${1}the controller${2}"))
 	switch ext := strings.ToLower(filepath.Ext(name)); {
 	case ext == ".yaml":
-		var tags []map[string]any
-		if yaml.Unmarshal(b, &tags) != nil {
-			return sumOf(b)
-		}
-		for _, t := range tags {
-			if t["type"] == nil {
-				t["type"] = fmt.Sprintf("as %T", t["init"])
-			}
-			delete(t, "init")
-		}
-		out, err := json.Marshal(tags)
-		if err != nil {
+		out, ok := tagsWithoutValues(b)
+		if !ok {
 			return sumOf(b)
 		}
 		return sumOf(out)
@@ -167,6 +184,51 @@ func pullShape(name string, b []byte) string {
 		}
 		return scalarInitRe.ReplaceAll(v, []byte(";"))
 	}))
+}
+
+// tagsWithoutValues is a tag file with every init: taken out, its comments
+// and the style of its entries kept.
+func tagsWithoutValues(b []byte) ([]byte, bool) {
+	var doc yaml.Node
+	if yaml.Unmarshal(b, &doc) != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.SequenceNode {
+		return nil, false
+	}
+	for _, t := range doc.Content[0].Content {
+		if t.Kind != yaml.MappingNode {
+			return nil, false
+		}
+		var kept []*yaml.Node
+		as, typed := "as nothing", false
+		for i := 0; i+1 < len(t.Content); i += 2 {
+			k, v := t.Content[i], t.Content[i+1]
+			switch k.Value {
+			case "init":
+				as = "as " + v.ShortTag()
+				if notes := yamlNotes(k) + yamlNotes(v); notes != "" {
+					kept = append(kept, &yaml.Node{Kind: yaml.ScalarNode, Value: "init's notes"}, &yaml.Node{Kind: yaml.ScalarNode, Value: notes})
+				}
+				continue
+			case "type":
+				typed = true
+			}
+			kept = append(kept, k, v)
+		}
+		if !typed {
+			kept = append(kept, &yaml.Node{Kind: yaml.ScalarNode, Value: "type"}, &yaml.Node{Kind: yaml.ScalarNode, Value: as})
+		}
+		t.Content = kept
+	}
+	out, err := yaml.Marshal(&doc)
+	return out, err == nil
+}
+
+// yamlNotes are the comments on n and on what it holds.
+func yamlNotes(n *yaml.Node) string {
+	s := n.HeadComment + n.LineComment + n.FootComment
+	for _, c := range n.Content {
+		s += yamlNotes(c)
+	}
+	return s
 }
 
 // pullImport is the project an import makes of the controller, its routine
@@ -263,6 +325,10 @@ type agreement struct {
 	// that one side alone has: nothing the other side holds uses them, or
 	// the routine would differ. Said, never in the way.
 	aside map[string][]string
+	// uncarried are the asides on a tag nautilus cannot write: only the
+	// record tells one that was there from one added since.
+	uncarried map[string][]string
+	failed    error // nothing was compared
 }
 
 const (
@@ -316,7 +382,7 @@ func agreementOf(dir string, raw []byte, textToo bool) (*agreement, error) {
 			declared = types
 		}
 	}
-	a := &agreement{routines: map[string]bool{}, differs: map[string][]string{}, unsure: map[string][]string{}, aside: map[string][]string{}}
+	a := &agreement{routines: map[string]bool{}, differs: map[string][]string{}, unsure: map[string][]string{}, aside: map[string][]string{}, uncarried: map[string][]string{}}
 	var changed []string // routines whose program's tags are not the same
 	for _, it := range rep.Items {
 		// Logix Designer writes attributes that are off without them too
@@ -351,19 +417,28 @@ func agreementOf(dir string, raw []byte, textToo bool) (*agreement, error) {
 				continue
 			}
 		}
-		if prog, tag, scoped := strings.Cut(strings.ToLower(it.Name), "."); it.Kind == "tag" && scoped && it.Verdict != diff.Refused && it.Verdict != diff.NotCarried {
+		if prog, tag, scoped := strings.Cut(strings.ToLower(it.Name), "."); it.Kind == "tag" && scoped {
 			rs := programs[prog]
-			if it.InUpload && it.InProject {
+			name := it.Name[len(it.Name)-len(tag):]
+			if it.Verdict == diff.Refused || it.Verdict == diff.NotCarried {
+				if len(rs) == 1 {
+					say := "the controller's program has a tag " + name + " that nautilus does not compare"
+					if len(it.Details) > 0 {
+						say += ": " + it.Details[0]
+					}
+					a.uncarried[rs[0]] = append(a.uncarried[rs[0]], say)
+					continue
+				}
+			} else if it.InUpload && it.InProject {
 				changed = append(changed, rs...)
 			} else if len(rs) == 1 {
-				name := it.Name[len(it.Name)-len(tag):]
 				say := "the controller's program has a tag " + name + " that this file does not declare; none of its rungs uses it"
 				if it.InProject {
 					say = "this file declares " + name + ", which the controller's program no longer has; none of its rungs uses it"
 				}
 				a.aside[rs[0]] = append(a.aside[rs[0]], say)
 			}
-			if len(rs) == 1 {
+			if len(rs) == 1 && it.Verdict != diff.Refused && it.Verdict != diff.NotCarried {
 				continue
 			}
 		}
@@ -389,6 +464,9 @@ func agreementOf(dir string, raw []byte, textToo bool) (*agreement, error) {
 
 // file says whether the two sides agree on an imported file.
 func (a *agreement) file(name string, results []importer.RoutineResult) bool {
+	if a.failed != nil {
+		return false
+	}
 	for _, rr := range results {
 		if rr.File == name {
 			return a.routines[strings.ToLower(rr.Program+"/"+rr.Routine)]
@@ -402,10 +480,28 @@ func (a *agreement) file(name string, results []importer.RoutineResult) bool {
 func (a *agreement) asides(name string, results []importer.RoutineResult) []string {
 	for _, rr := range results {
 		if rr.File == name {
-			return a.aside[strings.ToLower(rr.Program+"/"+rr.Routine)]
+			r := strings.ToLower(rr.Program + "/" + rr.Routine)
+			return append(append([]string{}, a.aside[r]...), a.uncarried[r]...)
 		}
 	}
 	return nil
+}
+
+// newTags are the uncarried tags of a routine's program that the record does
+// not have: added on the controller since the two agreed.
+func (a *agreement) newTags(rec *pullRecord, name string, results []importer.RoutineResult) []string {
+	var out []string
+	for _, rr := range results {
+		if rr.File != name {
+			continue
+		}
+		for _, l := range a.uncarried[strings.ToLower(rr.Program+"/"+rr.Routine)] {
+			if !slices.Contains(rec.Asides[name], l) {
+				out = append(out, l)
+			}
+		}
+	}
+	return out
 }
 
 // lines are the first few differences in an imported file that is no
@@ -461,6 +557,9 @@ func projectSums(dir string) map[string]string {
 type deployRecord struct {
 	dir  string
 	sums map[string]string // projectSums before the deploy
+	// moved are the presets somebody changed on the controller before this
+	// deploy, which takes them into the record as they are.
+	moved []string
 }
 
 func newDeployRecord(dir string) *deployRecord {
@@ -488,12 +587,18 @@ func (d *deployRecord) settle(rep *deploy.Report, err error) (line, warning stri
 	if err != nil || rep == nil || !rep.Verified && !rep.Same || rep.Held == nil && rep.HeldFile == nil {
 		return "", ""
 	}
-	n, kept, rerr := d.record(rep)
+	n, kept, rerr := d.noteHeld(rep)
 	if rerr != nil {
 		return "", fmt.Sprintf("%s is not updated, so the next naut logix pull may not tell who changed a file: %v", pullRecordName, rerr)
 	}
 	if len(kept) > 0 {
 		warning = fmt.Sprintf("the project and the controller differ in %s, so %s does not take it: naut logix pull will say what to do", strings.Join(kept, ", "), pullRecordName)
+	}
+	if len(d.moved) > 0 {
+		if warning != "" {
+			warning += "; "
+		}
+		warning += strings.Join(d.moved, "; ")
 	}
 	if n == 0 {
 		return "", warning
@@ -501,9 +606,9 @@ func (d *deployRecord) settle(rep *deploy.Report, err error) (line, warning stri
 	return fmt.Sprintf("wrote %s: what the controller holds of the project now; commit it", filepath.Join(d.dir, pullRecordName)), warning
 }
 
-// record is settle's work: how many files of the record it changed, and the
+// noteHeld is settle's work: how many files of the record it changed, and the
 // routines it left because the two sides differ.
-func (d *deployRecord) record(rep *deploy.Report) (changed int, left []string, err error) {
+func (d *deployRecord) noteHeld(rep *deploy.Report) (changed int, left []string, err error) {
 	if d.sums == nil {
 		return 0, nil, errors.New("the project's files did not read before the deploy")
 	}
@@ -581,9 +686,14 @@ func (d *deployRecord) record(rep *deploy.Report) (changed int, left []string, e
 			left = append(left, name)
 			continue
 		}
-		rec.settle(name, p.Files[name], d.sums[name])
+		asides := rec.Asides[name] // a warm session compares no tags
+		if agree != nil {
+			asides = agree.asides(name, p.RoutineResults)
+		}
+		rec.settle(name, p.Files[name], d.sums[name], asides)
 	}
 	if !online {
+		d.moved = movedPresets(d.dir, rec, rep, up)
 		rec.Controller, rec.Presets = up.Controller.Name, controllerPresets(up)
 	}
 	if !unchanged() {
@@ -592,7 +702,7 @@ func (d *deployRecord) record(rep *deploy.Report) (changed int, left []string, e
 	if after, _ := json.Marshal(rec); bytes.Equal(before, after) {
 		return 0, left, nil
 	}
-	return 1, left, rec.write(d.dir)
+	return 1, left, rec.save(d.dir)
 }
 
 // shapeOf is the shape rec has of a file. An import's or a pull's record has
@@ -655,6 +765,22 @@ func controllerPresets(f *l5x.File) map[string]string {
 		tags(p.Name+".", p.Tags)
 	}
 	return out
+}
+
+// movedPresets are presetChanges but for those the deploy itself changed.
+func movedPresets(dir string, rec *pullRecord, rep *deploy.Report, up *l5x.File) []string {
+	raw := rep.Before
+	if rep.Same {
+		raw = rep.Held
+	}
+	if raw == nil {
+		return nil
+	}
+	before, err := l5x.Parse(raw)
+	if err != nil || before.Controller == nil {
+		return nil
+	}
+	return presetChanges(dir, rec, before)
 }
 
 // presetChanges are the presets the controller holds at another value than

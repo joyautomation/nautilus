@@ -301,9 +301,20 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 	}
 	// Ladder files of the project's own that only the controller changed get
 	// its changed rungs. What the project would then be is what is compared.
-	merges := mergePulled(dir, handChanged(dir, p, rec, asked), p, uf, upRaw, local)
+	// One that agrees as it is needs none: the import may show what only runs
+	// (a preset the logic writes).
+	hand := handChanged(dir, p, rec, asked)
+	var agreed *agreement
+	if len(hand) > 0 {
+		if agreed, err = agreementOf(dir, upRaw, true); err != nil {
+			agreed = &agreement{failed: err}
+		}
+		hand = slices.DeleteFunc(hand, func(name string) bool { return agreed.file(name, p.RoutineResults) })
+	}
+	merges := mergePulled(dir, hand, p, uf, upRaw, local)
 	compared := dir
 	if len(merges.files) > 0 {
+		agreed = nil
 		staged, done, err := stagedProject(dir, merges.files)
 		if err != nil {
 			return 1, err
@@ -311,13 +322,12 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 		defer done()
 		compared = staged
 	}
-	// Compared once, and only when a file's text does not settle it.
-	var agreed *agreement
+	// Compared once more at most, and only when a file's text does not settle it.
 	agree := func() *agreement {
 		if agreed == nil {
 			var err error
 			if agreed, err = agreementOf(compared, upRaw, true); err != nil {
-				agreed = &agreement{} // agrees on nothing
+				agreed = &agreement{failed: err}
 			}
 		}
 		return agreed
@@ -354,24 +364,32 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 			// only when it is asked for by name.
 			ours := rerr == nil && handWritten(rec, name, cur)
 			_, isMerged := merges.files[name]
+			var added []string // tags no file can take
+			if !same && agree().file(name, p.RoutineResults) {
+				added = agree().newTags(rec, name, p.RoutineResults)
+			}
 			switch {
 			case same && !mine:
-				rep.add(kind, name, "SAME")
+				rep.add(kind, name, "SAME", rec.Asides[name]...)
 				next.carry(rec, name)
+			case len(added) > 0 && !asked[name]:
+				rep.add(kind, name, "STOPPED", append(append([]string{"changed on the controller since the last deploy, by what this file cannot hold"}, added...), "take the tag out in Studio 5000 or give it another type and pull again, or take the controller's file whole with --take "+name)...)
 			case same:
 				rep.add(kind, name, "KEPT", "changed in the project only; the controller's is as at the last deploy")
 				next.carry(rec, name)
 			case isMerged && agree().file(name, p.RoutineResults):
 				rep.add(kind, name, "TAKEN", append([]string{"changed on the controller only; the rungs it did not change are as they were"}, append(merges.did[name], agree().asides(name, p.RoutineResults)...)...)...)
 				take = append(take, name)
-				next.settle(name, ctl, sumOf(merges.files[name]))
+				next.settle(name, ctl, sumOf(merges.files[name]), agree().asides(name, p.RoutineResults))
 			case !isMerged && agree().file(name, p.RoutineResults):
 				rep.add(kind, name, "SAME", append([]string{"both sides hold the change"}, agree().asides(name, p.RoutineResults)...)...)
-				next.settle(name, ctl, sumIf(cur, rerr))
+				next.settle(name, ctl, sumIf(cur, rerr), agree().asides(name, p.RoutineResults))
 			case mine:
 				rep.add(kind, name, "STOPPED", "changed on both sides since the last deploy: put the controller's change in the project by hand and pull again")
 			case rerr != nil:
 				rep.add(kind, name, "STOPPED", append([]string{"changed on the controller since the last deploy, and the project keeps this in files of its own: put the change in by hand and pull again"}, agree().lines(name)...)...)
+			case ours && !asked[name] && kind != "routine":
+				rep.add(kind, name, "STOPPED", append(append([]string{"changed on the controller only, but this file has comments or a layout of the project's own, which a pull would replace"}, agree().lines(name)...), "put the change in by hand and pull again, or take the controller's file whole with --take "+name)...)
 			case ours && !asked[name]:
 				why := merges.failed[name]
 				if isMerged {
@@ -391,7 +409,7 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 			// of them twice.
 			if agree().file(name, p.RoutineResults) {
 				rep.add(kind, name, "SAME", "the project declares the controller's tags in files of its own")
-				next.settle(name, ctl, "")
+				next.settle(name, ctl, "", nil)
 				break
 			}
 			rep.add(kind, name, "STOPPED", append([]string{"the project declares its tags in files of its own, and they differ from the controller's: put the difference in by hand and pull again"}, agree().lines(name)...)...)
@@ -411,7 +429,7 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 			take = append(take, name)
 		case kind == "routine" && agree().file(name, p.RoutineResults):
 			rep.add(kind, name, "SAME", append([]string{"written differently, and the same on both sides"}, agree().asides(name, p.RoutineResults)...)...)
-			next.settle(name, ctl, sumOf(cur))
+			next.settle(name, ctl, sumOf(cur), agree().asides(name, p.RoutineResults))
 		case was == "":
 			rep.add(kind, name, "STOPPED", "it differs from the controller's, and "+pullRecordName+" does not say who changed it: import the project again from a fresh upload, or take the controller's by deleting the file and pulling")
 		default:
@@ -492,7 +510,7 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 		}
 		rep.Written = append(rep.Written, deploy.BaseName)
 	}
-	if err := next.write(dir); err != nil {
+	if err := next.save(dir); err != nil {
 		return 1, err
 	}
 	rep.Written = append(rep.Written, pullRecordName)

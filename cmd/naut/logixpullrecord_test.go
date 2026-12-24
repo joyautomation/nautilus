@@ -10,7 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joyautomation/nautilus/logix/deploy"
 	"github.com/joyautomation/nautilus/logix/facade"
+	"github.com/joyautomation/nautilus/logix/importer"
 )
 
 // The pull record after a deploy (#2153): a project written by hand goes to
@@ -312,7 +314,11 @@ func TestLogixPullSaysAPresetNoFileStates(t *testing.T) {
 	}
 	pre := presetOf(t, h.built)
 	h.f.controllerL5X = strings.Replace(h.built, `Name="PRE" DataType="DINT" Radix="Decimal" Value="`+pre+`"`, `Name="PRE" DataType="DINT" Radix="Decimal" Value="9100"`, 1)
-	p, _ = h.pull()
+	file := h.read("Fill.ld")
+	p, code = h.pull()
+	if code != 0 || p.verdict("Fill.ld") != "SAME" || h.read("Fill.ld") != file {
+		t.Fatalf("a preset no file states: exit %d\n%s", code, said(p))
+	}
 	if !slices.ContainsFunc(p.Warnings, func(w string) bool {
 		return strings.Contains(w, "Fill.d.PRE was "+pre) && strings.Contains(w, "is 9100 now")
 	}) {
@@ -374,6 +380,10 @@ func TestPullShape(t *testing.T) {
 	}{
 		{"a tag's value", "tags/logix.yaml", "- { name: A, role: state, type: DINT, init: 1 }", "- { name: A, role: state, type: DINT, init: 2 }", true},
 		{"a tag's type", "tags/logix.yaml", "- { name: A, role: state, type: DINT, init: 1 }", "- { name: A, role: state, type: INT, init: 1 }", false},
+		{"a comment", "tags/logix.yaml", "- { name: A, role: state, type: DINT, init: 1 }", "# mine\n- { name: A, role: state, type: DINT, init: 1 }", false},
+		{"a comment on a value", "tags/logix.yaml", "- name: A\n  init: 1\n", "- name: A\n  init: 1 # mine\n", false},
+		{"a style", "tags/logix.yaml", "- { name: A, role: state, type: DINT }", "- name: A\n  role: state\n  type: DINT\n", false},
+		{"where it is from", "Fill.ld", "(* @allow LD001: imported from up.L5X by `naut logix import`; delete this line to lint it *)\nLD\n", "(* @allow LD001: imported from pull from Line by `naut logix import`; delete this line to lint it *)\nLD\n", true},
 		{"an implied type", "tags/logix.yaml", "- { name: A, role: state, init: 1 }", "- { name: A, role: state, init: true }", false},
 		{"an alias", "tags/logix.yaml", "- { name: A, role: input, alias: \"Local:1:I.Data.0\" }", "- { name: A, role: input, alias: \"Local:1:I.Data.1\" }", false},
 		{"a variable's value", "Fill.ld", "VAR\n  A : DINT := 1;\nEND_VAR\n", "VAR\n  A : DINT;\nEND_VAR\n", true},
@@ -605,5 +615,152 @@ func TestLogixPullAfterADeployOwnFileName(t *testing.T) {
 	h.f.controllerL5X = tuned(t, h.built)
 	if p, code := h.pull("--take", "src/filling.ld"); code != 0 || !strings.Contains(h.read("src/filling.ld"), "T#7S") || h.read("Fill.ld") != "" {
 		t.Fatalf("exit %d\n%s", code, said(p))
+	}
+}
+
+// What an import made and nobody touched is the import's own after a deploy
+// too, whatever the export was called: a Studio change to it is taken whole.
+func TestLogixPullTakesAnImportedFileAfterADeploy(t *testing.T) {
+	up := splitUpload(t)
+	proj := downloadProject(t, up)
+	d := newLineDownloader(t, up)
+	editProject(t, proj, "Line_Calc.st", "1000", "2000")
+	name, token, _ := d.plan(proj)
+	if stdout, stderr, code := d.confirm(proj, name, token); code != 0 {
+		t.Fatalf("exit %d\n%s%s", code, stdout, stderr)
+	}
+	rec, err := readPullRecord(proj)
+	if err != nil || rec == nil || len(rec.Project) < 4 {
+		t.Fatalf("the record: %v %v", rec, err)
+	}
+	for f := range rec.Project {
+		if b, err := os.ReadFile(filepath.Join(proj, f)); err != nil || handWritten(rec, f, b) {
+			t.Errorf("%s counts as written by hand (%v)", f, err)
+		}
+	}
+	d.running = studioEdit(t, d.running, "Logic", `Operand="Flag"`, `Operand="Lamp"`)
+	p, code := pullOf(t, d.url, proj)
+	if code != 0 || p.verdict("Line_Logic.fbd") != "TAKEN" {
+		t.Fatalf("exit %d\n%s", code, said(p))
+	}
+}
+
+// A tag file somebody wrote comments into is not replaced unasked.
+func TestLogixPullKeepsATagFilesComments(t *testing.T) {
+	up := splitUpload(t)
+	proj := downloadProject(t, up)
+	d := newLineDownloader(t, up)
+	tags := filepath.Join(proj, "tags", "logix.yaml")
+	editFile(t, tags, func(s string) string { return strings.Replace(s, "\n- ", "\n# the mixer's\n- ", 1) })
+	mine, _ := os.ReadFile(tags)
+	if !strings.Contains(string(mine), "# the mixer's") {
+		t.Fatalf("no comment put in:\n%s", mine)
+	}
+	editProject(t, proj, "Line_Calc.st", "1000", "2000")
+	name, token, _ := d.plan(proj)
+	if stdout, stderr, code := d.confirm(proj, name, token); code != 0 {
+		t.Fatalf("exit %d\n%s%s", code, stdout, stderr)
+	}
+	if p, code := pullOf(t, d.url, proj); code != 0 || p.verdict("tags/logix.yaml") != "SAME" {
+		t.Fatalf("nothing changed: exit %d\n%s", code, said(p))
+	}
+	i := strings.Index(d.running, "<Programs")
+	j := strings.LastIndex(d.running[:i], "</Tags>")
+	d.running = d.running[:j] + studioTag + d.running[j:]
+	p, code := pullOf(t, d.url, proj)
+	if now, _ := os.ReadFile(tags); code != exitPullStopped || p.verdict("tags/logix.yaml") != "STOPPED" || string(now) != string(mine) ||
+		!strings.Contains(p.details("tags/logix.yaml"), "AddedInStudio") || !strings.Contains(p.details("tags/logix.yaml"), "--take tags/logix.yaml") {
+		t.Fatalf("exit %d\n%s", code, said(p))
+	}
+	p, code = pullOf(t, d.url, proj, "--take", "tags/logix.yaml")
+	if now, _ := os.ReadFile(tags); code != 0 || !strings.Contains(string(now), "AddedInStudio") {
+		t.Fatalf("--take: exit %d\n%s", code, said(p))
+	}
+}
+
+// A comparison that failed agrees on no file of any kind.
+func TestAFailedAgreementAgreesOnNothing(t *testing.T) {
+	a := &agreement{failed: os.ErrInvalid}
+	for _, f := range []string{"Fill.ld", "tags/logix.yaml", "types/a.st", importer.HardwareFile} {
+		if a.file(f, nil) {
+			t.Errorf("agrees on %s", f)
+		}
+	}
+}
+
+// The same once the controller has run and its own logic wrote the preset:
+// nothing changed. A rung that does change is not put in (the import now writes
+// the timer another way): it stops, and put in by hand it is the same.
+func TestLogixPullAfterTheLogicWroteAPreset(t *testing.T) {
+	src := strings.Replace(handLadder, "T#2S", "Delay", 1)
+	src = strings.Replace(src, "    d    : TON;\n", "    d    : TON;\n    Delay : TIME := T#2S;\n", 1)
+	h := newHandProject(t)
+	h.download(src)
+	pre := presetOf(t, h.built)
+	ran := strings.Replace(h.built, `Name="PRE" DataType="DINT" Radix="Decimal" Value="`+pre+`"`, `Name="PRE" DataType="DINT" Radix="Decimal" Value="2000"`, 1)
+	if pre == "2000" || !strings.Contains(h.built, "MOVE(Delay,d.PRE)") {
+		t.Fatalf("the logic does not write the preset, %s in the build", pre)
+	}
+	h.f.controllerL5X = ran
+	if p, code := h.pull(); code != 0 || p.verdict("Fill.ld") != "SAME" || h.read("Fill.ld") != src {
+		t.Fatalf("exit %d\n%s", code, said(p))
+	}
+	h.f.controllerL5X = strings.Replace(ran, stepRung, "XIC(Done)MOVE(2,Step)", 1)
+	if p, code := h.pull(); code != exitPullStopped || p.verdict("Fill.ld") != "STOPPED" || h.read("Fill.ld") != src {
+		t.Fatalf("with a rung changed: exit %d\n%s\n%s", code, said(p), h.read("Fill.ld"))
+	}
+	h.write(strings.Replace(src, "Step := 1", "Step := 2", 1))
+	if p, code := h.pull(); code != 0 || p.verdict("Fill.ld") != "SAME" {
+		t.Fatalf("put in by hand: exit %d\n%s", code, said(p))
+	}
+}
+
+// An edit sent from an editor whose text no file holds is not recorded.
+func TestLogixPullRecordNotOfUnsavedText(t *testing.T) {
+	h := newHandProject(t)
+	h.download(timerFillSrc)
+	was := h.read(pullRecordName)
+	h.built = builtTimerFill(t, timerFillEdited)
+	var lines []string
+	var err error
+	captureStderr(t, func() int {
+		pl, release := servePlane(t, h.dir, h.url)
+		defer release()
+		_, err = pl.Deploy(context.Background(), timerFillEdited, func(l string) { lines = append(lines, l) })
+		return 0
+	})
+	if said := strings.Join(lines, "\n"); err != nil || h.read(pullRecordName) != was || !strings.Contains(said, "not saved in the editor") {
+		t.Fatalf("%v\n%s", err, said)
+	}
+}
+
+// Only a deploy that ended well writes the record, and only one of the whole
+// project its presets; one that finds a preset moved by hand says so.
+func TestDeployRecordSettles(t *testing.T) {
+	src := strings.Replace(timerFillSrc, "T#2S", "Delay", 1)
+	src = strings.Replace(src, "    d : TON;\n", "    d : TON;\n    Delay : TIME := T#2S;\n", 1)
+	h := newHandProject(t)
+	h.download(src)
+	pre := presetOf(t, h.built)
+	moved := strings.Replace(h.built, `Name="PRE" DataType="DINT" Radix="Decimal" Value="`+pre+`"`, `Name="PRE" DataType="DINT" Radix="Decimal" Value="9100"`, 1)
+	was := h.read(pullRecordName)
+	rep := &deploy.Report{Verified: true, Applied: deploy.Online, Program: "Fill", Routine: "MainRoutine", Held: []byte(moved), Before: []byte(moved)}
+	// With no record there, any deploy that counts writes one.
+	record := filepath.Join(h.dir, pullRecordName)
+	if err := os.Remove(record); err != nil {
+		t.Fatal(err)
+	}
+	if line, warning := newDeployRecord(h.dir).settle(rep, os.ErrInvalid); line != "" || warning != "" || h.read(pullRecordName) != "" {
+		t.Errorf("a deploy that failed wrote the record: %q %q", line, warning)
+	}
+	writeFiles2(t, h.dir, map[string]string{pullRecordName: was})
+	newDeployRecord(h.dir).settle(rep, nil)
+	if rec, err := readPullRecord(h.dir); err != nil || rec.Presets["Fill.d.PRE"] != pre {
+		t.Errorf("an online edit recorded the presets: %v %v", rec, err)
+	}
+	h.f.controllerL5X = moved
+	out, errOut, code := deployOnline(t, h.url, h.dir, "--online")
+	if code != 0 || !strings.Contains(errOut, "Fill.d.PRE was "+pre) || !strings.Contains(errOut, "is 9100 now") {
+		t.Errorf("nothing to send, and the preset is not said: exit %d\n%s%s", code, out, errOut)
 	}
 }
