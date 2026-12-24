@@ -288,7 +288,7 @@ What a controller that stays up adds:
   `init:` values. With `--retain-from-project` it starts from the values in the file that
   `retain.file` names (`retain.json` without one), such as setpoints committed with the project.
   naut copies them into the state directory, once: when that already has a `retain.json`, that
-  one counts. The project's file is only read, never written.
+  one counts, and stderr, the banner and `GET /api/state` say so. The project's file is only read, never written.
   - Copied are the tags, the retained members of wired instances and the `VAR RETAIN` locals of
     programs. As at any start, a value counts only where the project still declares it retained.
   - Not copied is everything else: programs edited online, so that the project's own source runs,

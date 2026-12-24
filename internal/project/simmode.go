@@ -247,6 +247,10 @@ func (s *simRoot) rel(p string) (string, bool) {
 
 func simSkips(rel string) bool { return slices.ContainsFunc(strings.Split(rel, "/"), simSkipped) }
 
+// SimSkips reports whether name, a path inside the project, is in a directory
+// that sim-only does not read: SimPath refuses that too.
+func SimSkips(name string) bool { return simSkips(path.Clean(filepath.ToSlash(name))) }
+
 // SimPath checks a path a file of the project names, relative to the
 // directory dir of the project: nil when it stays inside, and always nil
 // outside sim-only.

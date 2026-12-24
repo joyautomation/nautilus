@@ -82,10 +82,11 @@ func (s *simRetainedState) notUsed() string {
 	return "the project's retained values are not used: " + s.Reason + "; " + then
 }
 
-// simRetainNotice adds that to what the built-in dashboard says at its top.
+// simRetainNotice adds that to what the built-in dashboard says at its top, an
+// alert: not for a later start, which goes on from its own values as it should.
 func simRetainNotice(notice string) string {
 	st := simState.Load()
-	if st == nil || st.Retained == nil || st.Retained.Used {
+	if st == nil || st.Retained == nil || st.Retained.Used || st.Retained.kept {
 		return notice
 	}
 	return strings.TrimSpace(notice + " In sim-only, " + escaped(st.Retained.notUsed()) + ".")
@@ -102,15 +103,18 @@ func copyRetained(proj *project.Project, dir string) simRetainedState {
 		return not("it has no retain: section")
 	}
 	to := filepath.Join(simStateDir, "retain.json")
-	if _, err := os.Lstat(to); !errors.Is(err, fs.ErrNotExist) {
+	switch _, err := os.Lstat(to); {
+	case err == nil:
 		s.kept = true
 		return not("the state directory has some already")
+	case !errors.Is(err, fs.ErrNotExist):
+		return not("the retain.json of the state directory cannot be read")
 	}
 	if !filepath.IsLocal(filepath.FromSlash(name)) {
 		return not("the file that retain.file names is outside the project")
 	}
 	s.File = name
-	if project.SimPath(dir, name) != nil {
+	if project.SimSkips(name) {
 		return not("%s is in node_modules or .git, which sim-only does not read", name)
 	}
 	raw, err := readNamed(dir, name)

@@ -202,6 +202,12 @@ func TestSimRunRetainFromProject(t *testing.T) {
 	if r := retainedOf(t, got); r == nil || r.Used || !strings.Contains(r.Reason, "has some already") || !strings.Contains(p.stderr(), "; those count") {
 		t.Errorf("the second start: %+v\n%s", r, p.stderr())
 	}
+	if !strings.Contains(p.banner, "retained values: not the project's") {
+		t.Errorf("the second start's banner: %s", p.banner)
+	}
+	if code, _, page := p.do("GET", "/", "", ""); code != 200 || !strings.Contains(page, `id="hmi-warn" role="alert" hidden>`) {
+		t.Errorf("the second start's page has an alert, or is none: %d\n%.400s", code, page)
+	}
 	p.stop()
 
 	// Without the flag nothing is read, and nothing said.
@@ -299,6 +305,10 @@ func TestSimRetainNotice(t *testing.T) {
 	if got := simRetainNotice("No screens."); got != "No screens. In sim-only, the project's retained values are not used: x; retained values start at their init:." {
 		t.Error(got)
 	}
+	simState.Store(&simOnlyState{Retained: &simRetainedState{Reason: "x", kept: true}})
+	if got := simRetainNotice("No screens."); got != "No screens." {
+		t.Errorf("a later start: %s", got)
+	}
 	simState.Store(&simOnlyState{Retained: &simRetainedState{Used: true}})
 	if got := simRetainNotice("No screens."); got != "No screens." {
 		t.Error(got)
@@ -310,7 +320,8 @@ func TestSimRetainNotice(t *testing.T) {
 }
 
 // simRetainChild does what naut run does with the flag before the runtime is
-// made, and is done.
+// made, and is done. args: the project, the state directory and, when it is not
+// the first, the directory to read the file from.
 func simRetainChild(args []string) int {
 	if problems, err := project.EnterSimOnly(args[0]); err != nil || len(problems) > 0 {
 		fmt.Println(err, problems)
@@ -322,8 +333,29 @@ func simRetainChild(args []string) int {
 		return 1
 	}
 	simRetainWanted, simStateDir = true, args[1]
-	simRetain(proj, args[0], os.Stdout)
+	dir := args[0]
+	if len(args) > 2 {
+		dir = args[2]
+	}
+	simRetain(proj, dir, os.Stdout)
 	return 0
+}
+
+// What cannot be read is said to be that, and not to be in .git or there already.
+func TestSimRetainCannotBeRead(t *testing.T) {
+	box := t.TempDir()
+	proj, state := filepath.Join(box, "proj"), filepath.Join(box, "state")
+	simTree(t, box, map[string]string{"state/keep": "", "other/retain.json": "{}"})
+	simTree(t, proj, map[string]string{"p.st": retainST, "retain.json": `{"tags": {"Set": 7}}`, "nautilus.yaml": retainYAML + "retain: {}\n"})
+	const rest = "; retained values start at their init:"
+	for want, args := range map[string][]string{
+		"retain.json cannot be read as a file of the project":   {proj, state, filepath.Join(box, "other")},
+		"the retain.json of the state directory cannot be read": {proj, filepath.Join(state, "keep"), proj},
+	} {
+		if r := nautIn(t, box, nil, append([]string{"retain"}, args...)...); r.code != 0 || !strings.Contains(r.out, "are not used: "+want+rest) {
+			t.Errorf("want %q: exit %d\n%s%s", want, r.code, r.out, r.errOut)
+		}
+	}
 }
 
 // A file outside is not even looked at: no call of any kind has its path. The
