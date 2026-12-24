@@ -92,6 +92,7 @@ network internal/floatip/system_linux.go off
 network internal/gopcuatest/gopcuatest.go test
 network internal/hmibuild/build.go bundler
 network internal/hmibuild/confined.go bundler
+network internal/hmibuild/leaveout.go bundler
 network internal/hmibuild/pack.go bundler
 network internal/hmicheck/browser.go render
 network internal/k8sapi/client.go off

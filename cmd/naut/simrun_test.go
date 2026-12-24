@@ -5,9 +5,11 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +25,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joyautomation/nautilus/internal/hmibuild"
+	"github.com/joyautomation/nautilus/internal/hmicheck"
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/server"
 )
@@ -584,28 +588,101 @@ func TestSimRunTakesNoLaterManifest(t *testing.T) {
 	}
 }
 
-// A screen that sim-only does not judge, or refuses, is not shown: the
-// dashboard is there instead, and naut says which of the two it was.
+// With no page left, or with a mistake, there is no screen: the dashboard is
+// there instead, and naut says why on stderr, on that page and in the state.
 func TestSimRunSaysWhyThereIsNoScreen(t *testing.T) {
-	for name, c := range map[string]struct{ script, says string }{
-		"not judged": {`import("./" + location.hash)`, "hmi: hmi/ is not judged in sim-only, so the built-in dashboard"},
-		"wrong":      {`import "./nothere.js"`, "hmi: hmi/ didn't build, so the built-in dashboard"},
-		"outside":    {`import "../../../../out/x.js"`, "hmi: hmi/ didn't build, so the built-in dashboard"},
+	const rule = "import() or require() of something that is not a plain string"
+	for name, c := range map[string]struct{ script, says, notice, state string }{
+		"no page is judged": {`import("./" + location.hash)`, "hmi: hmi/ is not judged in sim-only, so the built-in dashboard", rule, rule},
+		"wrong":             {`import "./nothere.js"`, "hmi: hmi/ didn't build, so the built-in dashboard", "could not find &#34;./nothere.js&#34;", `could not find \"./nothere.js\"`},
+		"outside":           {`import "../../../../out/x.js"`, "hmi: hmi/ didn't build, so the built-in dashboard", "a file outside the project", "is outside the project"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			box := t.TempDir()
 			proj := filepath.Join(box, "proj")
 			simTree(t, box, map[string]string{"out/x.js": "export default '" + simMarker + "'\n"})
 			simTree(t, proj, map[string]string{"nautilus.yaml": simYAML + "server: {hmi: hmi}\n", "p.st": simST,
+				"hmi/src/lib/C.svelte": "<p>c</p>\n", "hmi/src/lib/C.component.json": `{"examples": {"a": {}}}`, // so there is a components page
 				"hmi/src/routes/+page.svelte": "<script>" + c.script + "</script><p>own page</p>\n", "hmi/src/routes/b/+page.svelte": `<script>import("./" + location.hash)</script>`})
 			p := nautRun(t, proj, nil, "--sim-only", ".")
 			if said := p.stderr(); !strings.Contains(said, c.says) || strings.Contains(said, simMarker) {
 				t.Errorf("want %q:\n%s", c.says, said)
 			}
-			if code, _, got := p.do("GET", "/", "", ""); code != 200 || strings.Contains(got, "own page") || strings.Contains(got, simMarker) {
-				t.Errorf("GET /: %d\n%.300s", code, got)
+			if code, _, got := p.do("GET", "/", "", ""); code != 200 || strings.Contains(got, "own page") || strings.Contains(got, simMarker) || !strings.Contains(got, `<div id="hmi-warn" role="alert">This project's screens are not shown`) && !strings.Contains(got, `role="alert">This project&#39;s screens are not shown`) || !strings.Contains(got, c.notice) {
+				t.Errorf("GET /, want %q: %d\n%.300s", c.notice, code, got)
+			}
+			if _, _, got := p.do("GET", "/api/state", "", ""); !strings.Contains(got, `"screens":{"built":false,"errors":["`) || !strings.Contains(got, c.state) || strings.Contains(got, simMarker) {
+				t.Errorf("the state, want %q:\n%.600s", c.state, got)
 			}
 		})
+	}
+}
+
+// Only the pages that need what sim-only does not judge are left out, and each
+// says so where it would be; the others run. In a browser, since only running
+// the pages shows which do. In CI this must run: NAUT_NEED_BROWSER is set there.
+func TestSimRunLeavesOutOnlyTheUnjudgedPages(t *testing.T) {
+	proj := t.TempDir()
+	page := func(script, text string) string { return "<script>" + script + "</script>\n<h1>" + text + "</h1>\n" }
+	simTree(t, proj, map[string]string{"nautilus.yaml": simYAML + "server: {hmi: hmi}\n", "p.st": simST,
+		"hmi/src/lib/gauge.js":                  "export const gauge = 1; export const f = (n) => import('./SECRET_SOURCE/' + n + '.js');\n",
+		"hmi/src/lib/uses.js":                   "import { gauge } from './gauge.js'; export const twice = gauge * 2;\n",
+		"hmi/src/lib/good.js":                   "export const good = 'fine';\n",
+		"hmi/src/routes/+page.svelte":           page("import { good } from '$lib/good.js';", "home {good}"),
+		"hmi/src/routes/out/+page.svelte":       page("import { good } from '$lib/good.js'; import { twice } from '$lib/uses.js';", "out {good} {twice}"),
+		"hmi/src/routes/load/+page.svelte":      page("", "load"),
+		"hmi/src/routes/load/+page.js":          "import { gauge } from '$lib/gauge.js'; export const load = () => ({ gauge });\n",
+		"hmi/src/routes/part/+page.svelte":      page("const f = () => import('$lib/gauge.js');", "part") + "<button onclick={f}>later</button>\n",
+		"hmi/src/routes/(a)/+layout.svelte":     "<script>import '$lib/gauge.js'; let { children } = $props();</script>\n{@render children()}\n",
+		"hmi/src/routes/(a)/under/+page.svelte": page("", "under"),
+	})
+	p := nautRun(t, proj, nil, "--sim-only", ".")
+
+	_, _, got := p.do("GET", "/api/state", "", "")
+	var st struct{ SimOnly simOnlyState }
+	if err := json.Unmarshal([]byte(got), &st); err != nil || st.SimOnly.Screens == nil || !st.SimOnly.Screens.Built {
+		t.Fatalf("the state: %v\n%.600s", err, got)
+	}
+	const why = "hmi/src/lib/gauge.js:1:49: import() or require() of something that is not a plain string (import.meta.glob finds files by a pattern)"
+	want := []simLeftOut{{"/(a)/under", why, false}, {"/load", why, false}, {"/out", why, false}, {"/part", why, true}}
+	left := st.SimOnly.Screens.LeftOut
+	slices.SortFunc(left, func(a, b simLeftOut) int { return strings.Compare(a.Page, b.Page) })
+	if !slices.Equal(left, want) {
+		t.Errorf("left out %+v\nwant %+v", left, want)
+	}
+	if said := p.stderr(); !strings.Contains(said, "hmi: hmi/: 3 not shown, 1 shown in part in sim-only:") || !strings.Contains(p.banner, "5 pages, 3 not shown, 1 shown in part") {
+		t.Errorf("stderr and banner:\n%s\n%s", said, p.banner)
+	}
+	browser := hmicheck.FindBrowser()
+	if browser == "" {
+		if os.Getenv("NAUT_NEED_BROWSER") != "" {
+			t.Fatal("no browser")
+		}
+		t.Skip("needs a browser")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	var pages []hmicheck.Page
+	for _, id := range []string{"/", "/out", "/load", "/part", "/(a)/under", "/nothere"} {
+		pages = append(pages, hmicheck.Page{ID: id, Path: hmibuild.PagePath(id), Built: id != "/nothere"})
+	}
+	rr, err := hmicheck.Render(ctx, browser, p.url, pages, false)
+	if err != nil || rr.Opened != len(pages)-1 { // all but /nothere
+		t.Fatalf("opened %d of %d: %v %+v\n%+v", rr.Opened, len(pages), err, rr.Skipped, rr.Findings)
+	}
+	says := map[string]bool{}
+	notFound := false // also where the first layout is one of those left out
+	for _, f := range rr.Findings {
+		if strings.Contains(f.String(), notShownInSim+why) {
+			says[f.Page] = true
+		} else if f.Page == "/nothere" {
+			notFound = notFound || strings.Contains(f.String(), `"Not found"`)
+		} else if f.Error {
+			t.Errorf("a page fails otherwise: %s", f)
+		}
+	}
+	if !notFound || !maps.Equal(says, map[string]bool{"/out": true, "/load": true, "/(a)/under": true}) {
+		t.Errorf("the pages that say they are not shown: %v, an address with no page %v\n%+v", says, notFound, rr.Findings)
 	}
 }
 

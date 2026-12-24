@@ -44,6 +44,13 @@ func hmiSource(proj *project.Project) string {
 // buildHMI builds the project's HMI with naut's own build (no npm), or
 // returns nil when there is nothing for naut to build.
 func buildHMI(proj *project.Project, dir string) (*hmibuild.Result, error) {
+	return buildHMILeavingOut(proj, dir, "")
+}
+
+// buildHMILeavingOut is buildHMI for naut run --sim-only: with a text it
+// leaves out the pages that need what sim-only does not judge, and they say
+// the text and why (hmibuild.Options.LeaveOut).
+func buildHMILeavingOut(proj *project.Project, dir, text string) (*hmibuild.Result, error) {
 	if hmiSource(proj) == "" {
 		return nil, nil
 	}
@@ -51,7 +58,7 @@ func buildHMI(proj *project.Project, dir string) (*hmibuild.Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	opts := hmibuild.Options{Project: abs, Title: proj.Name, Minify: true, Checkout: proj.Checkout != nil, OwnFiles: true, Confined: project.SimOnly()}
+	opts := hmibuild.Options{Project: abs, Title: proj.Name, Minify: true, Checkout: proj.Checkout != nil, OwnFiles: true, Confined: project.SimOnly(), LeaveOut: text}
 	if opts.Shared, err = hmiShared(runEnv(hmiSharedEnv)); err != nil {
 		return nil, err
 	}
@@ -144,7 +151,12 @@ func buildHMIForRun(proj *project.Project, dir string, stderr io.Writer) string 
 			fprintln(stderr, n)
 		}
 	}
-	res, err := buildHMI(proj, dir)
+	leave := ""
+	if project.SimOnly() {
+		leave = notShownInSim
+	}
+	res, err := buildHMILeavingOut(proj, dir, leave)
+	simScreens(proj, res, err)
 	if err != nil {
 		why := "didn't build"
 		if hmiNotJudged(err) {
@@ -164,10 +176,23 @@ func buildHMIForRun(proj *project.Project, dir string, stderr io.Writer) string 
 	}
 	proj.Server.HMI = res.FS()
 	printBuildWarnings(stderr, "naut run: hmi: ", res.Warnings)
+	pages := plural(len(res.Pages), "page")
+	if len(res.LeftOut) > 0 {
+		said := leftOutText(res)
+		pages += ", " + said
+		fprintf(stderr, "naut run: hmi: %s: %s in sim-only:\n", src, said)
+		for _, l := range res.LeftOut {
+			fprintf(stderr, "  page %s: %s\n", l.Page, l.Reason)
+		}
+		fprintln(stderr, "naut run: hmi: what is not judged:")
+		for _, m := range res.NotJudged {
+			fprintln(stderr, "  "+m)
+		}
+	}
 	if proj.HMIApp != "" {
 		src = quotedInSim(src)
 	}
-	return fmt.Sprintf("hmi (%s, %s, built in %s)", src, plural(len(res.Pages), "page"), res.Took.Round(100*time.Millisecond))
+	return fmt.Sprintf("hmi (%s, %s, built in %s)", src, pages, res.Took.Round(100*time.Millisecond))
 }
 
 // finishedHMI is the finished build of the screens the project has, as naut may

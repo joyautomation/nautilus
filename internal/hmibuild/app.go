@@ -425,7 +425,7 @@ async function show(url, kind = 'goto') {
 	}
 	if (kind === 'enter') seen.entered = null;
 	if (mine !== seq) return;
-	const root = layouts.length && routes.some((r) => r.layouts[0] === 0) ? [await comp(layouts[0].component)] : [];
+	const root = layouts.length && routes.some((r) => r.layouts[0] === 0) ? await comp(layouts[0].component).then((c) => [c], () => []) : [];
 	Object.assign(nav, { comps: [...root, Status], datas: [...root.map(() => ({})), { status: 404, message: 'Not found: ' + (decoded(path) ?? path) }], url, route: { id: null }, params: {}, data: {}, status: 404, error: { message: 'Not found' } });
 }
 export async function goto(href, opts = {}) {

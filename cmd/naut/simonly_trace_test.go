@@ -257,6 +257,43 @@ func TestSimOnlyOpensOnlyTheProject(t *testing.T) {
 			t.Errorf("the plain check opened %s", no)
 		}
 	}
+
+	// naut run leaves out what is not judged and builds the rest: a page for
+	// each such route, and one that needs none.
+	mixed := []string{"main.js", "hash.js", "hashfile.js", "colon.js", "dots.js", "pattern.js", "template.js", "require.js", "typed.ts", "data.js", "markup.js", "svelterune.js"}
+	for name := range routes {
+		if !slices.Contains(mixed, name) {
+			if err := os.Remove(filepath.Join(proj, "hmi/src/routes", name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, name := range mixed {
+		simTree(t, proj, map[string]string{"hmi/src/routes/p-" + name + "/+page.svelte": "<script>import '../" + name + "';</script>\n"})
+	}
+	simTree(t, proj, map[string]string{"hmi/src/routes/+page.svelte": "<p>home</p>\n"})
+	for _, name := range []string{"Glob.svelte", "GlobGit.svelte"} { // the page of all components would need them
+		if err := os.Remove(filepath.Join(proj, "hmi/src/routes", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	opened, written, out = tracedOpens(t, box, "screens", proj)
+	if f := foreign(opened); len(f) > 0 {
+		t.Errorf("the build that leaves pages out opened, and is neither the project nor naut's:\n%s", strings.Join(f, "\n"))
+	}
+	for _, p := range written {
+		if p != "/dev/null" && !below(packs, p) {
+			t.Errorf("the build that leaves pages out wrote: %s", p)
+		}
+	}
+	if !strings.Contains(out, "13 pages, 12 not shown") { // each of mixed, and not the home page
+		t.Errorf("not every route is left out, and no more:\n%s", out)
+	}
+	for _, name := range mixed {
+		if !strings.Contains(out, "  page /p-"+name+": ") {
+			t.Errorf("no page left out for %s", name)
+		}
+	}
 }
 
 // What check opens of a project comes through project.DirFS, which in

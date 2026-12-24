@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/joyautomation/nautilus/internal/hmibuild"
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/server"
 )
@@ -241,6 +243,75 @@ func simAuth(sopts *server.Options, proj *project.Project, getenv func(string) s
 type simOnlyState struct {
 	KernelBackstop string `json:"kernelBackstop"`   // backstopOn or backstopOff
 	Reason         string `json:"reason,omitempty"` // why it is off
+	// Screens is there when the project has screens that naut builds.
+	Screens *simScreensState `json:"screens,omitempty"`
+}
+
+// simScreensState is what became of the project's screens.
+type simScreensState struct {
+	Built   bool         `json:"built"`            // false: the built-in dashboard has "/"
+	Errors  []string     `json:"errors,omitempty"` // why not
+	LeftOut []simLeftOut `json:"leftOut"`
+}
+
+// simLeftOut is a page that sim-only does not show.
+type simLeftOut struct {
+	Page    string `json:"page"`
+	Message string `json:"message"`
+	Partly  bool   `json:"partly,omitempty"` // it opens, without what it asks for later
+}
+
+// notShownInSim is the start of what a page says that is left out.
+const notShownInSim = "not shown in sim-only: "
+
+// simScreens has the simOnly block, and the dashboard when it is all there is,
+// say what became of the screens.
+func simScreens(proj *project.Project, res *hmibuild.Result, err error) {
+	was := simState.Load()
+	if was == nil || res == nil && err == nil {
+		return
+	}
+	s := &simScreensState{Built: err == nil, LeftOut: []simLeftOut{}}
+	if err != nil {
+		s.Errors = []string{err.Error()}
+		// The notice is read without signing in: only what is about the project.
+		why := "GET /api/state says why, in simOnly.screens"
+		var be *hmibuild.Error
+		if errors.As(err, &be) && len(be.Messages) > 0 {
+			s.Errors, why = be.Messages, be.Reason(0)
+			if n := len(be.Messages) - 1; n > 0 {
+				why += fmt.Sprintf(" (and %d more)", n)
+			}
+		}
+		proj.Server.HMINotice = "This project's screens are " + notShownInSim + why + ". This is the built-in dashboard."
+	} else {
+		for _, l := range res.LeftOut {
+			s.LeftOut = append(s.LeftOut, simLeftOut{l.Page, l.Reason, l.Partly})
+		}
+	}
+	st := *was
+	st.Screens = s
+	simState.Store(&st)
+}
+
+// leftOutText counts the pages that sim-only leaves out.
+func leftOutText(res *hmibuild.Result) string {
+	whole, partly := 0, 0
+	for _, l := range res.LeftOut {
+		if l.Partly {
+			partly++
+		} else {
+			whole++
+		}
+	}
+	var parts []string
+	if whole > 0 {
+		parts = append(parts, fmt.Sprintf("%d not shown", whole))
+	}
+	if partly > 0 {
+		parts = append(parts, fmt.Sprintf("%d shown in part", partly))
+	}
+	return strings.Join(parts, ", ")
 }
 
 const (

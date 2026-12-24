@@ -19,6 +19,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/joyautomation/nautilus/internal/project"
 )
 
 const simArgsEnv = "NAUT_TEST_CHECK_ARGS"
@@ -40,7 +42,7 @@ func TestSimOnlyChild(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &args); err != nil {
 		t.Fatal(err)
 	}
-	do := map[string]func([]string) int{"run": runRun, "build": runBuild, "hmi": runHMI, "users": runUsers, "check": runCheck}[args[0]]
+	do := map[string]func([]string) int{"run": runRun, "build": runBuild, "hmi": runHMI, "users": runUsers, "check": runCheck, "screens": simScreensChild}[args[0]]
 	simChildStart()
 	realOut, realErr := os.Stdout, os.Stderr
 	code := do(args[1:])
@@ -49,6 +51,23 @@ func TestSimOnlyChild(t *testing.T) {
 		fmt.Fprintf(os.NewFile(3, "probe"), "filtered %v\n", on)
 	}
 	os.Exit(code)
+}
+
+// simScreensChild builds a project's screens as naut run --sim-only does,
+// prints what is left out of them, and is done.
+func simScreensChild(args []string) int {
+	if problems, err := project.EnterSimOnly(args[0]); err != nil || len(problems) > 0 {
+		fmt.Println(err, problems)
+		return 1
+	}
+	simState.Store(&simOnlyState{})
+	proj, err := project.Load(project.DirFS(args[0]), project.ManifestName)
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	fmt.Println(buildHMIForRun(proj, args[0], os.Stdout))
+	return 0
 }
 
 type simRun struct {

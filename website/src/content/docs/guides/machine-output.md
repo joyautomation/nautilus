@@ -341,8 +341,20 @@ What a controller that stays up adds:
   row; in the banner the project's names are in quotes, and naut breaks none of them.
   `naut check --sim-only` does the same; its `--json` has them as JSON escapes,
   which a parser reads back as the text they were.
-- A screen that is not judged in this mode is not shown: the built-in dashboard is at
-  `/` instead, and stderr says why.
+- **Only the pages that need what is not judged are missing.** Where a page, a layout above it, its
+  `load` or a file one of them imports is not judged in this mode (see above), naut puts a module of
+  its own in that file's or import's place, which only throws. At its address the page says
+  `not shown in sim-only:`, the file, the line where it is known, and the rule; the other
+  pages run. A page that asks for such a module only later, with `import()` or `require()`, opens
+  without it. stderr lists the pages, and `GET /api/state` has them as `simOnly.screens`:
+  `{"built": true, "leftOut": [{"page": "/trend", "message": "hmi/src/lib/x.js:3:9: …"}]}`, with
+  `"partly": true` for one that opens. naut's own `/components` page has the components
+  of the project's mimics in it, so one that is not judged takes it out too. The built-in dashboard is at `/` instead when the
+  screens cannot be built: a mistake in them, a file outside the project, an import in a style sheet or
+  in the project's `node_modules` that is not judged, or no page left.
+  It says why, stderr does too, and `simOnly.screens` has `"built": false` and the `errors`.
+  With `auth:` on, `/api/state` needs a sign-in, and so does opening a page, but the scripts of the
+  screens, with these reasons in them, do not.
 
 Apart from that, it is not a sandbox of the operating system. It sets no limit on processor time, on
 memory or on the disk space the state takes, and the project's pages run their
