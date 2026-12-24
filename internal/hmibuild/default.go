@@ -800,7 +800,7 @@ func (a *appSource) addComponentsPage(project string, layouts []int, inside func
 	if len(gallery) == 0 {
 		return
 	}
-	const pageMod = "nx:components.svelte"
+	const pageMod = componentsPageMod
 	if a.virtual == nil {
 		a.virtual = map[string]vmod{}
 	}
@@ -817,6 +817,8 @@ func (a *appSource) addComponentsPage(project string, layouts []int, inside func
 // components, each in each of the examples its {Name}.component.json
 // gives (`"examples": {"open": {...props}, "closed": {...}}`).
 const ComponentsRoute = "/components"
+
+const componentsPageMod = "nx:components.svelte"
 
 // componentsPage is the Svelte page for ComponentsRoute.
 func componentsPage(gallery []*galleryComp, sidecars map[string]json.RawMessage) string {

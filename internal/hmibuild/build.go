@@ -14,6 +14,7 @@ package hmibuild
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -78,6 +79,13 @@ type Options struct {
 	// path or over a link, fails the build by name, and so does one in a .git
 	// (confined.go).
 	Confined bool
+	// LeaveOut has a Confined build put a module of naut's own, which only
+	// throws, in the place of each one that it does not judge (NotJudged),
+	// where it otherwise fails: the pages that need one are left out
+	// (Result.LeftOut) and the others run. The text is the start of what is
+	// thrown, before the reason. "" fails the build. So does any other mistake,
+	// and a build with no page left.
+	LeaveOut string
 	// OwnFiles refuses the same files, and otherwise builds all that a build
 	// without it does: an import() of a pattern, a directory whose
 	// package.json names its file. The bundler may still open a package.json
@@ -105,6 +113,10 @@ type Result struct {
 	// Notes are things the build set aside that the person did not cause
 	// (see EmptyPackageJSONNote): information, not warnings.
 	Notes []string
+	// LeftOut are the pages that need a module this build does not judge, and
+	// NotJudged what it says of each such module (Options.LeaveOut).
+	LeftOut   []LeftOut
+	NotJudged []string
 }
 
 // FS serves the built files (an fs.FS for server.Options.HMI).
@@ -113,11 +125,21 @@ func (r *Result) FS() fs.FS { return mapFS(r.Files) }
 // Error is a build that failed: every message, each "file:line:col: text".
 type Error struct {
 	Messages []string
-	kinds    map[int]Kind // by the message's index; none is Wrong
+	kinds    map[int]Kind   // by the message's index; none is Wrong
+	reasons  map[int]string // by the message's index; see Reason
 }
 
 // Kind is what message i is about.
 func (e *Error) Kind(i int) Kind { return e.kinds[i] }
+
+// Reason is message i without what the project's file says there, where the
+// build has it so ("file:line:col: the rule", for NotJudged), else message i.
+func (e *Error) Reason(i int) string {
+	if r := e.reasons[i]; r != "" {
+		return r
+	}
+	return e.Messages[i]
+}
 
 func (e *Error) Error() string {
 	if len(e.Messages) == 1 {
@@ -236,8 +258,13 @@ type builder struct {
 	// the ports each project component's {Name}.component.json declares
 	// (sidecar.go), written onto a mimic's equipment as it loads
 	sidecars map[string]json.RawMessage
+	// what this build puts a module of its own for, by where it is asked for,
+	// and that module's text; nil in the first try (leaveout.go)
+	left      map[leaveAt]int
+	leftTexts []string
 
 	mu       sync.Mutex
+	done     map[string]string // by file, what svelte made of it: a second try compiles nothing again
 	warnings []string
 	compiled int
 }
@@ -267,20 +294,40 @@ func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 // svelte compiles one file for esbuild; ts strips TypeScript first (a
 // .svelte.ts). A fatal warning fails the file.
 func (b *builder) svelte(file string, module, ts bool) (string, error) {
+	b.mu.Lock()
+	js, ok := b.done[file]
+	b.mu.Unlock()
+	if ok {
+		return js, nil
+	}
 	js, err := b.svelteFile(file, module, ts)
 	if err != nil {
 		return "", b.errorAt(file, err)
+	}
+	if b.opts.LeaveOut != "" {
+		b.mu.Lock()
+		if b.done == nil {
+			b.done = map[string]string{}
+		}
+		b.done[file] = js
+		b.mu.Unlock()
 	}
 	return js, nil
 }
 
 // errorAt is err with the file's own position, not the import that reached it.
 func (b *builder) errorAt(file string, err error) error {
-	msg := oneLine(err.Error())
+	msg, pos := oneLine(err.Error()), ""
 	if regexp.MustCompile(`^\d+:\d+: `).MatchString(msg) {
-		return &kinded{kindOf(err), located + b.rel(file) + ":" + msg}
+		pos = ":" + msg[:strings.Index(msg, ": ")]
+		msg = msg[strings.Index(msg, ": ")+2:]
 	}
-	return &kinded{kindOf(err), located + b.rel(file) + ": " + msg}
+	at := &kinded{kind: kindOf(err), msg: located + b.rel(file) + pos + ": " + msg}
+	var k *kinded
+	if errors.As(err, &k) && k.kind == NotJudged {
+		at.reason, at.site = b.rel(file)+pos+": "+k.reason, &leaveAt{file: file}
+	}
+	return at
 }
 
 // located marks an error text that already starts with its file:line:col.
@@ -472,26 +519,19 @@ func (b *builder) bundle() (*Result, error) {
 		// sourceMappingURL comment of the project names
 	}
 	r := api.Build(opts)
+	var leftOut []LeftOut
+	var notJudged []string
 	if len(r.Errors) > 0 {
-		e := &Error{kinds: map[int]Kind{}}
-		for _, m := range r.Errors {
-			text, kind := b.message(m), Wrong
-			if err, ok := m.Detail.(error); ok {
-				kind = kindOf(err)
-			}
-			if kind == Wrong && m.Location != nil && b.ofAPackage(b.abs(m.Location.File)) {
-				text += " (in a package of the project's own node_modules: " + notJudgedText + ")"
-				kind = NotJudged
-			}
-			if i := slices.Index(e.Messages, text); i >= 0 && e.kinds[i] == kind {
-				continue // a pattern refused for each file it finds, a package.json read for each import
-			}
-			e.kinds[len(e.Messages)] = kind
-			e.Messages = append(e.Messages, text)
+		e, left := b.failure(r.Errors)
+		if left == nil {
+			return nil, e
 		}
-		return nil, e
+		if r, leftOut = b.withoutUnjudged(opts, left); leftOut == nil {
+			return nil, e
+		}
+		notJudged = e.Messages
 	}
-	res := &Result{Files: map[string][]byte{}, Pages: b.app.pageIDs(), Compiled: b.compiled}
+	res := &Result{Files: map[string][]byte{}, Pages: b.app.pageIDs(), Compiled: b.compiled, LeftOut: leftOut, NotJudged: notJudged}
 	for _, f := range r.OutputFiles {
 		rel := strings.TrimPrefix(filepath.ToSlash(f.Path), "/out/")
 		res.Files[rel] = f.Contents
@@ -531,6 +571,45 @@ func (b *builder) bundle() (*Result, error) {
 		}
 	}
 	return res, nil
+}
+
+// failure is the errors of a build. left is what a second try would put naut's
+// own modules for, each with its reason; nil when that cannot help.
+func (b *builder) failure(errs []api.Message) (e *Error, left map[leaveAt]string) {
+	e = &Error{kinds: map[int]Kind{}, reasons: map[int]string{}}
+	left = map[leaveAt]string{}
+	for _, m := range errs {
+		text, kind, reason := b.message(m), Wrong, ""
+		if err, ok := m.Detail.(error); ok {
+			kind = kindOf(err)
+			var k *kinded
+			if errors.As(err, &k) && k.kind == NotJudged {
+				reason = b.reasonOf(k, m)
+			}
+			if reason == "" || k.site == nil {
+				left = nil
+			} else if left != nil {
+				if _, again := left[*k.site]; !again {
+					left[*k.site] = reason
+				}
+			}
+		} else {
+			left = nil
+		}
+		if kind == Wrong && m.Location != nil && b.ofAPackage(b.abs(m.Location.File)) {
+			text += " (in a package of the project's own node_modules: " + notJudgedText + ")"
+			kind = NotJudged
+		}
+		if i := slices.Index(e.Messages, text); i >= 0 && e.kinds[i] == kind {
+			continue // a pattern refused for each file it finds, a package.json read for each import
+		}
+		e.kinds[len(e.Messages)], e.reasons[len(e.Messages)] = kind, reason
+		e.Messages = append(e.Messages, text)
+	}
+	if b.opts.LeaveOut == "" || !b.opts.Confined {
+		left = nil
+	}
+	return e, left
 }
 
 // workDir is the bundler's working directory, which it looks around in: the

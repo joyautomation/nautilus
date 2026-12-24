@@ -111,8 +111,10 @@ const (
 // kinded is an error that knows its Kind. The bundler hands a plugin's error
 // back as it got it, in Message.Detail.
 type kinded struct {
-	kind Kind
-	msg  string
+	kind   Kind
+	msg    string
+	reason string   // of NotJudged: "file:line:col: the rule", and nothing the file says
+	site   *leaveAt // of NotJudged: what a build that leaves out puts its own module for
 }
 
 func (e *kinded) Error() string { return e.msg }
@@ -129,7 +131,7 @@ func kindOf(err error) Kind {
 const outsideText = "is outside the project or in its .git, and this build reads only files of the project"
 
 func outsideProject(what string) error {
-	return &kinded{Outside, fmt.Sprintf("%q %s", what, outsideText)}
+	return &kinded{kind: Outside, msg: fmt.Sprintf("%q %s", what, outsideText)}
 }
 
 // outsideError is a build refused for one file of the project's by name.
@@ -141,7 +143,7 @@ func outsideError(name string) *Error {
 // the import's own text in place of anImport.
 const anImport = "an import"
 
-func unnamedOutside() error { return &kinded{Outside, anImport + " " + outsideText} }
+func unnamedOutside() error { return &kinded{kind: Outside, msg: anImport + " " + outsideText} }
 
 // refuse is the refusal of what a page, or naut's own page around it, names.
 func (b *builder) refuse(a api.OnResolveArgs) error {
@@ -235,7 +237,11 @@ func dataText(address string) (string, bool) {
 
 const notJudgedText = "this build does not judge the screen that needs it"
 
-func notJudged(format string, a ...any) error { return &kinded{NotJudged, fmt.Sprintf(format, a...)} }
+// notJudged is a refusal of Kind NotJudged. The rule is the reason without
+// anything the project wrote.
+func notJudged(rule, format string, a ...any) error {
+	return &kinded{kind: NotJudged, msg: fmt.Sprintf(format, a...), reason: rule}
+}
 
 // confine is the first plugin of a confined build. The bundler gets every file
 // of the project from it and opens none itself: it finds them, and reads them.
@@ -246,7 +252,7 @@ func notJudged(format string, a ...any) error { return &kinded{NotJudged, fmt.Sp
 // refused, not left to that search. Only naut's own packages are.
 func (b *builder) confine() api.Plugin {
 	return api.Plugin{Name: "nautilus-confined", Setup: func(pb api.PluginBuild) {
-		pb.OnResolve(api.OnResolveOptions{Filter: `.*`}, func(a api.OnResolveArgs) (api.OnResolveResult, error) {
+		b.leaveOut(pb, func(a api.OnResolveArgs) (api.OnResolveResult, error) {
 			next := api.OnResolveResult{} // the second plugin, and then the bundler's search
 			p, isPath, asked := b.named(a)
 			switch {
@@ -261,14 +267,14 @@ func (b *builder) confine() api.Plugin {
 			case packagePath.MatchString(a.Path) && path.Clean(a.Path) == a.Path:
 				return next, nil // a package: one of the closed set, or the second plugin's error
 			default:
-				return next, notJudged("%q is not a file of the project, $lib or a package by its name, and "+notJudgedText, a.Path)
+				return next, notJudged("an import that names no file of the project, nothing in $lib and no package", "%q is not a file of the project, $lib or a package by its name, and "+notJudgedText, a.Path)
 			}
 			if !b.inside(p) {
 				return next, b.refuse(a)
 			}
 			file, suffix, byName := findFile(p, b.inside)
 			if _, err := os.Lstat(filepath.Join(p, "package.json")); err == nil && !byName {
-				return next, notJudged("%q is a directory whose package.json says what it means, and "+notJudgedText, a.Path)
+				return next, notJudged("an import of a directory whose package.json says what it means", "%q is a directory whose package.json says what it means, and "+notJudgedText, a.Path)
 			}
 			if file == "" {
 				return next, fmt.Errorf("could not find %q", a.Path)
@@ -325,7 +331,7 @@ func (b *builder) searches(file, text string) error {
 		case i < len(r.Errors):
 			return fmt.Errorf("%s%s", at, m.Text)
 		case computed(m):
-			return notJudged("%simport() or require() of something that is not a plain string: "+notJudgedText+" (import.meta.glob finds files by a pattern)", at)
+			return notJudged("import() or require() of something that is not a plain string (import.meta.glob finds files by a pattern)", "%simport() or require() of something that is not a plain string: "+notJudgedText+" (import.meta.glob finds files by a pattern)", at)
 		}
 	}
 	return nil

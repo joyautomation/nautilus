@@ -195,6 +195,7 @@ jobs:
         shell: bash
         env:
           NAUT_NEED_STRACE: "1"
+          NAUT_NEED_BROWSER: "1"
         run: |
           mkdir -p evidence
           # The rig tests (cmd/naut, .github/scripts/naut-rig-tests.txt) run in
