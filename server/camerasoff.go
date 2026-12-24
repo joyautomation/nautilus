@@ -12,12 +12,15 @@ import (
 // the list says that they are there, and a picture is refused with the reason.
 // It is not a setting of CameraOptions, so that nothing here can reach a
 // camera: there is no address in it, no credential and no fetcher.
+//
+// Experimental: it may change in any release, as sim-only does.
 type CamerasOff struct {
 	Cameras []CameraOff
 	Reason  string
 }
 
-// CameraOff is what is known of a camera that is off.
+// CameraOff is what is known of a camera that is off. Experimental, as
+// CamerasOff is.
 type CameraOff struct{ ID, Label, Asset string }
 
 // Install adds the routes to the server's options.

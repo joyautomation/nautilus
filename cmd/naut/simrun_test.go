@@ -364,6 +364,7 @@ driver: {type: eip, name: a, host: 192.0.2.77}
 			"an input":      {state, `"Level":"notConnected"`},
 			"an output":     {state, `"Pump":"notConnected"`},
 			"the row":       {rows, `"kind":"ethernet-ip","name":"a","detail":"","state":"offline","message":"not connected: sim-only"`},
+			"the list":      {state, `{"key":"drivers","name":"a","type":"eip","action":"offline"}`},
 			"the alarm":     {alarms, `"cond":true`},
 			"the banner":    {p.banner, "drivers not connected"},
 			"stderr":        {p.stderr(), `driver "a" (eip) is not connected`},

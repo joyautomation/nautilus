@@ -27,7 +27,7 @@ func TestSimRunListsWhatIsOff(t *testing.T) {
 		"nautilus.yaml": simYAML + `plant: plant.yaml
 sparkplug: {broker: "tcp://OFFVAL1:1883", client-id: OFFVAL2, username: OFFVAL3, store-forward-file: OFFVAL4, group-id: OFFVAL5, edge-node: OFFVAL6}
 cameras:
-  - {id: dock, label: The dock, asset: A1, kind: mjpeg, url: "http://OFFVAL7/live", snapshot-url: "http://OFFVAL8/still", credentials: true, snapshot-on-alarm: true}
+  - {id: dock, label: The dock, asset: A1, kind: mjpeg, url: "http://u:OFFVAL11@OFFVAL7/live?token=OFFVAL12", snapshot-url: "http://OFFVAL8/still", credentials: true, snapshot-on-alarm: true}
   - {id: gate, asset: A1, kind: onvif, url: "http://OFFVAL9", profile: OFFVAL10, ptz: true}
 camera-snapshots: {keep-days: 3}
 `})

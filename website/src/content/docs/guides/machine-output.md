@@ -332,7 +332,7 @@ What a controller that stays up adds:
   says `kernel backstop: off` and why. `GET /api/state` has it as
   `"simOnly": {"kernelBackstop": "on"}`, or `"off"` with a `reason`.
 - **What is off is listed as off.** `GET /api/state` has `simOnly.replaced`, the list that
-  `naut check --sim-only --json` prints as `sim_only.replaced`. `GET /api/cameras` lists the
+  `naut check --sim-only --json` prints as `sim_only.replaced` (with `--sim-drivers=offline`, a driver's `action` is `offline`). `GET /api/cameras` lists the
   project's cameras with `id`, `label`, `asset`, `view`, `"off": true` and a `reason`; a snapshot,
   a stream and an HLS file of one answer 503, and naut's camera panel says why there is no picture. A
   row whose `id` or `asset` a plain check refuses is not in the list; the others are as the project writes them. The routes that move a camera
