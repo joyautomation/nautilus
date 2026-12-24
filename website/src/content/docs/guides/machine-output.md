@@ -296,7 +296,9 @@ What a controller that stays up adds:
   output reads `notConnected` for every kind, where some real drivers report on inputs only. An
   input reads its `init:` (or zero) for every kind, where a plain run stops the scan with a
   fault for one that a `plcnext` or `optommp` driver has not delivered. A connection tag that the
-  manifest gives a name not ending in `__Online` reads its `init:` too. `memory`, `runtime` and
+  manifest gives a name not ending in `__Online` reads its `init:` too, and any input whose name
+  ends in `__Outages`, `__WatchdogTrips`, `__LastPollMs` or `__LastBirthMs` counts as the driver's
+  own counter and reads 0. `memory`, `runtime` and
   `replay` drivers run as they are.
 - **What is read outside `DIR` is yours or naut's own**: the state directory, the
   certificate and key of `NAUTILUS_TLS_CERT` and `NAUTILUS_TLS_KEY`, and the HMI

@@ -573,7 +573,9 @@ var simOwn = map[string]any{
 func (p *Project) SimDriversOffline() error {
 	d := &simOffline{own: nio.Values{}, q: map[string]nio.Quality{}}
 	running := map[string]bool{}
-	var sim *simulated // the one that stands in for them all (oneSimulated)
+	// The first one stands in for them all: oneSimulated and simulateDrivers
+	// give it every input that no other driver has, so its inputs are all there are.
+	var sim *simulated
 	for _, n := range p.drivers {
 		if s, ok := n.Driver.(*simulated); ok {
 			if sim == nil {
