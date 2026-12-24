@@ -572,8 +572,8 @@ type gateState struct {
 	epoch uint64         // the last fencing token led under (only rises)
 	end   quorum.Instant // the lease end, on this node's clock (0: none)
 	open  bool           // healthy, not released, and leading when published
-	// stream is open without the scans' health: a slow scan of this
-	// controller's own does not shut it (StreamGate).
+	// stream is open without the scans' health: a scan of this controller's
+	// own that is slow, starved or stopped does not shut it (StreamGate).
 	stream bool
 	// opened is when the gate first opened in openedIn, a term: on Go's
 	// monotonic clock, not this node's (which runs on through a suspend),
@@ -874,7 +874,7 @@ func (e *Elector) HoldsLease() bool { return e.now() < e.gate.Load().end }
 
 // StreamGate reports whether this controller may send its state images in
 // term, and take its standby's acknowledgements of them: it leads in term
-// with the fence margin left, and nothing but its own slow scans shuts its
+// with the fence margin left, and nothing but its scans' health shuts its
 // write gate. A scan past its limit shuts that gate until after the scan
 // has ended, and a scan's end is when its state is copied: a stream that
 // went by the write gate would send none (#2141). A controller that

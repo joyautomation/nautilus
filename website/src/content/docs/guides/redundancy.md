@@ -545,13 +545,24 @@ your process than a cold start; 0 makes every takeover cold.
 
 **What a takeover can lose.** A setpoint the leader accepted in the last
 stream interval before it crashed (about 100 ms) never reached the
-standby. **Slow scans widen that to one scan:** the leader copies its state
-at the end of a scan, so a setpoint accepted while a scan runs reaches the
-standby about 100 ms after that scan ends. With scans of 0.7 s, a crash can
-undo a setpoint accepted up to about 0.8 s before it. **With scans longer
-than the lease, do not count on any write:** the lead moves before the scan
-ends, so a setpoint the controller accepted may go back to an older value.
-The alarm `nautilus.pair-lead-moving` says so ([Scan time and the
+standby. **Slow scans widen that to as much as three scans**, the pauses
+between them included. The leader copies its state at the end of a scan, and
+the copy goes out late when the next scan starts at once or the project has
+more than one task. Measured on a pair with a 1 s lease, the longest
+time from an accepted setpoint until the standby had it:
+
+| Tasks | The slow task's scans | Longest |
+|---|---|---|
+| One | 0.7 s, then a pause of 0.2 s | 0.7 s |
+| The same, and a 50 ms task | 0.7 s, then a pause of 0.2 s | 1.3 s |
+| The same, and a 1 s task | 0.7 s, then a pause of 0.2 s | 2.3 s |
+| One | 0.4 s, one straight after another | 1.2 s |
+
+A crash can undo a setpoint accepted within that time before it.
+
+**With scans longer than the lease, do not count on any write:** the lead
+moves before the scan ends, so a setpoint the controller accepted may go
+back to an older value. The alarm `nautilus.pair-lead-moving` says so ([Scan time and the
 lease](#scan-time-and-the-lease)). When the leader is cut off rather than killed, it keeps
 scanning, and accepting writes, until its lease ends, so up to a lease
 of writes is lost on an isolation. Counts go the same way: a hot

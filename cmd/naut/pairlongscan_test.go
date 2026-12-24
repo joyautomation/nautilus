@@ -223,10 +223,13 @@ func TestPairAShutWriteGatePassesOnlyTheStateStream(t *testing.T) {
 
 // A leader whose lease ends in the middle of a scan sends no image of that
 // scan's end and takes no acknowledgement. The standby refuses such a late
-// image by itself, whatever the old leader does: while it sees no live
-// lease, and later as an image of an older term (#2141).
-// stream_sends_unled turns the first part red, stream_old_term_applied the
-// second.
+// image too while it sees no live lease, and once it has seen an image of a
+// later term (#2141). Between the two, with the same peer elected again and
+// no image of the new term seen yet, only the sender's own term check
+// (StreamGate) keeps the old term's image out. For a standby that has led
+// itself, see TestImageTermBoundAcrossADeposedLeader in quorum.
+// stream_sends_unled turns the sender's part red, stream_old_term_applied
+// the refusal with no live lease.
 func TestPairALateImageOfAnEndedLeaseIsNotTaken(t *testing.T) {
 	r, ds := newHeldRig(t)
 	lead := r.leader()

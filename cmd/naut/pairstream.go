@@ -413,8 +413,8 @@ func (s *pairStream) leads(term uint64) bool {
 }
 
 // streams reports whether this controller may send an image of term now,
-// or take an acknowledgement of one: it leads in term, though a slow scan
-// of its own may have shut its write gate (node.Elector.StreamGate, #2141),
+// or take an acknowledgement of one: it leads in term, though its scans'
+// health may have shut its write gate (node.Elector.StreamGate, #2141),
 // and its runtime took over in term. The runtime stands down while that
 // gate is shut and resumes in the same term, with no takeover: its state
 // is still that leadership's, so only the term it took over in is asked.

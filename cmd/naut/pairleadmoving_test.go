@@ -173,6 +173,9 @@ func TestPairLeadMovingPagesFromEach(t *testing.T) {
 				t.Errorf("%s's alarm reads %q, want it to say %q", n, rec.Name, want)
 			}
 		}
+		if !r.hasWarning(n, "A write made now may be undone, even one that was accepted.") {
+			t.Errorf("%s's /api/cluster warnings do not say that a write may be undone: %q", n, r.nodes[n].m.q.Status().Warnings)
+		}
 		if !r.hasWarning(n, rec.Name) {
 			t.Errorf("%s's /api/cluster warnings do not say what its alarm says: %q", n, r.nodes[n].m.q.Status().Warnings)
 		}
