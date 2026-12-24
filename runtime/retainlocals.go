@@ -114,20 +114,46 @@ func (p *Program) RestoreLocals(vals map[string]any) []error {
 	return errs
 }
 
+// dropNulls is a saved value without the null members of its mappings, at
+// any depth. A REAL member that was NaN when it was saved is a null, and as
+// a value it would fit nothing and cost the whole struct its saved values;
+// left out, only that member keeps what it has. A list keeps its null
+// elements, which ir.SetFieldTyped skips the same way. raw is not changed.
+func dropNulls(raw any) any {
+	switch x := raw.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, v := range x {
+			if v != nil {
+				out[k] = dropNulls(v)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, v := range x {
+			out[i] = dropNulls(v)
+		}
+		return out
+	}
+	return raw
+}
+
 // restoreLocal assigns raw onto cur, an FB instance variable by variable,
 // anything else through ir.SetFieldTyped (each leaf coerced to the kind it
 // has, so a DINT stays a DINT and an enumeration comes back named). It
 // returns the value to keep: a variable that fits takes its retained value,
 // one that does not keeps cur and is reported, so one bad member of an FB
 // does not cost the others theirs. A REAL kept as null was NaN (JSON has
-// none) and comes back NaN.
+// none) and comes back NaN; inside a struct or an array it keeps its
+// initial value (dropNulls).
 func restoreLocal(cur ir.Value, t *ir.Type, raw any, what string) (ir.Value, []error) {
 	if cur.Kind != ir.TypeFB {
 		if raw == nil && cur.Kind == ir.TypeReal {
 			cur.F = math.NaN()
 			return cur, nil
 		}
-		nv, err := ir.SetFieldTyped(cur, t, nil, raw, "retained "+what)
+		nv, err := ir.SetFieldTyped(cur, t, nil, dropNulls(raw), "retained "+what)
 		if err != nil {
 			return cur, []error{&refusedValue{name: what, typ: t, saved: raw, keeps: cur, err: err}}
 		}

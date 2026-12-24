@@ -58,7 +58,7 @@ func (r *Runtime) restoreTag(name string, v any) *refusedValue {
 	if t != nil && t.Kind != cur.Kind {
 		base = ir.Zero(t) // a Go write gave the tag another kind meanwhile
 	}
-	nv, err := ir.SetFieldTyped(base, t, nil, v, "tag "+name)
+	nv, err := ir.SetFieldTyped(base, t, nil, dropNulls(v), "tag "+name)
 	if err != nil {
 		return &refusedValue{name: name, typ: t, saved: v, keeps: cur, err: err}
 	}

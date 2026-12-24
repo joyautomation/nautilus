@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -135,6 +136,72 @@ func TestRetainedNullIsQuiet(t *testing.T) {
 		if got, _ := rt.Tags().ReadGlobal("S"); got.Kind != seed.Kind || plain(got) != plain(seed) || rt.Stats().RetainErrors != 0 || log.Len() != 0 {
 			t.Errorf("%s: %v (want %v), %d errors, log %q", typ, plain(got), plain(seed), rt.Stats().RetainErrors, log)
 		}
+	}
+}
+
+// A struct saved with a NaN member gets its other members back: only the
+// null one keeps its initial value, at any depth, in a tag and in a local.
+// Saved by the runtime itself, so the test holds the form a save gives it.
+func TestRetainedStructWithANaNMember(t *testing.T) {
+	const typ = "ARRAY[1..2] OF Rec"
+	store := &fakeStore{}
+	start := func() *Runtime {
+		t.Helper()
+		rt, err := New(Options{
+			Libraries: []string{"TYPE Pt : STRUCT X : REAL := 1.5; Y : REAL; END_STRUCT;\n" +
+				"Rec : STRUCT A : REAL := 2.5; N : DINT; P : Pt; L : ARRAY[0..1] OF REAL; END_STRUCT; END_TYPE\n"},
+			Program: "PROGRAM P\nVAR_EXTERNAL R : Rec; Rs : " + typ + "; END_VAR\nVAR RETAIN K : Rec; END_VAR\nEND_PROGRAM\n",
+			Tags:    []TagDef{Typed("R", RoleSetpoint, "Rec"), Typed("Rs", RoleSetpoint, typ)},
+			Retain:  store,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rt
+	}
+	rt := start()
+	logTo(rt)
+	rt.Scan()
+	nan := math.NaN()
+	pt := map[string]any{"X": nan, "Y": 4.0}
+	rec := map[string]any{"A": nan, "N": int64(7), "P": pt, "L": []any{nan, 6.0}}
+	for path, v := range map[string]any{"R": rec, "Rs[2]": rec} {
+		if err := rt.Tags().SetPath(path, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, _ := rt.Tags().ReadGlobal("R")
+	for i, s := range rt.prog.prog.Slots {
+		if ir.SameName(s.Name, "K") {
+			rt.prog.frame.Slots[i] = ir.CloneValue(r)
+		}
+	}
+	save(t, rt)
+	raw, err := json.Marshal(store.state) // through JSON, as a store keeps it
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(raw), `"A":null`); n != 3 {
+		t.Fatalf("%d saved nulls for A, want 3 (R, Rs[2], K): %s", n, raw)
+	}
+	store.state = retain.State{}
+	if err := json.Unmarshal(raw, &store.state); err != nil {
+		t.Fatal(err)
+	}
+
+	rt = start()
+	log := logTo(rt)
+	rt.Scan()
+	const want = `{"A":2.5,"L":[0,6],"N":7,"P":{"X":1.5,"Y":4}}`
+	r, _ = rt.Tags().ReadGlobal("R")
+	rs, _ := rt.Tags().ReadGlobal("Rs")
+	for what, v := range map[string]any{"R": plain(r), "Rs[2]": plain(rs.Arr[1]), "K": rt.prog.RetainedLocals()["K"]} {
+		if b, _ := json.Marshal(v); string(b) != want {
+			t.Errorf("%s = %s, want %s", what, b, want)
+		}
+	}
+	if rt.Stats().RetainErrors != 0 || log.Len() != 0 {
+		t.Errorf("%d errors (%s), log %q; a NaN is no error", rt.Stats().RetainErrors, rt.Stats().LastRetainError, log)
 	}
 }
 

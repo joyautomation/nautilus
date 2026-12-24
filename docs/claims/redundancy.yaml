@@ -788,3 +788,11 @@ claims:
       - go ./runtime TestRetypedSetpointsAcrossVersions
       - go ./runtime TestPairTakeoverWithARefusedTagKeepsTheAlarms
       - go ./runtime TestRetainedNullIsQuiet
+
+  - id: RED-050
+    claim: >-
+      A struct or array saved with a NaN in it gets its other values back;
+      only the member or element that was NaN starts from its initial value.
+    source: "#retained-state"
+    tests:
+      - go ./runtime TestRetainedStructWithANaNMember

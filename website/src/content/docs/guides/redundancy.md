@@ -80,8 +80,9 @@ retain:
   for a tag, so a change between types that share a value goes unnoticed:
   a `REAL` saved as 12 is a valid `DINT`.
 - **Not a number:** a `VAR RETAIN` `REAL` saved as NaN comes back NaN; a
-  tag saved as NaN starts from its `init:`. A struct saved with a NaN
-  member does not fit, so the whole struct starts from its initial values.
+  tag saved as NaN starts from its `init:`. Inside a struct or an
+  array, only the member or element that was NaN starts from its initial
+  value.
 - **When:** every 2 seconds, only when something changed, and only by the
   leader. An orderly stop (Ctrl+C, or SIGTERM from systemd or Kubernetes)
   saves once more after the last scan, so what was written before the stop
