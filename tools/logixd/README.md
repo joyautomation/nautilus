@@ -213,8 +213,13 @@ asked for, not a failure to answer. The verdict is `data.usable`.
 
 ### Reading a failed probe
 
-A **missing FactoryTalk activation shows up as a bare `TimeoutException`**,
-not as a licence error. Check, in this order:
+**`No valid license`** from `create-project` means the licence is missing or
+has expired: `usable` is false and `licence` holds the SDK's words
+(`Licence.cs`). Any other `create-project` failure is informational, because
+that call also times out now and then on a machine that works.
+
+A **missing FactoryTalk activation can also show up as a bare
+`TimeoutException`**, not as a licence error. Check, in this order:
 
 ```powershell
 FTACmdUtility listAvailable          # no activations at all?

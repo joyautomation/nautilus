@@ -1030,6 +1030,7 @@ static class Probes
     var typesOk = false;
     string? firstType = null;
     var typeCount = 0;
+    string? licence = null; // the SDK's words when it refused for want of a licence
     try
     {
         if (rev == 0) throw new InvalidOperationException("no installed Logix Designer version to test with");
@@ -1047,6 +1048,7 @@ static class Probes
     catch (Exception ex)
     {
         typesDetail = Describe(ex);
+        licence ??= Licence.Refusal(ex);
     }
     gates.Add(new { name = "live-sdk-call", ok = typesOk, detail = typesDetail });
 
@@ -1073,6 +1075,7 @@ static class Probes
         catch (Exception ex)
         {
             liveDetail = Describe(ex);
+            licence ??= Licence.Refusal(ex);
         }
         finally
         {
@@ -1083,13 +1086,17 @@ static class Probes
     {
         liveDetail = "skipped — the SDK did not answer the query above";
     }
-    // Informational, and deliberately NOT part of the verdict. On the
+    // Part of the verdict only when the SDK refused it for want of a licence
+    // (#2154): then every open, create and upload a deploy needs fails too.
+    // Any other failure here is informational, deliberately. On the
     // reference host CreateNewProject fails intermittently — including in
     // the SDK's own shipped example, on a freshly restarted service, while
     // OpenLogixProject + SaveAs succeed either side of it. Gating "is the
     // SDK usable" on the flakiest call in the API would make the probe lie
     // about a machine that can do real work.
-    gates.Add(new { name = "create-project", ok = liveOk, informational = true, detail = liveDetail });
+    gates.Add(new { name = "create-project", ok = liveOk, informational = licence is null, detail = liveDetail });
+
+    var usable = typesOk && licence is null;
 
     // Attach the remedy for anything that failed, so the answer to "now
     // what?" travels with the result instead of living in a guide.
@@ -1098,17 +1105,19 @@ static class Probes
         var j = JsonSerializer.SerializeToNode(g)!.AsObject();
         var name = j["name"]?.GetValue<string>();
         var ok = j["ok"]?.GetValue<bool>() ?? false;
-        if (!ok && name is not null && Remedies.TryGetValue(name, out var r)) j["remedy"] = r;
+        if (!ok && licence is not null && name is ("live-sdk-call" or "create-project")) j["remedy"] = Licence.Remedy;
+        else if (!ok && name is not null && Remedies.TryGetValue(name, out var r)) j["remedy"] = r;
         return (object)j;
     }).ToList();
 
-    return (typesOk, (object)new
+    return (usable, (object)new
     {
-            usable = typesOk,
+            usable,
+            licence,
             revisionTested = rev,
             installedRevisions = installed,
             gates = annotated,
-            hint = typesOk ? null :
+            hint = usable ? null : licence is not null ? Licence.Remedy :
                 "Read the live-* details above before assuming a licence problem. MEASURED on this " +
                 "codebase's reference host: the SDK requests the FlexNet feature LDSDK.EXE, is refused " +
                 "(\"No such feature exists\"), and opens and saves projects anyway — so a denial in " +
