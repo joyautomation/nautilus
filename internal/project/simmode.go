@@ -601,12 +601,16 @@ func (p *Project) SimDriversOffline() error {
 		return nil
 	}
 	d.in = sim.inputs
-	// A key of an instance's member is in these lists too, beside others. The
-	// runtime itself says that nothing has arrived for one, and one that ends
-	// in __Online is the device's, not a companion.
-	member := func(name string) bool { return strings.Contains(name, ".") }
+	// The keys of the instances' members are in these lists too, beside others.
+	// The runtime itself says that nothing has arrived for one, and one that
+	// ends in __Online is the device's, not a companion.
+	member := map[string]bool{}
+	in, out := p.wired.DriverKeys()
+	for _, key := range slices.Concat(in, out) {
+		member[key] = true
+	}
 	for _, name := range d.in {
-		if member(name) {
+		if member[name] {
 			continue
 		}
 		if running[name] {
@@ -621,7 +625,7 @@ func (p *Project) SimDriversOffline() error {
 		for _, c := range multi.Children() {
 			if b, ok := c.Driver.(*simulatedBeside); ok {
 				for _, name := range b.outputs {
-					if !member(name) {
+					if !member[name] {
 						d.q[name] = nio.NotConnected
 					}
 				}

@@ -145,6 +145,14 @@ func TestSimInstancesBesideADriverThatRuns(t *testing.T) {
 instances: [{ name: T1, type: Tank }]
 `, "T1.SP[2] := 7;", "T1.SP[2]"},
 		"a fill": {plc, logixWiring, "", ""},
+		"a member both ways inside a fill": {plc, `wirings:
+  - type: Wrapped
+    sources: { plc: { driver: line-plc } }
+    fill: { from: plc, member: Plc, tag: M2Tag }
+    members:
+      Plc.SpeedSP: { both: plc }
+instances: [{ name: W2, type: Wrapped }]
+`, "", ""},
 		"a struct both ways": {plc, `wirings:
   - type: Wrapped
     sources: { plc: { driver: line-plc } }
@@ -211,9 +219,13 @@ func TestSimDriversOffline(t *testing.T) {
 drivers:
   - {type: eip, name: plc, host: 192.0.2.77}
   - {type: siemens, name: cpu, host: 192.0.2.77}
+  - {type: eip, name: line.plc, host: 192.0.2.77}
   - {type: runtime, name: health, tags: [{name: Faulting, task: main, status: faulting}]}
 ` + simTags + `  - {name: cpu__Run, role: input, type: BOOL}
   - {name: Other__Run, role: input, type: BOOL}
+  - {name: line.plc__Online, role: input, type: BOOL, init: true}
+  - {name: Area.Level, role: input, type: REAL, init: 1.0}
+  - {name: Area.Pump, role: output, init: false}
   - {name: Faulting, role: input, type: BOOL}
 `
 	for name, c := range map[string]struct {
@@ -223,9 +235,9 @@ drivers:
 		replaced      string
 		online        bool
 	}{
-		"online": {field, false, "", "", "drivers cpu siemens=simulated\ndrivers plc eip=simulated", true},
-		"offline": {field, true, "Level=notConnected Other__Run=notConnected Pump=notConnected",
-			"ethernet-ip plc offline, siemens cpu offline", "drivers cpu siemens=offline\ndrivers plc eip=offline", false},
+		"online": {field, false, "", "", "drivers cpu siemens=simulated\ndrivers line.plc eip=simulated\ndrivers plc eip=simulated", true},
+		"offline": {field, true, "Area.Level=notConnected Area.Pump=notConnected Level=notConnected Other__Run=notConnected Pump=notConnected",
+			"ethernet-ip plc offline, siemens cpu offline, ethernet-ip line.plc offline", "drivers cpu siemens=offline\ndrivers line.plc eip=offline\ndrivers plc eip=offline", false},
 		"nothing to turn over": {"tasks: [{program: p.st}]\ndriver: {type: memory}\ntags:\n  - {name: Level, role: state, type: REAL, init: 2.5}\n  - {name: Pump, role: output, init: false}\n",
 			true, "", "", "", false},
 	} {
@@ -259,7 +271,7 @@ drivers:
 			if got := strings.Join(q, " "); got != c.quality {
 				t.Errorf("quality %q, want %q", got, c.quality)
 			}
-			for _, tag := range []string{"plc__Online", "cpu__Run"} {
+			for _, tag := range []string{"plc__Online", "cpu__Run", "line.plc__Online"} {
 				if got := rt.Tags().Bool(tag); got != c.online {
 					t.Errorf("%s = %v, want %v", tag, got, c.online)
 				}
