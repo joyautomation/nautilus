@@ -37,6 +37,9 @@ type checkReport struct {
 	Errors   int    `json:"errors"`
 	Warnings int    `json:"warnings"`
 	Infos    int    `json:"infos"`
+	// Complete is false whenever some of what was asked for was not looked
+	// at, so the findings may not be all of them (checkSink.complete).
+	Complete bool   `json:"complete"`
 	Render   string `json:"render"`
 	// RenderReason says why, only while render is "no-browser".
 	RenderReason string `json:"render_reason,omitempty"`
@@ -147,7 +150,32 @@ type checkSink struct {
 	sim     *checkSimOnly // nil without --sim-only
 
 	silenced []checkSilenced
+
+	// What "complete" is worked out from (complete). Each mark says something
+	// was looked at, so a return that sets none leaves it false.
+	swept     bool     // every file was checked and none has an error
+	manifests []string // directories with a manifest in scope
+	crossed   []string // directories whose manifest was cross-checked to the end
+	partial   bool     // a rule set did not run (stopped)
 }
+
+// complete reports whether the check looked at everything it was asked to.
+// It is the only reading of the marks above.
+func (s *checkSink) complete() bool {
+	if !s.swept || s.partial {
+		return false
+	}
+	for _, m := range s.manifests {
+		if !slices.ContainsFunc(s.crossed, func(c string) bool { return filepath.Clean(c) == filepath.Clean(m) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// stopped records that a set of rules could not run, where the check carries
+// on to its end all the same.
+func (s *checkSink) stopped() { s.partial = true }
 
 var chk = &checkSink{}
 
@@ -244,7 +272,7 @@ func dw(file, id, msg string) { emit(Diag{File: file, Sev: sevWarning, ID: id, M
 func de(file, id, msg string) { emit(Diag{File: file, Sev: sevError, ID: id, Msg: msg}) }
 
 func (s *checkSink) report(target string, files int) checkReport {
-	r := checkReport{Schema: checkJSONSchema, Target: target, Files: files, Render: s.render, RenderPages: s.pages, RenderSkipped: s.skipped, Silenced: s.silenced, SimOnly: s.sim, Diagnostics: s.diags}
+	r := checkReport{Schema: checkJSONSchema, Target: target, Files: files, Complete: s.complete(), Render: s.render, RenderPages: s.pages, RenderSkipped: s.skipped, Silenced: s.silenced, SimOnly: s.sim, Diagnostics: s.diags}
 	if r.Render == "" {
 		r.Render = renderNoHMI
 	}

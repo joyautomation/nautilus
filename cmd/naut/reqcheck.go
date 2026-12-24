@@ -47,9 +47,13 @@ func checkRequirements(loc manifestLoc, dir string, proj *project.Project, rt *r
 	raw, err := fs.ReadFile(fsys, proj.Requirements)
 	if err != nil {
 		report([]reqs.Problem{{ID: "REQ001", Msg: fmt.Sprintf("requirements: %s cannot be read: %v", proj.Requirements, err)}})
+		chk.stopped()
 		return errs, warns
 	}
 	f, shape := reqs.Decode(proj.Requirements, raw)
+	if len(shape) > 0 {
+		chk.stopped() // what has the wrong shape was not read
+	}
 	if f == nil {
 		report(shape)
 		return errs, warns

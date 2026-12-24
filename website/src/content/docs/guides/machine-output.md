@@ -33,6 +33,7 @@ Exit 0 when there are no errors, 1 when there is at least one.
   "errors": 1,
   "warnings": 0,
   "infos": 0,
+  "complete": false,
   "render": "no-hmi",
   "render_pages": 0,
   "render_skipped": [],
@@ -57,12 +58,49 @@ Exit 0 when there are no errors, 1 when there is at least one.
 | `severity` | `error`, `warning` or `info`. |
 | `id` | The rule's code, for example `st/compile`; `""` while a site has none. |
 | `fix` | Present only when there is an obvious fix. |
+| `complete` (top level) | Whether the check looked at everything it was asked to, apart from the screens (`render`). With `false`, the diagnostics may not be all of them: fix what is listed and check again. See [What `complete` means](#what-complete-means). |
 | `render` (top level) | What was looked at in a browser. **Only `done` says every screen was loaded** (every page, at desktop and phone size, and nothing failed). A caller that cares about screens requires `done`. The others: `incomplete` (some screens were not loaded: `render_skipped` says which and why; it can be given with no browser used at all, for a prebuilt screen or a nested project, even with `--render=false`; the exit code is not changed by it), `off` (`--render=false`, a screen naut generates whole, or errors stopped the check before the screens), `no-hmi` (no project in scope has a screen), `no-browser` (none on this machine, or it cannot run one: a blank page fails too) or `failed` (a page fails the browser twice, `hmi/render-failed`, a page never finishes loading, its address opens another page, none, or something that is not the screens, such as a path naut's server answers itself (`api/…`, `signin`, `_nautilus`), a page whose address is also a file of the build, such as one in `static/` (`hmi/error`, said with `--render=false` too), or the screen does not build). |
 | `render_reason` (top level) | Present only while `render` is `no-browser`: `not-found` (no Chrome, Chromium or Edge, or `NAUT_BROWSER=none`), `listen` (naut could not listen on loopback: a fault of the machine, not a missing browser) or `browser-failed` (a browser was found and could not be used, or `NAUT_RENDER_TIMEOUT` or `NAUT_BROWSER_START_TIMEOUT` is not a duration). Over several projects, the first one. |
 | `render_pages` (top level) | How many screen pages the browser opened: loaded at desktop and phone size, at the address that opens them, summed over the projects checked. A page that throws counts; a skipped one, one that never finished loading, failed the browser or opened another page does not. `0` when nothing was rendered. |
 | `render_skipped` (top level) | The screens not looked at, each `{"page", "reason"}`; `[]` when none. Reasons: `budget` (the time for the whole render ran out: 3 minutes, or `NAUT_RENDER_TIMEOUT`), `route-parameter` (a route like `/[id]`: no one URL to open), `prebuilt` (`server.hmi` names a finished build, or one sits in `.naut/hmi`: naut serves it but does not open it) and `nested-project` (a project in a subdirectory with a screen, named by its path as you gave it to `naut check`, for example `plant` or `sub/plant`: naut checks the project in the directory it is given). A caller may accept a reason it knows, such as `route-parameter` alone. |
 | `silenced` (top level) | What `check: disable:` kept out of `diagnostics` on a screen that was looked at, each `{"id", "page"}`; `[]` when none. Today: `hmi/render-blocked`, a page whose request to another origin was refused. A gate that must tell a clean page from a silenced one requires `[]`. |
 | `sim_only` (top level) | Present only with [`--sim-only`](#checking-a-project-you-do-not-trust). `replaced` is everything that does something else than the project says. |
+
+### What `complete` means
+
+`complete` is `true` only when the check got to the end of everything it was
+asked to look at. It says nothing about whether there are errors: a project
+with a tag the manifest does not declare is checked to the end, and is
+`"errors": 1, "complete": true`.
+
+It is `false` when:
+
+- a file has an error of its own (it does not parse or compile, a library it
+  uses is broken, a `--target` writer refuses it, a file the manifest names is
+  missing, the virtual devices do not load). The checks across the manifest and
+  the programs (tags, alarms, scenes, screens and the rest) then do not run;
+- the project stops loading or composing (`manifest/load`, `tags/invalid`,
+  `alarms/invalid` and the like);
+- one set of rules cannot run while the others do: the Siemens writer cannot
+  read the project, `target.logix.hardware` or `target.logix.definitions` does
+  not read, or the requirements file does not read or has the wrong shape;
+- there is a manifest in scope that was not cross-checked. `naut check` checks
+  one project: the first directory given that holds a manifest. A second
+  project, named or found below, has its files compiled but not its manifest
+  checked;
+- `--sim-only` refuses the tree before reading it.
+
+Sources under `.git`, `node_modules` and `vendor` that no manifest names are not
+part of what is asked: `naut check` does not walk them.
+
+A directory with no sources and no manifest is `true`: there was nothing to
+look at. Naming files (`naut check main.st`) asks about those files only, so
+`complete` can be `true` without any manifest check: name the project's
+directory for a verdict on the project.
+
+Screens are not part of it. `render` says what was looked at in a browser, and
+`sim_only` what `--sim-only` replaced, so a caller that wants the screens too
+requires `"complete": true` and `"render": "done"`.
 
 ### What `naut check` runs
 

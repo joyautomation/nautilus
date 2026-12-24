@@ -395,6 +395,7 @@ func definitionOf(it diff.Item) (name string, logic bool) {
 func logixDefinitionDiags(dir string, loc manifestLoc, m *project.Manifest) []Diag {
 	defs, err := projectDefinitions(dir, m)
 	if err != nil {
+		chk.stopped() // the definitions' warnings need them
 		return []Diag{{File: loc.file, Sev: sevError, Implicit: true, Prefix: "logix target: ", ID: writer.DefinitionsRule, Msg: err.Error(), ShowID: true}}
 	}
 	if defs == nil {
