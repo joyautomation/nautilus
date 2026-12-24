@@ -127,8 +127,59 @@ commit.
 
 ## What activation cannot do
 
-Time travel covers **logic only**. The cold plane (tasks, tags, drivers,
-retain and redundancy wiring) is left as the running manifest booted it. A commit that changed topology (added a task, renamed one) is refused
-with a `409` naming the difference: deploy that commit's image instead.
+Time travel covers **logic only**: the task programs, and the libraries
+(the `.st`, `.ld` and `.fbd` files in the project root and under `lib/`).
+Everything else (the manifest with its tasks, scan rates and server
+settings, tag files, alarms, drivers, devices, wiring, the I/O list, the
+plant, mimics and scenes, the HMI) is left as the running manifest booted
+it. So a commit that changes any other file is **refused whole**, with a
+`409` that names each file (`activate/not-logic`): applied, its programs
+would run against tags, alarms and drivers it does not expect. Deploy that
+commit's image instead. Docs (`*.md`) are passed over, and so are the
+files naut writes in a project itself, where the manifest puts them: the
+retained values (`retain.file`, and the `.tmp` file a save writes first),
+the audit journal's files in `audit.path`, and the OPC UA certificate
+stores (`opcua.pki`, a client driver's `pki-dir`) unless git tracks them.
+`naut run` resolves those paths against its working directory, so they
+count only where they fall inside the project. A file with such a name
+anywhere else is the project's, and is compared, and so is any file git
+tracks, wherever it is.
+
+The comparison is with what the controller **booted from**: for a built
+controller, the commit it was built from; under `naut run`, the checkout as
+it was at start (the files git tracks, and untracked ones it does not
+ignore). Editing the working tree afterwards changes nothing. When the
+commit HEAD was at is not in the history (a merge, or a commit that only
+changed another directory of the repository), the newest commit that
+changed the project stands in for it: it holds the project as HEAD does. A
+controller built from a tree with uncommitted changes is compared with its
+archive's own files. What the build leaves out (suites, the requirements,
+the virtual devices, `vendor/`) is compared as the commit has it, and a
+file deleted before the build did not boot, so a commit that has it
+refuses. Files of a built HMI (the `server.hmi` directory) that the
+controller booted with, that git did not track and that no commit holds,
+do not count.
+
+A library's file-level `VAR_GLOBAL` block is a tag declaration inside a
+logic file: the controller makes those tags when it loads. So a commit
+that adds such a global, drops one, or changes its type or `RETAIN` is
+refused too, naming the library file. Moving a global to another library
+file, a `VAR_GLOBAL CONSTANT`, and any other edit of the file activate.
+
+Also refused:
+
+- **While a live I/O change is in effect** (`activate/io-live`): a device
+  or driver applied over [`/api/io`](/guides/http-api/#live-io-configuration),
+  or kept from before a restart, so what runs is no commit's I/O. Revert it,
+  or deploy.
+- **A commit whose tasks differ** (`activate/topology`): it adds, renames or
+  drops a task.
+- **A program that reads a tag that does not exist** (`422`): a name it
+  reads before writing it that the store holds no value for and no other
+  program writes, whether or not a tag file declares it (an output with no
+  type and no `init:` holds none). Only a driver's input is let through, as
+  the driver delivers it. It would fault every scan with `undefined tag`. A
+  hand edit (`PUT /api/program`) is refused the same way.
+
 That's the same two-plane rule online edits follow — logic changes live,
 infrastructure ships through [CD](/guides/deployment/).

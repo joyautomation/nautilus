@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/joyautomation/nautilus/internal/stproject"
+	"github.com/joyautomation/nautilus/lang/ir"
+	"github.com/joyautomation/nautilus/lang/st"
 	"github.com/joyautomation/nautilus/runtime"
 )
 
@@ -60,6 +62,67 @@ func Sources(fsys fs.FS, name string) (map[string]string, error) {
 			}
 		}
 		out[taskName] = compose(string(src))
+	}
+	return out, nil
+}
+
+// LogicFiles is the set of the project's files that are logic, which an
+// activation may swap (Sources composes them): every task's program file
+// and every library (the .st, .ld and .fbd files in the root and under
+// lib/), by project-relative path. Any other file, an activation compares
+// and refuses if it changed.
+func LogicFiles(fsys fs.FS, name string) (map[string]bool, error) {
+	m, err := ReadManifest(fsys, name)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, t := range m.Tasks {
+		if t.Program != "" {
+			out[path.Clean(t.Program)] = true
+		}
+	}
+	st, graphical, err := stproject.LibraryPaths(fsys)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range append(st, graphical...) {
+		out[p] = true
+	}
+	return out, nil
+}
+
+// FileGlobal is a tag a library's file-level VAR_GLOBAL block declares:
+// the file it is in and its declaration (type, RETAIN).
+type FileGlobal struct {
+	File string
+	Decl string
+}
+
+// FileGlobals is every tag the project's libraries declare in file-level
+// VAR_GLOBAL blocks, by name key: what Load makes of them (gvlTags). A
+// constant is none: it is no tag.
+func FileGlobals(fsys fs.FS) (map[string]FileGlobal, error) {
+	libs, err := stproject.Libraries(fsys, nil)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]FileGlobal{}
+	for _, l := range libs {
+		prog, err := st.Parse(l.ST)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", l.Path, err)
+		}
+		for _, g := range st.FileGlobals(prog) {
+			if g.Constant {
+				continue
+			}
+			decl := strings.ToUpper(strings.Join(strings.Fields(g.Datatype), " "))
+			if g.Retain {
+				decl += " RETAIN"
+			}
+			out[ir.NameKey(g.Name)] = FileGlobal{File: l.Path, Decl: decl}
+		}
 	}
 	return out, nil
 }

@@ -280,6 +280,17 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		return 1
 	}
 	simProject(proj, os.Stderr)
+	// What it booted from, for program activation: an archive never
+	// changes, a checkout is read now, before anyone edits it.
+	var boot *bootTree
+	var bootHead string
+	switch {
+	case project.SimOnly():
+	case dir == "":
+		boot = &bootTree{manifest: manifest, archive: fsys}
+	default:
+		boot, bootHead, _ = checkoutBootTree(fsys, dir, manifest)
+	}
 	// HTTPS (#708, server.tls): the certificate, re-read on renewal. Loaded
 	// first, so a bad one refuses the start before the pair or the I/O.
 	addr := proj.Addr
@@ -697,15 +708,17 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	// Program provenance: a built binary decodes the history its archive
 	// carries; a checkout captures live from git. Lazy (first request pays,
 	// not startup) and nil-safe — no repo just means an empty history.
-	hist := loadHistory(fsys, dir)
+	ph := historySource(fsys, dir, bootHead)
+	hist := ph.get
 	sopts.History = hist
-	sopts.SourcesAt = func(sha string) (map[string]string, error) {
-		snap, ok := vcs.SnapshotFS(hist(), sha)
-		if !ok {
-			return nil, fmt.Errorf("no file snapshot captured for %s", sha)
-		}
-		return project.Sources(snap, manifest)
+	if ph.refresh != nil {
+		sopts.RefreshHistory = ph.refresh
 	}
+	var ioDiffers func() int
+	if ioc != nil {
+		ioDiffers = func() int { return len(ioc.Differs()) }
+	}
+	sopts.SourcesAt = activateSources(hist, boot, manifest, ioDiffers)
 	// Live I/O configuration (#706): a changed device or driver staged,
 	// validated and applied over /api/io while the scan runs, and what runs
 	// against the manifest on every frame.
@@ -1406,33 +1419,30 @@ const historyMarker = ".history"
 
 // loadHistory resolves where this controller's program history comes from:
 // the archive entry a `naut build` embedded, or a live git capture of
-// the checkout `naut run` was pointed at. The work happens once, on
-// first use — GET /api/program/history triggers it, startup never waits.
-//
-// In sim-only there is none: git is not run, and a file with the archive's
-// name in the project is the project's word about itself.
+// the checkout `naut run` was pointed at. The work happens on first use —
+// GET /api/program/history triggers it, startup never waits.
 func loadHistory(fsys fs.FS, dir string) func() *server.ProgramHistory {
+	return historySource(fsys, dir, "").get
+}
+
+// historySource is loadHistory's history with its refresh (nil when there
+// is nothing to read again). In sim-only there is none: git is not run,
+// and a file with the archive's name in the project is the project's word
+// about itself.
+func historySource(fsys fs.FS, dir, bootHead string) (s struct {
+	get     func() *server.ProgramHistory
+	refresh func()
+}) {
 	if project.SimOnly() {
-		return func() *server.ProgramHistory { return nil }
+		s.get = func() *server.ProgramHistory { return nil }
+		return s
 	}
-	return sync.OnceValue(func() *server.ProgramHistory {
-		if raw, err := fs.ReadFile(fsys, historyMarker); err == nil {
-			var h server.ProgramHistory
-			if json.Unmarshal(raw, &h) == nil {
-				return &h
-			}
-			return nil
-		}
-		if dir == "" {
-			return nil
-		}
-		h, err := vcs.Capture(dir, vcs.DefaultDepth)
-		if err != nil {
-			fprintln(os.Stderr, "program history:", err, "(continuing without it)")
-			return nil
-		}
-		return h // nil when dir isn't a git checkout — an empty history
-	})
+	p := newProgHistory(fsys, dir, bootHead)
+	s.get = p.get
+	if dir != "" {
+		s.refresh = p.refresh
+	}
+	return s
 }
 
 // manifestFlagUsage documents -m on every command that loads a project.
@@ -1905,6 +1915,32 @@ func pruneAuditWith(ctx context.Context, j *audit.FileJournal, gate func(context
 // same reason: neither is a project source.
 var embedSkipDirs = map[string]bool{".git": true, "node_modules": true, "vendor": true}
 
+// buildLeavesOut reports whether `naut build` leaves the project file at
+// rel (slash-separated, relative to the project) out of a controller, by
+// its path alone: a dot path, a file under a directory it skips, an
+// acceptance suite (tests gate the deploy, they do not ride along), a
+// vendored profile's simulator (the profile itself ships), the audit
+// journal (this machine's record), or one of fixtures (the virtual devices
+// and the requirements, as project paths; the build itself goes by their
+// absolute paths). The build also leaves out by content: a certificate
+// store, a private key, a link to one.
+func buildLeavesOut(rel string, fixtures map[string]bool) bool {
+	if strings.HasPrefix(rel, ".") || strings.HasSuffix(rel, acceptance.SuffixTest) || fixtures[rel] {
+		return true
+	}
+	segs := strings.Split(rel, "/")
+	for _, seg := range segs[:len(segs)-1] {
+		if embedSkipDirs[seg] {
+			return true
+		}
+	}
+	if strings.HasPrefix(rel, devprofile.ProjectDir+"/") && path.Ext(rel) != ".yaml" {
+		return true
+	}
+	base := segs[len(segs)-1]
+	return audit.IsJournalFile(base) || base == audit.LockName
+}
+
 // isPKIStore reports whether dir is an OPC UA certificate store (it holds
 // own/private, where the server's private key lives): `naut run` from the
 // project directory makes ./pki there by default, and a key must never ride
@@ -2040,24 +2076,14 @@ func emitBinary(self, dir, out, manifest string, history []byte, hmi map[string]
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		// Ship the sources, not the artifacts: skip dotdirs, prior builds,
-		// and the acceptance suites — tests gate the deploy, they do not
-		// ride along on the controller.
-		if strings.HasPrefix(rel, ".") || rel == out || rel == filepath.Base(out) ||
-			strings.HasSuffix(rel, acceptance.SuffixTest) {
+		// Ship the sources, not the artifacts: prior builds are no source.
+		if rel == out || rel == filepath.Base(out) {
 			return nil
 		}
 		if abs, err := filepath.Abs(p); err == nil && fixtures[abs] {
 			return nil
 		}
-		// A vendored profile ships (the project loads its devices from it);
-		// the simulator beside it is a test fixture and does not.
-		if strings.HasPrefix(rel, devprofile.ProjectDir+"/") && path.Ext(rel) != ".yaml" {
-			return nil
-		}
-		// The audit journal `naut run` keeps (./audit by default) is this
-		// machine's record, never part of the program.
-		if audit.IsJournalFile(d.Name()) || d.Name() == audit.LockName {
+		if buildLeavesOut(rel, nil) {
 			return nil
 		}
 		// outside is where a link that leads out of the project goes.

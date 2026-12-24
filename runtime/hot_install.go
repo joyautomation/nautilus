@@ -286,7 +286,7 @@ func (r *Runtime) hotPrecheck(h *HotImage, lead retain.State) string {
 		// A switchover of an earlier leadership may still be marked here
 		// (a hand-back's check runs before the takeover ends it): the
 		// replay itself runs after, so it is no reason to refuse.
-		if _, err := r.swapGroup(replay, false, true); err != nil && !errors.Is(err, ErrSwitching) {
+		if _, err := r.swapGroupAs(replay, false, true, true); err != nil && !errors.Is(err, ErrSwitching) {
 			return "the image's online edits do not go in here together: " + err.Error()
 		}
 	}

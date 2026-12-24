@@ -576,3 +576,29 @@ moved.
 Never reported: line and column numbers, pinned positions and layout,
 comments other than free comments and `@logix` pragmas, spacing, and the
 project's tags and block catalogue.
+
+## POST /api/program/activate refusals
+
+A refused [activation](/guides/program-history/#what-activation-cannot-do)
+answers `409` with one JSON object. `id` is the contract; `error` is for
+people.
+
+```json
+{
+  "error": "commit 747473c changes more than the programs: tags/plant.yaml (changed); activation applies logic only, so deploy that commit instead",
+  "files": [{"path": "tags/plant.yaml", "change": "changed"}],
+  "id": "activate/not-logic",
+  "sha": "747473c656725a3891b80c1f90548f0668d2d4c3",
+  "short": "747473c"
+}
+```
+
+| `id` | When | What to do |
+| --- | --- | --- |
+| `activate/not-logic` | The commit changes a file other than a program or a library, or the tags a library's file-level `VAR_GLOBAL` declares, against what the controller booted from. `files` lists each, sorted by `path`, with `change` one of `added`, `removed`, `changed` | Deploy that commit |
+| `activate/io-live` | A live I/O change is in effect, so what runs is no commit's I/O | Revert the I/O change, or deploy |
+| `activate/topology` | The commit adds, renames or drops a task | Deploy that commit |
+
+`sha` and `short` name the commit. A `"dryRun": true` request is refused
+the same way. A `409` with no `id` is a commit whose sources cannot be
+rebuilt from the captured history.

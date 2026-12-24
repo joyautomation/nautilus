@@ -164,15 +164,15 @@ func TestActivateRejections(t *testing.T) {
 		return map[string]string{"main": oldTestProgram, "totals": "PROGRAM Totals\nEND_PROGRAM"}, nil
 	}
 	w, body := doJSON(t, New(rt, opts).Handler(), "POST", "/api/program/activate", map[string]string{"sha": "bbbb111"})
-	if w.Code != http.StatusConflict || !strings.Contains(body["error"].(string), "topology") {
-		t.Fatalf("extra task: want 409 topology, got %d %v", w.Code, body)
+	if w.Code != http.StatusConflict || !strings.Contains(body["error"].(string), "topology") || body["id"] != ActivateTopology {
+		t.Fatalf("extra task: want 409 activate/topology, got %d %v", w.Code, body)
 	}
 	opts.SourcesAt = func(sha string) (map[string]string, error) {
 		return map[string]string{"other": oldTestProgram}, nil
 	}
-	w, _ = doJSON(t, New(rt, opts).Handler(), "POST", "/api/program/activate", map[string]string{"sha": "bbbb111"})
-	if w.Code != http.StatusConflict {
-		t.Fatalf("missing task: want 409, got %d", w.Code)
+	w, body = doJSON(t, New(rt, opts).Handler(), "POST", "/api/program/activate", map[string]string{"sha": "bbbb111"})
+	if w.Code != http.StatusConflict || body["id"] != ActivateTopology {
+		t.Fatalf("missing task: want 409 activate/topology, got %d %v", w.Code, body)
 	}
 
 	// A commit that no longer compiles is rejected before any swap.
@@ -342,5 +342,58 @@ func TestActivateImplicitTags(t *testing.T) {
 	rt.Scan()
 	if v, _ := rt.Tags().ReadGlobal("Out"); v.F != 12.5 {
 		t.Errorf("Out = %v, want 12.5 from the activated revision", v.F)
+	}
+}
+
+// A commit SourcesAt refuses (it changes more than logic) answers 409 with
+// the refusal's id, its message and its files, a dry run the same, and the
+// running program is untouched.
+func TestActivateRefusal(t *testing.T) {
+	rt := newTestRuntime(t)
+	h := testHistory()
+	refusal := &ActivateRefusal{ID: ActivateNotLogic, Message: "commit bbbb111 changes more than the programs: tags.yaml (changed)",
+		Files: []ActivateChange{{Path: "tags.yaml", Change: "changed"}}}
+	srv := New(rt, Options{
+		OnlineEdits: true,
+		History:     func() *ProgramHistory { return h },
+		SourcesAt: func(sha string) (map[string]string, error) {
+			return nil, fmt.Errorf("wrapped: %w", refusal)
+		},
+	}).Handler()
+	for _, dry := range []bool{true, false} {
+		w, body := doJSON(t, srv, "POST", "/api/program/activate", map[string]any{"sha": "bbbb111", "dryRun": dry})
+		files, _ := body["files"].([]any)
+		if w.Code != http.StatusConflict || body["id"] != ActivateNotLogic || body["short"] != "bbbb111" ||
+			body["error"] != refusal.Message || len(files) != 1 || fmt.Sprint(files[0]) != "map[change:changed path:tags.yaml]" {
+			t.Fatalf("dryRun %v: %d %v, want 409 with the refusal", dry, w.Code, body)
+		}
+	}
+	if rt.Program().Source() != testProgram || rt.Program().Dirty() {
+		t.Fatal("a refused activation must leave the running program untouched")
+	}
+}
+
+// A sha the history does not hold reads the history again, once, and then
+// activates; one it still does not hold is a 404.
+func TestActivateRefreshesHistoryOnAMiss(t *testing.T) {
+	rt := newTestRuntime(t)
+	h := testHistory()
+	later := h.Commits[1]
+	h.Commits = h.Commits[:1]
+	refreshes := 0
+	srv := New(rt, Options{
+		OnlineEdits:    true,
+		History:        func() *ProgramHistory { return h },
+		SourcesAt:      sourcesFromHistory(h),
+		RefreshHistory: func() { refreshes++; h.Commits = append(h.Commits[:1], later) },
+	}).Handler()
+	if w, body := doJSON(t, srv, "POST", "/api/program/activate", map[string]string{"sha": "aaaa111"}); w.Code != http.StatusOK || refreshes != 0 {
+		t.Fatalf("a held sha: %d %v, %d refreshes; want 200 and none", w.Code, body, refreshes)
+	}
+	if w, body := doJSON(t, srv, "POST", "/api/program/activate", map[string]string{"sha": "bbbb111"}); w.Code != http.StatusOK || refreshes != 1 {
+		t.Fatalf("a commit made since the read: %d %v, %d refreshes; want 200 after one", w.Code, body, refreshes)
+	}
+	if w, _ := doJSON(t, srv, "POST", "/api/program/activate", map[string]string{"sha": "eeee111"}); w.Code != http.StatusNotFound || refreshes != 2 {
+		t.Fatalf("an unknown sha: %d, %d refreshes; want 404 after one more", w.Code, refreshes)
 	}
 }
