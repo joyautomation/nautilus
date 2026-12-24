@@ -18,9 +18,10 @@ public static class Licence
         "open, create and upload fails.";
 
     /// <summary>The SDK's own message when a failure is a licence refusal,
-    /// from anywhere in the exception's chain; null when it is not one.</summary>
+    /// from the innermost exception that says it (a wrapper repeats it in
+    /// longer words); null when it is not one.</summary>
     public static string? Refusal(Exception ex) =>
-        SdkFault.Chain(ex).Select(l => l.Message).FirstOrDefault(m =>
+        SdkFault.Chain(ex).Select(l => l.Message).LastOrDefault(m =>
             m.Contains("license", StringComparison.OrdinalIgnoreCase) ||
             m.Contains("licence", StringComparison.OrdinalIgnoreCase));
 }
