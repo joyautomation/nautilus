@@ -228,8 +228,21 @@ func runLogixProbe(args []string) int {
 		}
 	}
 	if p.Usable {
+		for _, g := range p.Gates {
+			if g.Name == "create-project" && !g.OK {
+				fmt.Println("\nThe SDK answers, but creating a project failed (create-project above), so this probe did not show that a deploy works. That call sometimes fails on a machine that works: run the probe again.")
+				return 0
+			}
+		}
 		fmt.Println("\nThe SDK is usable.")
 		return 0
+	}
+	if p.Licence != "" {
+		fmt.Fprintf(os.Stderr, "\nThe SDK is NOT usable: the licence is missing. The SDK said: %q\n", p.Licence)
+		if p.Hint != "" {
+			fmt.Fprintln(os.Stderr, p.Hint)
+		}
+		return 1
 	}
 	fmt.Fprintln(os.Stderr, "\nThe SDK is NOT usable.")
 	if p.Hint != "" {

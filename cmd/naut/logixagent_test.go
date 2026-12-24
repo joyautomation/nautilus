@@ -36,6 +36,7 @@ type fakeLogixd struct {
 	// detailedL5x choice travels.
 	convert     map[string]any
 	probeUsable bool
+	probeAnswer map[string]any // the whole /v1/probe answer, when set
 	// controllerL5X, when set, is the export a convert produces: what the
 	// controller "holds" for drift.
 	controllerL5X string
@@ -172,6 +173,8 @@ func newFakeLogixd(t *testing.T) (*fakeLogixd, string, func()) {
 			ok(map[string]any{"session": "S1", "project": "p"})
 		case r.URL.Path == "/v1/sessions" && r.Method == http.MethodGet:
 			ok([]any{})
+		case r.URL.Path == "/v1/probe" && f.probeAnswer != nil:
+			ok(f.probeAnswer)
 		case r.URL.Path == "/v1/probe":
 			ok(map[string]any{
 				"usable": f.probeUsable,
@@ -449,6 +452,65 @@ func TestLogixProbeExitCodeFollowsUsability(t *testing.T) {
 	f.probeUsable = true
 	if code := runLogixProbe([]string{"--agent", url}); code != 0 {
 		t.Errorf("usable SDK: exit %d, want 0", code)
+	}
+}
+
+// An SDK that lists processor types and refuses every project with "No valid
+// license" is not usable (#2154): the probe says the licence is missing, in
+// the SDK's words, and exits 1. An older logixd calls the same refusal
+// informational and answers usable: true, and that is corrected here. A create
+// that only timed out decides nothing, but is not called usable outright.
+func TestLogixProbeSaysTheLicenceIsMissing(t *testing.T) {
+	f, url, stop := newFakeLogixd(t)
+	defer stop()
+	answer := func(usable bool, createOK bool, detail string, extra map[string]any) map[string]any {
+		a := map[string]any{"usable": usable, "gates": []any{
+			map[string]any{"name": "live-sdk-call", "ok": true, "detail": "v38 offers 90 processor types"},
+			map[string]any{"name": "create-project", "ok": createOK, "detail": detail, "remedy": "Informational only, carry on."},
+		}}
+		for k, v := range extra {
+			a[k] = v
+		}
+		return a
+	}
+	const refused = "OperationFailedException: No valid license <- at RockwellAutomation.LogixDesigner.LogixProject.CreateNewProjectAsync()"
+	run := func(args ...string) (stdout, stderr string, code int) {
+		stderr, _ = captureStderr(t, func() int {
+			stdout = captureStdout(t, func() int { code = runLogixProbe(append(args, "--agent", url)); return code })
+			return code
+		})
+		return
+	}
+	for name, a := range map[string]map[string]any{
+		"older logixd": answer(true, false, refused, nil),
+		"this logixd":  answer(false, false, refused, map[string]any{"licence": "No valid license", "hint": "Activate it in FactoryTalk Activation Manager"}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f.probeAnswer = a
+			stdout, stderr, code := run()
+			if code != 1 || strings.Contains(stdout, "The SDK is usable") {
+				t.Errorf("exit %d, want 1 and no \"usable\":\n%s", code, stdout)
+			}
+			for _, want := range []string{"NOT usable: the licence is missing", "No valid license", "FactoryTalk Activation Manager"} {
+				if !strings.Contains(stderr, want) {
+					t.Errorf("stderr lacks %q:\n%s", want, stderr)
+				}
+			}
+			if name == "older logixd" && strings.Contains(stdout, "carry on") {
+				t.Errorf("the old remedy still says to carry on:\n%s", stdout)
+			}
+			if stdout, _, code := run("--json"); code != 1 || !strings.Contains(stdout, `"usable": false`) || !strings.Contains(stdout, `"licence": `) {
+				t.Errorf("--json: exit %d\n%s", code, stdout)
+			}
+		})
+	}
+	f.probeAnswer = answer(true, false, "TimeoutException: The operation has timed out. <- at RockwellAutomation.LicenseThing()", nil)
+	if stdout, stderr, code := run(); code != 0 || strings.Contains(stdout, "The SDK is usable") || !strings.Contains(stdout, "creating a project failed") || strings.Contains(stderr, "licence") {
+		t.Errorf("a create that timed out: exit %d\n%s%s", code, stdout, stderr)
+	}
+	f.probeAnswer = answer(true, true, "created and closed a v38 project (license ok)", nil)
+	if stdout, _, code := run(); code != 0 || !strings.Contains(stdout, "The SDK is usable.") {
+		t.Errorf("all gates pass: exit %d\n%s", code, stdout)
 	}
 }
 

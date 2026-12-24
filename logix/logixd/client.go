@@ -310,6 +310,38 @@ type Probe struct {
 	Usable bool   `json:"usable"`
 	Gates  []Gate `json:"gates"`
 	Hint   string `json:"hint"`
+	// Licence is what the SDK said when it refused a call for want of a
+	// licence, "" otherwise. Usable is then false: every project open,
+	// create and upload fails (#2154).
+	Licence string `json:"licence,omitempty"`
+}
+
+// licenceRemedy is tools/logixd/Licence.cs's Remedy, for a logixd older than
+// it: that one calls the refusal informational and says to carry on.
+const licenceRemedy = "The Logix Designer licence on this machine is missing or has expired (a grace period " +
+	"ends without a warning here). Activate it in FactoryTalk Activation Manager, check it " +
+	"with FTACmdUtility listAvailable, then re-run the probe. Until then every project " +
+	"open, create and upload fails."
+
+// readLicence finds a licence refusal in the gates of a logixd that does not
+// report one itself, and corrects its verdict. Only the two gates that call
+// the SDK count, and only the SDK's words, not the stack frame after them.
+func (p *Probe) readLicence() {
+	if p.Licence == "" {
+		for i, g := range p.Gates {
+			if g.OK || g.Name != "live-sdk-call" && g.Name != "create-project" {
+				continue
+			}
+			said, _, _ := strings.Cut(g.Detail, " <- at ")
+			if l := strings.ToLower(said); strings.Contains(l, "license") || strings.Contains(l, "licence") {
+				p.Licence, p.Hint, p.Gates[i].Remedy = said, licenceRemedy, licenceRemedy
+				break
+			}
+		}
+	}
+	if p.Licence != "" {
+		p.Usable = false
+	}
 }
 
 // Probe asks the agent whether the SDK is actually usable, and if not,
@@ -326,6 +358,7 @@ type Probe struct {
 func (c *Client) Probe(ctx context.Context) (Probe, error) {
 	var p Probe
 	_, err := c.do(ctx, http.MethodGet, "/v1/probe", nil, &p)
+	p.readLicence()
 	return p, err
 }
 
