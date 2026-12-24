@@ -71,7 +71,7 @@ func (l *leadMoving) alarm() *project.PairAlarm {
 			ID: PairLeadMovingAlarmID, Tag: "__nautilus.pair-lead-moving",
 			// Lent the spell's own text (scanStall.movingText) before it
 			// is raised.
-			Name:     "Redundancy: scans take too long for the lease, so the lead keeps moving between the controllers: outputs may not be sent, and the project's other alarms may not be paged",
+			Name:     "Redundancy: scans take too long for the lease, so the lead keeps moving between the controllers: outputs may not be sent, and the project's other alarms may not be paged. " + leadMovingWrites,
 			Priority: alarm.Critical, Class: "system",
 			AutoClear: true,
 		},

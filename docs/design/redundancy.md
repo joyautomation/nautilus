@@ -1571,6 +1571,20 @@ The leader streams **images** of its state to the standby (#710 S1; rulings 2026
     end), never before the task's first scan after a cold start, and only while this
     controller's takeover in the stream's term is done. A scan of that task that comes due
     meanwhile waits for the copy.
+  - A scan past its limit (`StallBound`) shuts the write gate until after it has ended, and
+    its end is when the copy is made. So the images, and the standby's acknowledgements of
+    them, do not go by the write gate but by `Elector.StreamGate` (#2141): the lease held in
+    the term with the fence margin left, no release, no hand-back, no spare. Everything that
+    reaches the field, every client write, a switchover and a hand-back stay on the write gate.
+    The standby's own term check (§4.1, `ImageTermOK`) does not depend on it.
+  - A write taken during a scan therefore reaches the standby at that scan's end at the
+    earliest. It can take up to about three scans (measured, #2143): `RetainImage` reads the
+    retained variables under the program's lock, so with scans back to back it waits for one or
+    two more to end; and with more than one task `TakeImage` asks the others to copy again,
+    which they do once the gate is open (it opened within about 120 ms of the scan's end at a
+    1 s lease) and their own next scan is over. When the scan outlasts the lease there is no
+    such end within the leadership, and the write can be lost; `nautilus.pair-lead-moving`
+    says so.
   - The stream's goroutine collects the copies (`TakeImage`), adds the retain section, and
     encodes them.
   - So the frames of two tasks are not of one instant, as their scans never are.
@@ -1761,7 +1775,8 @@ a hot takeover into a cold one.
   so a counter can end short by the pulses in the window.
 - **Operator writes can be lost silently.** A setpoint the old leader acknowledged through the
   API but had not yet streamed is gone on failover. On a crash that is up to one stream
-  interval; on an isolation, up to a lease. The guide says so. Acks and shelves are not
+  interval, or up to about three scans when they are slow (§4.1); on an isolation, up to a lease. With
+  scans over the lease nothing bounds it (#2141). The guide says so. Acks and shelves are not
   affected: they go through `oplog` (§1). Moving setpoint writes through `oplog` too is left to
   #709, whose entries already go that way.
 

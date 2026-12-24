@@ -572,6 +572,9 @@ type gateState struct {
 	epoch uint64         // the last fencing token led under (only rises)
 	end   quorum.Instant // the lease end, on this node's clock (0: none)
 	open  bool           // healthy, not released, and leading when published
+	// stream is open without the scans' health: a scan of this controller's
+	// own that is slow, starved or stopped does not shut it (StreamGate).
+	stream bool
 	// opened is when the gate first opened in openedIn, a term: on Go's
 	// monotonic clock, not this node's (which runs on through a suspend),
 	// as an image's age is, which it is subtracted from (GateOpenFor).
@@ -868,6 +871,26 @@ func (e *Elector) SendGate() (bool, time.Duration, uint64) {
 // gate open or not: true with IsLeader false is a gate shut for another
 // reason than losing the lead, such as a scan past its limit.
 func (e *Elector) HoldsLease() bool { return e.now() < e.gate.Load().end }
+
+// StreamGate reports whether this controller may send its state images in
+// term, and take its standby's acknowledgements of them: it leads in term
+// with the fence margin left, and nothing but its scans' health shuts its
+// write gate. A scan past its limit shuts that gate until after the scan
+// has ended, and a scan's end is when its state is copied: a stream that
+// went by the write gate would send none (#2141). A controller that
+// released the lead, hands it back or is a spare streams nothing. For the
+// state stream only: whatever reaches the field, and every client's write,
+// goes by IsLeader or SendGate.
+func (e *Elector) StreamGate(term uint64) bool {
+	g := e.gate.Load()
+	if mut("stream_gate_lease_only") {
+		return g.epoch == term && e.now() < g.end
+	}
+	if g.end.Sub(e.now()) <= e.Fence() && !mut("stream_gate_past_the_lease") {
+		return false
+	}
+	return g.stream && g.epoch == term
+}
 
 // Term returns the last fencing token this controller led under: the term
 // its current or last lease was acquired in, stable across renewals, 0
@@ -1181,9 +1204,10 @@ func (e *Elector) publish(now quorum.Instant) {
 	}
 	if e.c.Leading(now) {
 		g.epoch, g.end = max(g.epoch, e.c.Term()), e.c.LeaseEnd()
-		g.open = (!e.released && !e.unhealthy && !e.handingBack(now)) || mut("gate_ignores_health")
+		g.stream = !e.released && !e.handingBack(now)
+		g.open = g.stream && !e.unhealthy || mut("gate_ignores_health")
 		if e.spare.Load() {
-			g.open = false
+			g.open, g.stream = false, false
 		}
 	}
 	reopened := mut("gate_opened_at_reopen") && g.open && !e.gate.Load().open
