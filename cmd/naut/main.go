@@ -42,7 +42,8 @@ Usage:
                           scan loop, dashboard, and tag API — no Go needed.
                           -sim-only runs one somebody else wrote: simulated
                           I/O, nothing real is reached (-state-dir: where
-                          its state is kept).
+                          its state is kept; -sim-drivers=offline: its
+                          devices do not answer).
   naut hmi build [dir]  Build the operator screen naut run serves (the
                           server.hmi app, or a page per *.mimic.json) with
                           no npm, and list what's wrong with it (-o dir).

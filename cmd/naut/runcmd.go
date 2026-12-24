@@ -279,7 +279,10 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		fprintln(os.Stderr, "naut run:", err)
 		return 1
 	}
-	simProject(proj, os.Stderr)
+	if err := simProject(proj, os.Stderr); err != nil {
+		fprintln(os.Stderr, "naut run:", err)
+		return 1
+	}
 	// What it booted from, for program activation: an archive never
 	// changes, a checkout is read now, before anyone edits it.
 	var boot *bootTree
@@ -1380,6 +1383,7 @@ func runRun(args []string) int {
 	manifest := fs.String("m", "", manifestFlagUsage)
 	simOnly := fs.Bool("sim-only", false, "touch nothing real, whatever the project says: its drivers are simulated, its peers, servers and senders are off, nothing outside its directory is read and nothing in it is written. Takes one directory, the one with the manifest. What the project asks for and does not get is listed")
 	stateDir := fs.String("state-dir", "", "with --sim-only: where to keep the retained values, the audit journal, the users and the notes (default: a temporary directory, removed at the end)")
+	drivers := fs.String("sim-drivers", "", "with --sim-only: online has the simulated drivers answer, with inputs at their init (the default); offline leaves them not connected, as devices that were never reached: __Online is FALSE and the inputs are not good")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -1390,6 +1394,18 @@ func runRun(args []string) int {
 	dir := "."
 	if fs.NArg() > 0 {
 		dir = fs.Arg(0)
+	}
+	switch *drivers {
+	case "":
+	case simDriversOnline, simDriversOffline:
+		if !*simOnly {
+			fprintln(os.Stderr, "naut run: --sim-drivers goes with --sim-only; without it the project's drivers are real")
+			return 2
+		}
+		simDrivers = *drivers
+	default:
+		fprintf(os.Stderr, "naut run: --sim-drivers %q: online or offline\n", *drivers)
+		return 2
 	}
 	switch {
 	case *simOnly:
