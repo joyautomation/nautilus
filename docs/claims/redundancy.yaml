@@ -774,3 +774,26 @@ claims:
     tests:
       - go ./cmd/naut TestTheLogCompactionsConditions
       - go ./oplog TestARollingUpgradeUnderSevenDaysRaisesNothing
+
+  - id: RED-049
+    claim: >-
+      A retained tag or VAR RETAIN variable whose saved value does not fit
+      its declared type starts from its initial value, is named in a warning
+      with the saved value, and the load counts in retainErrors, while
+      everything that fits is restored; a refused tag raises
+      __Substitute_Fault until the next load and costs a pair none of its
+      saved alarm state.
+    source: "#retained-state"
+    tests:
+      - go ./runtime TestRetainedValueOfAnotherKindIsRefused
+      - go ./runtime TestRetypedSetpointsAcrossVersions
+      - go ./runtime TestPairTakeoverWithARefusedTagKeepsTheAlarms
+      - go ./runtime TestRetainedNullIsQuiet
+
+  - id: RED-050
+    claim: >-
+      A struct or array saved with a NaN in it gets its other values back;
+      only the member or element that was NaN starts from its initial value.
+    source: "#retained-state"
+    tests:
+      - go ./runtime TestRetainedStructWithANaNMember

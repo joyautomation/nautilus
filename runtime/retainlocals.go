@@ -120,25 +120,28 @@ func (p *Program) RestoreLocals(vals map[string]any) []error {
 // returns the value to keep: a variable that fits takes its retained value,
 // one that does not keeps cur and is reported, so one bad member of an FB
 // does not cost the others theirs. A REAL kept as null was NaN (JSON has
-// none) and comes back NaN.
+// none) and comes back NaN; inside a struct or an array it keeps its
+// initial value (dropNulls).
 func restoreLocal(cur ir.Value, t *ir.Type, raw any, what string) (ir.Value, []error) {
 	if cur.Kind != ir.TypeFB {
 		if raw == nil && cur.Kind == ir.TypeReal {
 			cur.F = math.NaN()
 			return cur, nil
 		}
-		nv, err := ir.SetFieldTyped(cur, t, nil, raw, "retained "+what)
+		sv, nulls := dropNulls(cur, t, raw, "retained "+what)
+		nv, err := ir.SetFieldTyped(cur, t, nil, sv, "retained "+what)
 		if err != nil {
-			return cur, []error{err}
+			return cur, []error{&refusedValue{name: what, typ: t, saved: raw, keeps: cur, err: err}}
 		}
-		return nv, nil
+		return nv, nulls
 	}
 	if cur.FB == nil || cur.FB.Def == nil || clockFB(cur.FB.Def) {
 		return cur, nil // a clock-based instance was never kept: it starts over
 	}
 	m, ok := raw.(map[string]any)
 	if !ok {
-		return cur, []error{fmt.Errorf("retained %s: a function-block instance is kept as a mapping of its variables", what)}
+		return cur, []error{&refusedValue{name: what, typ: t, saved: raw, keeps: cur,
+			err: fmt.Errorf("retained %s: a function-block instance is kept as a mapping of its variables", what)}}
 	}
 	var errs []error
 	for i, s := range cur.FB.Def.AllSlots() {

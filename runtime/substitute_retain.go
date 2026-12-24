@@ -142,10 +142,7 @@ func (r *Runtime) loadSubstitutes(st *retain.SubstituteState) {
 	var evs []SubstituteEvent
 	t := r.tags
 	t.mu.Lock()
-	if t.subLoadFault {
-		t.subLoadFault = false
-		evs = append(evs, SubstituteEvent{Kind: SubstituteEventFaultClear, Reason: SubstituteReasonRetainLoadFailed, By: "system", AtMs: at})
-	}
+	evs = t.clearLoadFaultsLocked(evs, at)
 	if r.intentLog() != nil {
 		// The log wins; the store fills in only what a failed catch-up
 		// could not deliver (substitute_intent.go).
@@ -288,35 +285,19 @@ func (r *Runtime) pendingRestore(id uint64) (Substitution, bool) {
 	return Substitution{}, false
 }
 
-// subLoadFaulted reports whether the last retain load failed.
+// subLoadFaulted reports whether the last retain load failed, or refused a
+// tag's value.
 func (r *Runtime) subLoadFaulted() bool {
 	r.tags.mu.RLock()
 	defer r.tags.mu.RUnlock()
-	return r.tags.subLoadFault
+	return r.tags.subLoadFault || r.tags.subValueFault
 }
 
 // substituteLoadFailed raises __Substitute_Fault for a retain store that
 // could not be loaded: substitutes it held may be missing, and the table
-// runs on as it is. A project with no substitutable input has nothing to
-// flag.
+// runs on as it is.
 func (r *Runtime) substituteLoadFailed() {
-	if len(r.subRoots) == 0 {
-		return
-	}
-	r.subMu.Lock()
-	defer r.subMu.Unlock()
-	t := r.tags
-	t.mu.Lock()
-	was := t.subLoadFault
-	t.subLoadFault = true
-	t.syncSubLocked()
-	t.mu.Unlock()
-	if was {
-		return
-	}
-	evs := []SubstituteEvent{{Kind: SubstituteEventFault, Reason: SubstituteReasonRetainLoadFailed, By: "system", AtMs: r.wallNow().UnixMilli()}}
-	logSubEvents(evs)
-	r.subEvents.push(evs)
+	r.raiseSubstituteFault(&r.tags.subLoadFault, SubstituteReasonRetainLoadFailed)
 }
 
 // loadableLocked reports whether a retained entry may run here (its root

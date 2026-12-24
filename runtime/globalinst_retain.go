@@ -131,14 +131,19 @@ func (r *Runtime) instanceNames() []string {
 func (r *Runtime) restoreInstances() error {
 	pending := r.pendingInsts
 	r.pendingInsts = nil
-	return r.restoreInstancesFrom(pending)
+	errs := r.restoreInstancesFrom(pending)
+	r.warnRefused("tag", "", errs)
+	if errs = counted(errs); len(errs) == 0 {
+		return nil
+	}
+	return fmt.Errorf("retained global instances: %w", errors.Join(errs...))
 }
 
 // restoreInstancesFrom writes each retained instance in pending over its
 // seed. LoadRetained runs it as soon as it has read the store, so the API
 // shows a retained instance before the first scan, and keeps pending for
 // the takeover, which resets and restores again.
-func (r *Runtime) restoreInstancesFrom(pending map[string]any) error {
+func (r *Runtime) restoreInstancesFrom(pending map[string]any) []error {
 	var errs []error
 	for name, raw := range pending {
 		// Over the seed as it is now, in the hold that writes it (see
@@ -156,8 +161,5 @@ func (r *Runtime) restoreInstancesFrom(pending map[string]any) error {
 		}
 		r.tags.mu.Unlock()
 	}
-	if len(errs) > 0 {
-		return fmt.Errorf("retained global instances: %w", errors.Join(errs...))
-	}
-	return nil
+	return errs
 }

@@ -107,10 +107,10 @@ substitutes:
 | `__Substitute_Expired` | pulses when a substitute ends by time: at least one main scan **and** one second, so the alarm engine and every sampler see it |
 | `__Substitute_Fault` | a substitute needs a person (below). Not latched; the alarm layer latches |
 
-`__Substitute_Fault` carries one of four reasons, on the entry or in the
+`__Substitute_Fault` carries one of five reasons, on the entry or in the
 journal: `clock-capped` (a takeover found the clocks further apart than
-the skew allowance, below), `retain-load-failed`, `retain-save-failed` and
-`catch-up-failed`. Every set and clear is a journal event
+the skew allowance, below), `retain-load-failed`,
+`retain-value-refused`, `retain-save-failed` and `catch-up-failed`. Every set and clear is a journal event
 (`substitute.fault`, `substitute.fault-clear`) and a log line.
 
 Alarm on the last two, and `naut check` knows these names are the
@@ -157,7 +157,11 @@ A substitute survives a restart; the plant should not lose it in a deploy.
   Ids then start again from zero, and any substitute that was running is
   gone.
 - A retain store that cannot be read leaves the table as it is and raises
-  `__Substitute_Fault` (`retain-load-failed`).
+  `__Substitute_Fault` (`retain-load-failed`). A retained tag
+  whose saved value no longer fits its type raises it too
+  (`retain-value-refused`); the substitutes themselves then load as usual.
+  Either clears at the next load that has no such problem: a restart on a
+  standalone controller, a takeover on a pair.
 
 ## A redundant pair
 
