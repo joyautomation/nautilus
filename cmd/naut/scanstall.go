@@ -145,8 +145,14 @@ func (s *scanStall) text(tasks []runtime.StalledTask) string {
 // movingText is the lead-moving alarm's text (#2103).
 func (s *scanStall) movingText(tasks []runtime.StalledTask) string {
 	return "Redundancy: scans take too long for the lease, so the lead keeps moving between the controllers: " +
-		"outputs may not be sent, and the project's other alarms may not be paged. On this controller " + stallWhat(tasks) + ". " + s.advice
+		"outputs may not be sent, and the project's other alarms may not be paged. " +
+		leadMovingWrites + " On this controller " + stallWhat(tasks) + ". " + s.advice
 }
+
+// leadMovingWrites warns of what no controller can promise while the lead
+// moves in the middle of scans: a write reaches the standby with the state
+// image made at the end of a scan (#2141).
+const leadMovingWrites = "A write made now may be undone, even one that was accepted."
 
 // stallWhat says which tasks stalled, and by what limit.
 func stallWhat(tasks []runtime.StalledTask) string {

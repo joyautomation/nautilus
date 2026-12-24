@@ -36,7 +36,8 @@ import (
 // The stream is GET <node.Prefix><cluster>/stream on the peer listener,
 // behind the peer token and spareSilent like every peer call, on its own
 // connection (never the votes'). The leader answers only while it leads:
-// its election's gate is open and its runtime took over in that term. It
+// its election's lease holds and its runtime took over in that term, though
+// a slow scan may have shut its write gate (streams, #2141). It
 // sends a full image as soon as one is copied, then at most one every
 // streamMinInterval, stretched so the images fit the budget
 // (redundancy.stream-budget); it never drops one to fit. Every frame is
@@ -61,8 +62,8 @@ const (
 	streamMinInterval  = 100 * time.Millisecond
 	streamTooBigEvery  = 5 * time.Second
 	streamPersistEvery = 2 * time.Second
-	// streamCaptureWait bounds the leader's wait for a frame copy: one
-	// scan's own time, at most.
+	// streamCaptureWait is the least the leader waits for a frame copy
+	// (captureWait).
 	streamCaptureWait = 5 * time.Second
 	// streamIdleAfter is how long the leader waits for the slow tasks'
 	// scans to copy their frames before it copies them between two scans
@@ -400,14 +401,37 @@ func (m *pairMember) startStream(rt *runtime.Runtime, budget int64, hotMaxAge ti
 	return s
 }
 
-// leads reports whether this controller may send an image of term now:
-// its election's gate is open in term, and its runtime took over in term.
+// leads reports whether this controller leads in term with its write gate
+// open: its election's gate is open in term, and its runtime took over in
+// term.
 func (s *pairStream) leads(term uint64) bool {
 	if mutNaut("stream_sends_unled") {
 		return true
 	}
 	t, lead := s.rt.LeadingTerm()
 	return lead && t == term && s.m.q.IsLeader() && s.m.q.Term() == term
+}
+
+// streams reports whether this controller may send an image of term now,
+// or take an acknowledgement of one: it leads in term, though a slow scan
+// of its own may have shut its write gate (node.Elector.StreamGate, #2141),
+// and its runtime took over in term. The runtime stands down while that
+// gate is shut and resumes in the same term, with no takeover: its state
+// is still that leadership's, so only the term it took over in is asked.
+func (s *pairStream) streams(term uint64) bool {
+	if mutNaut("stream_sends_unled") {
+		return true
+	}
+	t, _ := s.rt.LeadingTerm()
+	return t == term && s.m.q.Node().StreamGate(term)
+}
+
+// sends is streams, for the images.
+func (s *pairStream) sends(term uint64) bool {
+	if mutNaut("stream_by_the_write_gate") {
+		return s.leads(term)
+	}
+	return s.streams(term)
 }
 
 // serve is the leader's side: one standby's stream, until the leadership
@@ -425,8 +449,8 @@ func (s *pairStream) serve(w http.ResponseWriter, r *http.Request) {
 		s.serveSwitchAsk(w, r)
 		return
 	}
-	term, lead := s.rt.LeadingTerm()
-	if !lead || !s.leads(term) {
+	term, _ := s.rt.LeadingTerm()
+	if !s.sends(term) {
 		http.Error(w, "not leading: no state stream here", http.StatusServiceUnavailable)
 		return
 	}
@@ -478,7 +502,7 @@ func (s *pairStream) serve(w http.ResponseWriter, r *http.Request) {
 			case <-t.C:
 			}
 		}
-		if !s.leads(term) {
+		if !s.sends(term) {
 			return
 		}
 		if s.hold.Load() {
@@ -536,8 +560,8 @@ func (s *pairStream) serve(w http.ResponseWriter, r *http.Request) {
 				interval = d
 			}
 		}
-		if !s.leads(term) {
-			return // the gate closed while the image was made: not this leadership's to send
+		if !s.sends(term) {
+			return // the leadership ended while the image was made: not this leadership's to send
 		}
 		_ = rc.SetWriteDeadline(time.Now().Add(max(2*time.Second, 2*interval)))
 		var hdr [9]byte
@@ -584,6 +608,13 @@ const (
 	captureSwitching // a switchover stopped the scans: its final image comes instead
 )
 
+// captureWait bounds the leader's wait for a frame copy, which a scan in
+// progress makes at its end: a lease, or 5 s if that is longer. A scan that
+// outlasts the lease ends the leadership anyway, and the stream with it.
+// Above a 2 s lease it is less than the standby waits for an image (two
+// leases and a second), so the leader gives up first.
+func captureWait(lease time.Duration) time.Duration { return max(streamCaptureWait, lease) }
+
 // capture asks every task for a frame copy and takes it once each has
 // made one, while this controller leads in term. A slow task that has not
 // scanned within streamIdleAfter is copied between its scans. A switchover of term
@@ -591,12 +622,12 @@ const (
 func (s *pairStream) capture(ctx context.Context, term uint64, img *runtime.Image) int {
 	s.rt.RequestImage()
 	idle := time.Now().Add(streamIdleAfter)
-	deadline := time.Now().Add(streamCaptureWait)
+	deadline := time.Now().Add(captureWait(s.m.o.Lease))
 	for !s.rt.TakeImage(img) {
 		if s.rt.Switching() == term && !mutNaut("capture_ignores_switching") {
 			return captureSwitching
 		}
-		if ctx.Err() != nil || !s.leads(term) || time.Now().After(deadline) {
+		if ctx.Err() != nil || !s.sends(term) || time.Now().After(deadline) {
 			return captureFailed
 		}
 		if !time.Now().Before(idle) && !mutNaut("stream_waits_for_slow_scans") {

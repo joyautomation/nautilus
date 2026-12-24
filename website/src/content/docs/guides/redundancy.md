@@ -545,7 +545,14 @@ your process than a cold start; 0 makes every takeover cold.
 
 **What a takeover can lose.** A setpoint the leader accepted in the last
 stream interval before it crashed (about 100 ms) never reached the
-standby. When the leader is cut off rather than killed, it keeps
+standby. **Slow scans widen that to one scan:** the leader copies its state
+at the end of a scan, so a setpoint accepted while a scan runs reaches the
+standby about 100 ms after that scan ends. With scans of 0.7 s, a crash can
+undo a setpoint accepted up to about 0.8 s before it. **With scans longer
+than the lease, do not count on any write:** the lead moves before the scan
+ends, so a setpoint the controller accepted may go back to an older value.
+The alarm `nautilus.pair-lead-moving` says so ([Scan time and the
+lease](#scan-time-and-the-lease)). When the leader is cut off rather than killed, it keeps
 scanning, and accepting writes, until its lease ends, so up to a lease
 of writes is lost on an isolation. Counts go the same way: a hot
 takeover after an isolation resumes from an image about one lease old,
@@ -693,6 +700,9 @@ the alarm. A pair pages one more alarm for this:
 `nautilus.pair-lead-moving` (critical, class `system`), in a project with an
 `alarms:` section, through the escalation policy that matches it.
 
+- **A value written meanwhile may be undone**, even one the controller
+  accepted; the alarm says so. Write it again once the lead stays, and check
+  it.
 - **Both controllers page it**, each once for every level: expect two pages.
 - A controller raises it when slow scans have cost it the lease twice
   within a minute (or within three of the task's periods, if that is
@@ -715,7 +725,16 @@ the alarm. A pair pages one more alarm for this:
   a sink (`file` or `postgres`).
 - A pair on a Kubernetes lease has no such alarm.
 
-Measured on a pair with a 1 s lease, 25 s at each length:
+**From which scan length nobody is paged for any other alarm depends on the
+task's period.** Such a page needs a main scan that ends while the
+controller still has the lease it started on. The leader renews its lease
+until the scan passes its limit (the first table above), so the lease runs
+out at the latest about that limit plus one lease after the scan began. A
+50 ms task has a limit of a quarter of the lease, a 300 ms task at a 1 s
+lease half of it, so its longer scans still end in time now and then. Whether
+the scan computes or waits on a driver makes no difference.
+
+Measured on a pair with a 1 s lease and a 50 ms task, 25 s at each length:
 
 | Every main scan takes | The lead | `pair-lead-moving` pages | Pages for any other alarm |
 |---|---|---|---|
@@ -725,7 +744,9 @@ Measured on a pair with a 1 s lease, 25 s at each length:
 | 1.2 of the lease or more (to 8) | moves on about every scan | one from each controller | **none** |
 
 A scan busy computing gave the same picture as one waiting on a driver
-(0.7, 1.0 and 1.3 of the lease).
+(0.7, 1.0 and 1.3 of the lease). With a 300 ms task, scans of 1.2 and 1.3 of
+the lease still paged the project's own alarm (3 and 4 times in 20 s), and
+scans of 1.4 to 1.8 paged it no more.
 
 - A task whose scans follow each other by more than a minute and by more
   than three of its periods (a 70 s scan on a 1 s period) is not reported.

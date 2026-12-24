@@ -211,8 +211,10 @@ func (s *pairStream) serveAck(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad acknowledgement", http.StatusBadRequest)
 		return
 	}
+	// By the stream's gate, as the images: the acknowledgement of the image
+	// a slow scan's end made comes back before the write gate opens again.
 	term, lead := s.rt.LeadingTerm()
-	if !lead || !s.leads(term) {
+	if mutNaut("ack_by_the_write_gate") && (!lead || !s.leads(term)) || !s.streams(term) {
 		http.Error(w, "not leading", http.StatusServiceUnavailable)
 		return
 	}

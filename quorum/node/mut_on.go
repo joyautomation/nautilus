@@ -141,6 +141,8 @@ var mutations = []string{
 	"leaderless_alarm_stale_word",          // node: the second-named controller defers to the first's no-leader alarm word however old, and whether or not the first still answers: paged by nobody (#1436)
 	"leaderless_alarm_no_grace",            // node: the second-named controller raises the no-leader alarm at once, before the first's word can come: paged twice (#1436)
 	"gate_opened_at_reopen",                // the gate counts as open from its last opening in the term, not its first (#2093)
+	"stream_gate_lease_only",               // the stream's gate is the lease alone, open after a release, for a hand-back and for a spare (#2141)
+	"stream_gate_past_the_lease",           // the stream's gate stays open past the fence margin and the lease's end, until the next look (#2141)
 	"gate_opened_of_first_term",            // the gate counts as open since the first term it opened in (#2093)
 	"leaderless_alarm_unlatched",           // node: a controller drops the no-leader alarm when the first's word comes back, so a flapping link pages again at each hand-off (#1436)
 	"leaderless_alarm_uncommissioned",      // node: an uncommissioned controller (a pair being set up) raises the no-leader alarm (#1436)

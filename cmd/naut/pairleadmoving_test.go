@@ -168,7 +168,7 @@ func TestPairLeadMovingPagesFromEach(t *testing.T) {
 		if !ok || !rec.Cond || rec.Priority != alarm.Critical || rec.AckRequired {
 			t.Errorf("%s's record: %+v; want it up, critical, with no acknowledgement", n, rec)
 		}
-		for _, want := range []string{"the lead keeps moving", "outputs may not be sent", "other alarms may not be paged", "task main took longer than", "redundancy.lease, now " + pairLease.String()} {
+		for _, want := range []string{"the lead keeps moving", "outputs may not be sent", "other alarms may not be paged", "A write made now may be undone", "task main took longer than", "redundancy.lease, now " + pairLease.String()} {
 			if !strings.Contains(rec.Name, want) {
 				t.Errorf("%s's alarm reads %q, want it to say %q", n, rec.Name, want)
 			}
