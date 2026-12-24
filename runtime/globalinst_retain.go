@@ -132,10 +132,10 @@ func (r *Runtime) restoreInstances() error {
 	pending := r.pendingInsts
 	r.pendingInsts = nil
 	errs := r.restoreInstancesFrom(pending)
-	if len(errs) == 0 {
+	r.warnRefused("tag", "", errs)
+	if errs = counted(errs); len(errs) == 0 {
 		return nil
 	}
-	r.warnRefused("tag", "", errs)
 	return fmt.Errorf("retained global instances: %w", errors.Join(errs...))
 }
 

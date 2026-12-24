@@ -2,13 +2,21 @@
 
 package runtime
 
-// The playground's wasm keeps no retain store, so no tag is restored and nothing is refused there
-// (retainrefuse_store.go is the controller's).
+import "github.com/joyautomation/nautilus/lang/ir"
 
-func (r *Runtime) restoreTag(string, any) *refusedValue { return nil }
+// The playground's wasm keeps no retain store, so no tag is restored,
+// nothing is refused and no load leaves a fault there (retainrefuse_store.go is the controller's).
 
-func (r *Runtime) noteRefusedTags([]*refusedValue, bool) {}
+func (r *Runtime) restoreTag(string, any) []error { return nil }
+
+func (r *Runtime) noteRefusedTags([]error, bool) {}
 
 func (r *Runtime) warnRefused(string, string, []error) {}
 
-func dropNulls(raw any) any { return raw }
+func dropNulls(_ ir.Value, _ *ir.Type, saved any, _ string) (any, []error) { return saved, nil }
+
+func counted(errs []error) []error { return errs }
+
+func (r *Runtime) raiseSubstituteFault(*bool, string) {}
+
+func (t *Tags) clearLoadFaultsLocked(evs []SubstituteEvent, _ int64) []SubstituteEvent { return evs }

@@ -205,6 +205,48 @@ func TestRetainedStructWithANaNMember(t *testing.T) {
 	}
 }
 
+// A null member that is not a REAL is no NaN: no save writes one, so the
+// store was edited. It is left out the same way, with one warning, and is no
+// retain error. A REAL one beside it stays quiet.
+func TestRetainedNullMemberOfAnotherTypeWarns(t *testing.T) {
+	rec := map[string]any{"A": nil, "N": nil, "B": 4.0, "In": []any{map[string]any{"S": nil, "X": 3.0}}}
+	store := &fakeStore{state: retain.State{
+		Tags:   map[string]any{"R": rec},
+		Locals: map[string]map[string]any{MainTaskName: {"K": rec}},
+	}}
+	rt, err := New(Options{
+		Libraries: []string{"TYPE Pt : STRUCT S : STRING; X : REAL; END_STRUCT;\n" +
+			"Rec : STRUCT A : REAL := 2.5; N : DINT := 5; B : REAL; In : ARRAY[3..3] OF Pt; END_STRUCT; END_TYPE\n"},
+		Program: "PROGRAM P\nVAR_EXTERNAL R : Rec; END_VAR\nVAR RETAIN K : Rec; END_VAR\nEND_PROGRAM\n",
+		Tags:    []TagDef{Typed("R", RoleSetpoint, "Rec")},
+		Retain:  store,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := logTo(rt)
+	rt.Scan()
+	const want = `{"A":2.5,"B":4,"In":[{"S":"","X":3}],"N":5}`
+	r, _ := rt.Tags().ReadGlobal("R")
+	for what, v := range map[string]any{"R": plain(r), "K": rt.prog.RetainedLocals()["K"]} {
+		if b, _ := json.Marshal(v); string(b) != want {
+			t.Errorf("%s = %s, want %s", what, b, want)
+		}
+	}
+	for _, line := range []string{"tag=R.N type=", "tag=R.In[3].S type=", "variable=K.N task=main ", "variable=K.In[3].S task=main "} {
+		if strings.Count(log.String(), line) != 1 {
+			t.Errorf("no one warning with %q", line)
+		}
+	}
+	if n := strings.Count(log.String(), "level="); n != 4 || rt.Stats().RetainErrors != 0 {
+		t.Errorf("%d log lines and %d retain errors, want 4 and 0:\n%s", n, rt.Stats().RetainErrors, log)
+	}
+	save(t, rt)
+	if b, _ := json.Marshal(store.state.Tags["R"]); string(b) != want {
+		t.Errorf("saved %s, want %s", b, want)
+	}
+}
+
 // A tag retained by name alone (Options.RetainTags) has no type to hold a
 // value to: it comes back as it was saved, as before.
 func TestRetainedTagWithNoDeclaration(t *testing.T) {
@@ -363,8 +405,10 @@ func TestPairTakeoverWithARefusedTagKeepsTheAlarms(t *testing.T) {
 	if sp, keep := rt.Tags().Real("SP"), rt.Tags().Real("Keep"); sp != 1 || keep != 7.5 {
 		t.Errorf("SP %v, Keep %v; want the seed 1 and the kept 7.5", sp, keep)
 	}
-	if !rt.Tags().Bool(SubstituteFaultTag) || !hasEvent(events(), SubstituteEventFault, SubstituteReasonRetainLoadFailed) {
-		t.Error("__Substitute_Fault is not raised for a refused tag")
+	evs := events()
+	if !rt.Tags().Bool(SubstituteFaultTag) || !hasEvent(evs, SubstituteEventFault, SubstituteReasonRetainValueRefused) ||
+		hasEvent(evs, SubstituteEventFault, SubstituteReasonRetainLoadFailed) {
+		t.Errorf("events %+v; want __Substitute_Fault raised for a refused value, not for a failed load", evs)
 	}
 	if rt.RetainLoadFailed() {
 		t.Error("the takeover counts the store as unreadable")
@@ -376,5 +420,8 @@ func TestPairTakeoverWithARefusedTagKeepsTheAlarms(t *testing.T) {
 	scanUntilLogic(t, rt)
 	if rt.Tags().Bool(SubstituteFaultTag) {
 		t.Error("__Substitute_Fault is still true after a load with nothing refused")
+	}
+	if evs := events(); !hasEvent(evs, SubstituteEventFaultClear, SubstituteReasonRetainValueRefused) {
+		t.Errorf("events %+v; want the fault's clearing", evs)
 	}
 }

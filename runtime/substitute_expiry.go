@@ -115,10 +115,14 @@ const (
 	// journalled, since in the second case nobody else recorded its end.
 	SubstituteReasonSuperseded = "superseded"
 	// SubstituteReasonRetainLoadFailed: the retain store could not be
-	// loaded, so substitutes it held may be missing, or a retained tag's
-	// saved value did not fit its type, so the logic runs on another one
-	// (a fault with no entry; the log and lastRetainError say which).
+	// loaded, so substitutes it held may be missing (a fault with no
+	// entry).
 	SubstituteReasonRetainLoadFailed = "retain-load-failed"
+	// SubstituteReasonRetainValueRefused: the store was loaded, but a
+	// retained tag's saved value did not fit its type, so the logic runs
+	// on another one (a fault with no entry; the log and lastRetainError
+	// name the tag).
+	SubstituteReasonRetainValueRefused = "retain-value-refused"
 )
 
 // SubstituteEvent is one change to the substitute table, as audit and
@@ -214,7 +218,7 @@ func (t *Tags) syncSubLocked() {
 		tv, _, ok := t.lookupLocked(c.root)
 		t.setOwnedLocked(c.flag, ok && tv.substituted)
 	}
-	fault := t.subLoadFault || t.subSaveFault || t.subSyncFault
+	fault := t.subLoadFault || t.subValueFault || t.subSaveFault || t.subSyncFault
 	for _, ss := range t.subs {
 		for i := range ss.entries {
 			if ss.entries[i].Fault != "" {

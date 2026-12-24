@@ -17,8 +17,9 @@ import (
 const savedMax = 80
 
 // restoreTag puts one retained tag's saved value back, or returns why it
-// does not fit. Not for a global instance (restoreInstances).
-func (r *Runtime) restoreTag(name string, v any) *refusedValue {
+// does not fit, or the null members it left out (dropNulls). Not for a
+// global instance (restoreInstances).
+func (r *Runtime) restoreTag(name string, v any) []error {
 	if v == nil {
 		// Not a value: a REAL that was NaN when it was saved (JSON has
 		// none), so no error, or it would come back at every restart.
@@ -31,7 +32,7 @@ func (r *Runtime) restoreTag(name string, v any) *refusedValue {
 		// that seeds it: no type to hold the value to. A mapping or a
 		// list cannot make a tag from nothing.
 		if _, ok := irValue(v); !ok {
-			return &refusedValue{name: name, saved: v, keeps: cur, err: fmt.Errorf("tag %s: no declaration gives it a type or an initial value", name)}
+			return []error{&refusedValue{name: name, saved: v, keeps: cur, err: fmt.Errorf("tag %s: no declaration gives it a type or an initial value", name)}}
 		}
 		r.tags.setAny(name, v)
 		return nil
@@ -58,40 +59,86 @@ func (r *Runtime) restoreTag(name string, v any) *refusedValue {
 	if t != nil && t.Kind != cur.Kind {
 		base = ir.Zero(t) // a Go write gave the tag another kind meanwhile
 	}
-	nv, err := ir.SetFieldTyped(base, t, nil, dropNulls(v), "tag "+name)
+	sv, nulls := dropNulls(base, t, v, "tag "+name)
+	nv, err := ir.SetFieldTyped(base, t, nil, sv, "tag "+name)
 	if err != nil {
-		return &refusedValue{name: name, typ: t, saved: v, keeps: cur, err: err}
+		return []error{&refusedValue{name: name, typ: t, saved: v, keeps: cur, err: err}}
 	}
 	// setAny: a restore puts a declared tag's own value back under its
 	// own name — it is configuration, not an operator write, so it does
 	// not go through Set's member-path guard.
 	r.tags.setAny(name, nv)
-	return nil
+	return nulls
 }
 
-// dropNulls is a saved value without the null members of its mappings, at
-// any depth. A REAL member that was NaN when it was saved is a null, and as
-// a value it would fit nothing and cost the whole struct its saved values;
-// left out, only that member keeps what it has. A list keeps its null
-// elements, which ir.SetFieldTyped skips the same way. raw is not changed.
-func dropNulls(raw any) any {
-	switch x := raw.(type) {
+// dropNulls is a saved value without the null members of its structs, at
+// any depth, for the value cur (of type t, nil when undeclared) of name. A REAL member that
+// was NaN when it was saved is a null, and as a value it would fit nothing
+// and cost the whole struct its saved values; left out, only that member
+// keeps what it has. A list keeps its null elements, which ir.SetFieldTyped
+// skips the same way. saved is not changed.
+//
+// A null member of another type is left out as well, and returned to be
+// logged: no save writes one, so the store was edited, and the next save
+// ends it.
+func dropNulls(cur ir.Value, t *ir.Type, saved any, name string) (any, []error) {
+	var nulls []error
+	switch x := saved.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(x))
 		for k, v := range x {
+			if v != nil && !composite(v) {
+				out[k] = v
+				continue
+			}
+			var m ir.Value
+			var mt *ir.Type
+			if cur.Struct != nil {
+				for i, f := range cur.Struct.Fields {
+					if i < len(cur.Fld) && ir.SameName(f.Name, k) {
+						m, mt = cur.Fld[i], f.Type
+					}
+				}
+			}
 			if v != nil {
-				out[k] = dropNulls(v)
+				nv, sub := dropNulls(m, mt, v, name+"."+k)
+				out[k], nulls = nv, append(nulls, sub...)
+			} else if mt != nil && mt.Kind != ir.TypeReal {
+				nulls = append(nulls, &refusedValue{name: name + "." + k, typ: mt, keeps: m, null: true,
+					err: fmt.Errorf("%s.%s: want %s, got nothing", name, k, mt)})
 			}
 		}
-		return out
+		return out, nulls
 	case []any:
-		out := make([]any, len(x))
-		for i, v := range x {
-			out[i] = dropNulls(v)
+		var et *ir.Type
+		lo := 0
+		if t != nil && t.Kind == ir.TypeArray {
+			et, lo = t.Elem, t.ArrLoBound
 		}
-		return out
+		out := slices.Clone(x)
+		for i, v := range x {
+			if !composite(v) {
+				continue // a long table of numbers costs its copy, no more
+			}
+			var e ir.Value
+			if i < len(cur.Arr) {
+				e = cur.Arr[i]
+			}
+			nv, sub := dropNulls(e, et, v, fmt.Sprintf("%s[%d]", name, lo+i))
+			out[i], nulls = nv, append(nulls, sub...)
+		}
+		return out, nulls
 	}
-	return raw
+	return saved, nil
+}
+
+// composite reports whether a saved value is a struct's or an array's.
+func composite(v any) bool {
+	switch v.(type) {
+	case map[string]any, []any:
+		return true
+	}
+	return false
 }
 
 // noteRefusedTags reports the retained tags one load refused: a line each
@@ -99,23 +146,34 @@ func dropNulls(raw any) any {
 // __Substitute_Fault, since the logic runs on another value than the one
 // that was kept. That fault is the store load's own to raise (full): a
 // carried image's load follows a store failure, which raised it already.
-func (r *Runtime) noteRefusedTags(refused []*refusedValue, full bool) {
-	slices.SortFunc(refused, func(a, b *refusedValue) int { return strings.Compare(a.name, b.name) })
-	errs := make([]error, len(refused))
-	for i, e := range refused {
-		errs[i] = e
-	}
+func (r *Runtime) noteRefusedTags(errs []error, full bool) {
 	r.warnRefused("tag", "", errs)
+	if errs = counted(errs); len(errs) == 0 {
+		return
+	}
 	r.noteRetainError(fmt.Errorf("retained tags not restored, their saved values do not fit (%d; the values that fit were restored): %w",
 		len(errs), errors.Join(errs...)))
 	if full {
-		r.substituteLoadFailed()
+		r.raiseSubstituteFault(&r.tags.subValueFault, SubstituteReasonRetainValueRefused)
 	}
 }
 
-// warnRefused logs each value a load refused, once per value. what is
-// "tag" or "variable", task the program of a variable.
+// counted is errs without the null members, which are logged and no more.
+func counted(errs []error) []error {
+	var out []error
+	for _, err := range errs {
+		if e, ok := err.(*refusedValue); !ok || !e.null {
+			out = append(out, err)
+		}
+	}
+	return out
+}
+
+// warnRefused logs each value a load refused, once per value and in name
+// order, so two starts on one store log the same. what is "tag" or
+// "variable", task the program of a variable.
 func (r *Runtime) warnRefused(what, task string, errs []error) {
+	slices.SortFunc(errs, func(a, b error) int { return strings.Compare(a.Error(), b.Error()) })
 	log := r.log
 	if log == nil {
 		log = slog.Default()
@@ -125,7 +183,7 @@ func (r *Runtime) warnRefused(what, task string, errs []error) {
 		if !errors.As(err, &e) {
 			continue
 		}
-		args := []any{what, strings.TrimPrefix(e.name, "tag ")} // an instance's path begins "tag "
+		args := []any{what, strings.TrimPrefix(strings.TrimPrefix(e.name, "tag "), "retained ")} // a member's path begins so
 		if task != "" {
 			args = append(args, "task", task)
 		}
@@ -148,4 +206,41 @@ func clip(v any) string {
 		return string(s[:savedMax]) + "..."
 	}
 	return string(b)
+}
+
+// raiseSubstituteFault sets one of the two faults a retain load can leave
+// (subLoadFault, subValueFault), which the next load clears. A project with
+// no substitutable input has nothing to flag.
+func (r *Runtime) raiseSubstituteFault(fault *bool, reason string) {
+	if len(r.subRoots) == 0 {
+		return
+	}
+	r.subMu.Lock()
+	defer r.subMu.Unlock()
+	t := r.tags
+	t.mu.Lock()
+	was := *fault
+	*fault = true
+	t.syncSubLocked()
+	t.mu.Unlock()
+	if was {
+		return
+	}
+	evs := []SubstituteEvent{{Kind: SubstituteEventFault, Reason: reason, By: "system", AtMs: r.wallNow().UnixMilli()}}
+	logSubEvents(evs)
+	r.subEvents.push(evs)
+}
+
+// clearLoadFaultsLocked ends the faults the last retain load left, when a
+// load has read the store, and appends their events. Caller holds t.mu.
+func (t *Tags) clearLoadFaultsLocked(evs []SubstituteEvent, at int64) []SubstituteEvent {
+	end := func(fault *bool, reason string) {
+		if *fault {
+			*fault = false
+			evs = append(evs, SubstituteEvent{Kind: SubstituteEventFaultClear, Reason: reason, By: "system", AtMs: at})
+		}
+	}
+	end(&t.subLoadFault, SubstituteReasonRetainLoadFailed)
+	end(&t.subValueFault, SubstituteReasonRetainValueRefused)
+	return evs
 }

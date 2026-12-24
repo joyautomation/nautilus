@@ -598,7 +598,7 @@ func (r *Runtime) applyRetainedFrom(st retain.State, full bool) error {
 		r.applyMembers(st.Members)
 	}
 	var errs []error
-	var refused []*refusedValue
+	var refused []error
 	r.pendingInsts = nil
 	for name, v := range st.Tags {
 		if !allowed[name] {
@@ -613,9 +613,7 @@ func (r *Runtime) applyRetainedFrom(st retain.State, full bool) error {
 			r.pendingInsts[inst] = v
 			continue
 		}
-		if bad := r.restoreTag(name, v); bad != nil {
-			refused = append(refused, bad)
-		}
+		refused = append(refused, r.restoreTag(name, v)...)
 	}
 	// Operator alarm state — acknowledgement and shelf — goes back to the
 	// engine before the first Evaluate of this leadership term. Doing it
@@ -718,7 +716,7 @@ func (r *Runtime) restoreLocals() error {
 		}
 		bad := p.RestoreLocals(vals)
 		r.warnRefused("variable", task, bad)
-		errs = append(errs, bad...)
+		errs = append(errs, counted(bad)...)
 	}
 	return errors.Join(errs...)
 }

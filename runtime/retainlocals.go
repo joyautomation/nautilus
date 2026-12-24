@@ -128,11 +128,12 @@ func restoreLocal(cur ir.Value, t *ir.Type, raw any, what string) (ir.Value, []e
 			cur.F = math.NaN()
 			return cur, nil
 		}
-		nv, err := ir.SetFieldTyped(cur, t, nil, dropNulls(raw), "retained "+what)
+		sv, nulls := dropNulls(cur, t, raw, "retained "+what)
+		nv, err := ir.SetFieldTyped(cur, t, nil, sv, "retained "+what)
 		if err != nil {
 			return cur, []error{&refusedValue{name: what, typ: t, saved: raw, keeps: cur, err: err}}
 		}
-		return nv, nil
+		return nv, nulls
 	}
 	if cur.FB == nil || cur.FB.Def == nil || clockFB(cur.FB.Def) {
 		return cur, nil // a clock-based instance was never kept: it starts over

@@ -73,9 +73,10 @@ retain:
   declared type. After a deploy that changes a setpoint from `STRING` to
   `REAL`, the saved text is not restored: the setpoint starts from its
   `init:`, and everything that does fit is restored. Each one is a warning
-  in the log with the saved value, and counts in `retainErrors`. A refused
-  tag also raises `__Substitute_Fault` in a project with substitutable
-  inputs. The next save writes the value in use over the saved one, so
+  in the log with the saved value, and the load counts in `retainErrors`.
+  A refused tag also raises `__Substitute_Fault` in a project with
+  substitutable inputs, until the next load (a restart on a standalone
+  controller, a takeover on a pair). The next save writes the value in use over the saved one, so
   rolling the project back does not bring it back. The store keeps no type
   for a tag, so a change between types that share a value goes unnoticed:
   a `REAL` saved as 12 is a valid `DINT`.

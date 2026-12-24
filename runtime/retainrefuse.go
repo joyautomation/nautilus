@@ -17,6 +17,9 @@ type refusedValue struct {
 	saved any      // as decoded from the store
 	keeps ir.Value
 	err   error
+	// null: a null member left out of a struct whose other members were
+	// restored (dropNulls). Logged only: no retain error, no fault.
+	null bool
 }
 
 func (e *refusedValue) Error() string { return e.err.Error() }

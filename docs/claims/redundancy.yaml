@@ -779,9 +779,10 @@ claims:
     claim: >-
       A retained tag or VAR RETAIN variable whose saved value does not fit
       its declared type starts from its initial value, is named in a warning
-      with the saved value and counts in retainErrors, while everything that
-      fits is restored; a refused tag raises __Substitute_Fault and costs a
-      pair none of its saved alarm state.
+      with the saved value, and the load counts in retainErrors, while
+      everything that fits is restored; a refused tag raises
+      __Substitute_Fault until the next load and costs a pair none of its
+      saved alarm state.
     source: "#retained-state"
     tests:
       - go ./runtime TestRetainedValueOfAnotherKindIsRefused

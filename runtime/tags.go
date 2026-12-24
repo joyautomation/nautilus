@@ -154,9 +154,11 @@ type Tags struct {
 	subComp                      []subCompanion
 	subUnackedTag, subExpiredTag string
 	// subFaultTag is __Substitute_Fault's stored name; subLoadFault is
-	// set while the last retain load failed (substitute_retain.go).
-	subFaultTag  string
-	subLoadFault bool
+	// set while the last retain load failed, subValueFault while it
+	// refused a tag's saved value (substitute_retain.go).
+	subFaultTag   string
+	subLoadFault  bool
+	subValueFault bool
 	// subSaveFault is set while a stop or acknowledgement the API took
 	// is not yet saved (substitute_durable.go).
 	subSaveFault bool
