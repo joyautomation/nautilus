@@ -1707,11 +1707,14 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	if hmiSource(proj) == "" && proj.Server.HMI != nil {
 		// A screen naut did not build: server.hmi names a finished build, or
 		// a build sits in .naut/hmi. Nothing of it is opened.
-		page := proj.HMIDir
+		page, how := proj.HMIDir, "name the app's source in server.hmi (the folder with src/routes in it) and naut builds it"
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(project.BuiltHMIDir), "index.html")); err == nil {
-			page = project.BuiltHMIDir
+			page, how = project.BuiltHMIDir, "check the project's source with no "+project.BuiltHMIDir+" in it and naut builds it"
 		}
 		chk.skip(page, "prebuilt")
+		if renderScreens {
+			say("%s: hmi: screen %s not looked at (prebuilt: naut did not build it, so no page was opened); to have it checked, %s\n", loc.file, page, how)
+		}
 	}
 	if src := hmiSource(proj); src != "" {
 		res, err := buildHMI(proj, dir)

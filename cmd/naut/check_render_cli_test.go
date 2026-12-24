@@ -179,3 +179,71 @@ func TestCheckRenderSaysWhichScreensItDidNotOpen(t *testing.T) {
 		t.Errorf("no screen: render=%q skipped=%v", r.Render, r.RenderSkipped)
 	}
 }
+
+// The plain output names a prebuilt screen that was not opened and how to have
+// it checked (#2151), and following that remedy makes the line go away. It is
+// said only when a render was asked for, never in --json, and does not change
+// the exit code. No browser is needed: nothing of a prebuilt screen is opened.
+func TestCheckRenderPlainOutputNamesAPrebuiltScreen(t *testing.T) {
+	t.Setenv("NAUT_BROWSER", "none")
+	run := func(args ...string) string {
+		t.Helper()
+		var code int
+		out := captureStdout(t, func() int { code = runCheck(args); return code })
+		if code != 0 {
+			t.Errorf("naut check %v: exit %d, want 0\n%s", args, code, out)
+		}
+		return out
+	}
+	write := func(p, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const said = "not looked at (prebuilt"
+	page := map[string]string{"+page.svelte": "<h1>hello</h1>"}
+
+	named := writeFxProject(t, nil)
+	write(filepath.Join(named, "hmi", "index.html"), "<h1>x</h1>")
+	left := writeFxProject(t, page) // its source is there, and the leftover build wins
+	write(filepath.Join(left, ".naut", "hmi", "index.html"), "<h1>x</h1>")
+
+	for _, c := range []struct{ name, dir, screen, how string }{
+		{"server.hmi names a build", named, "screen hmi ", "name the app's source in server.hmi"},
+		{"a build in .naut/hmi", left, "screen .naut/hmi ", "with no .naut/hmi in it"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			out := run("--render", c.dir)
+			if n := strings.Count(out, said); n != 1 {
+				t.Fatalf("said %d times, want once:\n%s", n, out)
+			}
+			for _, line := range strings.Split(out, "\n") {
+				if strings.Contains(line, said) && (!strings.Contains(line, c.screen) || !strings.Contains(line, c.how)) {
+					t.Errorf("line %q lacks %q or %q", line, c.screen, c.how)
+				}
+			}
+			if out := run("-render=false", c.dir); strings.Contains(out, said) {
+				t.Errorf("said with no render asked for:\n%s", out)
+			}
+			out = run("--json", "--render", c.dir)
+			if !json.Valid([]byte(out)) || strings.Contains(out, said) {
+				t.Errorf("--json changed:\n%s", out)
+			}
+		})
+	}
+
+	// what the line says to do works
+	if err := os.RemoveAll(filepath.Join(left, ".naut")); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(named, "hmi", "src", "routes", "+page.svelte"), page["+page.svelte"])
+	for _, dir := range []string{named, left} {
+		if out := run("--render", dir); strings.Contains(out, said) || !strings.Contains(out, "builds: 1 page") {
+			t.Errorf("after the remedy:\n%s", out)
+		}
+	}
+}
