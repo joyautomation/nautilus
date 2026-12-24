@@ -595,7 +595,7 @@ people.
 
 | `id` | When | What to do |
 | --- | --- | --- |
-| `activate/not-logic` | The commit changes a file other than a program or a library, against what the controller booted from. `files` lists each, sorted by `path`, with `change` one of `added`, `removed`, `changed` | Deploy that commit |
+| `activate/not-logic` | The commit changes a file other than a program or a library, or the tags a library's file-level `VAR_GLOBAL` declares, against what the controller booted from. `files` lists each, sorted by `path`, with `change` one of `added`, `removed`, `changed` | Deploy that commit |
 | `activate/io-live` | A live I/O change is in effect, so what runs is no commit's I/O | Revert the I/O change, or deploy |
 | `activate/topology` | The commit adds, renames or drops a task | Deploy that commit |
 

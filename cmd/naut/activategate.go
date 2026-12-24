@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -153,6 +154,14 @@ type bootTree struct {
 	// hmiOut is server.hmi's directory ("" when unset): a built HMI's
 	// output, there at boot (an archive packs it) and in no commit.
 	hmiOut string
+	// tracked reports whether git tracked a path at boot, or a file under
+	// it: the index of a checkout, the built commit's files of an
+	// archive. A tracked file is the project's, never naut's own and
+	// never a built HMI.
+	tracked func(p string) bool
+	// globals is the tags the boot's libraries declare in file-level
+	// VAR_GLOBAL blocks: made at load only, so a commit must keep them.
+	globals map[string]project.FileGlobal
 
 	// checkout: the files git sees as the controller boots (tracked, and
 	// untracked but not ignored). An unchanged tracked file has its index
@@ -196,14 +205,8 @@ func checkoutBootTree(fsys fs.FS, dir, manifest string) (t *bootTree, head strin
 			t.files[p], like = f[1], f[1]
 		}
 	}
-	t.state = stateFiles(fsys, manifest, dir, func(d string) bool {
-		for _, p := range tracked {
-			if strings.HasPrefix(p, d+"/") {
-				return true
-			}
-		}
-		return false
-	})
+	t.tracked = trackedIn(tracked)
+	t.state = stateFiles(fsys, manifest, dir, t.tracked)
 	hash := func(list string, untracked bool) {
 		for _, p := range strings.Split(list, "\x00") {
 			if p == "" || !vcs.Captured(p) {
@@ -223,7 +226,23 @@ func checkoutBootTree(fsys fs.FS, dir, manifest string) (t *bootTree, head strin
 	hash(changed, false)
 	hash(untracked, true)
 	t.logic, t.err = project.LogicFiles(fsys, manifest)
+	if t.err == nil {
+		t.globals, t.err = project.FileGlobals(fsys)
+	}
 	return t, checkoutHead(dir), true
+}
+
+// trackedIn is tracked over a list of tracked paths: p itself, or a file
+// under it.
+func trackedIn(paths []string) func(string) bool {
+	return func(p string) bool {
+		for _, q := range paths {
+			if q == p || strings.HasPrefix(q, p+"/") {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 // builtBinary reports whether raw is a controller `naut build` wrote: a
@@ -242,7 +261,7 @@ func builtBinary(raw []byte) bool {
 // so they are resolved so here and count only when they fall inside the
 // project; a store git tracks counts as the project's. In an archive (dir
 // "") the paths are as the manifest writes them.
-func stateFiles(fsys fs.FS, manifest, dir string, tracked func(dir string) bool) func(string) bool {
+func stateFiles(fsys fs.FS, manifest, dir string, tracked func(p string) bool) func(string) bool {
 	in := func(p string) (string, bool) {
 		if p == "" {
 			return "", false
@@ -321,13 +340,19 @@ func hmiOutDir(fsys fs.FS, manifest string) string {
 	return ""
 }
 
-// load hashes an archive's files and reads its manifest, once.
-func (t *bootTree) load() error {
+// load hashes an archive's files and reads its manifest and globals, once;
+// what git tracked is the built commit's files.
+func (t *bootTree) load(h *server.ProgramHistory) error {
 	t.once.Do(func() {
 		if t.archive == nil {
 			return
 		}
-		t.state = stateFiles(t.archive, t.manifest, "", nil)
+		var tracked []string
+		if b := builtCommit(h); b != nil {
+			tracked = slices.Collect(maps.Keys(b.Files))
+		}
+		t.tracked = trackedIn(tracked)
+		t.state = stateFiles(t.archive, t.manifest, "", t.tracked)
 		t.hmiOut = hmiOutDir(t.archive, t.manifest)
 		t.archived = map[string][2]string{}
 		t.err = fs.WalkDir(t.archive, ".", func(p string, d fs.DirEntry, err error) error {
@@ -343,8 +368,25 @@ func (t *bootTree) load() error {
 		if t.err == nil {
 			t.logic, t.err = project.LogicFiles(t.archive, t.manifest)
 		}
+		if t.err == nil {
+			t.globals, t.err = project.FileGlobals(t.archive)
+		}
 	})
 	return t.err
+}
+
+// builtCommit is the commit a build was made from: HEAD's, or, when HEAD
+// is no listed commit (a merge git log -- . passes over, a commit to
+// another directory), the newest listed one, which holds the project as
+// HEAD does. nil when there is none.
+func builtCommit(h *server.ProgramHistory) *server.ProgramCommit {
+	if b := h.Find(h.Built); b != nil {
+		return b
+	}
+	if len(h.Commits) > 0 && h.Commits[0].Files != nil {
+		return &h.Commits[0]
+	}
+	return nil
 }
 
 // base is what booted, as git blob ids by path.
@@ -352,13 +394,7 @@ func (t *bootTree) base(h *server.ProgramHistory, like string) map[string]string
 	if t.archive == nil {
 		return t.files
 	}
-	built := h.Find(h.Built)
-	if built == nil && len(h.Commits) > 0 && h.Commits[0].Files != nil {
-		// HEAD is no listed commit (a merge git log -- . passes over, a
-		// commit to another directory): the newest listed one holds the
-		// project as HEAD does.
-		built = &h.Commits[0]
-	}
+	built := builtCommit(h)
 	if built != nil && !h.BuiltDirty {
 		// The archive is the built commit's tree, less what the build
 		// leaves out (suites, requirements, vendor/), plus what git
@@ -413,8 +449,8 @@ func buildFixtures(h *server.ProgramHistory, sha, manifest string) map[string]bo
 
 // changes is what commit c changes against the boot, other than logic,
 // docs and naut's own state files, sorted by path.
-func (t *bootTree) changes(h *server.ProgramHistory, c *server.ProgramCommit, logicAt map[string]bool) ([]server.ActivateChange, error) {
-	if err := t.load(); err != nil {
+func (t *bootTree) changes(h *server.ProgramHistory, c *server.ProgramCommit, logicAt map[string]bool, globals map[string]project.FileGlobal) ([]server.ActivateChange, error) {
+	if err := t.load(h); err != nil {
 		return nil, err
 	}
 	like := ""
@@ -430,14 +466,28 @@ func (t *bootTree) changes(h *server.ProgramHistory, c *server.ProgramCommit, lo
 	for p := range base {
 		paths[p] = true
 	}
+	tracked := func(p string) bool { return t.tracked != nil && t.tracked(p) }
+	// A logic file that changes the globals its libraries declare is no
+	// logic-only change: those tags are made at load.
+	declares := map[string]bool{}
+	for k, g := range globals {
+		if b, ok := t.globals[k]; !ok || b.Decl != g.Decl {
+			declares[g.File] = true
+		}
+	}
+	for k, b := range t.globals {
+		if _, ok := globals[k]; !ok {
+			declares[b.File] = true
+		}
+	}
 	var out []server.ActivateChange
 	for p := range paths {
-		if t.logic[p] || logicAt[p] || notProgram(p) || t.state(p) {
+		if !declares[p] && (t.logic[p] || logicAt[p] || notProgram(p) || t.state(p) && !tracked(p)) {
 			continue
 		}
 		boot, had := base[p]
 		id, has := c.Files[p]
-		if !has && t.hmiOut != "" && strings.HasPrefix(p, t.hmiOut+"/") {
+		if !has && t.hmiOut != "" && strings.HasPrefix(p, t.hmiOut+"/") && !tracked(p) {
 			continue // a built HMI: there at boot, in no commit
 		}
 		switch {
@@ -485,7 +535,11 @@ func activateSources(hist func() *server.ProgramHistory, boot *bootTree, manifes
 		if err != nil {
 			return nil, err
 		}
-		changed, err := boot.changes(h, c, logicAt)
+		globals, err := project.FileGlobals(snap)
+		if err != nil {
+			return nil, err
+		}
+		changed, err := boot.changes(h, c, logicAt, globals)
 		if err != nil {
 			return nil, fmt.Errorf("reading what this controller booted from: %w", err)
 		}

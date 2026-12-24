@@ -1282,15 +1282,20 @@ may carry `resets`, and the response `instanceResets` (as a `PUT`'s).
 | `401`, `403` | Authorization | |
 
 Activation applies **logic only**: a commit that changes any file other
-than a program or a library, against what the controller booted from, is
+than a program or a library, or the tags a library's file-level
+`VAR_GLOBAL` declares, against what the controller booted from, is
 refused whole. The `409` carries a stable `id` (see
 [machine-readable output](/guides/machine-output/#post-apiprogramactivate-refusals))
 and, for `activate/not-logic`, the files:
 
 ```json
-{"error":"commit 747473c changes more than the programs: tags/plant.yaml (changed); activation applies logic only, so deploy that commit instead",
- "id":"activate/not-logic","sha":"747473c656725a3891b80c1f90548f0668d2d4c3","short":"747473c",
- "files":[{"path":"tags/plant.yaml","change":"changed"}]}
+{
+  "error": "commit 747473c changes more than the programs: tags/plant.yaml (changed); activation applies logic only, so deploy that commit instead",
+  "files": [{"path": "tags/plant.yaml", "change": "changed"}],
+  "id": "activate/not-logic",
+  "sha": "747473c656725a3891b80c1f90548f0668d2d4c3",
+  "short": "747473c"
+}
 ```
 
 Under `naut run` in a git checkout, a sha the history does not hold makes

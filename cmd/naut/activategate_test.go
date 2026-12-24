@@ -67,6 +67,9 @@ func gateTree(t *testing.T, files map[string]string) *bootTree {
 	if b.logic, err = project.LogicFiles(fsys, ""); err != nil {
 		t.Fatal(err)
 	}
+	if b.globals, err = project.FileGlobals(fsys); err != nil {
+		t.Fatal(err)
+	}
 	return b
 }
 
@@ -388,7 +391,7 @@ func TestActivateGateCleanBuildOfAnUnlistedHead(t *testing.T) {
 // the project's pki/, and a plain "pki" is not in the project at all.
 func TestActivateGateStoresAsNautRunFindsThem(t *testing.T) {
 	for _, c := range []struct {
-		name, pki string
+		name, pki  string
 		fromParent bool
 		track      bool // the store's files are committed
 		refused    string
@@ -490,4 +493,131 @@ func TestHistoryReadAgainKeepsWhatItHeld(t *testing.T) {
 	if h.Built != two {
 		t.Errorf("built %q, want the boot's %s", h.Built, two)
 	}
+}
+
+// A library's file-level VAR_GLOBAL declares tags, made at load only: a
+// commit that adds one, drops one or changes its type or RETAIN would run
+// against tags the controller never made (one program writes the new
+// global, another reads it and faults every scan until the write comes).
+// Refused, naming the file. Moving a global to another file, a constant,
+// or any other edit of the file activates.
+func TestActivateGateRefusesChangedLibraryGlobals(t *testing.T) {
+	boot := maps.Clone(gateBoot)
+	boot["lib/globals.st"] = "VAR_GLOBAL\n  Old : INT;\nEND_VAR\n"
+	for _, c := range []struct {
+		name    string
+		edit    func(m map[string]string)
+		refuse  string
+		changed string
+	}{
+		{"a new global", func(m map[string]string) { m["lib/globals.st"] = "VAR_GLOBAL\n  Old : INT;\n  Mode : INT;\nEND_VAR\n" }, "lib/globals.st", "changed"},
+		{"a new global in a new file", func(m map[string]string) { m["lib/more.st"] = "VAR_GLOBAL\n  Mode : INT;\nEND_VAR\n" }, "lib/more.st", "added"},
+		{"a dropped global", func(m map[string]string) { m["lib/globals.st"] = "FUNCTION_BLOCK G\nEND_FUNCTION_BLOCK\n" }, "lib/globals.st", "changed"},
+		{"a changed type", func(m map[string]string) { m["lib/globals.st"] = "VAR_GLOBAL\n  Old : REAL;\nEND_VAR\n" }, "lib/globals.st", "changed"},
+		{"RETAIN added", func(m map[string]string) { m["lib/globals.st"] = "VAR_GLOBAL RETAIN\n  Old : INT;\nEND_VAR\n" }, "lib/globals.st", "changed"},
+		{"moved to another file", func(m map[string]string) {
+			m["lib/globals.st"] = "FUNCTION_BLOCK G\nEND_FUNCTION_BLOCK\n"
+			m["lib/more.st"] = "VAR_GLOBAL\n  Old : INT;\nEND_VAR\n"
+		}, "", ""},
+		{"a constant", func(m map[string]string) { m["lib/globals.st"] += "VAR_GLOBAL CONSTANT\n  Max : INT := 9;\nEND_VAR\n" }, "", ""},
+		{"a block beside the globals", func(m map[string]string) { m["lib/globals.st"] += "FUNCTION_BLOCK G\nEND_FUNCTION_BLOCK\n" }, "", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			files := maps.Clone(boot)
+			c.edit(files)
+			h, commit := gateCommit(files)
+			_, err := activateSources(func() *server.ProgramHistory { return h }, gateTree(t, boot), "", nil)(commit.Sha)
+			var r *server.ActivateRefusal
+			refused := errors.As(err, &r)
+			if c.refuse == "" {
+				if refused || err != nil {
+					t.Fatalf("%v, want it to activate", err)
+				}
+				return
+			}
+			if !refused || r.ID != server.ActivateNotLogic || len(r.Files) != 1 || r.Files[0].Path != c.refuse || r.Files[0].Change != c.changed {
+				t.Fatalf("%v (%+v), want activate/not-logic naming %s %s", err, r, c.refuse, c.changed)
+			}
+		})
+	}
+}
+
+// A path naut writes, or a built HMI, is excused only while git does not
+// track it: a commit that changes a tracked file there is the project's
+// change, in a checkout (the index at boot) and in an archive (the built
+// commit's files).
+func TestActivateGateExcusesOnlyUntracked(t *testing.T) {
+	t.Run("checkout", func(t *testing.T) {
+		for _, c := range []struct {
+			name, manifest string
+			files          map[string]string
+			edit           map[string]string // "" deletes
+			refuse         string
+		}{
+			{"a tracked HMI file deleted", "server: {hmi: hmi}", map[string]string{"hmi/index.html": "<html>", "hmi/app.js": "1"}, map[string]string{"hmi/app.js": ""}, "hmi/app.js"},
+			{"retain.file names a tracked tag file", "retain: {file: tags/plant.yaml}", nil, map[string]string{"tags/plant.yaml": "- { name: SP, role: setpoint, init: 6.0 }\n"}, "tags/plant.yaml"},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				dir := t.TempDir()
+				t.Chdir(dir)
+				git := gitCheckout(t, dir)
+				files := map[string]string{"nautilus.yaml": "name: g\n" + c.manifest + "\ntag-files: [tags/plant.yaml]\ntasks:\n  - program: main.st\n",
+					"main.st": "PROGRAM Main\nEND_PROGRAM\n", "tags/plant.yaml": "- { name: SP, role: setpoint, init: 5.0 }\n"}
+				maps.Copy(files, c.files)
+				simTree(t, dir, files)
+				git("add", "-A")
+				git("commit", "-q", "-m", "one")
+				boot, _, ok := checkoutBootTree(os.DirFS(dir), dir, "")
+				if !ok || boot.err != nil {
+					t.Fatalf("boot tree: ok %v, err %v", ok, boot.err)
+				}
+				for p, body := range c.edit {
+					if body == "" {
+						git("rm", "-q", p)
+						continue
+					}
+					simTree(t, dir, map[string]string{p: body})
+					git("add", p)
+				}
+				git("commit", "-q", "-m", "two")
+				h, err := vcs.Capture(dir, 0)
+				if err != nil || h == nil {
+					t.Fatal(err)
+				}
+				_, err = activateSources(func() *server.ProgramHistory { return h }, boot, "", nil)(git("rev-parse", "HEAD"))
+				var r *server.ActivateRefusal
+				if !errors.As(err, &r) || len(r.Files) != 1 || r.Files[0].Path != c.refuse {
+					t.Errorf("%v (%+v), want it refused naming %s", err, r, c.refuse)
+				}
+			})
+		}
+	})
+	t.Run("archive, a committed certificate store", func(t *testing.T) {
+		built := maps.Clone(gateBoot)
+		built["nautilus.yaml"] = gateManifest + "opcua: {}\n"
+		built["pki/trusted/certs/a.der"] = "a"
+		archive := fstest.MapFS{}
+		for p, body := range built {
+			if !strings.HasPrefix(p, "pki/") { // naut build leaves a store out
+				archive[p] = &fstest.MapFile{Data: []byte(body)}
+			}
+		}
+		next := maps.Clone(built)
+		next["pki/trusted/certs/a.der"] = "a2"
+		h, b := gateCommit(built)
+		hn, n := gateCommit(next)
+		n.Sha, n.Short = "dddd111122223333dddd111122223333dddd1111", "dddd111"
+		h.Built = b.Sha
+		h.Commits = append([]server.ProgramCommit{*n}, h.Commits...)
+		maps.Copy(h.Blobs, hn.Blobs)
+		gate := activateSources(func() *server.ProgramHistory { return h }, &bootTree{archive: archive}, "", nil)
+		if _, err := gate(b.Sha); err != nil {
+			t.Errorf("the built commit: %v, want it to activate", err)
+		}
+		_, err := gate("dddd111")
+		var r *server.ActivateRefusal
+		if !errors.As(err, &r) || len(r.Files) != 1 || r.Files[0].Path != "pki/trusted/certs/a.der" {
+			t.Errorf("a commit that changes a committed certificate: %v (%+v), want it refused naming it", err, r)
+		}
+	})
 }

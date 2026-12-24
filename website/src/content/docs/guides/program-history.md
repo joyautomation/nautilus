@@ -142,7 +142,8 @@ the audit journal's files in `audit.path`, and the OPC UA certificate
 stores (`opcua.pki`, a client driver's `pki-dir`) unless git tracks them.
 `naut run` resolves those paths against its working directory, so they
 count only where they fall inside the project. A file with such a name
-anywhere else is the project's, and is compared.
+anywhere else is the project's, and is compared, and so is any file git
+tracks, wherever it is.
 
 The comparison is with what the controller **booted from**: for a built
 controller, the commit it was built from; under `naut run`, the checkout as
@@ -155,15 +156,15 @@ controller built from a tree with uncommitted changes is compared with its
 archive's own files. What the build leaves out (suites, the requirements,
 the virtual devices, `vendor/`) is compared as the commit has it, and a
 file deleted before the build did not boot, so a commit that has it
-refuses. A built HMI (the `server.hmi` directory) that the controller
-booted with and no commit holds does not count, built or not.
+refuses. Files of a built HMI (the `server.hmi` directory) that the
+controller booted with, that git did not track and that no commit holds,
+do not count.
 
-A library's file-level `VAR_GLOBAL` is a tag declaration inside a logic
-file, and activation does not make the tags it declares. A commit that
-adds such a global, or changes its `RETAIN`, activates, but the global is
-not declared until the next deploy: a program that reads it first is
-refused (below), and one that writes it first runs with it as an
-undeclared name. Deploy a commit that changes the globals.
+A library's file-level `VAR_GLOBAL` block is a tag declaration inside a
+logic file: the controller makes those tags when it loads. So a commit
+that adds such a global, drops one, or changes its type or `RETAIN` is
+refused too, naming the library file. Moving a global to another library
+file, a `VAR_GLOBAL CONSTANT`, and any other edit of the file activate.
 
 Also refused:
 
