@@ -180,6 +180,9 @@ func writeBack(t *testing.T, p *Project) {
 			if z, ok := elementaryZero(tg.Type); ok && !zeroStarts && tg.Role == "input" && tg.Init == z {
 				continue // as the import wrote it before #1579
 			}
+			if !zeroStarts && tg.Role == "input" && tg.Init == "" {
+				continue // and an empty string, before #1754
+			}
 			o.Inits[tg.Name] = tg.Init
 		}
 		return o
@@ -231,4 +234,43 @@ func TestImportManifestNamesTheAliasPointsADriverMustDeliver(t *testing.T) {
 	if strings.Contains(string(plain.Files["nautilus.yaml"]), "alias points") {
 		t.Errorf("a stub without aliases:\n%s", plain.Files["nautilus.yaml"])
 	}
+}
+
+// A STRING input the export gives no value for starts empty, as a scalar
+// starts at zero (#1754): without it the first rung reading it faulted
+// "undefined tag" on every scan.
+func TestImportedStringInputRunsOnFirstScan(t *testing.T) {
+	// A STRING, and a string type of the project's own.
+	doc := strings.Replace(string(miniL5X([]string{"s:STRING", "u:STRING12", "n:DINT", "x:BOOL"},
+		"EQU(s,s)EQU(u,u)GRT(n,5)OTE(x);")), "<DataTypes/>", `<DataTypes><DataType Name="STRING12" Family="StringFamily" Class="User"><Members>
+<Member Name="LEN" DataType="DINT" Dimension="0" Radix="Decimal" Hidden="false" ExternalAccess="Read/Write"/>
+<Member Name="DATA" DataType="SINT" Dimension="12" Radix="ASCII" Hidden="false" ExternalAccess="Read/Write"/>
+</Members></DataType></DataTypes>`, 1)
+	p := mustImport(t, []byte(doc))
+	tags := string(p.Files["tags/logix.yaml"])
+	for _, want := range []string{
+		`- { name: s, role: input, type: STRING, init: "" }`,
+		`- { name: u, role: input, type: STRING12, init: "" }`,
+	} {
+		if !strings.Contains(tags, want+"\n") {
+			t.Errorf("tags/logix.yaml lacks %q:\n%s", want, tags)
+		}
+	}
+	fsys := fstest.MapFS{}
+	for name, raw := range p.Files {
+		fsys[name] = &fstest.MapFile{Data: raw}
+	}
+	proj, err := project.Load(fsys, "")
+	if err != nil {
+		t.Fatalf("the imported project does not load: %v", err)
+	}
+	rt, err := runtime.New(proj.Runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt.Scan()
+	if e := rt.Stats().LastError; e != "" {
+		t.Fatalf("scan faulted: %s\n%s", e, tags)
+	}
+	writeBack(t, p)
 }
