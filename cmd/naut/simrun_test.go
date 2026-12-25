@@ -96,7 +96,7 @@ func nautRun(t *testing.T, dir string, env []string, args ...string) *simProc {
 	case p.banner = <-up:
 	case <-p.ended:
 		t.Fatalf("naut run %v ended at once:\n%s", args, p.stderr())
-	case <-time.After(time.Minute):
+	case <-time.After(raceTimeScale * time.Minute):
 		t.Fatalf("naut run %v did not start:\n%s", args, p.stderr())
 	}
 	p.url = bannerURL.FindString(p.banner)

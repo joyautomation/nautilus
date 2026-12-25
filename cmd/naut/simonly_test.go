@@ -105,7 +105,7 @@ func nautIn(t *testing.T, dir string, env []string, args ...string) simRun {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	stop := time.AfterFunc(2*time.Minute, func() { _ = cmd.Process.Kill() })
+	stop := time.AfterFunc(raceTimeScale*2*time.Minute, func() { _ = cmd.Process.Kill() })
 	err := cmd.Wait()
 	if !stop.Stop() {
 		t.Errorf("naut %v did not end", args)
