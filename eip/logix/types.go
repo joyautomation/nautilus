@@ -158,6 +158,10 @@ type BrowseResult struct {
 	Symbols   []Symbol
 	Templates map[uint16]*Template
 	Programs  []string
+	// SkippedScopes are the program scopes ("Program:<prog>") whose tag
+	// list could not be read: their tags are missing from Symbols, so an
+	// empty Symbols does not mean the controller has none.
+	SkippedScopes []string
 }
 
 // TemplateByName finds a template by its Logix type name.

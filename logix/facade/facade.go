@@ -187,7 +187,19 @@ func New(ctx context.Context, o Options) (*Facade, error) {
 	}
 	gen, err := codegen.Generate(br, codegen.Options{Patterns: o.Tags, Host: o.Host, Slot: o.Slot})
 	if err != nil {
-		return nil, fmt.Errorf("browse %s: %w", o.Host, err)
+		if !controllerHasNoTags(br, o, err) {
+			if len(br.SkippedScopes) > 0 {
+				return nil, fmt.Errorf("browse %s: %w, but the tag list of %s could not be read, so the controller may have tags there: check the connection and start serve again", o.Host, err, strings.Join(br.SkippedScopes, ", "))
+			}
+			return nil, fmt.Errorf("browse %s: %w", o.Host, err)
+		}
+		// A new or blank project has no tags yet (module I/O tags aside,
+		// which serve binds only when --tags names them). Serve with a
+		// project is how VS Code downloads, so it starts with none bound
+		// (#2160); after a deploy, rebrowse says the tags changed and to
+		// restart serve.
+		o.Log.Info("logix serve: the controller has no tags yet; restart serve after a download gives it some", "host", o.Host)
+		gen = codegen.Output{}
 	}
 	m := gen.Manifest
 
@@ -675,4 +687,24 @@ func (f *Facade) Ready(ctx context.Context) error {
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
+}
+
+// controllerHasNoTags says whether a browse that bound nothing (err from
+// codegen.Generate) found a controller that has no tags to bind, so serve
+// may start with none.
+//
+// Only with a project (o.Program): serving a project is how VS Code
+// downloads one, and a first download is what an empty controller needs.
+// Without a project serve has nothing to show or to deploy, so it refuses.
+//
+// Only when every program scope was read: a scope whose tag list failed
+// (a dropped link, a timeout) leaves its tags out of the browse, and a
+// controller running a program would pass for empty.
+func controllerHasNoTags(br *logix.BrowseResult, o Options, err error) bool {
+	if o.Program == nil || !errors.Is(err, codegen.ErrNoTagsMatched) || len(br.SkippedScopes) > 0 {
+		return false
+	}
+	// A --tags filter that matches nothing on a controller with tags is
+	// a mistake to report, not an empty controller.
+	return len(br.Symbols) == 0 || len(o.Tags) == 0
 }

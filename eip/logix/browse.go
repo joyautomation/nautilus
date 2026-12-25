@@ -131,9 +131,15 @@ func (c *Controller) ListScope(ctx context.Context, scope string) ([]Symbol, err
 // __DEFVAL_ compiler artifacts are filtered out; program markers become the
 // Programs list.
 func (c *Controller) ListSymbols(ctx context.Context) ([]Symbol, []string, error) {
+	syms, programs, _, err := c.listSymbols(ctx)
+	return syms, programs, err
+}
+
+// listSymbols is ListSymbols, plus the program scopes it had to skip.
+func (c *Controller) listSymbols(ctx context.Context) ([]Symbol, []string, []string, error) {
 	ctrl, err := c.listScope(ctx, "")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var out []Symbol
 	var programs []string
@@ -147,12 +153,14 @@ func (c *Controller) ListSymbols(ctx context.Context) ([]Symbol, []string, error
 		}
 		out = append(out, s)
 	}
+	var skipped []string
 	for _, prog := range programs {
 		scope := "Program:" + prog
 		syms, err := c.listScope(ctx, scope)
 		if err != nil {
 			// A program that can't be walked shouldn't kill the whole browse.
 			c.log.Warn("logix: skipping program scope", "program", prog, "error", err)
+			skipped = append(skipped, scope)
 			continue
 		}
 		for _, s := range syms {
@@ -163,7 +171,7 @@ func (c *Controller) ListSymbols(ctx context.Context) ([]Symbol, []string, error
 			out = append(out, s)
 		}
 	}
-	return out, programs, nil
+	return out, programs, skipped, nil
 }
 
 // ReadTemplate uploads one UDT definition: GetAttributeList for the structure
@@ -338,7 +346,7 @@ func printable(s string) bool {
 // template references to any depth (Logix forbids cycles; the work queue
 // naturally terminates).
 func (c *Controller) Browse(ctx context.Context) (*BrowseResult, error) {
-	symbols, programs, err := c.ListSymbols(ctx)
+	symbols, programs, skipped, err := c.listSymbols(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -367,5 +375,5 @@ func (c *Controller) Browse(ctx context.Context) (*BrowseResult, error) {
 			}
 		}
 	}
-	return &BrowseResult{Symbols: symbols, Templates: templates, Programs: programs}, nil
+	return &BrowseResult{Symbols: symbols, Templates: templates, Programs: programs, SkippedScopes: skipped}, nil
 }
