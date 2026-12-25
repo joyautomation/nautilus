@@ -177,6 +177,9 @@ jobs:
           restore-keys: |
             go-test-${{ runner.os }}-${{ steps.key.outputs.go }}-${{ hashFiles('go.sum') }}-
             go-test-${{ runner.os }}-${{ steps.key.outputs.go }}-
+      # Here, not with the other script tests: it lists the real packages.
+      - name: the docs deploy gate passes its own table test
+        run: .github/scripts/docs-deploy-gate.test.sh
       - run: go vet ./...
       # -json and the coverage profile are kept as runtime evidence (the
       # runtime-evidence job joins them to docs/claims); `evidence cat`
