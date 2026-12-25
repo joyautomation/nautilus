@@ -752,6 +752,9 @@ func emitPull(rep *pullReport, asJSON bool) {
 		fmt.Fprintln(os.Stderr, "naut logix pull:", rep.Error)
 	case rep.Stopped:
 		fmt.Println("stopped: nothing was written")
+	case len(rep.Written) == 1 && rep.Written[0] == pullRecordName:
+		// The record is rewritten by every pull: on its own it is no change.
+		fmt.Printf("pulled %s: no project file written (%s, the pull record, is refreshed)\n", rep.Controller, pullRecordName)
 	default:
 		fmt.Printf("pulled %s: %d written\n", rep.Controller, len(rep.Written))
 	}
