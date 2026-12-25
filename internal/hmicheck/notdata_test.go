@@ -22,6 +22,7 @@ func TestRenderNamesTheAddressThatAnsweredAPageForData(t *testing.T) {
 		"/nodata":  `<p>hi</p><script>fetch('/data/pumps.json?v=1').then((r) => r.json())</script>`,
 		"/nofetch": `<p>hi</p><script>setTimeout(() => JSON.parse('<x>'), 0)</script>`,
 		"/other":   `<p>hi</p><script>fetch('/part.html').then((r) => r.text()).then(() => { throw new Error('boom') })</script>`,
+		"/badjson": `<p>hi</p><script>fetch('/part.html').then((r) => r.text()).then(() => JSON.parse('nope'))</script>`,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, ok := pages[r.URL.Path]
@@ -35,7 +36,7 @@ func TestRenderNamesTheAddressThatAnsweredAPageForData(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	res, err := Render(ctx, path, srv.URL, pagesAt("/nodata", "/nofetch", "/other"), false)
+	res, err := Render(ctx, path, srv.URL, pagesAt("/nodata", "/nofetch", "/other", "/badjson"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,6 +50,7 @@ func TestRenderNamesTheAddressThatAnsweredAPageForData(t *testing.T) {
 		`screen /nodata (desktop and phone): throws: Uncaught (in promise) SyntaxError: Unexpected token '<', "<!doctype "... is not valid JSON (the page asked for /data/pumps.json and got a page, not data: is the address right, and the file there?)`,
 		`screen /nofetch (desktop and phone): throws: SyntaxError: Unexpected token '<', "<x>" is not valid JSON`,
 		`screen /other (desktop and phone): throws: Error: boom`,
+		`screen /badjson (desktop and phone): throws: SyntaxError: Unexpected token 'o', "nope" is not valid JSON`,
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got:\n%q\nwant:\n%q", got, want)
