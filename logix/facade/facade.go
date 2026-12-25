@@ -160,12 +160,14 @@ type Facade struct {
 
 	// manifest is what the start-up browse bound; browse browses the
 	// controller again after a deploy (rebrowse.go), one at a time
-	// (rebrowseMu), and drift is the last verdict (driftMu).
+	// (rebrowseMu), drift is the last verdict and unread why the last
+	// browse could give none (both under driftMu).
 	manifest   eip.Manifest
 	browse     func(context.Context) (*logix.BrowseResult, error)
 	rebrowseMu sync.Mutex
 	driftMu    sync.Mutex
 	drift      string
+	unread     string
 }
 
 // emptyProgram is the runtime's program: the controller runs the logic.
@@ -417,7 +419,8 @@ func (f *Facade) driverStatus() []server.DriverStatus {
 		s.LastError = werr
 	}
 	// A controller whose tags changed under a deploy outranks both: what
-	// is polled is no longer what it has (rebrowse.go).
+	// is polled is no longer what it has (rebrowse.go). One whose tags
+	// could not all be read again may have, and says that.
 	if drift := f.tagsChanged(); drift != "" {
 		if s.State == "connected" {
 			s.State = "degraded"

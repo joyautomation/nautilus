@@ -151,6 +151,21 @@ func TestServeRefusesWhenAProgramScopeCouldNotBeRead(t *testing.T) {
 	if f.drift != "" {
 		t.Errorf("a browse that could not read a program scope reported drift %q", f.drift)
 	}
+	// The gateway status says so, not only the log.
+	if d := f.driverStatus()[0]; !strings.Contains(d.Message, "tag list of Program:Main could not be read") {
+		t.Errorf("status after a skipped scope: %q %q", d.State, d.Message)
+	}
+	// A verdict from an earlier deploy still comes first.
+	f.drift = "an earlier verdict"
+	if d := f.driverStatus()[0]; d.Message != "an earlier verdict" {
+		t.Errorf("status with a drift verdict standing: %q", d.Message)
+	}
+	// Read in full after the next deploy, both clear.
+	srv.FailReads("Program:Main", false)
+	f.rebrowse(ctx)
+	if d := f.driverStatus()[0]; strings.Contains(d.Message, "could not be read") || f.tagsChanged() != "" {
+		t.Errorf("status after a full browse: %q", d.Message)
+	}
 }
 
 // A controller with only module I/O tags ("Local:1:I") binds nothing by
