@@ -2,6 +2,7 @@ package facade
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"sort"
@@ -54,9 +55,19 @@ func (f *Facade) rebrowse(ctx context.Context) {
 		f.log.Warn("logix serve: browsing the controller after a deploy failed; its tags may have changed", "error", err)
 		return
 	}
+	if len(br.SkippedScopes) > 0 {
+		// Those scopes' tags are missing from this browse, so it would
+		// report them gone.
+		f.log.Warn("logix serve: after a deploy, the tag list of " + strings.Join(br.SkippedScopes, ", ") + " could not be read; its tags may have changed")
+		return
+	}
 	gen, err := codegen.Generate(br, codegen.Options{Patterns: f.opts.Tags, Host: f.opts.Host, Slot: f.opts.Slot})
+	if errors.Is(err, codegen.ErrNoTagsMatched) {
+		// The project downloaded has no tags (#2160): nothing to bind.
+		gen, err = codegen.Output{}, nil
+	}
 	if err != nil {
-		f.log.Warn("logix serve: browsing the controller after a deploy failed; its tags may have changed", "error", err)
+		f.log.Warn("logix serve: the controller's tags after a deploy could not be bound; they may have changed", "error", err)
 		return
 	}
 	drift := tagDrift(f.manifest, gen.Manifest)

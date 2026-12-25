@@ -199,7 +199,8 @@ func (s *Server) Writes() []string {
 
 // FailReads makes reads of path (canonical, e.g. "Speed") answer with a
 // transient error (object state conflict, 0x0C) while on is true; the
-// session stays up. For driver read-quality tests.
+// session stays up. A program scope ("Program:Main") fails its tag-list
+// upload the same way. For driver read-quality and browse tests.
 func (s *Server) FailReads(path string, on bool) {
 	s.failMu.Lock()
 	defer s.failMu.Unlock()
@@ -698,6 +699,9 @@ func (s *Server) getInstanceAttributeList(mr cip.MessageRouterRequest) cip.Messa
 	prefix, _ := cip.ParseLogicalPrefix(rest)
 	if !prefix.HasClass || uint16(prefix.Class) != cip.ClassSymbol {
 		return cip.MRError(mr.Service, cip.StatusPathDestUnknown)
+	}
+	if scope != "" && s.readFails(scope) {
+		return cip.MRError(mr.Service, cip.StatusObjectStateConflict)
 	}
 	body := s.schema.encodeInstanceList(scope, prefix.Instance)
 	return cip.MROK(mr.Service, body)

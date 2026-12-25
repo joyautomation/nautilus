@@ -5,6 +5,7 @@
 package codegen
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"sort"
@@ -43,6 +44,11 @@ type Output struct {
 	Skipped    []string     // tags that matched but could not be bound, with reasons
 }
 
+// ErrNoTagsMatched is Generate's error when the browse selects no tag: a
+// controller with no user tags (module I/O tags are left out unless a
+// pattern names them), or patterns that match nothing.
+var ErrNoTagsMatched = errors.New("no tags matched")
+
 // Generate renders the file set for the selected tags of a browse.
 func Generate(br *logix.BrowseResult, opts Options) (Output, error) {
 	if opts.Package == "" {
@@ -53,7 +59,7 @@ func Generate(br *logix.BrowseResult, opts Options) (Output, error) {
 	var out Output
 	selected := selectSymbols(br, opts.Patterns, &out.Skipped)
 	if len(selected) == 0 {
-		return out, fmt.Errorf("no tags matched (controller has %d user tags)", len(br.Symbols))
+		return out, fmt.Errorf("%w (controller has %d user tags)", ErrNoTagsMatched, len(br.Symbols))
 	}
 
 	// Collect the templates the selected tags depend on, then order them
