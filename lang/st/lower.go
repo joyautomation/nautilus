@@ -3,6 +3,7 @@ package st
 import (
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -1461,13 +1462,22 @@ func (l *lowerer) constInt(e Expression) (int64, error) {
 		return 0, err
 	}
 	if !x.ExprType().IsInteger() {
-		return 0, fmt.Errorf("needs an integer constant, got %s", x.ExprType())
+		return 0, fmt.Errorf("needs an integer constant, got %s%s", x.ExprType(), wholeInstead(x))
 	}
 	v, ok := ir.ConstValue(x)
 	if !ok {
 		return 0, fmt.Errorf("not a compile-time integer (a literal, a named constant, or arithmetic on them)")
 	}
 	return v.I, nil
+}
+
+// wholeInstead says what to write for a REAL constant with a whole value
+// where an integer is wanted: "; write 7" for REAL#7 or 7.0.
+func wholeInstead(x ir.Expr) string {
+	if v, ok := ir.ConstValue(x); ok && v.Kind == ir.TypeReal && v.F == math.Trunc(v.F) && math.Abs(v.F) < 1<<53 {
+		return fmt.Sprintf("; write %d", int64(v.F))
+	}
+	return ""
 }
 
 // ─── Slot / symbol table ───────────────────────────────────────────────────
