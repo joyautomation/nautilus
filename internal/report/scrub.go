@@ -238,6 +238,12 @@ var (
 	reRDN       = regexp.MustCompile(`\b(CN|OU|O|L|ST|C|DC|UID|E|emailAddress)=([^,/+]+)`)
 	reKeyed     = regexp.MustCompile(`(?i)\b(namespace|client[ _-]?id)([ =:]+)(\S+)`)
 	reTimeOfDay = regexp.MustCompile(`^\d{1,2}:\d{2}:\d{2}(?:\.\d+)?$`)
+	// Shapes that are no one's name, though the rules below would take them:
+	// a duration (30s, 1h30m), a three-part version (v0.23.1), a date written
+	// with slashes. A tag or host name cannot start with a digit.
+	reDuration = regexp.MustCompile(`^(?:\d+(?:ns|us|ms|s|m|h|d))+$`)
+	reShownVersion  = regexp.MustCompile(`\bv\d{1,3}(?:\.\d{1,3})+\b`)
+	reSlashDay = regexp.MustCompile(`^(?:19|20)\d{2}/(?:0[1-9]|1[0-2])/(?:0[1-9]|[12]\d|3[01])$`)
 	// A word, for the vocabulary: a run of letters, any script.
 	reLetters = regexp.MustCompile(`\pL+`)
 )
@@ -334,7 +340,12 @@ func (s *Scrubber) Text(in string) string {
 		sub := reUnixPath.FindStringSubmatch(m)
 		return sub[1] + put("<path>")
 	})
-	t = reRelPath.ReplaceAllStringFunc(t, with("<path>"))
+	t = reRelPath.ReplaceAllStringFunc(t, func(m string) string {
+		if reSlashDay.MatchString(m) {
+			return put(m)
+		}
+		return put("<path>")
+	})
 	t = reHost.ReplaceAllStringFunc(t, func(m string) string {
 		if keepWords[strings.ToLower(m)] {
 			return m
@@ -343,9 +354,20 @@ func (s *Scrubber) Text(in string) string {
 	})
 	t = reHostPort.ReplaceAllStringFunc(t, with("<addr>"))
 	t = reQuoted.ReplaceAllStringFunc(t, with(`"…"`))
+	// After the path and host rules, so a version never splits one of those.
+	// Two or four parts stay with the rules below.
+	t = reShownVersion.ReplaceAllStringFunc(t, func(m string) string {
+		if strings.Count(m, ".") == 2 {
+			return put(m)
+		}
+		return m
+	})
 	t = reIdent.ReplaceAllStringFunc(t, func(m string) string {
 		if keepWords[strings.ToLower(m)] {
 			return m
+		}
+		if reDuration.MatchString(m) {
+			return put(m)
 		}
 		return put("<name>")
 	})
