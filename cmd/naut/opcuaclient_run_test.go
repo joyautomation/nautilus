@@ -100,7 +100,7 @@ driver:
 			t.Errorf("tags/opcua.yaml lacks %q:\n%s", want, tagFile)
 		}
 	}
-	// A typed output would start at zero and be written to the server.
+	// An output's type is the program's to declare.
 	if strings.Contains(string(tagFile), "Plant_Setpoint, role: output, type:") {
 		t.Errorf("a writable tag has a type:\n%s", tagFile)
 	}
