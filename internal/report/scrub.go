@@ -239,11 +239,16 @@ var (
 	reKeyed     = regexp.MustCompile(`(?i)\b(namespace|client[ _-]?id)([ =:]+)(\S+)`)
 	reTimeOfDay = regexp.MustCompile(`^\d{1,2}:\d{2}:\d{2}(?:\.\d+)?$`)
 	// Shapes that are no one's name, though the rules below would take them:
-	// a duration (30s, 1h30m), a three-part version (v0.23.1), a date written
-	// with slashes. A tag or host name cannot start with a digit.
-	reDuration = regexp.MustCompile(`^(?:\d+(?:ns|us|ms|s|m|h|d))+$`)
-	reShownVersion  = regexp.MustCompile(`\bv\d{1,3}(?:\.\d{1,3})+\b`)
-	reSlashDay = regexp.MustCompile(`^(?:19|20)\d{2}/(?:0[1-9]|1[0-2])/(?:0[1-9]|[12]\d|3[01])$`)
+	// a duration (30s, 1h30m), a release's version (v0.23.1), a date written
+	// with slashes. Each is kept only as a whole token (reToken): a longer
+	// number with a unit, or an address after a v, stays with the rules.
+	// A version's first part is one digit, so v10.… and v192.… are not one.
+	reToken        = regexp.MustCompile(`[A-Za-z0-9_]+(?:[.:\-][A-Za-z0-9_]+)*`)
+	reDuration     = regexp.MustCompile(`^\d{1,4}(?:\.\d{1,3})?(?:ns|us|ms|s|m|h|d)(?:\d{1,3}(?:ns|us|ms|s|m|h|d)){0,2}$`)
+	reShownVersion = regexp.MustCompile(`^v\d\.\d{1,2}\.\d{1,2}$`)
+	// What precedes a token that may be the tail of a number: 555 1234s.
+	reAfterNumber = regexp.MustCompile(`\d[\s.:\-+()]*$`)
+	reSlashDay    = regexp.MustCompile(`^(?:19|20)\d{2}/(?:0[1-9]|1[0-2])/(?:0[1-9]|[12]\d|3[01])$`)
 	// A word, for the vocabulary: a run of letters, any script.
 	reLetters = regexp.MustCompile(`\pL+`)
 )
@@ -354,20 +359,11 @@ func (s *Scrubber) Text(in string) string {
 	})
 	t = reHostPort.ReplaceAllStringFunc(t, with("<addr>"))
 	t = reQuoted.ReplaceAllStringFunc(t, with(`"…"`))
-	// After the path and host rules, so a version never splits one of those.
-	// Two or four parts stay with the rules below.
-	t = reShownVersion.ReplaceAllStringFunc(t, func(m string) string {
-		if strings.Count(m, ".") == 2 {
-			return put(m)
-		}
-		return m
-	})
+	// After the path and host rules, so neither shape splits one of those.
+	t = keepShapes(t, put)
 	t = reIdent.ReplaceAllStringFunc(t, func(m string) string {
 		if keepWords[strings.ToLower(m)] {
 			return m
-		}
-		if reDuration.MatchString(m) {
-			return put(m)
 		}
 		return put("<name>")
 	})
@@ -400,6 +396,22 @@ func (s *Scrubber) Text(in string) string {
 		t = t[:cut] + "…"
 	}
 	return t
+}
+
+// keepShapes holds the durations and versions of t back from the rules below.
+func keepShapes(t string, put func(string) string) string {
+	var b strings.Builder
+	last := 0
+	for _, at := range reToken.FindAllStringIndex(t, -1) {
+		m := t[at[0]:at[1]]
+		if (reDuration.MatchString(m) || reShownVersion.MatchString(m)) && !reAfterNumber.MatchString(t[:at[0]]) {
+			b.WriteString(t[last:at[0]])
+			b.WriteString(put(m))
+			last = at[1]
+		}
+	}
+	b.WriteString(t[last:])
+	return b.String()
 }
 
 var reHeld = regexp.MustCompile("[0-9]+")
