@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	neturl "net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -267,6 +268,21 @@ func (*closedLooker) look(context.Context, string, Page, view) ([]Finding, error
 }
 func (*closedLooker) close() {}
 
+// pageNotData says, after a throw that is JSON.parse meeting HTML, which of
+// the page's requests were answered with a page. After any other throw, or
+// with no such request, it says nothing.
+func pageNotData(thrown string, paged []string) string {
+	if len(paged) == 0 || !strings.Contains(thrown, "Unexpected token '<'") || !strings.Contains(thrown, "is not valid JSON") {
+		return ""
+	}
+	paths := slices.Sorted(slices.Values(paged))
+	more := ""
+	if n := len(paths) - 3; n > 0 {
+		paths, more = paths[:3], fmt.Sprintf(" and %d more", n)
+	}
+	return fmt.Sprintf(" (the page asked for %s%s and got a page, not data: is the address right, and the file there?)", strings.Join(paths, ", "), more)
+}
+
 type remoteObject struct {
 	Type        string          `json:"type"`
 	Subtype     string          `json:"subtype"`
@@ -368,6 +384,7 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 	var mu sync.Mutex
 	var thrown []string
 	var blocked []string // hosts the page asked for and was refused, once each
+	var paged []string   // paths the page fetched and got a page (HTML) for
 	refuse := func(raw string) {
 		host := refusedName(raw)
 		mu.Lock()
@@ -431,6 +448,26 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 			}
 			if json.Unmarshal(m.Params, &p) == nil && b.own != "" && !ownOrigin(b.own, p.URL) {
 				refuse(p.URL)
+			}
+		case "Network.responseReceived":
+			// A server with a fallback answers an address it lacks with the
+			// app's page, and the parse error that follows names no address.
+			var p struct {
+				Type     string `json:"type"`
+				Response struct {
+					URL      string `json:"url"`
+					MimeType string `json:"mimeType"`
+				} `json:"response"`
+			}
+			if json.Unmarshal(m.Params, &p) != nil || (p.Type != "Fetch" && p.Type != "XHR") || p.Response.MimeType != "text/html" {
+				return
+			}
+			if u, err := neturl.Parse(p.Response.URL); err == nil {
+				mu.Lock()
+				defer mu.Unlock()
+				if !slices.Contains(paged, u.Path) {
+					paged = append(paged, u.Path)
+				}
 			}
 		case "Runtime.exceptionThrown":
 			var p struct {
@@ -552,7 +589,7 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 	// want of a router sends its reader to "the errors above".
 	for _, t := range thrown {
 		if !strings.Contains(t, webglRefused) {
-			f(true, "throws: %s", t)
+			f(true, "throws: %s%s", t, pageNotData(t, paged))
 		} else if !saidNoWebGL {
 			noWebGL("the page throws: " + t)
 		}
