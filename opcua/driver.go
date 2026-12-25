@@ -531,12 +531,12 @@ func (d *Driver) InputType(name string) string {
 	if !ok || b.ScanClass == NoPoll {
 		return ""
 	}
-	return iecType(b.Type)
+	return IECType(b.Type)
 }
 
-// iecType maps a binding's OPC UA built-in type onto the IEC type the
+// IECType maps a binding's OPC UA built-in type onto the IEC type the
 // codec's delivered value seeds as (see InputType).
-func iecType(t string) string {
+func IECType(t string) string {
 	switch t {
 	case "Boolean":
 		return "BOOL"
