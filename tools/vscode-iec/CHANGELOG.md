@@ -11,6 +11,8 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
   match rungs and transitions by `key`, and a read-only SFC shows no edit toolbar. The extension's
   own diffs use `naut ld graph` and `naut sfc graph`, which carry no keys, and match as before
   (#2122).
+- The old side of a git diff (and of a pull request or timeline compare) no longer shows a false
+  error on a ladder, FBD or SFC file. The language server is no longer sent those read-only copies.
 
 ## [0.21.5] - 2026-12-21
 
