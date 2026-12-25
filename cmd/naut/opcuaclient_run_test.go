@@ -95,10 +95,14 @@ driver:
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"name: Plant_Level, role: input", "name: Plant_Count, role: input", "name: Plant_Setpoint, role: output", "name: gateway__Online, role: input"} {
+	for _, want := range []string{"name: Plant_Level, role: input, type: LREAL", "name: Plant_Count, role: input, type: DINT", "name: Plant_Setpoint, role: output", "name: gateway__Online, role: input, type: BOOL"} {
 		if !strings.Contains(string(tagFile), want) {
 			t.Errorf("tags/opcua.yaml lacks %q:\n%s", want, tagFile)
 		}
+	}
+	// An output's type is the program's to declare.
+	if strings.Contains(string(tagFile), "Plant_Setpoint, role: output, type:") {
+		t.Errorf("a writable tag has a type:\n%s", tagFile)
 	}
 	if strings.Contains(string(tagFile), "Plant_Level, role: output") {
 		t.Errorf("a binding not named by --writable is an output:\n%s", tagFile)
@@ -118,7 +122,9 @@ VAR_EXTERNAL
 END_VAR
   Doubled := Plant_Level * 2.0;
   Seen := gateway__Online;
-  Plant_Setpoint := Plant_Level + 1.0;
+  IF Plant_Level > 15.0 THEN
+    Plant_Setpoint := Plant_Level + 1.0;
+  END_IF;
 END_PROGRAM
 `), 0o644); err != nil {
 		t.Fatal(err)
@@ -127,7 +133,9 @@ END_PROGRAM
 		t.Fatalf("naut check exited %d:\n%s\n%s", code, out, errOut)
 	}
 
-	// run: values arrive, a change follows, the output goes back.
+	// run: values arrive, a change follows, the output goes back. Until the
+	// program writes it, the server's own value must stand: no seeded zero.
+	srv.set(t, "Setpoint", 5.5)
 	cmd := exec.Command(bin, "run")
 	cmd.Dir = dir
 	for _, kv := range os.Environ() {
@@ -181,6 +189,10 @@ END_PROGRAM
 		return tags["Plant_Level"] == 12.5 && tags["Plant_Count"] == float64(7) && tags["gateway__Online"] == true &&
 			tags["Doubled"] == 25.0 && tags["Seen"] == true
 	})
+	time.Sleep(500 * time.Millisecond) // 25 scans
+	if got := srv.get(t, "Setpoint"); got != 5.5 {
+		t.Fatalf("an output the program has not written reached the server: Setpoint = %v", got)
+	}
 	srv.set(t, "Level", 20.0)
 	waitTags("a changed value", func(tags map[string]any) bool { return tags["Doubled"] == 40.0 })
 	deadline := time.Now().Add(10 * time.Second)

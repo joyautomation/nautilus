@@ -140,9 +140,10 @@ END_PROGRAM
 
 The pump runs only when an operator has asked for it, the server is answering,
 and the level is above 45. The `VAR_EXTERNAL` block is needed here: an imported
-tag has a role but no type of its own, so the program names the tags it uses
-and their types (`Double` on the server is `REAL` here). `naut check` says
-`0 with errors`, with no server needed: it checks the manifest offline.
+output has no type of its own, so the program names it and its type. An input
+has the type the driver delivers (`Double` on the server is `LREAL`), and
+declaring it `REAL` is accepted too. `naut check` says `0 with errors`, with no
+server needed: it checks the manifest offline.
 
 ## 4. Run it, and check from the other side
 
