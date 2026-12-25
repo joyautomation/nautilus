@@ -142,7 +142,7 @@ func (d *Driver) noteLinkLoss(err error) {
 	d.lastLoss = err.Error()
 	n := d.stats.LinkLosses
 	d.mu.Unlock()
-	d.log.Warn("host: broker link lost", "broker", d.cfg.BrokerURL, "reason", err, "losses", n)
+	d.log.Warn("host: broker link lost", "broker", sparkplug.ShownBrokerURL(d.cfg.BrokerURL), "reason", err, "losses", n)
 }
 
 func (d *Driver) setErr(err error) {
@@ -261,7 +261,7 @@ func (d *Driver) run(ctx context.Context) {
 				d.mu.Unlock()
 				d.flushForgets()
 			}
-			d.log.Warn("host: connect failed", "broker", d.cfg.BrokerURL, "error", err, "retryIn", backoff)
+			d.log.Warn("host: connect failed", "broker", sparkplug.ShownBrokerURL(d.cfg.BrokerURL), "error", err, "retryIn", backoff)
 			select {
 			case <-ctx.Done():
 				return
@@ -331,7 +331,7 @@ func (d *Driver) serve(ctx context.Context, lost <-chan struct{}) bool {
 		case <-ctx.Done():
 			return false
 		case <-lost:
-			d.log.Warn("host: connection lost", "broker", d.cfg.BrokerURL)
+			d.log.Warn("host: connection lost", "broker", sparkplug.ShownBrokerURL(d.cfg.BrokerURL))
 			return true
 		case <-t.C:
 			// Commands held by a closed gate go out once it is open again
@@ -416,10 +416,10 @@ func (d *Driver) connect(ctx context.Context) (mqtt.Client, <-chan struct{}, err
 	cli := mqtt.NewClient(opts)
 	tok := cli.Connect()
 	if !tok.WaitTimeout(connectTimeout) {
-		return nil, nil, fmt.Errorf("host: connect %s timed out", d.cfg.BrokerURL)
+		return nil, nil, fmt.Errorf("host: connect %s timed out", sparkplug.ShownBrokerURL(d.cfg.BrokerURL))
 	}
 	if err := tok.Error(); err != nil {
-		return nil, nil, fmt.Errorf("host: connect %s: %w", d.cfg.BrokerURL, err)
+		return nil, nil, fmt.Errorf("host: connect %s: %w", sparkplug.ShownBrokerURL(d.cfg.BrokerURL), err)
 	}
 	p := &pahoPub{cli: cli}
 	if err := d.subscribe(cli); err != nil {
@@ -448,7 +448,7 @@ func (d *Driver) connect(ctx context.Context) (mqtt.Client, <-chan struct{}, err
 	}
 	d.mu.Unlock()
 
-	d.log.Info("host: connected", "broker", d.cfg.BrokerURL, "hostID", d.cfg.HostID,
+	d.log.Info("host: connected", "broker", sparkplug.ShownBrokerURL(d.cfg.BrokerURL), "hostID", d.cfg.HostID,
 		"groups", d.groups, "nodes", len(d.manifest.Nodes))
 
 	// Retained births are forbidden by spec, so a host starting mid-stream

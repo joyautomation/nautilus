@@ -283,7 +283,7 @@ func manifestFromBroker(broker, username, hostID string, groups stringList,
 	if len(births) == 0 {
 		return host.Manifest{}, fmt.Errorf(
 			"no births heard on %s in %s — check --group, raise --listen, or generate "+
-				"offline with --sites", broker, listen)
+				"offline with --sites", sparkplug.ShownBrokerURL(broker), listen)
 	}
 	nodes, devices, metrics := countBirths(births)
 	fmt.Fprintf(os.Stderr, "heard %d node(s), %d device(s), %d metric(s)\n", nodes, devices, metrics)
@@ -392,7 +392,7 @@ func runSparkplugBrowse(args []string) int {
 		return 1
 	}
 	if len(births) == 0 {
-		fmt.Fprintf(os.Stderr, "no births heard on %s in %s\n", *broker, *listen)
+		fmt.Fprintf(os.Stderr, "no births heard on %s in %s\n", sparkplug.ShownBrokerURL(*broker), *listen)
 		return 1
 	}
 	printBirths(births)

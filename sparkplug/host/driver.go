@@ -22,6 +22,7 @@ import (
 
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/lang/ir"
+	"github.com/joyautomation/nautilus/sparkplug"
 )
 
 // Configuration defaults, from docs/design/sparkplug-host.md §1.
@@ -261,7 +262,7 @@ func (d *Driver) Stop() {
 	case <-time.After(stopDeathWait):
 		d.deathAbandoned.Store(true)
 		d.log.Warn("host: the broker did not take the STATE death certificate; disconnecting anyway (it fires the will)",
-			"broker", d.cfg.BrokerURL, "waited", stopDeathWait)
+			"broker", sparkplug.ShownBrokerURL(d.cfg.BrokerURL), "waited", stopDeathWait)
 	}
 	d.cancel()
 	<-d.done
