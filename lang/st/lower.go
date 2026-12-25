@@ -1331,6 +1331,10 @@ func evalConstInt(e Expression) (int64, error) {
 		}
 		return v, nil
 	case *TypedLit:
+		// REAL#3 is a REAL, not an integer (as in an assignment).
+		if tn := strings.ToUpper(n.TypeName); tn == "REAL" || tn == "LREAL" {
+			return 0, fmt.Errorf("not a compile-time integer: a %s literal", tn)
+		}
 		return evalConstInt(n.Inner)
 	}
 	return 0, fmt.Errorf("not a compile-time integer: %T", e)
