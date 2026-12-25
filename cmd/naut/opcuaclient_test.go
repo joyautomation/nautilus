@@ -35,9 +35,9 @@ func TestOPCUATagsCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		`- { name: GW_Memory, role: input, desc: "heap in use, percent" }`,
+		`- { name: GW_Memory, role: input, type: LREAL, desc: "heap in use, percent" }`,
 		`- { name: GW_Setpoint, role: output }`,
-		`- { name: gateway__Online, role: input, desc: "true while the OPC UA session is up (driver companion)" }`,
+		`- { name: gateway__Online, role: input, type: BOOL, desc: "true while the OPC UA session is up (driver companion)" }`,
 		"Not generated (declared by hand in the project): GW_Handled",
 	}
 	for _, w := range want {
