@@ -153,8 +153,9 @@ the smaller size for later sessions.
   Boolean is BOOL, integers up to Int32 are DINT, UInt32, Int64, UInt64 and
   DateTime (delivered as Unix milliseconds) are LINT, Float is REAL, Double
   is LREAL, String is STRING. The import writes that type on every input in
-  the tag file, so a program that declares one as something else (INT for a
-  DINT) is refused by `naut check`. Outputs get no type.
+  the tag file, and `naut check` refuses a program that declares one as a
+  different kind of value (REAL for a DINT). Another width of the same kind
+  (INT for a DINT, REAL for an LREAL) is accepted. Outputs get no type.
 
 ## Writes are opt-in, per tag
 
