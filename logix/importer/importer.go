@@ -512,6 +512,8 @@ func (im *importer) finish() (*Project, error) {
 			if t.Init == nil && t.Role == "input" && t.Alias == "" {
 				if z, ok := elementaryZero(t.Type); ok {
 					t.Init = z
+				} else if t.Type == "STRING" || (src != nil && t.Type != "" && im.isStringType(src.DataType) && !strings.HasPrefix(t.Type, "ARRAY")) {
+					t.Init = "" // a string, empty as the controller holds one
 				}
 			}
 			if t.Init == nil && t.Role == "input" && t.Alias != "" && im.external[ck] {
@@ -568,7 +570,7 @@ func (im *importer) finish() (*Project, error) {
 		"is the Logix binding — an alias tag's target, or a rack point the",
 		"logic named directly, given a tag by the import. init: is the",
 		"export's value; an input the export gives none starts at its type's",
-		"zero (no driver delivers it here), an alias never does.",
+		"zero, a string empty (no driver delivers it here), an alias never does.",
 	}
 	raw, err := tagfile.Render(header, tags)
 	if err != nil {
