@@ -18,6 +18,9 @@ type RungSpan struct {
 	// an unnamed rung.
 	NameCol int
 	POU     string // owning FUNCTION_BLOCK, "" for the program
+	// BodyLine and BodyCol are where the header ends (1-based): its elements
+	// start there, on that line or on a later one.
+	BodyLine, BodyCol int
 }
 
 // Rungs lists every RUNG of every LD … END_LD block in source order, the
@@ -42,7 +45,7 @@ func Rungs(src string) []RungSpan {
 		case inLD && ldEndRe.MatchString(s):
 			inLD, cur = false, -1
 		case inLD && rungRe.MatchString(s):
-			r := RungSpan{Line: i + 1, EndLine: i + 1, POU: pou}
+			r := RungSpan{Line: i + 1, EndLine: i + 1, POU: pou, BodyLine: i + 1, BodyCol: len(lines[i]) + 1}
 			r.Col = len(lines[i]) - len(strings.TrimLeft(lines[i], " \t")) + 1
 			if loc := rungNameRe.FindStringSubmatchIndex(lines[i]); loc != nil && loc[2] >= 0 {
 				r.Name, r.NameCol = lines[i][loc[2]:loc[3]], loc[2]+1
@@ -50,6 +53,7 @@ func Rungs(src string) []RungSpan {
 			if hdr, err := parseRungHeader(lines, i); err == nil {
 				r.Comment = hdr.comment
 				r.EndLine = hdr.endLine + 1
+				r.BodyLine, r.BodyCol = hdr.endLine+1, hdr.bodyCol
 				i = hdr.endLine
 			}
 			if r.Name == "" {

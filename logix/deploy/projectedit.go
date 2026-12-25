@@ -216,8 +216,9 @@ func RunProjectEdit(ctx context.Context, o Options, e ProjectEdit) (*Report, err
 		}
 		return done(err)
 	}
+	rep.Before = up.raw
 	if pe.edit == nil {
-		rep.Same = true
+		rep.Same, rep.Held = true, up.raw
 		if e.Loaded != nil {
 			if err := e.Loaded(pe.plan); err != nil {
 				rep.Warnings = append(rep.Warnings, fmt.Sprintf("%s was not updated with what the controller is seen to hold: %v", BaseName, err))
@@ -400,7 +401,7 @@ func (pe *preparedEdit) verify(ctx context.Context, o Options, e ProjectEdit, re
 	if err != nil {
 		return doubt(err)
 	}
-	rep.Verified = true
+	rep.Verified, rep.Held = true, after
 	rep.Warnings = append(rep.Warnings, v.otherLength()...)
 	but := ""
 	if len(v.unread) > 0 {

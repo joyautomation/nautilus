@@ -131,6 +131,13 @@ func logixSettingDiffs(dir string, upRaw []byte) ([]diff.SettingDiff, []string) 
 	if err != nil {
 		return nil, nil
 	}
+	settings, unread := logixSettingsOf(dir, uf)
+	return deploy.SettingDiffs(uf, settings), unread
+}
+
+// logixSettingsOf are the block settings the project's source states, each
+// with its routine, and where they do not read.
+func logixSettingsOf(dir string, uf *l5x.File) ([]deploy.Setting, []string) {
 	m, err := project.ReadManifest(os.DirFS(dir), "")
 	if err != nil || m.Target == nil || m.Target.Logix == nil {
 		return nil, nil
@@ -183,7 +190,7 @@ func logixSettingDiffs(dir string, upRaw []byte) ([]diff.SettingDiff, []string) 
 			read(t.Program, prog, rout, t.Scan)
 		}
 	}
-	return deploy.SettingDiffs(uf, settings), unread
+	return settings, unread
 }
 
 // logixDiffProject is logixDiffReport's comparison.

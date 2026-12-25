@@ -26,62 +26,13 @@ import (
 	"github.com/joyautomation/nautilus/logix/writer"
 )
 
-// pullRecordName is the file beside nautilus.yaml that says what the
-// controller's side of every imported file was at the last import or pull:
-// its SHA-256. With it a file that differs from the controller's now can be
-// told apart: the controller changed it, the project did, or both. It is
-// committed with the project, like logix-base.json.
-const pullRecordName = "logix-pulled.json"
-
 // exitPullStopped is the exit code of a pull that stopped: both sides changed
 // something, or the manifest would need an edit. Nothing was written.
 const exitPullStopped = 5
 
-type pullRecord struct {
-	About      string            `json:"about"`
-	Controller string            `json:"controller"`
-	Files      map[string]string `json:"files"`
-}
-
 func sumOf(b []byte) string {
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
-}
-
-func readPullRecord(dir string) (*pullRecord, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, pullRecordName))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var r pullRecord
-	if err := json.Unmarshal(raw, &r); err != nil {
-		return nil, fmt.Errorf("%s: %w", pullRecordName, err)
-	}
-	return &r, nil
-}
-
-// writePullRecord notes the controller's side of the project's files, those
-// an import or pull just made (manifest excluded: it is the user's).
-func writePullRecord(dir, controller string, files map[string][]byte) error {
-	r := pullRecord{
-		About:      "naut logix import and naut logix pull note here what the controller held of each project file, so a later pull can tell who changed a file. Commit it.",
-		Controller: controller,
-		Files:      map[string]string{},
-	}
-	for name, b := range files {
-		if name == project.ManifestName {
-			continue
-		}
-		r.Files[name] = sumOf(b)
-	}
-	raw, err := json.MarshalIndent(r, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeUnder(filepath.Join(dir, pullRecordName), append(raw, '\n'))
 }
 
 // pullItem is one thing a pull looked at.
@@ -151,6 +102,11 @@ func runLogixPull(args []string) int {
 	dir := fs.String("project", "", "the nautilus project to bring up to the controller (made when it does not exist)")
 	commPath := fs.String("comm-path", "", "controller to upload from (default: the project's target.logix.comm-path)")
 	host := fs.String("host", "", "a new project's target.logix.host")
+	var take []string
+	fs.Func("take", "take the controller's version of this project `file` whole, over one written by hand: its comments and rung names are replaced (repeatable; never one the project changed since the last deploy)", func(v string) error {
+		take = append(take, filepath.ToSlash(filepath.Clean(v)))
+		return nil
+	})
 	asJSON := fs.Bool("json", false, "print one JSON object on stdout instead of text")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -166,7 +122,7 @@ func runLogixPull(args []string) int {
 		return code
 	}
 	if fs.NArg() != 0 || *dir == "" {
-		fmt.Fprintln(os.Stderr, "usage: naut logix pull --project <dir> [--comm-path <path>] [--json]")
+		fmt.Fprintln(os.Stderr, "usage: naut logix pull --project <dir> [--comm-path <path>] [--take <file>] [--json]")
 		return 2
 	}
 	_, statErr := os.Stat(filepath.Join(*dir, project.ManifestName))
@@ -216,12 +172,11 @@ func runLogixPull(args []string) int {
 	}
 	rep.Controller = uf.Controller.Name
 
-	opts := importer.Options{CommPath: *commPath, Host: *host, Source: "pull from " + rep.Controller, KeptTags: keptTagsByImport(upRaw)}
+	opts := importer.Options{CommPath: *commPath, Host: *host}
 	if local != nil && local.Target != nil && local.Target.Logix != nil {
 		opts.Host = local.Target.Logix.Host
 	}
-	opts.Written = writtenByImport
-	staged, err := importer.Import(uf, opts)
+	staged, stagedManifest, err := pullImport(uf, upRaw, local, opts)
 	if err != nil {
 		return finish(1, err)
 	}
@@ -230,10 +185,13 @@ func runLogixPull(args []string) int {
 	}
 
 	if rep.Fresh {
+		if len(take) > 0 {
+			return finish(2, errors.New("--take is for a project that has the file; this pull makes a new one"))
+		}
 		if code, err := pullWriteFresh(rep, *dir, staged, uf, upRaw); err != nil || code != 0 {
 			return finish(code, err)
 		}
-	} else if code, err := pullUpdate(rep, *dir, staged, uf, upRaw, local); err != nil || code != 0 {
+	} else if code, err := pullUpdate(rep, *dir, staged, stagedManifest, uf, upRaw, local, take); err != nil || code != 0 {
 		rep.Diff, rep.DiffError = pullDiff(*dir, upRaw)
 		return finish(code, err)
 	}
@@ -319,15 +277,16 @@ func pullSortedKeys(m map[string][]byte) []string {
 }
 
 // pullUpdate judges every file of the staged import against the project and
-// the record, and writes only if nothing stops it.
-func pullUpdate(rep *pullReport, dir string, p *importer.Project, uf *l5x.File, upRaw []byte, local *project.Manifest) (int, error) {
+// the record, and writes only if nothing stops it. takeWhole names the files
+// of the project's own that may be replaced by the import's.
+func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *project.Manifest, uf *l5x.File, upRaw []byte, local *project.Manifest, takeWhole []string) (int, error) {
 	if b, err := deploy.ReadBase(dir); err == nil && b != nil {
 		if err := b.CheckController(uf); err != nil {
 			rep.add("manifest", project.ManifestName, "MANIFEST", fmt.Sprintf("%v: the project was made from another controller; import it again from this one's export", err))
 		}
 	}
 	// What nautilus.yaml would need.
-	if staged, err := project.ReadManifest(fsOf(p.Files), ""); err == nil && staged.Target != nil && staged.Target.Logix != nil && local != nil && local.Target != nil && local.Target.Logix != nil {
+	if staged != nil && staged.Target != nil && staged.Target.Logix != nil && local != nil && local.Target != nil && local.Target.Logix != nil {
 		sl, ll := staged.Target.Logix, local.Target.Logix
 		pullManifestDiff(rep, sl, ll)
 		pullTasksDiff(rep, staged.Tasks, local.Tasks)
@@ -335,6 +294,47 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, uf *l5x.File, 
 	rec, err := readPullRecord(dir)
 	if err != nil {
 		return 1, err
+	}
+	asked := map[string]bool{}
+	for _, name := range takeWhole {
+		asked[name] = true
+	}
+	// Ladder files of the project's own that only the controller changed get
+	// its changed rungs. What the project would then be is what is compared.
+	// One that agrees as it is needs none: the import may show what only runs
+	// (a preset the logic writes).
+	hand := handChanged(dir, p, rec, asked)
+	var agreed *agreement
+	if len(hand) > 0 {
+		if agreed, err = agreementOf(dir, upRaw, true); err != nil {
+			agreed = &agreement{failed: err}
+		}
+		hand = slices.DeleteFunc(hand, func(name string) bool { return agreed.file(name, p.RoutineResults) })
+	}
+	merges := mergePulled(dir, hand, p, uf, upRaw, local)
+	compared := dir
+	if len(merges.files) > 0 {
+		agreed = nil
+		staged, done, err := stagedProject(dir, merges.files)
+		if err != nil {
+			return 1, err
+		}
+		defer done()
+		compared = staged
+	}
+	// Compared once more at most, and only when a file's text does not settle it.
+	agree := func() *agreement {
+		if agreed == nil {
+			var err error
+			if agreed, err = agreementOf(compared, upRaw, true); err != nil {
+				agreed = &agreement{failed: err}
+			}
+		}
+		return agreed
+	}
+	next := newPullRecord(uf.Controller.Name)
+	if rec != nil {
+		next.Presets = rec.Presets
 	}
 	var take []string
 	for _, name := range pullSortedKeys(p.Files) {
@@ -351,7 +351,75 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, uf *l5x.File, 
 		if rec != nil {
 			was = rec.Files[name]
 		}
+		next.Files[name] = sumOf(ctl)
+		if rec.deployed(name) {
+			// The project's own file, as a deploy left the two.
+			curSum := noProjectFile
+			if rerr == nil {
+				curSum = sumOf(cur)
+			}
+			mine := curSum != rec.Project[name]
+			same := controllerSame(rec, name, ctl)
+			// An import's own file is taken as any; a hand-written one
+			// only when it is asked for by name.
+			ours := rerr == nil && handWritten(rec, name, cur)
+			_, isMerged := merges.files[name]
+			var added []string // tags no file can take
+			if !same && agree().file(name, p.RoutineResults) {
+				added = agree().newTags(rec, name, p.RoutineResults)
+			}
+			switch {
+			case same && !mine:
+				rep.add(kind, name, "SAME", rec.Asides[name]...)
+				next.carry(rec, name)
+			case len(added) > 0 && !asked[name]:
+				out := "--take " + name + " leaves the tag there and this file as it is, and later pulls say it"
+				if isMerged {
+					out = "take the controller's file whole with --take " + name + ", which replaces its comments and rung names"
+				}
+				rep.add(kind, name, "STOPPED", append(append([]string{"changed on the controller since the last deploy, by what this file cannot hold"}, added...), "take the tag out in Studio 5000 or give it another type and pull again, or "+out)...)
+			case same:
+				rep.add(kind, name, "KEPT", "changed in the project only; the controller's is as at the last deploy")
+				next.carry(rec, name)
+			case isMerged && agree().file(name, p.RoutineResults):
+				rep.add(kind, name, "TAKEN", append([]string{"changed on the controller only; the rungs it did not change are as they were"}, append(merges.did[name], agree().asides(name, p.RoutineResults)...)...)...)
+				take = append(take, name)
+				next.settle(name, ctl, sumOf(merges.files[name]), agree().asides(name, p.RoutineResults))
+			case !isMerged && agree().file(name, p.RoutineResults):
+				rep.add(kind, name, "SAME", append([]string{"both sides hold the change"}, agree().asides(name, p.RoutineResults)...)...)
+				next.settle(name, ctl, sumIf(cur, rerr), agree().asides(name, p.RoutineResults))
+				if len(added) > 0 {
+					delete(asked, name) // it took the tag into the record
+				}
+			case mine:
+				rep.add(kind, name, "STOPPED", "changed on both sides since the last deploy: put the controller's change in the project by hand and pull again")
+			case rerr != nil:
+				rep.add(kind, name, "STOPPED", append([]string{"changed on the controller since the last deploy, and the project keeps this in files of its own: put the change in by hand and pull again"}, agree().lines(name)...)...)
+			case ours && !asked[name] && kind != "routine":
+				rep.add(kind, name, "STOPPED", append(append([]string{"changed on the controller only, but this file has comments or a layout of the project's own, which a pull would replace"}, agree().lines(name)...), "put the change in by hand and pull again, or take the controller's file whole with --take "+name)...)
+			case ours && !asked[name]:
+				why := merges.failed[name]
+				if isMerged {
+					why = "with the controller's rungs put in, it still does not compare the same as the controller"
+				}
+				rep.add(kind, name, "STOPPED", "changed on the controller only, but this file is the project's own text, and the change could not be put into it: "+why, "put the change in by hand and pull again, or take the controller's file whole with --take "+name+", which replaces its comments and rung names")
+			default:
+				rep.add(kind, name, "TAKEN", append([]string{"changed on the controller only"}, agree().asides(name, p.RoutineResults)...)...)
+				take = append(take, name)
+				delete(asked, name)
+			}
+			continue
+		}
 		switch {
+		case rerr != nil && was == "" && kind == "tags" && !namesTagFile(local, name):
+			// Written beside the manifest's own tags, it would declare each
+			// of them twice.
+			if agree().file(name, p.RoutineResults) {
+				rep.add(kind, name, "SAME", "the project declares the controller's tags in files of its own")
+				next.settle(name, ctl, "", nil)
+				break
+			}
+			rep.add(kind, name, "STOPPED", append([]string{"the project declares its tags in files of its own, and they differ from the controller's: put the difference in by hand and pull again"}, agree().lines(name)...)...)
 		case rerr != nil && was == "":
 			rep.add(kind, name, "ADDED", "the controller has it, the project does not")
 			take = append(take, name)
@@ -361,17 +429,24 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, uf *l5x.File, 
 			rep.add(kind, name, "STOPPED", "deleted in the project, and changed on the controller since the last import or pull")
 		case bytes.Equal(cur, ctl):
 			rep.add(kind, name, "SAME")
-		case was == "":
-			rep.add(kind, name, "STOPPED", "it differs from the controller's, and "+pullRecordName+" does not say who changed it: import the project again from a fresh upload, or take the controller's by deleting the file and pulling")
-		case sumOf(ctl) == was:
+		case was != "" && sumOf(ctl) == was:
 			rep.add(kind, name, "KEPT", "changed in the project only; the controller's is as at the last import or pull")
 		case sumOf(cur) == was:
 			rep.add(kind, name, "TAKEN", "changed on the controller only")
 			take = append(take, name)
+		case kind == "routine" && agree().file(name, p.RoutineResults):
+			rep.add(kind, name, "SAME", append([]string{"written differently, and the same on both sides"}, agree().asides(name, p.RoutineResults)...)...)
+			next.settle(name, ctl, sumOf(cur), agree().asides(name, p.RoutineResults))
+		case was == "":
+			rep.add(kind, name, "STOPPED", "it differs from the controller's, and "+pullRecordName+" does not say who changed it: import the project again from a fresh upload, or take the controller's by deleting the file and pulling")
 		default:
 			rep.add(kind, name, "STOPPED", "changed on both sides since the last import or pull: put the controller's change in the project by hand, then `naut logix base --accept` or pull again")
 		}
 	}
+	for _, name := range pullSortedNames(asked) {
+		rep.add(pullKind(name, p.RoutineResults), name, "STOPPED", "--take names it, and there is nothing to take: it is not a project file that only the controller changed since the last deploy")
+	}
+	rep.Warnings = append(rep.Warnings, presetChanges(dir, rec, uf)...)
 	// A file the last import or pull made that the controller no longer
 	// has: the routine, tag file or type was deleted there. Never deleted
 	// here: it stops the pull until the project drops it too.
@@ -385,7 +460,9 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, uf *l5x.File, 
 			if _, there := p.Files[name]; there || !filepath.IsLocal(filepath.FromSlash(name)) {
 				continue
 			}
-			if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name))); err == nil {
+			if rec.Project[name] == noProjectFile {
+				rep.add(pullKind(name, nil), name, "STOPPED", "the controller no longer has what an import calls "+name+": take it out of the project's own files, and take this name out of "+pullRecordName)
+			} else if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name))); err == nil {
 				rep.add(pullKind(name, nil), name, "GONE", "the controller no longer has it: delete the file (and its entry in nautilus.yaml, for a routine) and pull again; kept in "+pullRecordName+" until then")
 			}
 		}
@@ -395,11 +472,13 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, uf *l5x.File, 
 	}
 	// All judged: stage every file beside its place, rename them all, and
 	// write the base and the record last.
-	staged := map[string][]byte{}
+	files := map[string][]byte{}
 	for _, name := range take {
-		staged[name] = p.Files[name]
+		if files[name] = p.Files[name]; merges.files[name] != nil {
+			files[name] = merges.files[name]
+		}
 	}
-	if err := writeAllOrNone(dir, staged); err != nil {
+	if err := writeAllOrNone(dir, files); err != nil {
 		return 1, err
 	}
 	rep.Written = append(rep.Written, take...)
@@ -438,11 +517,63 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, uf *l5x.File, 
 		}
 		rep.Written = append(rep.Written, deploy.BaseName)
 	}
-	if err := writePullRecord(dir, uf.Controller.Name, p.Files); err != nil {
+	if err := next.save(dir); err != nil {
 		return 1, err
 	}
 	rep.Written = append(rep.Written, pullRecordName)
 	return 0, nil
+}
+
+// controllerSame says the controller's side of a file a deploy recorded is as
+// it was then, but for its values.
+func controllerSame(rec *pullRecord, name string, ctl []byte) bool {
+	return sumOf(ctl) == rec.Files[name] || pullShape(name, ctl) == rec.Shapes[name]
+}
+
+// handWritten says the project's file, of those a deploy recorded, is not
+// the import's text.
+func handWritten(rec *pullRecord, name string, cur []byte) bool {
+	return sumOf(cur) != rec.Files[name] && pullShape(name, cur) != rec.Shapes[name]
+}
+
+// handChanged are the project's own files that only the controller changed
+// since the last deploy, but for those asked for whole.
+func handChanged(dir string, p *importer.Project, rec *pullRecord, whole map[string]bool) []string {
+	var out []string
+	for _, rr := range p.RoutineResults {
+		name := rr.File
+		if name == "" || whole[name] || !rec.deployed(name) || !filepath.IsLocal(filepath.FromSlash(name)) {
+			continue
+		}
+		cur, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+		if err != nil || sumOf(cur) != rec.Project[name] || controllerSame(rec, name, p.Files[name]) || !handWritten(rec, name, cur) {
+			continue
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
+// sumIf is a file's SHA-256, "" for one that did not read.
+func sumIf(b []byte, err error) string {
+	if err != nil {
+		return ""
+	}
+	return sumOf(b)
+}
+
+// namesTagFile says the manifest reads the tag file name.
+func namesTagFile(m *project.Manifest, name string) bool {
+	return m != nil && slices.ContainsFunc(m.TagFiles, func(f string) bool { return filepath.ToSlash(filepath.Clean(f)) == name })
+}
+
+func pullSortedNames(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // pullPresets puts the presets of the one-routine project in dir, whose

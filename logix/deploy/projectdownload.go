@@ -151,7 +151,7 @@ func RunProjectDownload(ctx context.Context, o Options, e ProjectDownload) (*Rep
 		return done(err)
 	}
 	uploaded := downloadClock()
-	rep.Controller = before.Controller.Name
+	rep.Controller, rep.Before = before.Controller.Name, raw
 	rep.ModeBefore = controllerMode(ctx, c, rel("before.ACD"), t.CommPath)
 	if o.Mode == Download && !o.ProgramMode && inRun(rep.ModeBefore) {
 		logf("the controller at %s is in %s mode; a download needs Program mode", t.CommPath, rep.ModeBefore)
@@ -168,7 +168,7 @@ func RunProjectDownload(ctx context.Context, o Options, e ProjectDownload) (*Rep
 		return refuse(why...)
 	}
 	if p.Empty() {
-		rep.Same = true
+		rep.Same, rep.Held = true, raw
 		logf("nothing to download: the project changes nothing on the controller")
 		return done(nil)
 	}

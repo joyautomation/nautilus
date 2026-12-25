@@ -384,6 +384,7 @@ func runFBDOnline(ctx context.Context, src string, o Options, wopts writer.Optio
 	}
 	runID := "deploy-" + time.Now().UTC().Format("20060102-150405.000")
 	rel := func(name string) string { return path.Join(runID, name) }
+	var last []byte // the export of the last upload
 	upload := func(ctx context.Context, name string) (*l5x.File, error) {
 		acd, lx := rel(name+".ACD"), rel(name+".L5X")
 		if evs, err := c.UploadToNew(ctx, t.CommPath, acd); err != nil {
@@ -400,6 +401,7 @@ func runFBDOnline(ctx context.Context, src string, o Options, wopts writer.Optio
 			return nil, err
 		}
 		keep(name+".L5X", raw)
+		last = raw
 		return l5x.Parse(raw)
 	}
 	rep.editSignal(ctx, o)
@@ -407,6 +409,7 @@ func runFBDOnline(ctx context.Context, src string, o Options, wopts writer.Optio
 	if err != nil {
 		return done(err)
 	}
+	rep.Before = last
 	e, err := planFBD(src, wopts, before)
 	if nd := (*NeedsDownloadError)(nil); errors.As(err, &nd) {
 		rep.RoutineMissing, rep.CodeDiffs = nd.RoutineMissing, nd.Values
@@ -420,7 +423,7 @@ func runFBDOnline(ctx context.Context, src string, o Options, wopts writer.Optio
 	keep(rep.Controller+".routine.L5X", e.partial)
 	logf("wrote %s: program %s, FBD routine %s, %d sheet(s)", rep.Controller, rep.Program, rep.Routine, e.sheets)
 	if len(e.diffs) == 0 {
-		rep.Same = true
+		rep.Same, rep.Held = true, last
 		logf("the controller at %s already runs this logic", t.CommPath)
 		return done(nil)
 	}
@@ -451,7 +454,7 @@ func runFBDOnline(ctx context.Context, src string, o Options, wopts writer.Optio
 		if d := routineDiff(rep.Program+"/"+rep.Routine, e.want, got); len(d) > 0 {
 			return &OutcomeUnknownError{Step: "verify", Err: &VerifyError{Diffs: d}}
 		}
-		rep.Verified = true
+		rep.Verified, rep.Held = true, last
 		logf("verified: the controller at %s runs what was sent", t.CommPath)
 		return nil
 	}))
@@ -586,7 +589,7 @@ func (s *Session) editFBD(ctx context.Context, src string, wopts writer.Options,
 	}
 	s.adopt(&nowCmp)
 	s.adoptFBD()
-	rep.Verified = true
+	rep.Verified, rep.HeldFile = true, s.ctrl
 	s.rebase(wctx, true, rep)
 	s.log("online edit live and verified: %s/%s replaced online, controller %s, %s", s.prog, s.rout, after, time.Since(started).Round(time.Millisecond))
 	return done(nil)
