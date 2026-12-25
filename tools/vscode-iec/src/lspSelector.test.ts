@@ -1,21 +1,29 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { LSP_DOCUMENT_SELECTOR } from "./lspSelector";
+import { LSP_DOCUMENT_SELECTOR, LSP_MIDDLEWARE } from "./lspSelector";
 
-const takes = (scheme: string, language: string) =>
-  LSP_DOCUMENT_SELECTOR.some((f) => (!f.scheme || f.scheme === scheme) && f.language === language);
+/** What of open, change and close reaches the server for a scheme. */
+async function sent(scheme: string): Promise<string[]> {
+  const got: string[] = [];
+  const doc = { uri: { scheme } };
+  await LSP_MIDDLEWARE.didOpen(doc, async () => void got.push("open"));
+  await LSP_MIDDLEWARE.didChange({ document: doc }, async () => void got.push("change"));
+  await LSP_MIDDLEWARE.didClose(doc, async () => void got.push("close"));
+  return got;
+}
 
-test("the language server gets the files being edited", () => {
-  for (const lang of ["iec-st", "iec-fbd", "iec-ld", "iec-sfc", "yaml", "plaintext"]) {
-    assert.ok(takes("file", lang), `file ${lang}`);
-    assert.ok(takes("untitled", lang), `untitled ${lang}`);
+test("the selector leaves no filesystem out", () => {
+  for (const f of LSP_DOCUMENT_SELECTOR) assert.equal((f as { scheme?: string }).scheme, undefined);
+});
+
+test("a file anywhere reaches the server, on a filesystem nobody listed too", async () => {
+  for (const scheme of ["file", "untitled", "vscode-vfs", "sftp", "github", "some-new-fs"]) {
+    assert.deepEqual(await sent(scheme), ["open", "change", "close"], scheme);
   }
 });
 
-test("it gets no copy of a file: a diff's old side, a pull request's, a compare", () => {
-  for (const scheme of ["git", "gitfs", "pr", "review", "vscode-local-history", "nautilus-remote", "nautilus-local"]) {
-    for (const lang of ["iec-st", "iec-fbd", "iec-ld", "iec-sfc", "yaml", "plaintext"]) {
-      assert.ok(!takes(scheme, lang), `${scheme} ${lang}`);
-    }
+test("a read-only copy does not: a diff's old side, a pull request's, a compare", async () => {
+  for (const scheme of ["git", "gitfs", "vscode-local-history", "pr", "review", "nautilus-controller", "nautilus-workspace"]) {
+    assert.deepEqual(await sent(scheme), [], scheme);
   }
 });

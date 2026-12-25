@@ -207,27 +207,31 @@ function nautilusDiagnostics(uri: vscode.Uri): vscode.Diagnostic[] {
   return vscode.languages.getDiagnostics(uri).filter((d) => d.source?.startsWith("nautilus"));
 }
 
-/** A diff's old side: a ladder under another scheme, its URI ending in a
- * query as git's does. The language server must not be sent it. */
-async function diffOldSide(folder: vscode.Uri): Promise<void> {
+/** A diff's old side (a ladder under a read-only scheme, its URI ending in
+ * a query) is not sent to the language server; a file on a filesystem the
+ * extension has never heard of is. */
+async function diffOldSide(): Promise<void> {
   const ld = "PROGRAM P\nVAR a, b : BOOL; END_VAR\nLD\n  RUNG r XIC(a) OTE(b) END_RUNG\nEND_LD\nEND_PROGRAM\n";
-  const reg = vscode.workspace.registerTextDocumentContentProvider("e2e-old", { provideTextDocumentContent: () => ld });
+  const broken = "PROGRAM Q\nnonsense\nEND_PROGRAM\n";
+  // "pr" is the GitHub extension's, not installed here; git: is taken.
+  const regs = [
+    vscode.workspace.registerTextDocumentContentProvider("pr", { provideTextDocumentContent: () => ld }),
+    vscode.workspace.registerTextDocumentContentProvider("e2e-fs", { provideTextDocumentContent: () => broken }),
+  ];
   try {
-    const old = vscode.Uri.from({ scheme: "e2e-old", path: "/old.ld", query: '{"ref":"~"}' });
+    const old = vscode.Uri.from({ scheme: "pr", path: "/old.ld", query: '{"ref":"~"}' });
     const doc = await step("open a diff's old side", 30_000, () => vscode.workspace.openTextDocument(old));
     assert.equal(doc.languageId, "iec-ld");
     await step("show it", 30_000, () => vscode.window.showTextDocument(doc));
-    // A broken file opened after it: once its error is in, the server has
-    // answered everything sent before it.
-    const after = vscode.Uri.joinPath(folder, "broken-after.st");
-    await vscode.workspace.fs.writeFile(after, Buffer.from("PROGRAM Q\nnonsense\nEND_PROGRAM\n"));
-    const later = await step("open a second broken file", 30_000, () => vscode.workspace.openTextDocument(after));
+    // Opened after it: once its error is in, the server has answered
+    // everything sent before it.
+    const after = vscode.Uri.from({ scheme: "e2e-fs", path: "/broken.st" });
+    const later = await step("open a file on another filesystem", 30_000, () => vscode.workspace.openTextDocument(after));
     await step("show it", 30_000, () => vscode.window.showTextDocument(later));
-    await waitFor("a diagnostic on broken-after.st", 30_000, () => nautilusDiagnostics(after).length || undefined);
+    await waitFor("a diagnostic on e2e-fs:/broken.st", 30_000, () => nautilusDiagnostics(after).length || undefined);
     assert.deepEqual(nautilusDiagnostics(old), [], "no diagnostics on a diff's old side");
-    await vscode.workspace.fs.delete(after);
   } finally {
-    reg.dispose();
+    regs.forEach((r) => r.dispose());
   }
 }
 
@@ -274,7 +278,7 @@ export async function run(): Promise<void> {
       await downloadWithLadderLibrary(cli.command, folder.uri);
       await addAgentsMd(folder.uri);
       await openLogixRoutines(folder.uri);
-      await diffOldSide(folder.uri);
+      await diffOldSide();
     }
   } else if (expect === "missing") {
     assert.equal(cli.found, false, `nothing to find, but resolved ${cli.command}`);

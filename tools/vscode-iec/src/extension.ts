@@ -10,7 +10,7 @@
 //      files with their current runtime values — the mini-scada
 //      CodeMirror inline-values idea, ported to VS Code.
 
-import { LSP_DOCUMENT_SELECTOR } from "./lspSelector";
+import { LSP_DOCUMENT_SELECTOR, LSP_MIDDLEWARE } from "./lspSelector";
 import { setGitTrust } from "./gitHistory";
 import * as vscode from "vscode";
 import { errorAwareChannel, errorRing, showError } from "./errorPopup";
@@ -449,6 +449,7 @@ async function startLanguageClient(context: vscode.ExtensionContext): Promise<vo
     outputChannel,
     errorHandler,
     documentSelector: LSP_DOCUMENT_SELECTOR,
+    middleware: LSP_MIDDLEWARE,
     // nautilus.yaml and its tag-files are never sent as documents, but the
     // server reports their tag errors and every program's tags come from
     // them: a save, fix or delete must reach it. Tag-files may be named
