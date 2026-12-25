@@ -19,12 +19,10 @@
 set -uo pipefail
 gh=${GH:-gh}
 
-# docs.yml's push paths, but for '**.go' (the test holds the two together).
-site='website/ docs/ hmi/ hmi-3d/ tools/vscode-iec/ playground/ examples/lift-station/ examples/plcnext-bench/ examples/epic-bench/ go.mod go.sum'
-
-# Go the deploy runs that no package it builds imports: build.sh makes the
-# demo example with a native `naut new`.
-alsoRun='cmd/naut/new.go cmd/naut/agents.go'
+# What deploys whatever the Go packages say: the site's and the playground's
+# own sources, and what build.sh writes the demo example from (a native
+# `naut new`, whose templates no package the deploy builds embeds).
+site='website/ docs/ hmi/ hmi-3d/ tools/vscode-iec/ playground/ examples/lift-station/ examples/plcnext-bench/ examples/epic-bench/ go.mod go.sum cmd/naut/templates/ cmd/naut/new.go cmd/naut/agents.go'
 
 yes() { echo "go=true"; echo "why=$1"; exit 0; }
 skip() { echo "go=false"; echo "why=$1"; exit 0; }
@@ -38,34 +36,31 @@ built_dirs() {
   printf '%s\n%s\n' "$wasm" "$share" | sed -n "s|^$(pwd -P)/||p" | sort -u
 }
 
+# Any file at or under a built package's directory counts, not only Go: the
+# packages embed profiles, ST sources and web assets. Tests and testdata don't.
 decide() {
-  local f p dirs
-  local -a gofiles=()
+  local f p d dirs
+  local -a rest=()
   while IFS= read -r f; do
     case $f in
-      '') ;;
-      *_test.go) ;;
-      *.go) gofiles+=("$f") ;;
-      *)
-        for p in $site; do
-          case $p in
-            */) [[ $f == "$p"* ]] && yes "$f changed" ;;
-            *) [ "$f" = "$p" ] && yes "$f changed" ;;
-          esac
-        done ;;
+      '' | *_test.go | testdata/* | */testdata/*) continue ;;
     esac
+    for p in $site; do
+      case $p in
+        */) [[ $f == "$p"* ]] && yes "$f changed" ;;
+        *) [ "$f" = "$p" ] && yes "$f changed" ;;
+      esac
+    done
+    [[ $f == */* ]] && rest+=("$f") # no package is the repo root
   done
-  [ ${#gofiles[@]} -gt 0 ] || skip "nothing the site or the playground is made from"
-  for f in "${gofiles[@]}"; do
-    for p in $alsoRun; do
-      [ "$f" = "$p" ] && yes "$f is run by the playground build"
+  [ ${#rest[@]} -gt 0 ] || skip "nothing the site or the playground is made from"
+  dirs=$(built_dirs) && [ -n "$dirs" ] || yes "could not list the playground's packages"
+  for f in "${rest[@]}"; do
+    for d in $dirs; do
+      [[ $f == "$d"/* ]] && yes "$f is in a package the deploy builds"
     done
   done
-  dirs=$(built_dirs) && [ -n "$dirs" ] || yes "could not list the playground's packages"
-  for f in "${gofiles[@]}"; do
-    grep -qxF -- "$(dirname "$f")" <<<"$dirs" && yes "$f is in a package the deploy builds"
-  done
-  skip "Go changes only, none in a package the deploy builds"
+  skip "no change in a package the deploy builds"
 }
 
 # The newest main commit whose deploy job succeeded; nothing when none is found.

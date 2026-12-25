@@ -23,6 +23,9 @@ decide 'e5754dc7 (website docs)' true cmd/naut/pairlongscan_test.go docs/design/
 
 decide 'the share service' true playground/share/main.go
 decide 'naut new, run by the build' true cmd/naut/new.go
+decide 'a template naut new writes' true cmd/naut/templates/demo_program.fbd.tmpl
+decide 'an embedded device profile' true devprofile/profiles/x.yaml
+decide 'testdata in a built package' false lang/ld/testdata/x.ld
 decide 'a test in a built package' false lang/ld/outline_test.go
 decide 'go.mod' true go.mod
 decide 'a file the site does not take' false .github/workflows/ci.yml README.md
@@ -36,6 +39,25 @@ for p in $paths; do
 done
 set +f
 grep -qxF "!**_test.go" <<<"$paths" || { echo "FAIL docs.yml does not leave test files out of the push paths"; fail=1; }
+
+# Everything a built package embeds is counted, and starts the workflow.
+fmt='{{$d := .Dir}}{{if .Module}}{{if .Module.Main}}{{range .EmbedFiles}}{{$d}}/{{.}}{{"\n"}}{{end}}{{end}}{{end}}'
+embeds=$(cd "$repo" && { GOOS=js GOARCH=wasm go list -deps -f "$fmt" ./cmd/naut-wasm ./cmd/naut-wasm-hmi
+  GOOS=linux GOARCH=amd64 go list -deps -f "$fmt" ./playground/share; } | sed -n "s|^$(pwd -P)/||p" | sort -u)
+[ -n "$embeds" ] || { echo "FAIL found no embedded files to check"; fail=1; }
+missed=0
+while IFS= read -r f; do
+  [ "$(cd "$repo" && "$gate" decide <<<"$f" | sed -n 's/^go=//p')" = true ] || { echo "FAIL embedded $f does not deploy"; missed=1; }
+  hit=
+  set -f
+  for p in $paths; do
+    # shellcheck disable=SC2053 # the push path is a glob
+    case $p in '!'*) ;; *) [[ $f == $p ]] && hit=1 ;; esac
+  done
+  set +f
+  [ -n "$hit" ] || { echo "FAIL no docs.yml push path takes embedded $f"; missed=1; }
+done <<<"$embeds"
+[ $missed = 0 ] && echo "ok   every embedded file deploys" || fail=1
 
 # The base: the last commit whose deploy job succeeded.
 tmp=$(mktemp -d)
