@@ -420,10 +420,10 @@ func (n *Node) Start(ctx context.Context) error {
 	n.mu.Unlock()
 	tok := cli.Connect()
 	if !tok.WaitTimeout(connectTimeout) {
-		return n.failStart(fmt.Errorf("sparkplug: connect %s: timed out", n.cfg.BrokerURL))
+		return n.failStart(fmt.Errorf("sparkplug: connect %s: timed out", ShownBrokerURL(n.cfg.BrokerURL)))
 	}
 	if tok.Error() != nil {
-		return n.failStart(fmt.Errorf("sparkplug: connect %s: %w", n.cfg.BrokerURL, tok.Error()))
+		return n.failStart(fmt.Errorf("sparkplug: connect %s: %w", ShownBrokerURL(n.cfg.BrokerURL), tok.Error()))
 	}
 
 	go n.run(ctx)
@@ -933,7 +933,7 @@ func (n *Node) Status() Status {
 	s := Status{
 		Group:           n.cfg.GroupID,
 		EdgeNode:        n.cfg.EdgeNode,
-		Broker:          n.cfg.BrokerURL,
+		Broker:          ShownBrokerURL(n.cfg.BrokerURL),
 		Connected:       connected,
 		Born:            n.born,
 		PrimaryHost:     n.cfg.PrimaryHostID,

@@ -152,10 +152,10 @@ func Discover(ctx context.Context, o DiscoverOptions) ([]Birth, error) {
 	cli := mqtt.NewClient(opts)
 	tok := cli.Connect()
 	if !tok.WaitTimeout(connectTimeout) {
-		return nil, fmt.Errorf("host: discover: connect %s timed out", o.BrokerURL)
+		return nil, fmt.Errorf("host: discover: connect %s timed out", sparkplug.ShownBrokerURL(o.BrokerURL))
 	}
 	if err := tok.Error(); err != nil {
-		return nil, fmt.Errorf("host: discover: connect %s: %w", o.BrokerURL, err)
+		return nil, fmt.Errorf("host: discover: connect %s: %w", sparkplug.ShownBrokerURL(o.BrokerURL), err)
 	}
 	defer cli.Disconnect(250)
 
@@ -174,7 +174,7 @@ func Discover(ctx context.Context, o DiscoverOptions) ([]Birth, error) {
 			}
 		}
 	}
-	log.Info("sparkplug import: listening", "broker", o.BrokerURL,
+	log.Info("sparkplug import: listening", "broker", sparkplug.ShownBrokerURL(o.BrokerURL),
 		"groups", strings.Join(groups, ","), "for", o.Listen)
 
 	// Seed the rebirth targets a caller already knows about, so a site that

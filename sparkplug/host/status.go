@@ -7,6 +7,8 @@
 
 package host
 
+import "github.com/joyautomation/nautilus/sparkplug"
+
 // Status returns the driver's health: broker identity, connection state, the
 // monotonic counters, and one row per edge node. The per-node rows are what
 // give the HMI its comms-status page with zero HMI changes — they adapt
@@ -28,7 +30,7 @@ func (d *Driver) Status() Status {
 	defer d.mu.Unlock()
 
 	st := Status{
-		Broker:        d.cfg.BrokerURL,
+		Broker:        sparkplug.ShownBrokerURL(d.cfg.BrokerURL),
 		HostID:        d.cfg.HostID,
 		Groups:        append([]string(nil), d.groups...),
 		Connected:     d.connected,
