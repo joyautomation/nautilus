@@ -817,7 +817,14 @@ func (w *stWriter) expr(e st.Expression) string {
 			return strconv.FormatInt(n, 10)
 		}
 		out := w.expr(v.Inner)
-		if tn := strings.ToUpper(v.TypeName); (tn == "REAL" || tn == "LREAL") && wholeNumberRe.MatchString(out) {
+		tn := strings.ToUpper(v.TypeName)
+		if n, ok := v.Inner.(*st.NumberLit); ok && n.Base != 0 && n.Base != 10 && (tn == "REAL" || tn == "LREAL") {
+			// REAL#16#FF is 255.0; spelled 16#FF it would be an integer.
+			if i, err := strconv.ParseInt(n.Value, n.Base, 64); err == nil {
+				return strconv.FormatInt(i, 10) + ".0"
+			}
+		}
+		if (tn == "REAL" || tn == "LREAL") && wholeNumberRe.MatchString(out) {
 			// REAL#7 is a real: keep it one in Logix ST (7.0), or 7 / 2
 			// there is an integer division where nautilus computes 3.5.
 			return out + ".0"
