@@ -1,6 +1,7 @@
 package facade
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -58,7 +59,12 @@ func (f *Facade) rebrowse(ctx context.Context) {
 	if len(br.SkippedScopes) > 0 {
 		// Those scopes' tags are missing from this browse, so it would
 		// report them gone.
-		f.log.Warn("logix serve: after a deploy, the tag list of " + strings.Join(br.SkippedScopes, ", ") + " could not be read; its tags may have changed")
+		unread := "after a deploy, the tag list of " + strings.Join(br.SkippedScopes, ", ") +
+			" could not be read; its tags may have changed. Restart `naut logix serve` to read them"
+		f.driftMu.Lock()
+		f.unread = unread
+		f.driftMu.Unlock()
+		f.log.Warn("logix serve: " + unread)
 		return
 	}
 	gen, err := codegen.Generate(br, codegen.Options{Patterns: f.opts.Tags, Host: f.opts.Host, Slot: f.opts.Slot})
@@ -72,19 +78,20 @@ func (f *Facade) rebrowse(ctx context.Context) {
 	}
 	drift := tagDrift(f.manifest, gen.Manifest)
 	f.driftMu.Lock()
-	f.drift = drift
+	f.drift, f.unread = drift, ""
 	f.driftMu.Unlock()
 	if drift != "" {
 		f.log.Warn("logix serve: " + drift)
 	}
 }
 
-// tagsChanged is the last re-browse's verdict: "" while the controller's
-// tags are the ones bound.
+// tagsChanged is what the gateway says after a re-browse: how the
+// controller's tags differ from the ones bound, else that a scope of them
+// could not be read, else "".
 func (f *Facade) tagsChanged() string {
 	f.driftMu.Lock()
 	defer f.driftMu.Unlock()
-	return f.drift
+	return cmp.Or(f.drift, f.unread)
 }
 
 // tagDrift says how the controller's tags (now) differ from the ones bound
