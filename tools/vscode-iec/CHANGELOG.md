@@ -5,6 +5,12 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- A notice when `naut logix serve` reports tags the controller gained since it started (after a
+  download or an online edit), saying to restart serve to see them. It shows once, while live
+  values are connected.
+
 ### Fixed
 
 - The diagram viewer takes what a host sends it from `naut diagram model`: ladder and SFC diffs

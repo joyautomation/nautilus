@@ -2,6 +2,7 @@
 // says which world it's in. No test framework: VS Code only needs run() to
 // resolve or reject.
 
+import * as http from "node:http";
 import * as assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import * as os from "node:os";
@@ -235,6 +236,45 @@ async function diffOldSide(): Promise<void> {
   }
 }
 
+/** A serve that reports new tags: the live stream is up and its gateway
+ * says the controller gained two. The user is told once. */
+async function serveNewTagsNotice(uri: vscode.Uri): Promise<void> {
+  let asked = 0;
+  const server = http.createServer((req, res) => {
+    if (req.url === "/api/stream") {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const frame = () => res.write(`data: ${JSON.stringify({ ts: Date.now(), tags: {} })}\n\n`);
+      frame();
+      const timer = setInterval(frame, 500);
+      res.on("close", () => clearInterval(timer));
+      return;
+    }
+    if (req.url === "/api/logix/gateway") asked++;
+    res.writeHead(200, { "content-type": "application/json" });
+    const message =
+      "the controller's tags changed since this serve started: 2 new (Pump, Valve). Restart `naut logix serve` to read them";
+    res.end(JSON.stringify(req.url === "/api/logix/gateway" ? { kind: "logix-gateway", message } : {}));
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const hooks = require("../testHooks") as { notifyWarning: (m: string) => unknown };
+  const real = hooks.notifyWarning;
+  const told: string[] = [];
+  hooks.notifyWarning = (m) => void told.push(m);
+  try {
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri));
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    await vscode.workspace.getConfiguration("nautilus").update("runtimeUrl", url, vscode.ConfigurationTarget.Global);
+    // Three answers in, so a notice at every check would show.
+    await waitFor("three gateway checks", 30_000, () => asked >= 3 || undefined);
+    assert.deepEqual(told, ["The controller has 2 new tags. Restart `naut logix serve` to see them."]);
+  } finally {
+    hooks.notifyWarning = real;
+    await vscode.workspace.getConfiguration("nautilus").update("runtimeUrl", undefined, vscode.ConfigurationTarget.Global);
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
 export async function run(): Promise<void> {
   const expect = process.env.NAUTILUS_E2E_EXPECT;
   console.log(`[e2e] suite started: expect=${expect} home=${os.homedir()} platform=${process.platform}`);
@@ -279,6 +319,7 @@ export async function run(): Promise<void> {
       await addAgentsMd(folder.uri);
       await openLogixRoutines(folder.uri);
       await diffOldSide();
+      await serveNewTagsNotice(uri);
     }
   } else if (expect === "missing") {
     assert.equal(cli.found, false, `nothing to find, but resolved ${cli.command}`);
