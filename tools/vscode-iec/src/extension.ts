@@ -10,6 +10,7 @@
 //      files with their current runtime values — the mini-scada
 //      CodeMirror inline-values idea, ported to VS Code.
 
+import { LSP_DOCUMENT_SELECTOR } from "./lspSelector";
 import { setGitTrust } from "./gitHistory";
 import * as vscode from "vscode";
 import { errorAwareChannel, errorRing, showError } from "./errorPopup";
@@ -447,18 +448,7 @@ async function startLanguageClient(context: vscode.ExtensionContext): Promise<vo
   const clientOptions: LanguageClientOptions = {
     outputChannel,
     errorHandler,
-    documentSelector: [
-      { language: "iec-st" },
-      { language: "iec-fbd" },
-      { language: "iec-ld" },
-      { language: "iec-sfc" },
-      // Acceptance suites: YAML holding ST expectation expressions, which
-      // the server compiles and completes like any other ST. The language
-      // id is "yaml" with the YAML extension installed and "plaintext"
-      // without it, and both must reach the server.
-      { language: "yaml", pattern: "**/*_test.yaml" },
-      { language: "plaintext", pattern: "**/*_test.yaml" },
-    ],
+    documentSelector: LSP_DOCUMENT_SELECTOR,
     // nautilus.yaml and its tag-files are never sent as documents, but the
     // server reports their tag errors and every program's tags come from
     // them: a save, fix or delete must reach it. Tag-files may be named
