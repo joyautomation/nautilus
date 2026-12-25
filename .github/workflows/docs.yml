@@ -5,8 +5,9 @@ on:
     branches: [main]
     # The docs' own sources, and everything the playground (/playground/) is
     # built from: it follows main, so a Go or extension change redeploys it.
+    # The gate job below then drops the Go changes the playground never builds.
     paths: ['website/**', 'docs/**', 'hmi/**', 'hmi-3d/**', 'tools/vscode-iec/**', 'playground/**',
-            'examples/lift-station/**', 'examples/plcnext-bench/**', 'examples/epic-bench/**', '**.go', 'go.mod', 'go.sum']
+            'examples/lift-station/**', 'examples/plcnext-bench/**', 'examples/epic-bench/**', '**.go', '!**_test.go', 'go.mod', 'go.sum']
   pull_request:
     paths: ['website/**', 'docs/**', 'hmi/README.md', 'tools/vscode-iec/syntaxes/**', 'tools/vscode-iec/webview-ui/gesture-harness/INVENTORY.md']
 
@@ -50,11 +51,36 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
 
+  # Is there anything to ship? A Go change deploys only when the playground
+  # builds or runs it (docs-deploy-gate.sh, which also says why).
+  gate:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # the gate looks up the last successful deploy
+    outputs:
+      go: ${{ steps.gate.outputs.go }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the diff from the last deployed commit
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Anything to deploy?
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/docs-deploy-gate.sh | tee -a "$GITHUB_OUTPUT"
+
   # Ships nautilus.joyautomation.com — same pattern as the joyautomation.com
   # site: image → DO registry, kubectl apply to k8s-joy-1/joy. Skips cleanly
   # until the DIGITALOCEAN_ACCESS_TOKEN secret exists in this repo.
   deploy:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs: gate
+    # Only a clear "no" stops it: a gate that broke deploys.
+    if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.gate.outputs.go != 'false' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
