@@ -61,6 +61,20 @@ func pullFrom(t *testing.T, dir, doc string) (pulled, int) {
 	return p, code
 }
 
+// pullSays is what naut logix pull prints without --json.
+func pullSays(t *testing.T, dir, doc string) string {
+	t.Helper()
+	f, url, stop := newFakeLogixd(t)
+	defer stop()
+	f.controllerL5X = doc
+	return captureStdout(t, func() int {
+		_, code := captureStderr(t, func() int {
+			return runLogixPull([]string{"--agent", url, "--comm-path", `AB_ETH-1\192.0.2.10`, "--project", dir})
+		})
+		return code
+	})
+}
+
 func (p pulled) verdict(name string) string {
 	for _, it := range p.Items {
 		if it.Name == name {
@@ -129,6 +143,11 @@ func TestLogixPullFreshThenControllerOnlyThenBoth(t *testing.T) {
 	// Nothing changed anywhere: nothing written but the record.
 	if p, code = pullFrom(t, dir, pullDoc("XIC(A)OTE(Y);")); code != 0 || p.verdict(filepath.ToSlash(mustRel(t, dir, side))) != "SAME" {
 		t.Fatalf("same pull: exit %d %+v", code, p)
+	}
+
+	// Said in words, the record alone is not a file written.
+	if said := pullSays(t, dir, pullDoc("XIC(A)OTE(Y);")); !strings.Contains(said, "no project file written") || strings.Contains(said, "1 written") {
+		t.Errorf("same pull says %q", said)
 	}
 
 	// The controller changes Side only: the project takes it.
