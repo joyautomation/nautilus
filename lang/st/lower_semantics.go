@@ -96,6 +96,11 @@ func (l *lowerer) caseLabelValue(e Expression, selT *ir.Type) (*ir.Lit, caseLabe
 	if _, err := resolveBinType(ir.OpEq, selT, x.ExprType()); err != nil {
 		return nil, lab, errNode(e, fmt.Errorf("CASE label %s is a %s, but the selector is a %s", lab.text, x.ExprType(), selT))
 	}
+	// Comparing an integer with a REAL is allowed, a REAL label is not:
+	// i := 7.0 is refused too.
+	if selT.IsInteger() && x.ExprType().Kind == ir.TypeReal {
+		return nil, lab, errNode(e, fmt.Errorf("CASE label %s is a %s, but the selector is a %s%s", lab.text, x.ExprType(), selT, wholeInstead(x)))
+	}
 	v, ok := ir.ConstValue(x)
 	if !ok {
 		return nil, lab, errNode(e, fmt.Errorf("CASE label %s is not a constant: use a literal, a VAR CONSTANT, or an enumeration value", lab.text))
