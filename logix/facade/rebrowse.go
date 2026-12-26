@@ -132,10 +132,10 @@ func (f *Facade) readTags(ctx context.Context) (codegen.Output, error) {
 	return out, nil
 }
 
-// noDeploy waits until no deploy (or plan) runs on the program plane;
-// false when ctx ended.
+// noDeploy waits until no deploy runs on the program plane; false when ctx
+// ended.
 func (f *Facade) noDeploy(ctx context.Context) bool {
-	for f.prog != nil && f.prog.running() {
+	for f.prog != nil && f.prog.deploying() {
 		if !sleep(ctx, min(f.settle, 100*time.Millisecond)) {
 			return false
 		}

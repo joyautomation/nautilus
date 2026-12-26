@@ -347,6 +347,53 @@ func TestADownloadOutlivesTheChangeOfTags(t *testing.T) {
 	}
 }
 
+// The person puts the controller back in Run right after the download,
+// which can take minutes. No tag changes in that, so the new ones do not
+// wait for it.
+func TestTagsAreBoundWhileTheControllerGoesBackToRun(t *testing.T) {
+	var r *rig
+	running, finish := make(chan struct{}), make(chan struct{})
+	plane := projectPlane()
+	plane.Plan = testPlan
+	plane.Download = func(context.Context, string, DownloadOptions, func(string)) (*deploy.Report, error) {
+		r.load(t, changedSpec())
+		return &deploy.Report{Applied: deploy.Download, Verified: true, ModeBefore: "Run", ModeAfter: "Program"}, nil
+	}
+	plane.RunAfter = func(ctx context.Context, _ Requester) (string, error) {
+		close(running)
+		select {
+		case <-finish:
+		case <-ctx.Done():
+		}
+		return "Run", nil
+	}
+	r = startRig(t, spec(), plane, func(r *rig) {
+		browse := r.f.browse
+		r.f.browse = func(ctx context.Context) (*logix.BrowseResult, error) {
+			<-running // Run is asked for before the first browse
+			return browse(ctx)
+		}
+	})
+	if _, evs := postDeploy(t, r.url, map[string]any{"mode": "download", "source": ladderB, "confirm": "Line1", "plan": "p"}); len(events(evs, "done")) != 1 {
+		t.Fatalf("download: %v", evs)
+	}
+	ran := make(chan int, 1)
+	go func() {
+		res, err := http.Post(r.url+"/api/logix/run", "application/json", strings.NewReader("{}"))
+		if err != nil {
+			ran <- 0
+			return
+		}
+		res.Body.Close()
+		ran <- res.StatusCode
+	}()
+	waitFor(t, "the new tags bound before Run is done", func() bool { return r.rebinds() == 1 })
+	close(finish)
+	if code := <-ran; code != http.StatusOK {
+		t.Errorf("Run across the change of tags: %d", code)
+	}
+}
+
 // What a controller holds half way through a change is never bound: two
 // browses in a row must agree.
 func TestTagsAreBoundOnlyOnceTwoBrowsesAgree(t *testing.T) {
