@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
-import { Deps, itemText, itemTooltip, LOGIC_TOO, NOT_NOW, PRESETS_DIFFER, PresetChange, presetChangeIn, PresetNotice, question, UPDATE } from "./presetChangeLogic";
+import { Deps, itemText, itemTooltip, LOGIC_TOO, NOT_NOW, PRESETS_DIFFER, PresetChange, presetChangeIn, PresetNotice, presetsAgreeIn, question, UPDATE } from "./presetChangeLogic";
 
 const change = (id: string, controller = "Line1"): PresetChange => ({
   id,
@@ -38,6 +38,7 @@ function rig(state = new Map<string, string>(), projects = ["/p"]) {
     pull: async (p) => void log.push("pull " + p.join()),
     dismissed: (c) => state.get(c),
     dismiss: (c, id) => void state.set(c, id),
+    forget: (c) => void state.delete(c),
   };
   const n = new PresetNotice(deps);
   const tick = () => new Promise((r) => setImmediate(r));
@@ -49,7 +50,7 @@ function rig(state = new Map<string, string>(), projects = ["/p"]) {
     asks: () => log.filter((l) => l.startsWith("ask")),
     looks: () => log.filter((l) => l === "projects").length,
     pulls: () => log.filter((l) => l.startsWith("pull")),
-    see: async (c: PresetChange | undefined, logicToo = false, asking = false) => (await n.seen(c, logicToo, asking), await tick()),
+    see: async (c: PresetChange | undefined, logicToo = false, asking = false, agree?: string) => (await n.seen(c, logicToo, asking, agree), await tick()),
     click: async () => (void n.click(), await tick()),
     answer: async (a: string | undefined) => (answer(a), await tick(), await tick()),
   };
@@ -114,4 +115,67 @@ test("no project here names the controller: nothing shown", async () => {
   assert.deepEqual(r.shown, []);
   await r.click();
   assert.deepEqual(r.asks(), []);
+});
+
+test("presetsAgreeIn reads the controller serve found no difference on", () => {
+  assert.equal(presetsAgreeIn([{ kind: "mqtt" }, null, { kind: "logix", extra: { presetsAgree: "Line1" } }]), "Line1");
+  for (const none of [undefined, [], [{ kind: "logix" }], [{ extra: { presetsAgree: "" } }], [{ extra: { presetsAgree: 1 } }]]) {
+    assert.equal(presetsAgreeIn(none), undefined);
+  }
+});
+
+// Review of #2182: the id is of the controller's values only, so a Not now
+// kept for good would hide the same values set there again, later.
+test("Not now is forgotten once serve finds the presets agree: the same values set again show again", async () => {
+  const state = new Map<string, string>();
+  const r = rig(state);
+  await r.see(change("a"));
+  await r.click();
+  await r.answer(NOT_NOW);
+  assert.equal(r.last(), undefined);
+  // Set back on the controller: serve compares and finds nothing.
+  await r.see(undefined, false, false, "Line1");
+  await r.see(undefined, false, false, "Line1");
+  assert.equal(state.has("line1"), false, "the Not now is forgotten");
+  // Weeks later the same value again.
+  await r.see(change("a"));
+  assert.equal(r.last(), "a", "shown the second time");
+});
+
+test("Not now holds over a reload and a restart of serve: no frame that lacks the change forgets it", async () => {
+  const state = new Map<string, string>();
+  const r = rig(state);
+  await r.see(change("a"));
+  await r.click();
+  await r.answer(NOT_NOW);
+  // VS Code reloads, serve restarts: no compare yet, so no presetsAgree.
+  const again = rig(state);
+  await again.see(undefined);
+  await again.see(undefined);
+  await again.see(change("a"));
+  assert.deepEqual(again.shown, [], "still put off");
+  assert.equal(state.get("line1"), "a");
+});
+
+test("a pull forgets the Not now, and hides what it took until serve compared again", async () => {
+  const state = new Map<string, string>();
+  const r = rig(state);
+  await r.see(change("a"));
+  await r.click();
+  await r.answer(NOT_NOW);
+  await r.see(change("b"));
+  assert.equal(r.last(), "b");
+  r.n.pulled("LINE1");
+  assert.equal(state.has("line1"), false, "the Not now is forgotten");
+  assert.equal(r.last(), undefined, "hidden at once");
+  await r.see(change("b"));
+  assert.equal(r.last(), undefined, "serve still reports it until its next compare: not shown again");
+  await r.see(undefined, false, false, "Line1");
+  // A, put off before the pull, is set again later: shown.
+  await r.see(change("a"));
+  assert.equal(r.last(), "a");
+  // A change that comes after the pull shows at once.
+  r.n.pulled("Line1");
+  await r.see(change("c"));
+  assert.equal(r.last(), "c");
 });

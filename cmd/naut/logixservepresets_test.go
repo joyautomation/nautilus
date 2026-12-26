@@ -134,6 +134,40 @@ func TestLogixPullSaysThePresetsItTakes(t *testing.T) {
 	}
 }
 
+// A project of one routine that was imported and never deployed has no
+// logix-base.json. The pull of an operator's tune writes one: the
+// controller's value is then recorded, so a later edit of that preset in the
+// source is the project's, not shown as the controller's (review of #2182).
+func TestLogixPullOfATuneRecordsThePreset(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	was := builtTimerFill(t, timerFillSrc)
+	dir := filepath.Join(t.TempDir(), "line")
+	if p, code := pullFrom(t, dir, was); code != 0 {
+		t.Fatalf("fresh pull: exit %d %+v", code, p)
+	}
+	if b, err := deploy.ReadBase(dir); err != nil || b != nil {
+		t.Fatalf("a fresh import of one routine has a base: %+v %v", b, err)
+	}
+	p, code := pullFrom(t, dir, tuned(t, was))
+	if code != 0 || p.verdict("Fill.ld") != "TAKEN" {
+		t.Fatalf("pull of the tune: exit %d %+v", code, p)
+	}
+	if !slices.Contains(p.Written, deploy.BaseName) {
+		t.Errorf("the pull does not say it wrote %s: %v", deploy.BaseName, p.Written)
+	}
+	b, err := deploy.ReadBase(dir)
+	if err != nil || b == nil {
+		t.Fatalf("no base after the pull: %v", err)
+	}
+	if b.Controller == "" {
+		t.Errorf("the base names no controller: %+v", b)
+	}
+	ps, err := statedPresets(dir)
+	if err != nil || len(ps) != 1 || ps[0].Project != "7000" || !slices.Contains(ps[0].Held, "7000") {
+		t.Fatalf("presets %+v, %v; want Fill.d.PRE at 7000, held at 7000", ps, err)
+	}
+}
+
 // A project that records its Logix programs, with ladder, ST and more
 // routines in one program: its ladder timer's preset is watched.
 func TestServePresetsOfARecordedProject(t *testing.T) {

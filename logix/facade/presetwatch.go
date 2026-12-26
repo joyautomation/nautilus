@@ -71,6 +71,21 @@ func (f *Facade) setPresetChange(c *PresetChange) {
 	f.presets = c
 }
 
+// presetsAgreed says the last compare found no preset that differs. Before
+// the first compare (serve just started, the driver not primed) it is
+// false: nothing is known, so a Not now in the editor stands.
+func (f *Facade) presetsAgreed() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.presetsAgree
+}
+
+func (f *Facade) setPresetsAgree(agree bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.presetsAgree = agree
+}
+
 // watchPresets compares the presets until ctx ends.
 func (f *Facade) watchPresets(ctx context.Context) {
 	w := &presetWatcher{f: f, unwatched: map[string]bool{}}
@@ -189,6 +204,7 @@ func presetPath(p Preset) string {
 
 // judge takes one compare's differences.
 func (w *presetWatcher) judge(diffs []PresetDiff) {
+	w.f.setPresetsAgree(len(diffs) == 0)
 	if len(diffs) == 0 {
 		w.pending = ""
 		w.f.setPresetChange(nil)

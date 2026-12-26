@@ -317,3 +317,55 @@ func TestPresetARefusedMemberIsNoReading(t *testing.T) {
 		t.Fatalf("a refused preset is a difference: %+v", d)
 	}
 }
+
+// Serve says when a compare found nothing that differs, by the project's
+// name for the controller: the editor forgets a Not now on it, so the same
+// values set on the controller again, later, are shown again (review of
+// #2182). It says nothing while they differ, nor without a project.
+func TestPresetsAgreeIsSaid(t *testing.T) {
+	r := startRig(t, presetSpec(), nil, func(r *rig) {
+		r.store.UpdateValue("Program:MainProgram.Dwell.PRE", 5000.0)
+		r.store.UpdateValue("Boxes[1].PRE", 12.0)
+		r.f.opts.CodeWatch = &CodeWatch{Presets: fixed(dwell, boxes)}
+		r.f.opts.Program = &ProgramPlane{Controller: "Line1"}
+	})
+	r.compares(3)
+	if got := statusAgree(t, r); got != "Line1" {
+		t.Fatalf("presetsAgree %q after compares that agree, want Line1", got)
+	}
+	r.store.UpdateValue("Program:MainProgram.Dwell.PRE", 7000.0)
+	waitFor(t, "the preset told", func() bool { return r.f.presetChange() != nil })
+	if got := statusAgree(t, r); got != "" {
+		t.Fatalf("presetsAgree %q while a preset differs", got)
+	}
+	r.store.UpdateValue("Program:MainProgram.Dwell.PRE", 5000.0)
+	waitFor(t, "the change gone", func() bool { return r.f.presetChange() == nil })
+	r.compares(1)
+	if got := statusAgree(t, r); got != "Line1" {
+		t.Fatalf("presetsAgree %q once they agree again", got)
+	}
+	// Without a project there is no controller to name.
+	bare := presetRig(t, 5000, 12, fixed(dwell, boxes))
+	if got := statusAgree(t, bare); got != "" {
+		t.Fatalf("presetsAgree %q with no project", got)
+	}
+}
+
+// statusAgree is the presetsAgree on the driver status /api/drivers serves.
+func statusAgree(t *testing.T, r *rig) string {
+	t.Helper()
+	res, err := http.Get(r.url + "/api/drivers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var ds []struct {
+		Extra struct {
+			PresetsAgree string `json:"presetsAgree"`
+		} `json:"extra"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&ds); err != nil || len(ds) != 1 {
+		t.Fatalf("/api/drivers: %v %d", err, len(ds))
+	}
+	return ds[0].Extra.PresetsAgree
+}

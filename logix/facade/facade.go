@@ -168,6 +168,9 @@ type Facade struct {
 	note    string  // why the tags bound may not be the controller's
 	code    codeState
 	presets *PresetChange // presetwatch.go
+	// presetsAgree says the last compare of the presets found none that
+	// differ: the editor forgets a Not now on it (presetwatch.go).
+	presetsAgree bool
 	// presetCompares counts the presets' compares that read the tags.
 	presetCompares atomic.Int64
 
@@ -443,6 +446,12 @@ func (f *Facade) statusOf(set *tagSet) []server.DriverStatus {
 			s.Extra = map[string]any{}
 		}
 		s.Extra["presetChange"] = *c
+	}
+	if p := f.opts.Program; p != nil && p.Controller != "" && f.presetsAgreed() {
+		if s.Extra == nil {
+			s.Extra = map[string]any{}
+		}
+		s.Extra["presetsAgree"] = p.Controller
 	}
 	return []server.DriverStatus{s}
 }

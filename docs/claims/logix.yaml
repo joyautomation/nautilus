@@ -526,7 +526,9 @@ claims:
       once the two sides agree. A pull that takes a routine names each
       preset it takes and the rungs it takes besides. VS Code shows it as a status-bar item only, asks on a
       click, pulls only on Update, says when the pull takes logic too, and
-      keeps Not now until the values change.
+      keeps Not now until the values change or serve finds the two sides
+      agree. A pull of a one-routine project with no logix-base.json writes
+      one with the presets it took.
     source: "#presets-changed-on-the-controller"
     tests:
       - go ./logix/facade TestPresetChangedOnTheController
@@ -537,11 +539,13 @@ claims:
       - go ./logix/facade TestPresetsWaitForATerminalsDeploy
       - go ./logix/facade TestPresetsQuietOverServesOwnDownload
       - go ./logix/facade TestPresetARefusedMemberIsNoReading
+      - go ./logix/facade TestPresetsAgreeIsSaid
       - go ./logix/deploy TestSettingHeldIsSettingSince
       - go ./cmd/naut TestServePresetsOfAProject
       - go ./cmd/naut TestServePresetsOfASourceThatDoesNotBuild
       - go ./cmd/naut TestServePresetsOfARecordedProject
       - go ./cmd/naut TestLogixPullSaysThePresetsItTakes
+      - go ./cmd/naut TestLogixPullOfATuneRecordsThePreset
     partial: true
     note: >-
       Against the in-process emulator; the item and the question are in the

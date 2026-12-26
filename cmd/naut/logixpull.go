@@ -494,8 +494,13 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 	// holds fingerprints of routines, block settings and the names of what
 	// the controller had; it keeps no text of tags, types or Add-On
 	// Instructions, so those need nothing more than the files. A project of
-	// one routine records none: its base holds presets only.
-	if b, err := deploy.ReadBase(dir); err == nil && b != nil && len(take) > 0 && !recordsPrograms(dir) {
+	// one routine records none: its base holds presets only, and a pull that
+	// takes its routine is a base's first, as a verified deploy's is: the
+	// pull saw what the controller holds (review of #2182).
+	if b, err := deploy.ReadBase(dir); err == nil && len(take) > 0 && !recordsPrograms(dir) {
+		if b == nil {
+			b = deploy.NewBase()
+		}
 		wrote, perr := pullPresets(dir, b, uf, take)
 		if perr != nil {
 			// The next edit of a preset is then refused, never sent.

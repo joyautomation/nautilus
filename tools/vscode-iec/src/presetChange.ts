@@ -38,7 +38,19 @@ export function presetNotice(context: vscode.ExtensionContext, read: LogixRead):
     },
     dismissed: (controller) => state.get<string>(DISMISSED + controller),
     dismiss: (controller, id) => void state.update(DISMISSED + controller, id),
+    forget: (controller) => void state.update(DISMISSED + controller, undefined),
   });
+  // A pull by any way (this item's Update, the rung question's Pull, the
+  // command) tells the rung notice and this one; codeChangeNotice set its
+  // part of onPull first.
+  const before = read.onPull;
+  read.onPull = () => {
+    const done = before();
+    return (controller) => {
+      done(controller);
+      notice.pulled(controller);
+    };
+  };
   context.subscriptions.push(item, vscode.commands.registerCommand(PRESET_CHANGE_COMMAND, () => notice.click()));
   return notice;
 }

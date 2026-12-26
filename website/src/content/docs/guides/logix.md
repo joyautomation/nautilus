@@ -282,13 +282,16 @@ with each preset's value on the controller and in the project in its tooltip. A 
 rung comes into the source, and nothing is sent to the controller. The pull's report names each
 preset it takes. When the controller's logic changed too, the question says so, because the same
 pull takes that as well, and the report lists those rungs besides the presets. **Not now** hides
-the item until the controller holds other values.
+the item for those values. Other values show it again, and so do the same values set again later:
+once serve finds that the two sides agree (the preset set back, or a pull), the Not now is
+forgotten. A reload of VS Code or a restart of serve keeps it.
 
 A preset is shown only when the controller holds a value that `logix-base.json` does not record
 for it (what the last deploy sent, or what an import or pull found). A preset you changed in the
 source and have not deployed yet is not shown: the controller still holds the recorded value.
-With no record of the preset (a project imported and never deployed, or a transfer that ended in
-doubt), any difference is shown, and the pull decides who changed it. Nothing is compared while a
+With no record of the preset (a project of one routine imported and since neither deployed nor
+updated by a pull, or a transfer that ended in doubt), any difference is shown, and the pull
+decides who changed it. A pull that takes the routine writes the record. Nothing is compared while a
 deploy of the project runs, through serve or `naut logix deploy` in a terminal on the same
 computer, and a download sends the project's presets, so it leaves nothing to show. An online edit that keeps a
 preset tuned on the controller leaves it shown, since the two sides still differ.

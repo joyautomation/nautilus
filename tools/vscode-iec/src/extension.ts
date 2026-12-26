@@ -34,7 +34,7 @@ import { LogixCompare } from "./logixCompare";
 import { codeChangeNotice } from "./codeChange";
 import { codeChangeIn } from "./codeChangeLogic";
 import { presetNotice } from "./presetChange";
-import { presetChangeIn } from "./presetChangeLogic";
+import { presetChangeIn, presetsAgreeIn } from "./presetChangeLogic";
 import { LogixRead } from "./logixRead";
 import { SfcEditorProvider, SfcPreview } from "./sfcPreview";
 import { registerDiagramExport } from "./diagramExport";
@@ -174,7 +174,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const code = codeChangeIn(drivers);
       void notice.seen(code);
       // Quieter: an item only, hidden while the logic's question stands.
-      void presets.seen(presetChangeIn(drivers), notice.untaken(code), notice.asking);
+      void presets.seen(presetChangeIn(drivers), notice.untaken(code), notice.asking, presetsAgreeIn(drivers));
     };
   }
 

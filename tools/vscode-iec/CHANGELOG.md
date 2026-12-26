@@ -21,7 +21,8 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
   HMI, or typed in Studio 5000), a status-bar item says so, and nothing pops up: operators change
   presets in normal running. A click asks whether to update the project; *Update the project* runs
   **nautilus: Read Controller into Project**, and the question says when that pull takes a logic
-  change too. *Not now* hides the item until the controller holds other values. It needs a naut
+  change too. *Not now* hides the item for those values, until the controller holds others or serve
+finds the two sides agree again (then the same values set later show again). It needs a naut
   newer than 0.24.1.
 
 ### Fixed
