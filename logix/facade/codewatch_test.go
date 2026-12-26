@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -422,4 +424,68 @@ func TestATerminalsDeployAccountsForOneChange(t *testing.T) {
 	}
 	r.moved(2)
 	waitFor(t, "the second change reported", func() bool { return change(t, r) != nil })
+}
+
+// A controller closes a connection nothing is asked on. The watch asks
+// nothing while a deploy runs, and goes on right after a long one.
+func TestTheWatchGoesOnAfterALongDeploy(t *testing.T) {
+	var r *rig
+	const idle = 200 * time.Millisecond
+	plane := projectPlane()
+	plane.Deploy = func(context.Context, string, func(string)) (*deploy.Report, error) {
+		time.Sleep(2 * idle)
+		r.moved(2)
+		return &deploy.Report{Applied: deploy.Online, Verified: true, ModeBefore: "Run", ModeAfter: "Run"}, nil
+	}
+	r = watchRig(t, plane, nil, func(r *rig) { r.f.opts.Port = idleProxy(t, r.srv.Addr(), idle) })
+	r.edit(t)
+	for range 200 {
+		if s := r.f.codeState().Watch; s != watching {
+			t.Fatalf("after the deploy the watch says %q", s)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	r.moved(2)
+	waitFor(t, "a change after it reported", func() bool { return change(t, r) != nil })
+}
+
+// idleProxy passes connections on to addr, and closes one that is quiet for
+// idle.
+func idleProxy(t *testing.T, addr string, idle time.Duration) (port int) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			in, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			out, err := net.Dial("tcp", addr)
+			if err != nil {
+				in.Close()
+				continue
+			}
+			go func() { _, _ = io.Copy(in, out); in.Close() }()
+			go func() {
+				defer in.Close()
+				defer out.Close()
+				b := make([]byte, 4096)
+				for {
+					_ = in.SetReadDeadline(time.Now().Add(idle))
+					n, err := in.Read(b)
+					if err != nil {
+						return
+					}
+					if _, err := out.Write(b[:n]); err != nil {
+						return
+					}
+				}
+			}()
+		}
+	}()
+	return ln.Addr().(*net.TCPAddr).Port
 }

@@ -127,10 +127,16 @@ func (f *Facade) watchCode(ctx context.Context) {
 	}
 	defer hangUp()
 	wait, told := f.codeEvery, false
+	var asked time.Time
 	for {
 		deploys, ok := f.noDeploy(ctx)
 		if !ok {
 			return
+		}
+		// A deploy that took a while: the controller has closed a
+		// connection left idle so long.
+		if time.Since(asked) > 3*f.codeEvery {
+			hangUp()
 		}
 		sig, err := func() (string, error) {
 			if c == nil {
@@ -140,6 +146,7 @@ func (f *Facade) watchCode(ctx context.Context) {
 					return "", err
 				}
 			}
+			asked = time.Now()
 			return c.ChangeSignature(ctx)
 		}()
 		var refused *logix.CIPError
