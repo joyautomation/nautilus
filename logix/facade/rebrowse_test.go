@@ -305,7 +305,10 @@ func TestADownloadOutlivesTheChangeOfTags(t *testing.T) {
 		return &deploy.Report{Applied: deploy.Download, Verified: true, ModeBefore: "Run", ModeAfter: "Program"}, nil
 	}
 	plane.Warm = func(ctx context.Context, progress func(string)) {
-		<-warm
+		select {
+		case <-warm:
+		case <-ctx.Done():
+		}
 		progress("warm")
 		warmErr <- ctx.Err()
 	}
@@ -370,10 +373,13 @@ func TestNoTagsAreBoundDuringADeploy(t *testing.T) {
 	started, finish := make(chan struct{}), make(chan struct{})
 	var deploys atomic.Int32
 	plane := projectPlane()
-	plane.Deploy = func(context.Context, string, func(string)) (*deploy.Report, error) {
+	plane.Deploy = func(ctx context.Context, _ string, _ func(string)) (*deploy.Report, error) {
 		if deploys.Add(1) == 2 {
 			close(started)
-			<-finish
+			select {
+			case <-finish:
+			case <-ctx.Done():
+			}
 		}
 		return &deploy.Report{Applied: deploy.Online, Verified: true, ModeBefore: "Run", ModeAfter: "Run"}, nil
 	}
