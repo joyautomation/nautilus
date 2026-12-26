@@ -495,6 +495,21 @@ func (b *Base) settingSince(name, got string, same func(a, b string) bool) (stri
 	return v, ok
 }
 
+// SettingHeld are the values the base says the controller held of a block
+// setting: what the last write sent, and what the import, an accept or a
+// pull found. A controller at one of them is where settingSince finds it
+// unchanged since, so a difference with the project is the project's.
+func (b *Base) SettingHeld(name string) []string {
+	var out []string
+	if v, ok := b.sentSetting(name); ok {
+		out = append(out, v)
+	}
+	if _, v, ok := b.setting(name); ok {
+		out = append(out, v)
+	}
+	return out
+}
+
 // HoldPresets makes a one-routine project's presets what a verified
 // download or online edit says they are (Report.HeldPresets): Settings
 // becomes held, as a whole. It says whether the base changed.

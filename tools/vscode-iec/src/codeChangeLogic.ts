@@ -37,6 +37,9 @@ export type Deps = {
   /** The last change answered, by controller; kept over a reload. */
   answered(controller: string): string | undefined;
   remember(controller: string, id: string): void;
+  /** The last change a pull took, by controller; kept over a reload. */
+  took?(controller: string): string | undefined;
+  noteTook?(controller: string, id: string): void;
 };
 
 /** Asks once per change: one question at a time, and never again for a change
@@ -48,6 +51,17 @@ export class CodeChangeNotice {
   private readonly nowhere = new Set<string>();
 
   constructor(private readonly deps: Deps) {}
+
+  /** Whether its question stands now. */
+  get asking(): boolean {
+    return this.busy;
+  }
+
+  /** Whether c is a change no pull has taken yet: put off with Not now, or
+   * not answered. A pull now would take it. */
+  untaken(c: CodeChange | undefined): boolean {
+    return !!c && this.deps.took?.(c.controller.toLowerCase()) !== c.id;
+  }
 
   async seen(c: CodeChange | undefined): Promise<void> {
     if (!c) return;
@@ -82,6 +96,7 @@ export class CodeChangeNotice {
       const who = controller.toLowerCase();
       const id = known.get(who);
       if (id && this.deps.answered(who) === before.get(who)) this.deps.remember(who, id);
+      if (id) this.deps.noteTook?.(who, id);
     };
   }
 }

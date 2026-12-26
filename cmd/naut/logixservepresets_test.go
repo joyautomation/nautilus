@@ -1,0 +1,155 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/joyautomation/nautilus/logix/deploy"
+	"github.com/joyautomation/nautilus/logix/facade"
+)
+
+// The presets serve watches are the source's, each with what logix-base.json
+// says the controller held, and a pull of the controller's tune makes the
+// project's value the controller's: the watch then has nothing to tell.
+func TestServePresetsOfAProject(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	was := builtTimerFill(t, timerFillSrc)
+	dir := filepath.Join(t.TempDir(), "line")
+	if p, code := pullFrom(t, dir, was); code != 0 {
+		t.Fatalf("fresh pull: exit %d %+v", code, p)
+	}
+	presets := servePresets(dir)
+	one := func(t *testing.T) facade.Preset {
+		t.Helper()
+		ps, err := presets()
+		if err != nil || len(ps) != 1 {
+			t.Fatalf("presets %+v, %v; want Fill.d.PRE alone", ps, err)
+		}
+		return ps[0]
+	}
+	if p := one(t); p.Name != "Fill.d.PRE" || p.Scope != "Fill" || p.Tag != "d" || p.Element != "" || p.Project != "2000" || len(p.Held) != 0 {
+		t.Fatalf("got %+v", p)
+	}
+	b := deploy.NewBase()
+	b.Controller = "Line"
+	b.Settings["Fill.d.PRE"] = "2000"
+	b.SentSettings["Fill.d.PRE"] = "1500"
+	if err := b.Write(dir); err != nil {
+		t.Fatal(err)
+	}
+	touch(t, filepath.Join(dir, deploy.BaseName))
+	if p := one(t); strings.Join(p.Held, ",") != "1500,2000" {
+		t.Fatalf("held %v, want what the last write sent and what was recorded", p.Held)
+	}
+	// An edit of the source not deployed: its value, the record as it was.
+	src := filepath.Join(dir, "Fill.ld")
+	raw, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte(strings.Replace(string(raw), "T#2S", "T#9S", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	touch(t, src)
+	if p := one(t); p.Project != "9000" || strings.Join(p.Held, ",") != "1500,2000" {
+		t.Fatalf("after the edit: %+v", p)
+	}
+	// The pull of an operator's tune, as the notice's Update runs it.
+	if err := os.WriteFile(src, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if p, code := pullFrom(t, dir, tuned(t, was)); code != 0 || p.verdict("Fill.ld") != "TAKEN" {
+		t.Fatalf("pull of the tune: exit %d %+v", code, p)
+	}
+	touch(t, src)
+	if p := one(t); p.Project != "7000" {
+		t.Fatalf("after the pull the project says %s, want the controller's 7000", p.Project)
+	}
+}
+
+// Presets that do not read are an error: serve keeps its last word.
+func TestServePresetsOfASourceThatDoesNotBuild(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	dir := filepath.Join(t.TempDir(), "line")
+	if p, code := pullFrom(t, dir, builtTimerFill(t, timerFillSrc)); code != 0 {
+		t.Fatalf("fresh pull: exit %d %+v", code, p)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Fill.ld"), []byte("PROGRAM Fill\n  RUNG r Start d:TON(PT := ) ( Done )\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if ps, err := statedPresets(dir); err == nil {
+		t.Fatalf("a source that does not build gave %+v", ps)
+	}
+}
+
+// touch moves a file's time on, as a later save would.
+func touch(t *testing.T, path string) {
+	t.Helper()
+	at := time.Now().Add(time.Duration(time.Now().UnixNano()%1000+1) * time.Second)
+	if err := os.Chtimes(path, at, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A pull that takes a routine names the presets it takes, and, when the
+// controller changed more than its presets, the rungs besides: the preset
+// question says its pull takes logic too, and the report lists both.
+func TestLogixPullSaysThePresetsItTakes(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	was := builtTimerFill(t, timerFillSrc)
+	for _, c := range []struct {
+		name, doc string
+		logic     bool
+	}{
+		{"presets only", tuned(t, was), false},
+		{"presets and a rung", tuned(t, builtTimerFill(t, timerFillEdited)), true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "line")
+			if p, code := pullFrom(t, dir, was); code != 0 {
+				t.Fatalf("fresh pull: exit %d %+v", code, p)
+			}
+			p, code := pullFrom(t, dir, c.doc)
+			if code != 0 || p.verdict("Fill.ld") != "TAKEN" {
+				t.Fatalf("exit %d %+v", code, p)
+			}
+			var details []string
+			for _, it := range p.Items {
+				if it.Name == "Fill.ld" {
+					details = it.Details
+				}
+			}
+			says := strings.Join(details, "\n")
+			if !strings.Contains(says, "preset Fill.d.PRE: 7000 on the controller, 2000 in the project") {
+				t.Errorf("the preset is not named:\n%s", says)
+			}
+			if logic := strings.Contains(says, "and its logic, besides the presets:\nrung r2 takes"); logic != c.logic {
+				t.Errorf("logic named %v, want %v:\n%s", logic, c.logic, says)
+			}
+		})
+	}
+}
+
+// A project that records its Logix programs, with ladder, ST and more
+// routines in one program: its ladder timer's preset is watched.
+func TestServePresetsOfARecordedProject(t *testing.T) {
+	proj := lineProject(t, splitUpload(t))
+	if !recordsPrograms(proj) {
+		t.Fatal("not a recorded project")
+	}
+	ps, err := statedPresets(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, p := range ps {
+		names = append(names, p.Name+"="+p.Project)
+	}
+	if !slices.Contains(names, "Line.T1.PRE=5000") {
+		t.Errorf("presets %v, want Line.T1.PRE=5000 among them", names)
+	}
+}

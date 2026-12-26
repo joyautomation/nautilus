@@ -33,6 +33,8 @@ import { registerLogixView } from "./logixView";
 import { LogixCompare } from "./logixCompare";
 import { codeChangeNotice } from "./codeChange";
 import { codeChangeIn } from "./codeChangeLogic";
+import { presetNotice } from "./presetChange";
+import { presetChangeIn } from "./presetChangeLogic";
 import { LogixRead } from "./logixRead";
 import { SfcEditorProvider, SfcPreview } from "./sfcPreview";
 import { registerDiagramExport } from "./diagramExport";
@@ -167,7 +169,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   if (logixRead) {
     context.subscriptions.push(logixRead);
     const notice = codeChangeNotice(context.workspaceState, logixRead);
-    live.onDrivers = (drivers) => void notice.seen(codeChangeIn(drivers));
+    const presets = presetNotice(context, logixRead);
+    live.onDrivers = (drivers) => {
+      const code = codeChangeIn(drivers);
+      void notice.seen(code);
+      // Quieter: an item only, hidden while the logic's question stands.
+      void presets.seen(presetChangeIn(drivers), notice.untaken(code), notice.asking);
+    };
   }
 
   const fbd = new FbdPreview(context, live);

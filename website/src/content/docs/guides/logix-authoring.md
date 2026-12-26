@@ -2413,7 +2413,9 @@ one of several before the plan and before the push.
   again and shows the new ones by itself, and VS Code
   [offers to pull](/guides/logix/#changed-in-studio-5000) what the project did
   not deploy. A changed tag value, a timer preset too, is no change of
-  logic and moves no counter. A `naut logix deploy` in a terminal is known
+  logic and moves no counter; presets the source states are compared on
+  their own and shown
+  [quietly](/guides/logix/#presets-changed-on-the-controller). A `naut logix deploy` in a terminal is known
   as the project's own only when it runs as the same user on the same
   computer as serve; from elsewhere the offer comes too, and the pull then
   finds nothing to take. What was changed while serve was not running is not

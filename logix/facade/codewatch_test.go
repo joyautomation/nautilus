@@ -524,3 +524,27 @@ func idleProxy(t *testing.T, addr string, idle time.Duration) (port int) {
 	}()
 	return ln.Addr().(*net.TCPAddr).Port
 }
+
+// A download from elsewhere (Studio 5000, a terminal) refuses every tag
+// while it runs, and the driver takes a refusal as for good: what it refused
+// is asked for again once the watch sees the change, as after a deploy
+// through serve (#1629). Before, a member written off then read Bad zero
+// until serve restarted (a timer's preset among them, on the Echo).
+func TestACodeChangeElsewhereRetriesWhatTheControllerRefused(t *testing.T) {
+	r := watchRig(t, projectPlane(), nil, nil)
+	waitFor(t, "TRS.Count 3 in the frame", func() bool { tags, _ := frame(t, r.url); return trsCount(tags) == "3" })
+	r.srv.RefuseReads("TRS", true)
+	r.srv.RefuseReads("TRS.Count", true)
+	waitFor(t, "TRS.Count refused (Bad)", func() bool { _, q := frame(t, r.url); return q["TRS.Count"] == "bad" })
+	// The download is over: the controller serves the struct again, with the
+	// value its new program gave it.
+	r.srv.RefuseReads("TRS", false)
+	r.srv.RefuseReads("TRS.Count", false)
+	r.store.UpdateValue("TRS.Count", 9.0)
+	r.downloaded()
+	waitFor(t, "the change reported", func() bool { return change(t, r) != nil })
+	waitFor(t, "TRS.Count read again after the change", func() bool {
+		tags, q := frame(t, r.url)
+		return trsCount(tags) == "9" && q["TRS.Count"] == ""
+	})
+}

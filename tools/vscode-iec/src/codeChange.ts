@@ -7,10 +7,11 @@ import { LogixRead } from "./logixRead";
 import { notifyInfo } from "./testHooks";
 
 const ANSWERED = "nautilus.logix.codeChange.";
+const TOOK = "nautilus.logix.codeChangeTaken.";
 
 /** The projects open here whose manifest names this controller; if none does,
  * those that leave the name out (it is then the program's). */
-async function projectsNaming(controller: string): Promise<string[]> {
+export async function projectsNaming(controller: string): Promise<string[]> {
   const out: string[] = [];
   const unnamed: string[] = [];
   for (const uri of await vscode.workspace.findFiles("**/nautilus.yaml", "**/node_modules/**")) {
@@ -37,6 +38,8 @@ export function codeChangeNotice(state: vscode.Memento, read: LogixRead): CodeCh
     },
     answered: (controller) => state.get<string>(ANSWERED + controller),
     remember: (controller, id) => void state.update(ANSWERED + controller, id),
+    took: (controller) => state.get<string>(TOOK + controller),
+    noteTook: (controller, id) => void state.update(TOOK + controller, id),
   });
   read.onPull = () => notice.pulling();
   return notice;

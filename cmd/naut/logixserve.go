@@ -225,6 +225,7 @@ func runLogixServe(args []string) int {
 	watch := &facade.CodeWatch{}
 	if *projectDir != "" {
 		watch.Sent = func() []facade.SentDeploy { return sentDeploys(*projectDir, *commPath) }
+		watch.Presets = servePresets(*projectDir)
 	}
 	tagGate, tagWritten := serveTagHooks(*projectDir, *host, *slot, *port, os.Stderr)
 	fmt.Fprintf(os.Stderr, "browsing %s (slot %d)...\n", *host, *slot)

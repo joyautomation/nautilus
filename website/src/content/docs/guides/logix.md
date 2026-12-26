@@ -267,6 +267,38 @@ Serve reads the controller's change counters every five seconds for this, one sm
 connection of its own, and writes nothing. What it cannot tell is in
 [the limits](/guides/logix-authoring/#what-it-does-not-do-yet).
 
+#### Presets changed on the controller
+
+A timer's or counter's preset set from an HMI, or typed in Studio 5000, is a tag value: the
+change counters do not move for it, so the question above never comes. Serve compares the
+presets the project's source states with the ones it polls anyway, every five seconds, and reads
+nothing more from the controller for it. Operators tune presets in normal running, so VS Code
+never pops up for this. A status-bar item shows it instead (**A preset differs**, or how many),
+with each preset's value on the controller and in the project in its tooltip. A click asks:
+
+> Presets on the controller differ from the project: update the project?
+
+**Update the project** runs *Read Controller into Project*, by the rules above: the preset's
+rung comes into the source, and nothing is sent to the controller. The pull's report names each
+preset it takes. When the controller's logic changed too, the question says so, because the same
+pull takes that as well, and the report lists those rungs besides the presets. **Not now** hides
+the item until the controller holds other values.
+
+A preset is shown only when the controller holds a value that `logix-base.json` does not record
+for it (what the last deploy sent, or what an import or pull found). A preset you changed in the
+source and have not deployed yet is not shown: the controller still holds the recorded value.
+With no record of the preset (a project imported and never deployed, or a transfer that ended in
+doubt), any difference is shown, and the pull decides who changed it. Nothing is compared while a
+deploy of the project runs, through serve or `naut logix deploy` in a terminal on the same
+computer, and a download sends the project's presets, so it leaves nothing to show. An online edit that keeps a
+preset tuned on the controller leaves it shown, since the two sides still differ.
+
+Only a literal preset in a ladder rung (`d:TON(PT := T#5S)`) on a program or controller tag, an
+array element included, is compared. Not compared: a preset in ST or one a `MOVE` writes (that is
+logic, and an HMI's change does not last), an Add-On Instruction's own timers and timers inside a
+structure or an Add-On Instruction's instance, an FBD block's stored setting, a preset no file
+states (the pull names those), and a tag serve does not poll (`--tags`).
+
 In VS Code, **nautilus: Plan Online Edit / Download** shows the plan alone, beside the
 editor: it asks which, requests only the plan, and never confirms or sends.
 
