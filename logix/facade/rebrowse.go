@@ -21,10 +21,11 @@ import (
 // (tagset.go), and nobody has to restart serve.
 //
 // Only what the controller holds for certain is bound: a browse that read
-// every program scope, confirmed by an equal one a little later. None is
-// started while a deploy runs, and one that begins during a browse asks for
-// another when it ends. Until then the old set is served. A browse that
-// fails is tried again, and the gateway's status says so meanwhile.
+// every program scope and every type, confirmed by an equal one a little
+// later. None is started while a deploy runs, and nothing is bound when one
+// began since: the controller is browsed again once it ends. Until then the
+// old set is served. A browse that fails is tried again, and the gateway's
+// status says so meanwhile.
 //
 // Nothing here writes to the controller: a browse and a poll only read.
 
@@ -63,7 +64,8 @@ func (f *Facade) rebind(ctx context.Context) {
 	var found *codegen.Output // what the last browse found, to be confirmed
 	wait := min(f.settle, f.retry)
 	for {
-		if !f.noDeploy(ctx) {
+		deploys, ok := f.noDeploy(ctx)
+		if !ok {
 			return
 		}
 		out, err := f.readTags(ctx)
@@ -84,7 +86,7 @@ func (f *Facade) rebind(ctx context.Context) {
 				}
 				continue
 			}
-			if err = f.swap(ctx, out); err == nil {
+			if err = f.swap(ctx, out, deploys); err == nil {
 				f.log.Info("logix serve: "+drift+"; bound them", "tags", f.Tags())
 				for _, s := range out.Skipped {
 					f.log.Info("logix serve: skipped " + s)
@@ -93,6 +95,10 @@ func (f *Facade) rebind(ctx context.Context) {
 			}
 			if ctx.Err() != nil {
 				return
+			}
+			if errors.Is(err, errDeployBegan) {
+				found = nil // it may be changing the tags: look again after it
+				continue
 			}
 			err = fmt.Errorf("%s, and they could not be bound: %w", drift, err)
 		}
@@ -110,8 +116,8 @@ func (f *Facade) rebind(ctx context.Context) {
 }
 
 // readTags browses the controller for the tags to bind. A browse that
-// could not read a program scope is an error: that scope's tags are
-// missing from it and would look gone.
+// could not read a program scope, or a type, is an error: the tags of
+// either are missing from it and would look gone.
 func (f *Facade) readTags(ctx context.Context) (codegen.Output, error) {
 	ctx, cancel := context.WithTimeout(ctx, rebrowseTimeout)
 	defer cancel()
@@ -121,6 +127,9 @@ func (f *Facade) readTags(ctx context.Context) (codegen.Output, error) {
 	}
 	if len(br.SkippedScopes) > 0 {
 		return codegen.Output{}, fmt.Errorf("the controller's tags may have changed: the tag list of %s could not be read", strings.Join(br.SkippedScopes, ", "))
+	}
+	if unread := br.UnreadTypes(); len(unread) > 0 {
+		return codegen.Output{}, fmt.Errorf("the controller's tags may have changed: the type of %s could not be read", listSome(unread))
 	}
 	out, err := codegen.Generate(br, codegen.Options{Patterns: f.opts.Tags, Host: f.opts.Host, Slot: f.opts.Slot})
 	if errors.Is(err, codegen.ErrNoTagsMatched) {
@@ -133,15 +142,32 @@ func (f *Facade) readTags(ctx context.Context) (codegen.Output, error) {
 	return out, nil
 }
 
-// noDeploy waits until no deploy runs on the program plane; false when ctx
-// ended.
-func (f *Facade) noDeploy(ctx context.Context) bool {
-	for f.prog != nil && f.prog.deploying() {
+// noDeploy waits until no deploy runs on the program plane, and says how
+// many have begun so far; false when ctx ended.
+func (f *Facade) noDeploy(ctx context.Context) (deploys int, ok bool) {
+	for f.prog != nil {
+		now, n := f.prog.deploying()
+		if !now {
+			deploys = n
+			break
+		}
 		if !sleep(ctx, min(f.settle, 100*time.Millisecond)) {
-			return false
+			return 0, false
 		}
 	}
-	return ctx.Err() == nil
+	return deploys, ctx.Err() == nil
+}
+
+// errDeployBegan: a deploy began after the tags to bind were read.
+var errDeployBegan = errors.New("a deploy began meanwhile")
+
+// deployBegan says whether a deploy began since noDeploy counted deploys.
+func (f *Facade) deployBegan(deploys int) bool {
+	if f.prog == nil {
+		return false
+	}
+	_, n := f.prog.deploying()
+	return n != deploys
 }
 
 // setNote sets what the gateway says about the tags bound; "" is nothing.

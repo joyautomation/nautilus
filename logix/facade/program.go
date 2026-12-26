@@ -173,6 +173,7 @@ type programPlane struct {
 	source   string
 	busy     bool
 	changing bool // busy with a deploy that may change the controller's tags
+	changes  int  // how many of those began
 	last     *deploy.Report
 	lastAt   time.Time
 	// runnable says the last deploy was a verified download of a
@@ -375,15 +376,19 @@ func (p *programPlane) begin(w http.ResponseWriter, baseHash string, changing bo
 		return false
 	}
 	p.busy, p.changing, p.runnable = true, changing, false
+	if changing {
+		p.changes++
+	}
 	return true
 }
 
 // deploying says a deploy that may change the controller's tags is under
-// way: not a plan, nor the way back to Run, which can take minutes.
-func (p *programPlane) deploying() bool {
+// way: not a plan, nor the way back to Run, which can take minutes. n is
+// how many of them have begun.
+func (p *programPlane) deploying() (now bool, n int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.changing
+	return p.changing, p.changes
 }
 
 func (p *programPlane) end() {

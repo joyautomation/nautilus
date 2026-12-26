@@ -148,8 +148,13 @@ func (f *Facade) writeTo(ctx context.Context, s *tagSet, name string, value any)
 
 // swap puts a set for out in the current one's place. The new one is built
 // and has read its tags before the old one stops, so a failure leaves the
-// old one serving and nobody sees a tag without a value.
-func (f *Facade) swap(ctx context.Context, out codegen.Output) error {
+// old one serving and nobody sees a tag without a value. deploys is
+// noDeploy's count from before out was read: when a deploy has begun since,
+// nothing is replaced (errDeployBegan).
+func (f *Facade) swap(ctx context.Context, out codegen.Output, deploys int) error {
+	if f.deployBegan(deploys) {
+		return errDeployBegan // do not even dial a controller being changed
+	}
 	next, err := f.build(out)
 	if err != nil {
 		return err
@@ -162,12 +167,27 @@ func (f *Facade) swap(ctx context.Context, out codegen.Output) error {
 		return ctx.Err()
 	}
 	f.wmu.Lock()
+	// A deploy begins under the program plane's lock, so held here none can
+	// begin between this check and the change of sets. It comes after wmu,
+	// never before: that one waits for the writes in flight.
+	if p := f.prog; p != nil {
+		p.mu.Lock()
+		if p.changes != deploys {
+			p.mu.Unlock()
+			f.wmu.Unlock()
+			next.stop()
+			return errDeployBegan
+		}
+	}
 	f.mu.Lock()
 	old := f.cur
 	f.cur = next
 	f.rebinds++
 	f.note = "" // these are the controller's tags
 	f.mu.Unlock()
+	if f.prog != nil {
+		f.prog.mu.Unlock()
+	}
 	f.w.names = next.names
 	f.wmu.Unlock()
 	old.stop()

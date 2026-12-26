@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/nautilus/eip"
+	"github.com/joyautomation/nautilus/eip/codegen"
 	"github.com/joyautomation/nautilus/eip/logix"
 	"github.com/joyautomation/nautilus/eip/logixserver"
 	"github.com/joyautomation/nautilus/logix/deploy"
@@ -418,7 +419,14 @@ func TestTagsAreBoundOnlyOnceTwoBrowsesAgree(t *testing.T) {
 }
 
 // Nothing is bound while another deploy runs: it may be changing the tags.
+// It may begin during the first browse or the one that confirms it.
 func TestNoTagsAreBoundDuringADeploy(t *testing.T) {
+	for during := int32(1); during <= 2; during++ {
+		t.Run(fmt.Sprintf("begun in browse %d", during), func(t *testing.T) { noTagsBoundDuringADeploy(t, during) })
+	}
+}
+
+func noTagsBoundDuringADeploy(t *testing.T, during int32) {
 	started, finish := make(chan struct{}), make(chan struct{})
 	var deploys atomic.Int32
 	plane := projectPlane()
@@ -437,7 +445,7 @@ func TestNoTagsAreBoundDuringADeploy(t *testing.T) {
 		browse := r.f.browse
 		r.f.browse = func(ctx context.Context) (*logix.BrowseResult, error) {
 			br, err := browse(ctx)
-			if r.browses.Load() == 1 { // the second deploy begins during the first browse
+			if r.browses.Load() == during { // the second deploy begins
 				go func() {
 					res, err := http.Post(r.url+"/api/logix/deploy", "application/json", strings.NewReader(`{"mode":"online","source":"x"}`))
 					if err != nil {
@@ -457,14 +465,118 @@ func TestNoTagsAreBoundDuringADeploy(t *testing.T) {
 	r.edit(t)
 	<-started
 	time.Sleep(300 * time.Millisecond)
-	if n, b := r.rebinds(), r.browses.Load(); n != 0 || b != 1 {
-		t.Errorf("during the deploy: bound %d times, browsed %d; want 0 and 1", n, b)
+	if n, b := r.rebinds(), r.browses.Load(); n != 0 || b != during {
+		t.Errorf("during the deploy: bound %d times, browsed %d; want 0 and %d", n, b, during)
 	}
 	close(finish)
 	if code := <-second; code != http.StatusOK {
 		t.Fatalf("second deploy: %d", code)
 	}
 	waitFor(t, "the tags bound after the deploy", func() bool { return r.rebinds() == 1 })
+}
+
+// A deploy that begins once the new set is ready, while the change waits
+// for a write in flight, still stops it; the tags are read anew after it,
+// even when it ends as fast as it began.
+func TestADeployThatBeginsAtTheChangeOfTagsStopsIt(t *testing.T) {
+	r := startRig(t, spec(), projectPlane(), nil)
+	r.f.wmu.RLock() // a write in flight
+	r.load(t, changedSpec())
+	r.edit(t)
+	waitFor(t, "the change of tags waiting for the write", func() bool {
+		if r.f.wmu.TryRLock() {
+			r.f.wmu.RUnlock()
+			return false
+		}
+		return true
+	})
+	if !r.f.prog.begin(httptest.NewRecorder(), "", true) {
+		t.Fatal("the deploy could not begin")
+	}
+	r.f.wmu.RUnlock()
+	time.Sleep(200 * time.Millisecond)
+	if n, b := r.rebinds(), r.browses.Load(); n != 0 || b != 2 {
+		t.Errorf("during the deploy: bound %d times, browsed %d; want 0 and 2", n, b)
+	}
+	if note := r.f.tagsNote(); note != "" {
+		t.Errorf("a deploy under way is no fault, but the gateway says %q", note)
+	}
+	r.f.prog.end()
+	waitFor(t, "the tags bound after the deploy", func() bool { return r.rebinds() == 1 })
+	if b := r.browses.Load(); b != 4 {
+		t.Errorf("browsed %d times, want 4: what was read before the deploy does not count", b)
+	}
+}
+
+// A type the controller does not answer for (the link dropped, or it is
+// still being changed) hides tags or members it still has. Such a browse
+// takes nothing away: the old set stays, the gateway says why, and the tags
+// are bound once every type reads.
+func TestTagsStayBoundWhileATypeCannotBeRead(t *testing.T) {
+	for _, unread := range []string{"Plt_Type", "Header_Type"} { // TRS's own, and one inside it
+		t.Run(unread, func(t *testing.T) {
+			var broken atomic.Bool
+			r := startRig(t, spec(), projectPlane(), func(r *rig) {
+				browse := r.f.browse
+				r.f.browse = func(ctx context.Context) (*logix.BrowseResult, error) {
+					br, err := browse(ctx)
+					if err == nil && broken.Load() {
+						tmpl, ok := br.TemplateByName(unread)
+						if !ok {
+							t.Errorf("no template %s", unread)
+							return br, err
+						}
+						delete(br.Templates, tmpl.ID) // as Browse skips it
+					}
+					return br, err
+				}
+			})
+			broken.Store(true)
+			r.edit(t)
+			waitFor(t, "four browses", func() bool { return r.browses.Load() >= 4 })
+			if n := r.rebinds(); n != 0 {
+				t.Errorf("bound %d times from browses that missed a type", n)
+			}
+			if trs, _ := state(t, r.url)["TRS"].(map[string]any); trs["Header"] == nil {
+				t.Errorf("TRS while its type cannot be read: %v, want it whole", trs)
+			}
+			if g := gateway(t, r.url); g.State != "degraded" || !strings.Contains(g.Message, "the type of TRS could not be read") {
+				t.Errorf("gateway: %s, %q; want degraded, with the reason", g.State, g.Message)
+			}
+			r.load(t, changedSpec())
+			broken.Store(false)
+			waitFor(t, "the tags bound once every type reads", func() bool { return r.rebinds() == 1 })
+			if g := gateway(t, r.url); g.State != "connected" {
+				t.Errorf("gateway afterwards: %s, %q", g.State, g.Message)
+			}
+		})
+	}
+}
+
+// A set that cannot be built leaves the old one serving, writes included,
+// and the next deploy binds as ever.
+func TestTagsThatCannotBeBoundLeaveTheOldOnesServed(t *testing.T) {
+	r := startRig(t, spec(), projectPlane(), nil)
+	waitFor(t, "Speed read", func() bool { return fmt.Sprint(state(t, r.url)["Speed"]) == "1.5" })
+	old := r.f.current()
+	twice := eip.TagBinding{Name: "A", Device: "A", Type: "DINT"}
+	deploys, _ := r.f.noDeploy(context.Background())
+	if err := r.f.swap(context.Background(), codegen.Output{Manifest: eip.Manifest{Tags: []eip.TagBinding{twice, twice}}}, deploys); err == nil {
+		t.Fatal("bound two tags of one name")
+	}
+	if r.f.current() != old || r.rebinds() != 0 {
+		t.Error("the old set was replaced by one that could not be built")
+	}
+	if code, body := post(t, r.url, `{"name":"Speed","value":2}`); code/100 != 2 {
+		t.Errorf("write to the old set: %d %s", code, body)
+	}
+	waitFor(t, "the old set still polling", func() bool { return fmt.Sprint(state(t, r.url)["Speed"]) == "2" })
+	if g := gateway(t, r.url); g.State != "connected" {
+		t.Errorf("gateway: %s, %q", g.State, g.Message)
+	}
+	r.load(t, changedSpec())
+	r.edit(t)
+	waitFor(t, "the next deploy's tags bound", func() bool { return r.rebinds() == 1 })
 }
 
 // A deploy refused with nothing sent leaves the tags alone; one whose
