@@ -34,8 +34,14 @@ func watchRig(t *testing.T, plane *ProgramPlane, sent func() []SentDeploy, befor
 	return r
 }
 
-// ticks waits long enough for a change to settle and be judged.
-func (r *rig) ticks() { time.Sleep(8 * r.f.codeEvery) }
+// ticks waits for as many reads of the counters as a change needs to settle
+// and be judged, and then some.
+func (r *rig) ticks() {
+	n := r.srv.CounterReads() + 5
+	for end := time.Now().Add(20 * time.Second); r.srv.CounterReads() < n && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
+}
 
 // moved moves the emulator's first counter by n, as steps of an online edit.
 func (r *rig) moved(n uint16) {
@@ -52,11 +58,11 @@ func (r *rig) downloaded() {
 	r.srv.SetCounters(r.counters)
 }
 
-// liveChanges gives the first change a live stream (deltas, as the editor
-// asks for them) carries on its driver block.
-func liveChanges(t *testing.T, base string) <-chan CodeChange {
+// liveChanges gives the first change a live stream carries on its driver
+// block: the editor's (no query), or one of deltas.
+func liveChanges(t *testing.T, base, query string) <-chan CodeChange {
 	t.Helper()
-	res, err := http.Get(base + "/api/stream?delta=1&blocks=delta")
+	res, err := http.Get(base + "/api/stream" + query)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,13 +110,16 @@ func TestCodeChangedElsewhereIsReported(t *testing.T) {
 			if ch := change(t, r); ch != nil {
 				t.Fatalf("a change reported before there was one: %+v", ch)
 			}
-			early := liveChanges(t, r.url)
+			early, delta := liveChanges(t, r.url, ""), liveChanges(t, r.url, "?delta=1&blocks=delta")
 			r.load(t, changedSpec())
 			c.do(r)
 			waitFor(t, "the change reported", func() bool { return change(t, r) != nil })
 			waitFor(t, "the new tag bound", func() bool { _, ok := state(t, r.url)["Level"]; return ok })
 			first := *change(t, r)
-			for name, live := range map[string]<-chan CodeChange{"a live stream open all the while": early, "one opened later": liveChanges(t, r.url)} {
+			for name, live := range map[string]<-chan CodeChange{
+				"a live stream open all the while": early, "one opened later": liveChanges(t, r.url, ""),
+				"a delta stream open all the while": delta, "one opened later, of deltas": liveChanges(t, r.url, "?delta=1&blocks=delta"),
+			} {
 				select {
 				case got := <-live:
 					if got != first {
@@ -223,13 +232,11 @@ func TestTheWatchIsQuietWhenTheCodeDidNotChange(t *testing.T) {
 		t.Fatalf("write: %d %s", code, body)
 	}
 	was := r.counters
-	for range 3 { // never the same value twice in a row
-		r.moved(1)
-		time.Sleep(r.f.codeEvery / 2)
-		r.srv.SetCounters(was)
-		r.counters = was
-		time.Sleep(3 * r.f.codeEvery)
-	}
+	odd := was
+	odd.Edits++ // never twice in a row
+	r.srv.QueueCounters(odd, was, odd, was, was, odd)
+	r.ticks()
+	r.ticks()
 	half := was // what Echo shows for up to a second as a download ends
 	half.Edits = 0xffff
 	r.srv.SetCounters(half)
@@ -269,8 +276,8 @@ func TestAControllerWithoutChangeCounters(t *testing.T) {
 func TestNoWatchUnlessAsked(t *testing.T) {
 	r := startRig(t, spec(), projectPlane(), nil)
 	r.moved(2)
-	r.ticks()
-	if g := gateway(t, r.url); g.CodeWatch != "" || g.CodeChange != nil || r.browses.Load() != 0 {
+	time.Sleep(8 * r.f.codeEvery)
+	if g := gateway(t, r.url); r.srv.CounterReads() != 0 || g.CodeWatch != "" || g.CodeChange != nil || r.browses.Load() != 0 {
 		t.Errorf("gateway %+v after %d browses, want no watch", g, r.browses.Load())
 	}
 }
@@ -303,7 +310,8 @@ func TestATerminalsDeploy(t *testing.T) {
 	edit.Ended, edit.Verified = time.Now(), true
 	set(edit)
 	quiet("the same, verified")
-	down := SentDeploy{ID: "b", Download: true, At: time.Now(), Ended: time.Now(), Verified: true}
+	// It ended a moment after the counters are seen to move.
+	down := SentDeploy{ID: "b", Download: true, At: time.Now(), Ended: time.Now().Add(time.Minute), Verified: true}
 	set(edit, down)
 	r.downloaded()
 	quiet("a download from a terminal")
@@ -396,7 +404,7 @@ func TestATerminalsDeployThatNeverEnded(t *testing.T) {
 			return []SentDeploy{*d}
 		}
 		return nil
-	}, func(r *rig) { r.f.sentLimit = 500 * time.Millisecond })
+	}, func(r *rig) { r.f.sentLimit = 3 * time.Second })
 	m.Store(&SentDeploy{ID: "a", At: time.Now()})
 	r.moved(2)
 	r.ticks()
@@ -430,10 +438,10 @@ func TestATerminalsDeployAccountsForOneChange(t *testing.T) {
 // nothing while a deploy runs, and goes on right after a long one.
 func TestTheWatchGoesOnAfterALongDeploy(t *testing.T) {
 	var r *rig
-	const idle = 200 * time.Millisecond
+	const idle = time.Second
 	plane := projectPlane()
 	plane.Deploy = func(context.Context, string, func(string)) (*deploy.Report, error) {
-		time.Sleep(2 * idle)
+		time.Sleep(idle * 3 / 2)
 		r.moved(2)
 		return &deploy.Report{Applied: deploy.Online, Verified: true, ModeBefore: "Run", ModeAfter: "Run"}, nil
 	}

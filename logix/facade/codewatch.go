@@ -43,7 +43,8 @@ type SentDeploy struct {
 // a deploy of this project.
 type CodeChange struct {
 	// ID is the change counters' new value: the same change has the same
-	// ID however often it is seen, by a restarted serve too.
+	// ID however often it is told. A serve that starts takes what the
+	// controller holds then for known, so it tells of no change before it.
 	ID   string `json:"id"`
 	AtMs int64  `json:"atMs"`
 	// Controller is the project's name for the controller, "" without one.

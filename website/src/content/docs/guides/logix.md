@@ -259,7 +259,8 @@ VS Code, with live values connected to it, then asks:
 > into the project?
 
 **Pull** runs *Read Controller into Project*, by the rules above. **Not now** leaves it, and
-that change is not asked about again; the next one is. Nothing is pulled without the click.
+that change is not asked about again; the next one is. A pull that stops or fails says why, and
+is not offered again for the same change either: run the command once that is put right. Nothing is pulled without the click.
 An edit made in steps (accept, test, assemble) is a change at each step.
 
 Serve reads the controller's change counters every five seconds for this, one small read on a

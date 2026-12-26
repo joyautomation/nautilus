@@ -25,11 +25,15 @@ test("logixController reads target.logix.controller in block and flow form", () 
 
 function rig(state = new Map<string, string>(), projects = ["/p"]) {
   const log: string[] = [];
+  let fails = false;
   let answer: (a: string | undefined) => void = () => undefined;
   const deps: Deps = {
     projects: async () => (log.push("projects"), projects),
     ask: () => (log.push("ask"), new Promise((r) => (answer = r))),
-    pull: async (p) => void log.push("pull " + p.join()),
+    pull: async (p) => {
+      log.push("pull " + p.join());
+      if (fails) throw new Error("refused");
+    },
     answered: (c) => state.get(c),
     remember: (c, id) => void state.set(c, id),
   };
@@ -41,7 +45,8 @@ function rig(state = new Map<string, string>(), projects = ["/p"]) {
     asks: () => log.filter((l) => l === "ask").length,
     looks: () => log.filter((l) => l === "projects").length,
     pulls: () => log.filter((l) => l.startsWith("pull")),
-    see: async (id: string) => (void n.seen(codeChangeIn(drivers(id))), await tick()),
+    fail: () => (fails = true),
+    see: async (id: string) => (void n.seen(codeChangeIn(drivers(id))).catch(() => undefined), await tick()),
     answer: async (a: string | undefined) => (answer(a), await tick()),
   };
 }
@@ -91,6 +96,17 @@ test("a change that comes while the question stands is answered with it", async 
   await r.see("b");
   assert.equal(r.asks(), 1);
   assert.equal(r.pulls().length, 1);
+});
+
+test("a pull that failed is not offered again for the same change; the next change is", async () => {
+  const r = rig();
+  r.fail();
+  await r.see("a");
+  await r.answer(PULL);
+  await r.see("a");
+  assert.equal(r.asks(), 1);
+  await r.see("b");
+  assert.equal(r.asks(), 2);
 });
 
 test("a pull by the command answers it; a controller with no project here is not asked about", async () => {

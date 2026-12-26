@@ -2416,7 +2416,9 @@ one of several before the plan and before the push.
   logic and moves no counter. A `naut logix deploy` in a terminal is known
   as the project's own only when it runs as the same user on the same
   computer as serve; from elsewhere the offer comes too, and the pull then
-  finds nothing to take. A controller that does not answer for the counters
+  finds nothing to take. What was changed while serve was not running is not
+  offered: serve starts from what the controller holds then, so pull after a
+  restart if in doubt. A controller that does not answer for the counters
   is served without this: the gateway page says so, and a tag Logix
   Designer added needs a restart of serve.
 - **Import is not complete.** A rung with no nautilus form stays a

@@ -11,6 +11,7 @@ import (
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/logix/deploy"
 	"github.com/joyautomation/nautilus/logix/facade"
+	"github.com/joyautomation/nautilus/logix/logixd"
 )
 
 // The tests' deploys mark a directory of their own, never the user's.
@@ -101,17 +102,34 @@ func TestATerminalsDeployIsMarked(t *testing.T) {
 	})
 }
 
+// Serve tells a change by the name nautilus.yaml has for the controller, by
+// which the editor finds the project to pull into.
+func TestAServesPlaneNamesTheController(t *testing.T) {
+	h := newHandProject(t)
+	one, release := servePlane(t, h.dir, h.url)
+	defer release()
+	p, err := loadLogixRecord(lineProject(t, splitUpload(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	many, release2 := recordedProgramPlane(t.TempDir(), p, logixd.New(h.url, ""))
+	defer release2()
+	if one.Controller != "Line" || many.Controller == "" || many.Controller != p.target.Controller {
+		t.Errorf("one program's plane names %q, a recorded project's %q", one.Controller, many.Controller)
+	}
+}
+
 // The mark is there before the deploy sends, open, once the hook it wraps
 // let the deploy go; another controller's and an old one are not listed.
 func TestSentMark(t *testing.T) {
 	dir := t.TempDir()
 	no := &sentMark{CommPath: "A"}
-	if _, err := no.before(dir, func(*deploy.Report) (string, error) { return "", errors.New("no") })(nil); err == nil {
+	if _, err := no.markBefore(dir, func(*deploy.Report) (string, error) { return "", errors.New("no") })(nil); err == nil {
 		t.Fatal("the refusal is lost")
 	}
-	no.end(nil, errors.New("no"))
+	no.markEnded(nil, errors.New("no"))
 	m := &sentMark{CommPath: "A"}
-	if note, err := m.before(dir, func(*deploy.Report) (string, error) { return "kept", nil })(nil); err != nil || note != "kept" {
+	if note, err := m.markBefore(dir, func(*deploy.Report) (string, error) { return "kept", nil })(nil); err != nil || note != "kept" {
 		t.Fatalf("the wrapped hook's answer became %q, %v", note, err)
 	}
 	if ms := sentDeploys(dir, "A"); len(ms) != 1 || !ms[0].Ended.IsZero() || ms[0].Verified {
@@ -125,7 +143,7 @@ func TestSentMark(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := &sentMark{CommPath: "A"}
-	if _, err := n.before(dir, nil)(nil); err != nil {
+	if _, err := n.markBefore(dir, nil)(nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(m.path); !os.IsNotExist(err) {

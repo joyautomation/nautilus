@@ -59,9 +59,9 @@ func sentDir(dir string) (string, error) {
 	return filepath.Join(cache, "nautilus", "logix-sent", hex.EncodeToString(sum[:8])), nil
 }
 
-// before wraps a deploy's hook, called right before it sends: the mark is
+// markBefore wraps a deploy's hook, called right before it sends: the mark is
 // made once the hook lets the deploy go.
-func (m *sentMark) before(dir string, inner func(*deploy.Report) (string, error)) func(*deploy.Report) (string, error) {
+func (m *sentMark) markBefore(dir string, inner func(*deploy.Report) (string, error)) func(*deploy.Report) (string, error) {
 	return func(rep *deploy.Report) (note string, err error) {
 		if inner != nil {
 			if note, err = inner(rep); err != nil {
@@ -74,21 +74,21 @@ func (m *sentMark) before(dir string, inner func(*deploy.Report) (string, error)
 				m.At, m.path = time.Now(), filepath.Join(d, rand.Text()+".json")
 			}
 		}
-		m.save()
+		m.writeMark()
 		return note, nil
 	}
 }
 
-// end completes the mark, if one was made.
-func (m *sentMark) end(rep *deploy.Report, err error) {
+// markEnded completes the mark, if one was made.
+func (m *sentMark) markEnded(rep *deploy.Report, err error) {
 	if m.path == "" {
 		return
 	}
 	m.Ended, m.Verified = time.Now(), err == nil && rep != nil && rep.Verified
-	m.save()
+	m.writeMark()
 }
 
-func (m *sentMark) save() {
+func (m *sentMark) writeMark() {
 	b, err := json.Marshal(m)
 	if err != nil || m.path == "" || os.MkdirAll(filepath.Dir(m.path), 0o700) != nil {
 		return
