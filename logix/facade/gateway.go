@@ -39,6 +39,11 @@ type gatewayInfo struct {
 	LastReadUs    int64 `json:"lastReadUs"`
 	CanUpload     bool  `json:"canUpload"`
 	CanDeploy     bool  `json:"canDeploy"`
+	// CodeWatch says whether serve watches for changes to the
+	// controller's code made elsewhere, "" when it was not asked to, and
+	// CodeChange is the last one it saw.
+	CodeWatch  string      `json:"codeWatch,omitempty"`
+	CodeChange *CodeChange `json:"codeChange,omitempty"`
 }
 
 func (f *Facade) gatewayInfo() gatewayInfo {
@@ -59,6 +64,8 @@ func (f *Facade) gatewayInfo() gatewayInfo {
 	if h.LastPollMs > 0 {
 		g.LastPollAgeMs = time.Now().UnixMilli() - h.LastPollMs
 	}
+	code := f.codeState()
+	g.CodeWatch, g.CodeChange = code.Watch, code.Change
 	if p := f.opts.Program; p != nil {
 		g.Controller, g.CommPath = p.Controller, p.CommPath
 	}
@@ -118,6 +125,7 @@ const gatewayHTML = `<!doctype html>
       <dt>Comm path</dt><dd id="commPath">—</dd>
       <dt>Connection</dt><dd><span class="state" id="state">—</span> <span id="message"></span></dd>
       <dt>Last error</dt><dd id="lastError">—</dd>
+      <dt>Code changes</dt><dd id="code">—</dd>
     </dl>
   </section>
   <section class="card">
@@ -156,6 +164,7 @@ const gatewayHTML = `<!doctype html>
       $("state").className = "state " + g.state;
       $("message").textContent = g.message;
       $("lastError").textContent = g.lastError || "—";
+      $("code").textContent = g.codeChange ? "changed outside this project at " + new Date(g.codeChange.atMs).toLocaleString() : g.codeWatch || "—";
       $("poll").textContent = "every " + ms(g.pollMs);
       $("age").textContent = g.lastPollMs ? ms(g.lastPollAgeMs) + " ago" : "none yet";
       $("latency").textContent = g.lastPollMs ? ms(g.lastReadUs / 1000) : "—";

@@ -174,6 +174,7 @@ type programPlane struct {
 	busy     bool
 	changing bool // busy with a deploy that may change the controller's tags
 	changes  int  // how many of those began
+	own      ownSteps
 	last     *deploy.Report
 	lastAt   time.Time
 	// runnable says the last deploy was a verified download of a
@@ -336,7 +337,7 @@ func (p *programPlane) put(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), p.timeout())
 	defer cancel()
 	rep, err := p.cfg.Deploy(WithRequester(ctx, p.requester(r)), req.Source, func(string) {})
-	p.changed(err)
+	p.changed(rep, err)
 	if err != nil {
 		if outcomeUnknown(err) {
 			server.MarkOutcomeUnknown(w)
@@ -352,8 +353,14 @@ func (p *programPlane) put(w http.ResponseWriter, r *http.Request) {
 }
 
 // changed tells deployed of a deploy that ended in err, unless err says
-// the controller was not touched.
-func (p *programPlane) changed(err error) {
+// the controller was not touched. One verified is noted for the watch of
+// the controller's code (codewatch.go), before the plane is let go of.
+func (p *programPlane) changed(rep *deploy.Report, err error) {
+	if err == nil && rep != nil && rep.Verified { // Same too: such a download is sent all the same
+		p.mu.Lock()
+		p.own.add(rep.Applied)
+		p.mu.Unlock()
+	}
 	if p.deployed != nil && (err == nil || outcomeUnknown(err)) {
 		p.deployed()
 	}
@@ -647,7 +654,7 @@ func (p *programPlane) deployStream(w http.ResponseWriter, r *http.Request) {
 		progress("starting an online edit on " + p.where())
 		rep, err = p.cfg.Deploy(WithRequester(ctx, p.requester(r)), req.Source, progress)
 	}
-	p.changed(err)
+	p.changed(rep, err)
 	if err != nil {
 		if outcomeUnknown(err) {
 			server.MarkOutcomeUnknown(w)

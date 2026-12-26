@@ -277,6 +277,87 @@ async function liveStreamComesBack(uri: vscode.Uri): Promise<void> {
   }
 }
 
+/** `naut logix serve` reports a change made in Studio 5000: one question, no
+ * pull without the click, and never the same change again, over a reload
+ * too. Pull runs naut logix pull on the project of that controller. */
+async function codeChangedOnTheController(folder: vscode.Uri, uri: vscode.Uri): Promise<void> {
+  let id = "a1";
+  let frames = 0;
+  let agent = 0; // requests a pull makes to the project's logixd
+  const drivers = () => [{ kind: "logix", name: "Line9", state: "connected", extra: { codeChange: { id, atMs: 1, controller: "Line9" } } }];
+  const server = http.createServer((req, res) => {
+    if (req.url === "/api/stream") {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const timer = setInterval(() => (frames++, res.write(`data: ${JSON.stringify({ ts: Date.now(), tags: {}, drivers: drivers() })}\n\n`)), 100);
+      res.on("close", () => clearInterval(timer));
+      return;
+    }
+    if (req.url?.startsWith("/v1/")) agent++;
+    res.writeHead(req.url?.startsWith("/v1/") ? 500 : 404, { "content-type": "application/json" });
+    res.end("{}");
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const dir = vscode.Uri.joinPath(folder, "line9");
+  const manifest = `name: line9\ntasks:\n  - program: a.st\ntarget:\n  logix:\n    controller: Line9\n    comm-path: Line9\n    agent: ${url}\n`;
+  await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(dir, "nautilus.yaml"), Buffer.from(manifest));
+  const hooks = require("../testHooks") as Record<"notifyInfo" | "notifyError", (...a: string[]) => unknown>;
+  const real = { ...hooks };
+  const asked: string[][] = [];
+  const failed: string[] = [];
+  let answer: (a?: string) => void = () => undefined;
+  // It outranks the manifest: a developer's own must not be asked.
+  const logixd = process.env.NAUTILUS_LOGIXD_URL;
+  process.env.NAUTILUS_LOGIXD_URL = url;
+  hooks.notifyInfo = (...a) => (asked.push(a), new Promise((r) => (answer = r as typeof answer)));
+  hooks.notifyError = (m) => void failed.push(m);
+  const settle = async () => {
+    const n = frames;
+    await waitFor("ten more frames", 30_000, () => frames > n + 10 || undefined);
+  };
+  try {
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri));
+    await vscode.workspace.getConfiguration("nautilus").update("runtimeUrl", url, vscode.ConfigurationTarget.Global);
+    await waitFor("the question", 30_000, () => asked.length || undefined);
+    await settle();
+    assert.deepEqual(asked, [
+      ["The controller's logic changed outside this project (for example in Studio 5000). Pull it into the project?", "Pull", "Not now"],
+    ]);
+    answer("Not now");
+    await settle();
+    assert.deepEqual([asked.length, agent], [1, 0], "dismissed: not asked again, nothing pulled");
+
+    id = "a2";
+    await waitFor("the question about the next change", 30_000, () => asked.length === 2 || undefined);
+    answer("Pull");
+    await waitFor("the pull's end", 60_000, () => failed.length || undefined);
+    assert.ok(agent > 0, "the pull went to the project's logixd");
+    await settle();
+    assert.equal(asked.length, 2, "a change pulled is not asked about again");
+
+    // A reload is a new notice over the workspace's saved state.
+    const { codeChangeNotice } = require("../codeChange") as typeof import("../codeChange");
+    const kept = new Map<string, unknown>();
+    const state = { get: (k: string) => kept.get(k), update: async (k: string, v: unknown) => void kept.set(k, v), keys: () => [...kept.keys()] };
+    const window = () => codeChangeNotice(state as unknown as vscode.Memento, { read: async () => undefined } as never);
+    const change = { id: "b", controller: "Line9" };
+    const first = window().seen(change);
+    await waitFor("a first window's question", 30_000, () => asked.length === 3 || undefined);
+    answer(undefined);
+    await first;
+    await window().seen(change);
+    assert.equal(asked.length, 3, "not asked again after a reload");
+  } finally {
+    Object.assign(hooks, real);
+    if (logixd === undefined) delete process.env.NAUTILUS_LOGIXD_URL;
+    else process.env.NAUTILUS_LOGIXD_URL = logixd;
+    await vscode.workspace.getConfiguration("nautilus").update("runtimeUrl", undefined, vscode.ConfigurationTarget.Global);
+    await vscode.workspace.fs.delete(dir, { recursive: true });
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
 export async function run(): Promise<void> {
   const expect = process.env.NAUTILUS_E2E_EXPECT;
   console.log(`[e2e] suite started: expect=${expect} home=${os.homedir()} platform=${process.platform}`);
@@ -322,6 +403,7 @@ export async function run(): Promise<void> {
       await openLogixRoutines(folder.uri);
       await diffOldSide();
       await liveStreamComesBack(uri);
+      await codeChangedOnTheController(folder.uri, uri);
     }
   } else if (expect === "missing") {
     assert.equal(cli.found, false, `nothing to find, but resolved ${cli.command}`);

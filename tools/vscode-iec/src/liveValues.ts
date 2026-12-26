@@ -76,6 +76,7 @@ type Frame = {
   // Non-Good qualities by tag or member path (server/stream.go): absent
   // when everything is Good.
   quality?: Record<string, string>;
+  drivers?: unknown;
 };
 
 /** All four IEC languages get live values — the identifier scanner is syntax-
@@ -192,6 +193,9 @@ export class LiveValues implements vscode.Disposable {
     vscode.StatusBarAlignment.Right,
     89
   );
+
+  /** Given each frame's driver block. */
+  onDrivers: (drivers: unknown) => void = () => undefined;
 
   constructor() {
     this.enabled = this.configEnabled();
@@ -737,6 +741,7 @@ export class LiveValues implements vscode.Disposable {
     if (this.lastTags.length + this.lastLocals.length !== this.metaNames && Date.now() - this.metaAt > 5000) {
       void this.fetchMeta();
     }
+    this.onDrivers(frame.drivers);
     const hadForces = this.forces.size;
     this.forces = parseForces(frame);
     if (hadForces !== this.forces.size) this.updateStatus();

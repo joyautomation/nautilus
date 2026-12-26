@@ -171,6 +171,13 @@ func runLogixPull(args []string) int {
 		return finish(1, fmt.Errorf("the controller's export does not read as a whole controller: %v", err))
 	}
 	rep.Controller = uf.Controller.Name
+	// Between Accept and Assemble the upload has the old and the new rung:
+	// neither is what to take, and both together are not the program.
+	if zones, err := l5x.OnlineEdits(upRaw); err != nil {
+		return finish(1, err)
+	} else if len(zones) > 0 {
+		return finish(1, fmt.Errorf("%s has online edits that are not assembled: %s. Assemble or cancel them in Studio 5000, then pull; nothing was written", rep.Controller, strings.Join(zones, "; ")))
+	}
 
 	opts := importer.Options{CommPath: *commPath, Host: *host}
 	if local != nil && local.Target != nil && local.Target.Logix != nil {

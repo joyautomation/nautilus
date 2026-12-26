@@ -42,15 +42,20 @@ export class LogixRead implements vscode.Disposable {
   private problems = vscode.languages.createDiagnosticCollection("nautilus-logix-read");
   private running = false;
 
-  async read(): Promise<HookResult<PullReport>> {
+  /** Called right before a pull uploads. What it returns is told the
+   * controller's name if the pull brings the project up to it. */
+  onPull: () => (controller: string) => void = () => () => undefined;
+
+  /** Reads into the project in `project`, or the one of the file in front. */
+  async read(project?: vscode.Uri): Promise<HookResult<PullReport>> {
     const fail = (msg: string): HookResult<PullReport> => {
       void notifyError(msg);
       return hookFail(msg);
     };
     if (this.running) return fail("nautilus: a read from the controller is already running");
-    const file = activeFileUri();
+    const file = project ?? activeFileUri();
     if (!file) return fail("nautilus: open a file of the Logix project first");
-    const dir = await projectDirFor(file);
+    const dir = project ?? (await projectDirFor(file));
     const manifest = vscode.Uri.joinPath(dir, "nautilus.yaml");
     try {
       const yaml = new TextDecoder().decode(await vscode.workspace.fs.readFile(manifest));
@@ -71,6 +76,7 @@ export class LogixRead implements vscode.Disposable {
     try {
       return await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "nautilus: reading the Logix controller into the project…" }, async () => {
         this.out.appendLine(`$ naut ${pullArgs(dir.fsPath).join(" ")}`);
+        const pulled = this.onPull();
         const res = await run(pullArgs(dir.fsPath), dir.fsPath, PULL_TIMEOUT_MS);
         const report = parsePull(res.stdout);
         if (typeof report === "string") {
@@ -92,6 +98,7 @@ export class LogixRead implements vscode.Disposable {
         // Files pull wrote reload on their own in open editors: they were saved
         // before the run, so none holds an edit that would be lost.
         const o = outcome(res.code);
+        if (o === "pulled") pulled(report.controller);
         void (o === "pulled" ? notifyInfo("nautilus: " + line) : o === "stopped" ? notifyWarning("nautilus: " + line) : notifyError("nautilus: " + line));
         return hookOk(report);
       });

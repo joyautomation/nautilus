@@ -481,3 +481,35 @@ claims:
     note: >-
       Against the in-process emulator, not a controller. An
       expression in a test is compiled against the served names, as before.
+
+  - id: LGX-037
+    claim: >-
+      `naut logix serve --project` notices an online edit or a download it or
+      `naut logix deploy` did not send, reads the controller's tags again and
+      reports the change once; VS Code asks whether to pull it, pulls only on
+      the click, and does not ask again about a change pulled or dismissed.
+    source: "#changed-in-studio-5000"
+    tests:
+      - go ./logix/facade TestCodeChangedElsewhereIsReported
+      - go ./logix/facade TestCodeServeDeployedIsNotReported
+      - go ./logix/facade TestCodeAfterADeployInDoubtIsReported
+      - go ./logix/facade TestTheWatchIsQuietWhenTheCodeDidNotChange
+      - go ./logix/facade TestATerminalsDeploy
+      - go ./logix/facade TestAControllerWithoutChangeCounters
+      - go ./logix/deploy TestOwnStep
+      - go ./cmd/naut TestATerminalsDeployIsMarked
+    partial: true
+    note: >-
+      Against the in-process emulator with counters that move as Echo's (v38)
+      were measured to. The question itself is in the extension's own tests
+      (codeChangeLogic.test.ts and the end-to-end suite), which this
+      inventory does not run.
+
+  - id: LGX-038
+    claim: >-
+      `naut logix pull` refuses an upload with an online edit that is not
+      assembled, names the routine, and writes nothing.
+    source: "#bringing-the-project-up-to-the-controller-naut-logix-pull"
+    tests:
+      - go ./cmd/naut TestLogixPullRefusesAnOnlineEditNotAssembled
+      - go ./lang/l5x TestOnlineEdits

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 
 	"github.com/joyautomation/nautilus/eip/cip"
@@ -17,6 +18,10 @@ var changeAttrs = []struct {
 	size int
 }{{1, 2}, {2, 2}, {3, 4}, {4, 4}, {10, 4}}
 
+// ErrNoCounters is an answer without the change counters asked for: this
+// controller does not have them, or not as Echo does.
+var ErrNoCounters = errors.New("this controller does not give its change counters")
+
 // ChangeSignature reads the controller's change counters: class 0xAC
 // instance 1, attributes 1, 2, 3, 4 and 10, by GetAttributeList, as hex.
 // Measured on Echo (v38, 2026-12-06): stable while tag values move, a
@@ -26,7 +31,8 @@ var changeAttrs = []struct {
 //
 // Every attribute must answer: one the controller does not support (a
 // non-zero status in the reply) makes the whole read fail, never a
-// constant that would hide a change.
+// constant that would hide a change. That error is ErrNoCounters; a
+// request refused as a whole is a *CIPError.
 func (c *Controller) ChangeSignature(ctx context.Context) (string, error) {
 	req := []byte{byte(len(changeAttrs)), 0}
 	for _, a := range changeAttrs {
@@ -37,9 +43,13 @@ func (c *Controller) ChangeSignature(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if resp.GeneralStatus != 0 {
-		return "", fmt.Errorf("logix: change counters: CIP status 0x%02x", resp.GeneralStatus)
+		return "", statusError("read", "change counters", resp)
 	}
-	return parseChangeSignature(resp.Data)
+	sig, err := parseChangeSignature(resp.Data)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrNoCounters, err)
+	}
+	return sig, nil
 }
 
 // parseChangeSignature checks a GetAttributeList reply for the change
