@@ -42,8 +42,9 @@ func browseController(ctx context.Context, o Options) (*logix.BrowseResult, erro
 	return br, nil
 }
 
-// rebrowseTimeout bounds one browse after a deploy.
-const rebrowseTimeout = time.Minute
+// rebrowseTimeout bounds one browse after a deploy: what naut logix serve
+// gives the first one.
+const rebrowseTimeout = 5 * time.Minute
 
 // Refresh asks Run to browse the controller again and bind its tags if
 // they changed. It never blocks; asked during a browse, it asks for one
