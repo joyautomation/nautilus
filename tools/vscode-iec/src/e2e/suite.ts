@@ -4,6 +4,7 @@
 
 import * as assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
@@ -235,6 +236,47 @@ async function diffOldSide(): Promise<void> {
   }
 }
 
+/** A Logix serve that binds new tags after a download ends the live stream.
+ * The extension connects again by itself, reads the tags' types again, and
+ * asks nothing of the user. */
+async function liveStreamComesBack(uri: vscode.Uri): Promise<void> {
+  let streams = 0;
+  let metaAfter = 0;
+  const server = http.createServer((req, res) => {
+    if (req.url === "/api/stream") {
+      const nth = ++streams;
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const tags = nth === 1 ? {} : { Pump: true };
+      const frame = () => res.write(`data: ${JSON.stringify({ ts: Date.now(), tags })}\n\n`);
+      frame();
+      const timer = setInterval(frame, 200);
+      if (nth === 1) setTimeout(() => res.end(), 1000);
+      res.on("close", () => clearInterval(timer));
+      return;
+    }
+    if (req.url === "/api/meta" && streams > 1) metaAfter++;
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end("{}");
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const hooks = require("../testHooks") as { notifyWarning: (m: string) => unknown };
+  const real = hooks.notifyWarning;
+  const told: string[] = [];
+  hooks.notifyWarning = (m) => void told.push(m);
+  try {
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri));
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    await vscode.workspace.getConfiguration("nautilus").update("runtimeUrl", url, vscode.ConfigurationTarget.Global);
+    await waitFor("the live stream again, and the types", 30_000, () => (streams > 1 && metaAfter > 0) || undefined);
+    assert.deepEqual(told, [], "nothing to tell the user");
+  } finally {
+    hooks.notifyWarning = real;
+    await vscode.workspace.getConfiguration("nautilus").update("runtimeUrl", undefined, vscode.ConfigurationTarget.Global);
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
 export async function run(): Promise<void> {
   const expect = process.env.NAUTILUS_E2E_EXPECT;
   console.log(`[e2e] suite started: expect=${expect} home=${os.homedir()} platform=${process.platform}`);
@@ -279,6 +321,7 @@ export async function run(): Promise<void> {
       await addAgentsMd(folder.uri);
       await openLogixRoutines(folder.uri);
       await diffOldSide();
+      await liveStreamComesBack(uri);
     }
   } else if (expect === "missing") {
     assert.equal(cli.found, false, `nothing to find, but resolved ${cli.command}`);
