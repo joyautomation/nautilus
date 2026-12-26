@@ -540,6 +540,7 @@ claims:
       - go ./logix/facade TestPresetsQuietOverServesOwnDownload
       - go ./logix/facade TestPresetARefusedMemberIsNoReading
       - go ./logix/facade TestPresetsAgreeIsSaid
+      - go ./logix/facade TestPresetsJudgeOnlyPollsAfterADeploy
       - go ./logix/deploy TestSettingHeldIsSettingSince
       - go ./cmd/naut TestServePresetsOfAProject
       - go ./cmd/naut TestServePresetsOfASourceThatDoesNotBuild

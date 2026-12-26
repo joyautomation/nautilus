@@ -369,3 +369,30 @@ func statusAgree(t *testing.T, r *rig) string {
 	}
 	return ds[0].Extra.PresetsAgree
 }
+
+// After a deploy only a reading polled after it is judged: a poll cycle
+// under way at its end may hold the old program's preset (CI's race run of
+// #2182 told a download's old preset as a change).
+func TestPresetsJudgeOnlyPollsAfterADeploy(t *testing.T) {
+	r := presetRig(t, 7000, 12, fixed(dwell, boxes))
+	w := &presetWatcher{f: r.f, unwatched: map[string]bool{}}
+	drv := r.f.current().drv
+	before := drv.Health().Polls
+	w.pollsFrom()
+	if w.drv != drv || w.polls < before || w.polls > drv.Health().Polls {
+		t.Fatalf("noted polls %d of %p, the driver %p was at %d", w.polls, w.drv, drv, before)
+	}
+	w.polls = drv.Health().Polls + 1000 // no cycle since
+	if _, read := w.diffs([]Preset{dwell}); read {
+		t.Fatal("judged a reading polled before the deploy ended")
+	}
+	w.polls = drv.Health().Polls - 2
+	if diffs, read := w.diffs([]Preset{dwell}); !read || len(diffs) != 1 {
+		t.Fatalf("a reading polled after it is not judged: %v %v", diffs, read)
+	}
+	// Another driver (the tags bound again) is judged once primed.
+	w.drv, w.polls = nil, 1<<62
+	if _, read := w.diffs([]Preset{dwell}); !read {
+		t.Fatal("another driver's primed reading is not judged")
+	}
+}

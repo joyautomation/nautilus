@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/joyautomation/nautilus/eip"
 )
 
 // The watch of the controller's presets: a timer's or counter's preset is a
@@ -109,6 +111,7 @@ func (f *Facade) watchPresets(ctx context.Context) {
 		// it, or while a terminal's runs, is not judged.
 		if deploys != last || f.terminalDeploying() {
 			last, w.pending = deploys, ""
+			w.pollsFrom()
 			continue
 		}
 		want, err := f.opts.CodeWatch.Presets()
@@ -155,6 +158,18 @@ type presetWatcher struct {
 	// unwatched are the presets already said not to be polled.
 	unwatched map[string]bool
 	failed    string
+	// polls and drv are the driver's poll count when a deploy was last
+	// seen: a reading polled before it ended may be the old program's, so
+	// only one polled after it is judged (CI's race run of #2182 told a
+	// download's old preset as a change).
+	polls uint64
+	drv   *eip.Driver
+}
+
+// pollsFrom notes the poll count now: what is judged next is polled after.
+func (w *presetWatcher) pollsFrom() {
+	set := w.f.current()
+	w.drv, w.polls = set.drv, set.drv.Health().Polls
 }
 
 // diffs are the presets of want the controller holds at another value than
@@ -163,7 +178,14 @@ type presetWatcher struct {
 // since the connection was made).
 func (w *presetWatcher) diffs(want []Preset) (out []PresetDiff, read bool) {
 	set := w.f.current()
-	if h := set.drv.Health(); !h.Connected || !h.Primed {
+	h := set.drv.Health()
+	if !h.Connected || !h.Primed {
+		return nil, false
+	}
+	// A cycle under way when the deploy was seen may have read part of the
+	// controller before it: the one after it read all of it after. Another
+	// driver (the tags bound again) is primed since it connected.
+	if set.drv == w.drv && h.Polls < w.polls+2 {
 		return nil, false
 	}
 	store := set.rt.Tags()
