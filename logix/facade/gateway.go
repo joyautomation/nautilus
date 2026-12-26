@@ -42,8 +42,9 @@ type gatewayInfo struct {
 }
 
 func (f *Facade) gatewayInfo() gatewayInfo {
-	h := f.drv.Health()
-	ds := f.driverStatus()[0]
+	set := f.current()
+	h := set.drv.Health()
+	ds := f.statusOf(set)[0]
 	poll := f.opts.Poll
 	if poll <= 0 {
 		poll = 250 * time.Millisecond // the eip driver's default

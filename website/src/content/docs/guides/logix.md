@@ -395,6 +395,8 @@ time is in Logix Designer.
 - **Tags are discovered, not configured.** The controller is browsed at
   startup and every user tag it can decode is served, except module I/O
   (`--tags` narrows it with globs such as `"Program:MainProgram.*"`).
+  After a download or an online edit from the editor it is browsed again,
+  so new tags show within a few seconds, with no restart.
   Controller-scope tags keep their names. A program-scope tag is served as
   `<Program>_<Tag>`, because two programs may each have a `Sts`.
 - **A name that is an IEC keyword** (`retain`, `of`, `to`) has a `_` after it

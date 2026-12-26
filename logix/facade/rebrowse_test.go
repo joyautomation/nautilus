@@ -3,12 +3,15 @@ package facade
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,34 +25,114 @@ import (
 // serving spec(), and hands back the emulator for fault injection.
 func startPlaneOver(t *testing.T, plane *ProgramPlane) (string, *logixserver.TagStore, *logixserver.Server) {
 	t.Helper()
-	schema, tags, name, err := logixserver.CompileSurface(spec())
+	r := startRig(t, spec(), plane, nil)
+	return r.url, r.store, r.srv
+}
+
+// rig is a facade over an emulator whose project a test can replace.
+type rig struct {
+	url     string
+	f       *Facade
+	srv     *logixserver.Server
+	store   *logixserver.TagStore // what it held at the start
+	browses atomic.Int32          // browses since New
+}
+
+// surface compiles s into what the emulator serves, with spec()'s values.
+func surface(t *testing.T, s *logixserver.TagSurfaceSpec) (*logixserver.TagStore, *logixserver.Schema, string) {
+	t.Helper()
+	schema, tags, name, err := logixserver.CompileSurface(s)
 	if err != nil {
 		t.Fatal(err)
 	}
 	store := logixserver.NewTagStore()
 	for _, tc := range tags {
 		store.Set(tc.Path, tc.LeafType, tc.Default)
+		switch tc.Path {
+		case "TRS.Count":
+			store.UpdateValue(tc.Path, 3.0)
+		case "TRS.Header.Displacement", "Speed", "Level":
+			store.UpdateValue(tc.Path, 1.5)
+		}
 	}
-	store.UpdateValue("TRS.Count", 3.0)
-	store.UpdateValue("TRS.Header.Displacement", 1.5)
-	srv := logixserver.NewServer(store, schema, name, "127.0.0.1:0", nil)
-	if err := srv.Listen(); err != nil {
+	return store, schema, name
+}
+
+// startRig serves s. before, when not nil, gets the facade before it runs.
+func startRig(t *testing.T, s *logixserver.TagSurfaceSpec, plane *ProgramPlane, before func(*rig)) *rig {
+	t.Helper()
+	store, schema, name := surface(t, s)
+	r := &rig{store: store, srv: logixserver.NewServer(store, schema, name, "127.0.0.1:0", nil)}
+	if err := r.srv.Listen(); err != nil {
 		t.Fatal(err)
 	}
-	_, ps, _ := net.SplitHostPort(srv.Addr())
+	_, ps, _ := net.SplitHostPort(r.srv.Addr())
 	port, _ := strconv.Atoi(ps)
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() { _ = srv.Run(ctx) }()
+	go func() { _ = r.srv.Run(ctx) }()
 	f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, TagWrites: allowWrites, Poll: 20 * time.Millisecond, Program: plane})
 	if err != nil {
 		cancel()
 		t.Fatal(err)
 	}
+	r.f = f
+	f.settle, f.retry = 20*time.Millisecond, 50*time.Millisecond
+	browse := f.browse
+	f.browse = func(ctx context.Context) (*logix.BrowseResult, error) { r.browses.Add(1); return browse(ctx) }
+	if before != nil {
+		before(r)
+	}
 	done := make(chan struct{})
 	go func() { f.Run(ctx); close(done) }()
 	api := httptest.NewServer(f.Handler())
-	t.Cleanup(func() { api.Close(); cancel(); <-done })
-	return api.URL, store, srv
+	r.url = api.URL
+	t.Cleanup(func() { api.CloseClientConnections(); api.Close(); cancel(); <-done })
+	return r
+}
+
+// load gives the controller another project, as a download does.
+func (r *rig) load(t *testing.T, s *logixserver.TagSurfaceSpec) {
+	t.Helper()
+	store, schema, _ := surface(t, s)
+	r.srv.Load(store, schema)
+}
+
+func (r *rig) rebinds() int {
+	r.f.mu.Lock()
+	defer r.f.mu.Unlock()
+	return r.f.rebinds
+}
+
+// edit is an online edit through serve that ends well.
+func (r *rig) edit(t *testing.T) {
+	t.Helper()
+	if code, body := putProgram(t, r.url, ladderB, ""); code != http.StatusOK {
+		t.Fatalf("PUT /api/program: %d %v", code, body)
+	}
+}
+
+// openLive opens /api/stream; the channel closes when it ends.
+func openLive(t *testing.T, base string) <-chan struct{} {
+	t.Helper()
+	res, err := http.Get(base + "/api/stream")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { res.Body.Close() })
+	ended := make(chan struct{})
+	go func() { _, _ = io.Copy(io.Discard, res.Body); close(ended) }()
+	return ended
+}
+
+// changedSpec is spec() after a deploy: Speed gone, Level new, and TRS's
+// type with one more member.
+func changedSpec() *logixserver.TagSurfaceSpec {
+	s := spec()
+	s.Symbols[0] = logixserver.SymbolSpec{Name: "Level", Datatype: "REAL"}
+	s.Tags[0] = logixserver.TagSpec{Path: "Level", Datatype: "REAL"}
+	s.Templates[1].Members = append(s.Templates[1].Members, logixserver.MemberSpec{Name: "Spare", Datatype: "DINT"})
+	s.Tags = append(s.Tags, logixserver.TagSpec{Path: "TRS.Spare", Datatype: "DINT"})
+	return s
 }
 
 // frame is GET /api/state's tags and quality.
@@ -150,61 +233,225 @@ func gateway(t *testing.T, base string) gatewayInfo {
 	return g
 }
 
-// A deploy can add a tag (an online edit creates the tags its rungs use),
-// take one away or change one. Serve bound its tags at start and cannot
-// rebind them in place, so after a deploy it browses the controller again
-// and, when the tags no longer match, says so where the gateway's status
-// is shown: degraded, what changed, and to restart serve. A later deploy
-// that leaves the tags as bound clears it.
-func TestADeployThatChangesTheTagsSaysToRestartServe(t *testing.T) {
-	same := emulatorPort(t, spec())
-	changedSpec := spec()
-	changedSpec.Symbols[0] = logixserver.SymbolSpec{Name: "Level", Datatype: "REAL"} // Speed gone, Level new
-	changedSpec.Tags[0] = logixserver.TagSpec{Path: "Level", Datatype: "REAL"}
-	changedSpec.Templates[1].Members = append(changedSpec.Templates[1].Members, logixserver.MemberSpec{Name: "Spare", Datatype: "DINT"})
-	changedSpec.Tags = append(changedSpec.Tags, logixserver.TagSpec{Path: "TRS.Spare", Datatype: "DINT"})
-	changed := emulatorPort(t, changedSpec)
+// A deploy can add a tag, take one away or change one. Serve browses the
+// controller after it and binds what it finds, with no restart: the new
+// tags have values, the gone ones are gone, an open live stream ends so
+// its client connects again, and nothing is written to the controller.
+func TestADeployThatChangesTheTagsBindsThem(t *testing.T) {
+	r := startRig(t, spec(), projectPlane(), nil)
+	waitFor(t, "Speed read", func() bool { return fmt.Sprint(state(t, r.url)["Speed"]) == "1.5" })
+	live := openLive(t, r.url)
 
-	port, _ := startController(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	plane := &ProgramPlane{Source: ladderA, Deploy: func(context.Context, string, func(string)) (*deploy.Report, error) {
-		return &deploy.Report{Applied: deploy.Online, Verified: true, ModeBefore: "Run", ModeAfter: "Run"}, nil
-	}}
-	f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, TagWrites: allowWrites, Poll: 20 * time.Millisecond, Program: plane})
-	if err != nil {
-		cancel()
-		t.Fatal(err)
+	r.load(t, changedSpec())
+	r.edit(t)
+	waitFor(t, "the new tags bound", func() bool { return r.rebinds() == 1 })
+	// From the first frame on, a bound tag has its value.
+	tags := state(t, r.url)
+	if _, there := tags["Speed"]; there || fmt.Sprint(tags["Level"]) != "1.5" {
+		t.Errorf("after the deploy: Speed %v, Level %v; want none and 1.5", tags["Speed"], tags["Level"])
 	}
-	// What the controller looks like after each deploy.
-	after := make(chan int, 2)
-	after <- changed
-	after <- same
-	f.browse = func(ctx context.Context) (*logix.BrowseResult, error) {
-		o := f.opts
-		o.Port = <-after
-		return browseController(ctx, o)
+	if trs, _ := tags["TRS"].(map[string]any); fmt.Sprint(trs["Spare"]) != "0" || fmt.Sprint(trs["Count"]) != "3" {
+		t.Errorf("TRS after the deploy: %v, want its new member", tags["TRS"])
 	}
-	done := make(chan struct{})
-	go func() { f.Run(ctx); close(done) }()
-	api := httptest.NewServer(f.Handler())
-	t.Cleanup(func() { api.Close(); cancel(); <-done })
+	select {
+	case <-live:
+	case <-time.After(5 * time.Second):
+		t.Error("the open live stream did not end: its client never learns of the new tags")
+	}
+	if g := gateway(t, r.url); g.State != "connected" || strings.Contains(strings.ToLower(g.Message), "restart") {
+		t.Errorf("gateway after the deploy: %s, %q", g.State, g.Message)
+	}
+	if w := r.srv.Writes(); len(w) != 0 {
+		t.Errorf("binding the tags again wrote %v to the controller", w)
+	}
+	// A write finds the new tag.
+	if code, body := post(t, r.url, `{"name":"Level","value":40}`); code/100 != 2 {
+		t.Errorf("write to the new tag: %d %s", code, body)
+	}
+	if w := r.srv.Writes(); len(w) != 1 || w[0] != "Level" {
+		t.Errorf("writes %v, want Level", w)
+	}
+}
 
-	waitFor(t, "connected", func() bool { return gateway(t, api.URL).State == "connected" })
-	if code, body := putProgram(t, api.URL, ladderB, sourceHash(ladderA)); code != http.StatusOK {
-		t.Fatalf("PUT /api/program: %d %v", code, body)
+// Most deploys change no tag: the one browse says so, and the live stream
+// stays up.
+func TestADeployThatKeepsTheTagsDisturbsNothing(t *testing.T) {
+	r := startRig(t, spec(), projectPlane(), nil)
+	live := openLive(t, r.url)
+	r.edit(t)
+	waitFor(t, "the browse after the deploy", func() bool { return r.browses.Load() > 0 })
+	select {
+	case <-live:
+		t.Error("the live stream ended though no tag changed")
+	case <-time.After(300 * time.Millisecond):
 	}
-	waitFor(t, "degraded after the deploy", func() bool { return gateway(t, api.URL).State == "degraded" })
-	msg := gateway(t, api.URL).Message
-	for _, want := range []string{"1 new (Level)", "1 gone (Speed)", "1 changed (TRS)", "Restart `naut logix serve`"} {
-		if !strings.Contains(msg, want) {
-			t.Errorf("gateway message %q lacks %q", msg, want)
+	if n := r.rebinds(); n != 0 {
+		t.Errorf("bound the same tags %d times", n)
+	}
+}
+
+// A download's request stays open after its report, warming the next
+// edit. The tags are bound meanwhile, and none of it is cut off: the
+// stream runs to its end, Run is still on offer, and the audit list has
+// the entries from before the change and the download's own.
+func TestADownloadOutlivesTheChangeOfTags(t *testing.T) {
+	var r *rig
+	warm := make(chan struct{})
+	warmErr := make(chan error, 1)
+	plane := projectPlane()
+	plane.Plan = testPlan
+	plane.Download = func(context.Context, string, DownloadOptions, func(string)) (*deploy.Report, error) {
+		r.load(t, changedSpec())
+		return &deploy.Report{Applied: deploy.Download, Verified: true, ModeBefore: "Run", ModeAfter: "Program"}, nil
+	}
+	plane.Warm = func(ctx context.Context, progress func(string)) {
+		<-warm
+		progress("warm")
+		warmErr <- ctx.Err()
+	}
+	plane.RunAfter = func(context.Context, Requester) (string, error) { return "Run", nil }
+	r = startRig(t, spec(), plane, nil)
+	if code, body := post(t, r.url, `{"name":"Speed","value":2}`); code/100 != 2 {
+		t.Fatalf("write before the download: %d %s", code, body)
+	}
+
+	st := openDeploy(t, r.url, map[string]any{"mode": "download", "source": ladderB, "confirm": "Line1", "plan": "p"})
+	for ev := st.next(); ev["event"] != "done"; ev = st.next() {
+		if ev["event"] == "error" {
+			t.Fatalf("download: %v", ev)
 		}
 	}
-
-	if code, body := putProgram(t, api.URL, ladderA, sourceHash(ladderB)); code != http.StatusOK {
-		t.Fatalf("second PUT /api/program: %d %v", code, body)
+	waitFor(t, "the new tags bound with the stream open", func() bool { return r.rebinds() == 1 })
+	close(warm)
+	if ev := st.next(); ev["message"] != "warm" {
+		t.Errorf("the stream after the change of tags: %v, want the warm-up's line", ev)
 	}
-	waitFor(t, "connected again once the tags match", func() bool { return gateway(t, api.URL).State == "connected" })
+	if err := <-warmErr; err != nil {
+		t.Errorf("the change of tags ended the download's request: %v", err)
+	}
+	res, err := http.Post(r.url+"/api/logix/run", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Errorf("Run after the change of tags: %d, want it accepted", res.StatusCode)
+	}
+	for _, action := range []string{"tag.write", "logix.deploy", "logix.run"} {
+		waitEntries(t, r.url, action, 1)
+	}
+}
+
+// What a controller holds half way through a change is never bound: two
+// browses in a row must agree.
+func TestTagsAreBoundOnlyOnceTwoBrowsesAgree(t *testing.T) {
+	half := changedSpec()
+	half.Symbols, half.Tags = half.Symbols[:1], half.Tags[:1]
+	r := startRig(t, spec(), projectPlane(), func(r *rig) {
+		browse := r.f.browse
+		r.f.browse = func(ctx context.Context) (*logix.BrowseResult, error) {
+			br, err := browse(ctx)
+			if r.browses.Load() == 1 {
+				r.load(t, changedSpec()) // the rest arrives after the first browse
+			}
+			return br, err
+		}
+	})
+	r.load(t, half)
+	r.edit(t)
+	waitFor(t, "the whole project bound", func() bool { _, ok := state(t, r.url)["TRS"]; return ok && r.rebinds() > 0 })
+	if n := r.rebinds(); n != 1 || r.browses.Load() < 3 {
+		t.Errorf("bound %d times in %d browses, want once, after three", n, r.browses.Load())
+	}
+}
+
+// Nothing is bound while another deploy runs: it may be changing the tags.
+func TestNoTagsAreBoundDuringADeploy(t *testing.T) {
+	started, finish := make(chan struct{}), make(chan struct{})
+	var deploys atomic.Int32
+	plane := projectPlane()
+	plane.Deploy = func(context.Context, string, func(string)) (*deploy.Report, error) {
+		if deploys.Add(1) == 2 {
+			close(started)
+			<-finish
+		}
+		return &deploy.Report{Applied: deploy.Online, Verified: true, ModeBefore: "Run", ModeAfter: "Run"}, nil
+	}
+	second := make(chan int, 1)
+	r := startRig(t, spec(), plane, func(r *rig) {
+		browse := r.f.browse
+		r.f.browse = func(ctx context.Context) (*logix.BrowseResult, error) {
+			br, err := browse(ctx)
+			if r.browses.Load() == 1 { // the second deploy begins during the first browse
+				go func() {
+					res, err := http.Post(r.url+"/api/logix/deploy", "application/json", strings.NewReader(`{"mode":"online","source":"x"}`))
+					if err != nil {
+						second <- 0
+						return
+					}
+					_, _ = io.Copy(io.Discard, res.Body)
+					res.Body.Close()
+					second <- res.StatusCode
+				}()
+				<-started
+			}
+			return br, err
+		}
+	})
+	r.load(t, changedSpec())
+	r.edit(t)
+	<-started
+	time.Sleep(300 * time.Millisecond)
+	if n, b := r.rebinds(), r.browses.Load(); n != 0 || b != 1 {
+		t.Errorf("during the deploy: bound %d times, browsed %d; want 0 and 1", n, b)
+	}
+	close(finish)
+	if code := <-second; code != http.StatusOK {
+		t.Fatalf("second deploy: %d", code)
+	}
+	waitFor(t, "the tags bound after the deploy", func() bool { return r.rebinds() == 1 })
+}
+
+// A deploy refused with nothing sent leaves the tags alone; one whose
+// outcome is not known may have changed them, so what the controller
+// holds is bound.
+func TestTheTagsAreReadAgainAfterAnyDeployThatMayHaveChangedThem(t *testing.T) {
+	var fail error
+	plane := projectPlane()
+	plane.Deploy = func(context.Context, string, func(string)) (*deploy.Report, error) { return &deploy.Report{}, fail }
+	r := startRig(t, spec(), plane, nil)
+	r.load(t, changedSpec())
+	fail = &deploy.StartStateError{}
+	if code, _ := putProgram(t, r.url, ladderB, ""); code != http.StatusConflict {
+		t.Fatalf("refused deploy: %d", code)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := r.browses.Load(); n != 0 {
+		t.Errorf("a deploy that sent nothing made serve browse %d times", n)
+	}
+	fail = &deploy.OutcomeUnknownError{Err: errors.New("the link dropped")}
+	if code, _ := putProgram(t, r.url, ladderB, ""); code != http.StatusBadGateway {
+		t.Fatalf("deploy in doubt: %d", code)
+	}
+	waitFor(t, "the tags bound after a deploy in doubt", func() bool { return r.rebinds() == 1 })
+}
+
+// A write that reaches the set just replaced is refused: the tag may be of
+// another type now.
+func TestAWriteToTheReplacedTagsIsNotSent(t *testing.T) {
+	r := startRig(t, spec(), projectPlane(), nil)
+	old := r.f.current()
+	r.load(t, changedSpec())
+	r.edit(t)
+	waitFor(t, "the new tags bound", func() bool { return r.rebinds() == 1 })
+	err := r.f.writeTo(context.Background(), old, "TRS.Count", 9)
+	var hs interface{ HTTPStatus() int }
+	if !errors.As(err, &hs) || hs.HTTPStatus() != http.StatusServiceUnavailable {
+		t.Errorf("late write: %v, want a 503", err)
+	}
+	if w := r.srv.Writes(); len(w) != 0 {
+		t.Errorf("late write sent %v", w)
+	}
 }
 
 func TestTagDrift(t *testing.T) {

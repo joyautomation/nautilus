@@ -172,6 +172,7 @@ type programPlane struct {
 	mu       sync.Mutex
 	source   string
 	busy     bool
+	begun    uint64 // deploys, plans and mode changes begun
 	last     *deploy.Report
 	lastAt   time.Time
 	// runnable says the last deploy was a verified download of a
@@ -373,6 +374,7 @@ func (p *programPlane) begin(w http.ResponseWriter, baseHash string) bool {
 		return false
 	}
 	p.busy, p.runnable = true, false
+	p.begun++
 	return true
 }
 
@@ -721,6 +723,7 @@ func (p *programPlane) runAfter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.busy, p.runnable = true, false
+	p.begun++
 	p.mu.Unlock()
 	defer p.end()
 	ctx, cancel := context.WithTimeout(r.Context(), p.timeout())

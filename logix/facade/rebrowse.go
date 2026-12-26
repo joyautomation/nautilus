@@ -1,7 +1,6 @@
 package facade
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,15 +14,18 @@ import (
 	"github.com/joyautomation/nautilus/eip/logix"
 )
 
-// After a deploy through serve, the facade browses the controller again.
-// The tags it serves were bound from the browse at start: the runtime's
-// tag set, the driver's manifest and the writer's bindings are all fixed
-// then. A deploy can add a tag (an online edit creates the tags a new rung
-// uses), take one away or change its type. Serve cannot rebind in place,
-// so it says so, loudly: the gateway's status turns degraded, names what
-// changed, and says to restart serve, instead of a Live Values panel that
-// silently lacks the new tags (or a driver that, after a reconnect, keeps
-// failing with a message about `naut eip import`).
+// After a deploy through serve, the facade browses the controller again. A
+// deploy can add a tag (a first download brings them all), take one away or
+// change its type, and what serves the tags is fixed when it is built. So
+// when they changed, a new set is built and put in the old one's place
+// (tagset.go), and nobody has to restart serve.
+//
+// Only what the controller holds for certain is bound: a browse that read
+// every program scope, confirmed by an equal one a little later, with no
+// deploy running between them. Until then the old set is served. A browse
+// that fails is tried again, and the gateway's status says so meanwhile.
+//
+// Nothing here writes to the controller: a browse and a poll only read.
 
 // browseController dials the controller, browses it and hangs up.
 func browseController(ctx context.Context, o Options) (*logix.BrowseResult, error) {
@@ -42,60 +44,141 @@ func browseController(ctx context.Context, o Options) (*logix.BrowseResult, erro
 // rebrowseTimeout bounds one browse after a deploy.
 const rebrowseTimeout = time.Minute
 
-// rebrowse browses the controller again and records whether its tags
-// still match the ones bound: the verdict of the last browse stands, so a
-// later deploy that puts things back clears it. Browses run one at a time,
-// in deploy order. A browse that fails leaves the verdict as it was.
-func (f *Facade) rebrowse(ctx context.Context) {
-	f.rebrowseMu.Lock()
-	defer f.rebrowseMu.Unlock()
+// Refresh asks Run to browse the controller again and bind its tags if
+// they changed. It never blocks; asked during a browse, it asks for one
+// more.
+func (f *Facade) Refresh() {
+	select {
+	case f.kick <- struct{}{}:
+	default:
+	}
+}
+
+// rebind browses the controller until it is known whether its tags are the
+// ones bound, and binds them if not. It returns once the set served is the
+// controller's, or ctx ends.
+func (f *Facade) rebind(ctx context.Context) {
+	var found *codegen.Output // what the last browse found, to be confirmed
+	wait := min(f.settle, f.retry)
+	for {
+		deploys, ok := f.noDeploy(ctx)
+		if !ok {
+			return
+		}
+		out, err := f.readTags(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if now, busy := f.deploys(); busy || now != deploys {
+			found = nil // it may have been read half changed
+			continue
+		}
+		if err == nil {
+			bound := f.current().manifest
+			drift := tagDrift(bound, out.Manifest)
+			if drift == "" {
+				f.setNote("")
+				return
+			}
+			if found == nil || tagDrift(found.Manifest, out.Manifest) != "" {
+				found = &out
+				if !sleep(ctx, f.settle) {
+					return
+				}
+				continue
+			}
+			if err = f.swap(ctx, out); err == nil {
+				f.log.Info("logix serve: "+drift+"; bound them", "tags", f.Tags())
+				for _, s := range out.Skipped {
+					f.log.Info("logix serve: skipped " + s)
+				}
+				return
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			err = fmt.Errorf("%s, and they could not be bound: %w", drift, err)
+		}
+		found = nil
+		f.setNote(err.Error() + ". Serve keeps trying; if this stays, restart `naut logix serve`")
+		select {
+		case <-ctx.Done():
+			return
+		case <-f.kick: // another deploy: look now
+			wait = min(f.settle, f.retry)
+		case <-time.After(wait):
+			wait = min(2*wait, f.retry)
+		}
+	}
+}
+
+// readTags browses the controller for the tags to bind. A browse that
+// could not read a program scope is an error: that scope's tags are
+// missing from it and would look gone.
+func (f *Facade) readTags(ctx context.Context) (codegen.Output, error) {
 	ctx, cancel := context.WithTimeout(ctx, rebrowseTimeout)
 	defer cancel()
 	br, err := f.browse(ctx)
 	if err != nil {
-		f.log.Warn("logix serve: browsing the controller after a deploy failed; its tags may have changed", "error", err)
-		return
+		return codegen.Output{}, fmt.Errorf("the controller's tags may have changed, and they could not be read again: %w", err)
 	}
 	if len(br.SkippedScopes) > 0 {
-		// Those scopes' tags are missing from this browse, so it would
-		// report them gone.
-		unread := "after a deploy, the tag list of " + strings.Join(br.SkippedScopes, ", ") +
-			" could not be read; its tags may have changed. Restart `naut logix serve` to read them"
-		f.driftMu.Lock()
-		f.unread = unread
-		f.driftMu.Unlock()
-		f.log.Warn("logix serve: " + unread)
-		return
+		return codegen.Output{}, fmt.Errorf("the controller's tags may have changed: the tag list of %s could not be read", strings.Join(br.SkippedScopes, ", "))
 	}
-	gen, err := codegen.Generate(br, codegen.Options{Patterns: f.opts.Tags, Host: f.opts.Host, Slot: f.opts.Slot})
+	out, err := codegen.Generate(br, codegen.Options{Patterns: f.opts.Tags, Host: f.opts.Host, Slot: f.opts.Slot})
 	if errors.Is(err, codegen.ErrNoTagsMatched) {
 		// The project downloaded has no tags (#2160): nothing to bind.
-		gen, err = codegen.Output{}, nil
+		return codegen.Output{}, nil
 	}
 	if err != nil {
-		f.log.Warn("logix serve: the controller's tags after a deploy could not be bound; they may have changed", "error", err)
-		return
+		return codegen.Output{}, fmt.Errorf("the controller's tags may have changed, and they could not be bound: %w", err)
 	}
-	drift := tagDrift(f.manifest, gen.Manifest)
-	f.driftMu.Lock()
-	f.drift, f.unread = drift, ""
-	f.driftMu.Unlock()
-	if drift != "" {
-		f.log.Warn("logix serve: " + drift)
+	return out, nil
+}
+
+// deploys counts the deploys (and plans) begun through the program plane,
+// and says whether one is running.
+func (f *Facade) deploys() (begun uint64, running bool) {
+	if f.prog == nil {
+		return 0, false
+	}
+	f.prog.mu.Lock()
+	defer f.prog.mu.Unlock()
+	return f.prog.begun, f.prog.busy
+}
+
+// noDeploy waits until no deploy is running; false when ctx ended.
+func (f *Facade) noDeploy(ctx context.Context) (begun uint64, ok bool) {
+	for {
+		n, running := f.deploys()
+		if !running {
+			return n, ctx.Err() == nil
+		}
+		if !sleep(ctx, min(f.settle, 100*time.Millisecond)) {
+			return n, false
+		}
 	}
 }
 
-// tagsChanged is what the gateway says after a re-browse: how the
-// controller's tags differ from the ones bound, else that a scope of them
-// could not be read, else "".
-func (f *Facade) tagsChanged() string {
-	f.driftMu.Lock()
-	defer f.driftMu.Unlock()
-	return cmp.Or(f.drift, f.unread)
+// setNote sets what the gateway says about the tags bound; "" is nothing.
+func (f *Facade) setNote(s string) {
+	f.mu.Lock()
+	was := f.note
+	f.note = s
+	f.mu.Unlock()
+	if s != "" && s != was {
+		f.log.Warn("logix serve: " + s)
+	}
 }
 
-// tagDrift says how the controller's tags (now) differ from the ones bound
-// at start, or "" when they do not: tags new, gone, or changed (another
+func (f *Facade) tagsNote() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.note
+}
+
+// tagDrift says how the controller's tags (now) differ from the ones
+// bound, or "" when they do not: tags new, gone, or changed (another
 // type or array length, or a struct type whose members changed).
 func tagDrift(bound, now eip.Manifest) string {
 	types := func(m eip.Manifest) map[string]eip.TypeDef {
@@ -140,8 +223,7 @@ func tagDrift(bound, now eip.Manifest) string {
 			parts = append(parts, fmt.Sprintf("%d %s (%s)", len(p.names), p.what, listSome(p.names)))
 		}
 	}
-	return "the controller's tags changed since this serve started: " + strings.Join(parts, ", ") +
-		". Restart `naut logix serve` to read them"
+	return "the controller's tags changed: " + strings.Join(parts, ", ")
 }
 
 // sameType says whether the type named name, and every type its members

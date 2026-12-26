@@ -79,7 +79,7 @@ func TestWritesByAnyNameReachTheTag(t *testing.T) {
 				held[tag.Path] = fmt.Sprint(v)
 			}
 			waitFor(t, "the last write polled", func() bool {
-				v, ok := f.rt.Tags().ReadPath(c.served)
+				v, ok := f.Runtime().Tags().ReadPath(c.served)
 				return ok && fmt.Sprint(v) == held[c.device]
 			})
 			next++
@@ -193,7 +193,7 @@ func TestDescriptionsFollowTheServedNames(t *testing.T) {
 	}
 
 	// An entry under the served name is the tag's own, whichever is read first.
-	n := newNames(f.manifest)
+	n := newNames(f.current().manifest)
 	for range 20 {
 		if got := n.meta(map[string]runtime.TagMeta{"retain_": {Desc: "a"}, "retain": {Desc: "b"}}); len(got) != 1 || got["retain"].Desc != "b" {
 			t.Fatalf("both names: %v", got)

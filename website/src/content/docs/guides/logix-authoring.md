@@ -2407,9 +2407,10 @@ one of several before the plan and before the push.
   uploaded about half a minute before the controller stops. There is no
   warm download: it still stops the controller. An online edit keeps every
   value and does not stop anything, but cannot add tags.
-- **New tags need a serve restart.** `naut logix serve` reads the
-  controller's tags when it starts, so a tag a download adds shows in
-  live values after a restart.
+- **Serve follows the deploys it sends, and no others.** After a download
+  or an online edit from the editor, `naut logix serve` reads the
+  controller's tags again and shows the new ones by itself. For a tag that
+  Logix Designer or `naut logix deploy` in a terminal added, restart serve.
 - **Import is not complete.** A rung with no nautilus form stays a
   comment and is reported; a CIP Generic `MSG` that a rung
   sends, and the byte-buffer copies that feed it, stay refused.

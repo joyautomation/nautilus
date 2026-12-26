@@ -9,7 +9,6 @@
 // (IEC identifiers are case-insensitive; the runtime keys by declared
 // casing).
 
-import { ServeNewTags } from "./serveNewTags";
 import * as http from "http";
 import * as https from "https";
 import * as vscode from "vscode";
@@ -160,10 +159,6 @@ export class LiveValues implements vscode.Disposable {
   private req: http.ClientRequest | undefined;
   private reconnectTimer: NodeJS.Timeout | undefined;
   private lastRestartMs = 0;
-  private readonly serveNewTags = new ServeNewTags(
-    (url) => apiFetch(url, { signal: AbortSignal.timeout(3000) }),
-    (message) => void notifyWarning(message)
-  );
   private staleTimer: NodeJS.Timeout;
   private renderTimer: NodeJS.Timeout | undefined;
   private disposables: vscode.Disposable[] = [];
@@ -644,7 +639,6 @@ export class LiveValues implements vscode.Disposable {
         return;
       }
       void this.fetchMeta();
-      this.serveNewTags.reconnected();
       res.setEncoding("utf8");
       res.on("data", (chunk: string) => {
         buffer += chunk;
@@ -743,7 +737,6 @@ export class LiveValues implements vscode.Disposable {
     if (this.lastTags.length + this.lastLocals.length !== this.metaNames && Date.now() - this.metaAt > 5000) {
       void this.fetchMeta();
     }
-    void this.serveNewTags.check(this.runtimeUrl());
     const hadForces = this.forces.size;
     this.forces = parseForces(frame);
     if (hadForces !== this.forces.size) this.updateStatus();

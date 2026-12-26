@@ -3,61 +3,31 @@ package facade
 import (
 	"context"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/joyautomation/nautilus/eip/logix"
 	"github.com/joyautomation/nautilus/eip/logixserver"
 	"github.com/joyautomation/nautilus/logix/deploy"
 )
 
 // A new or blank Logix project has no user tags. Serve with a project is
-// how VS Code downloads, so it must start on such a controller: before
-// #2160 it exited with "no tags matched", and the first download of a
-// project could only be done from a terminal. After the download, serve
-// browses again and says the tags changed (rebrowse.go).
-func TestServeWithAProjectStartsOnAControllerWithNoTags(t *testing.T) {
-	empty := emulatorPort(t, &logixserver.TagSurfaceSpec{ControllerName: "Line1"})
-	full := emulatorPort(t, spec())
-
-	ctx, cancel := context.WithCancel(context.Background())
-	deployed := 0
-	plane := &ProgramPlane{Source: ladderA, Deploy: func(context.Context, string, func(string)) (*deploy.Report, error) {
-		deployed++
-		return &deploy.Report{Applied: deploy.Online, Verified: true, ModeBefore: "Run", ModeAfter: "Run"}, nil
-	}}
-	f, err := New(ctx, Options{Host: "127.0.0.1", Port: empty, TagWrites: allowWrites, Poll: 20 * time.Millisecond, Program: plane})
-	if err != nil {
-		cancel()
-		t.Fatalf("serve with a project refused a controller with no tags: %v", err)
-	}
-	if n := f.Tags(); n != 0 {
+// how VS Code downloads, so it must start on such a controller (#2160),
+// and the first download's tags show without restarting it.
+func TestServeOnAnEmptyControllerShowsTheTagsOfTheFirstDownload(t *testing.T) {
+	r := startRig(t, &logixserver.TagSurfaceSpec{ControllerName: "Line1"}, projectPlane(), nil)
+	if n := r.f.Tags(); n != 0 {
 		t.Errorf("bound %d tags on a controller with none", n)
 	}
-	// After the deploy the controller has its program's tags.
-	f.browse = func(ctx context.Context) (*logix.BrowseResult, error) {
-		o := f.opts
-		o.Port = full
-		return browseController(ctx, o)
+	r.load(t, spec())
+	r.edit(t)
+	waitFor(t, "the downloaded tags' values", func() bool { return trsCount(state(t, r.url)) == "3" })
+	if g := gateway(t, r.url); g.State != "connected" || g.Tags != 3 || strings.Contains(strings.ToLower(g.Message), "restart") {
+		t.Errorf("gateway after the first download: %s, %d tags, %q", g.State, g.Tags, g.Message)
 	}
-	done := make(chan struct{})
-	go func() { f.Run(ctx); close(done) }()
-	api := httptest.NewServer(f.Handler())
-	t.Cleanup(func() { api.Close(); cancel(); <-done })
-
-	if code, body := putProgram(t, api.URL, ladderB, sourceHash(ladderA)); code != http.StatusOK {
-		t.Fatalf("PUT /api/program: %d %v", code, body)
-	}
-	if deployed != 1 {
-		t.Fatalf("deployed %d times, want 1", deployed)
-	}
-	waitFor(t, "degraded once the deploy gave the controller tags", func() bool { return gateway(t, api.URL).State == "degraded" })
-	if msg := gateway(t, api.URL).Message; !strings.Contains(msg, "Restart `naut logix serve`") || !strings.Contains(msg, "new") {
-		t.Errorf("gateway message %q does not name the new tags and say to restart serve", msg)
+	if w := r.srv.Writes(); len(w) != 0 {
+		t.Errorf("binding the tags wrote %v to the controller", w)
 	}
 }
 
@@ -143,28 +113,32 @@ func TestServeRefusesWhenAProgramScopeCouldNotBeRead(t *testing.T) {
 	if n := f.Tags(); n != 1 {
 		t.Errorf("bound %d tags, want 1", n)
 	}
+}
 
-	// After a deploy, a browse that skips the scope would call its tags
-	// gone: the verdict stands instead.
-	srv.FailReads("Program:Main", true)
-	f.rebrowse(ctx)
-	if f.drift != "" {
-		t.Errorf("a browse that could not read a program scope reported drift %q", f.drift)
+// After a deploy, a browse that skips a program scope would call its tags
+// gone. The tags bound stay, the gateway says why, and once the scope can
+// be read its tags are bound.
+func TestTagsStayBoundWhileAProgramScopeCannotBeRead(t *testing.T) {
+	r := startRig(t, spec(), projectPlane(), nil)
+	waitFor(t, "connected", func() bool { return gateway(t, r.url).State == "connected" })
+	more := spec()
+	more.Symbols = append(more.Symbols, logixserver.SymbolSpec{Name: "Pump", Scope: "Program:MainProgram", Datatype: "DINT"})
+	more.Tags = append(more.Tags, logixserver.TagSpec{Path: "Program:MainProgram.Pump", Datatype: "DINT"})
+	r.load(t, more)
+	r.srv.FailReads("Program:MainProgram", true)
+	r.edit(t)
+	waitFor(t, "the gateway to name the scope", func() bool {
+		g := gateway(t, r.url)
+		return g.State == "degraded" && strings.Contains(g.Message, "tag list of Program:MainProgram could not be read")
+	})
+	waitFor(t, "three tries", func() bool { return r.browses.Load() >= 3 })
+	if n := r.rebinds(); n != 0 {
+		t.Errorf("a browse that could not read a program scope was bound (%d times)", n)
 	}
-	// The gateway status says so, not only the log.
-	if d := f.driverStatus()[0]; !strings.Contains(d.Message, "tag list of Program:Main could not be read") {
-		t.Errorf("status after a skipped scope: %q %q", d.State, d.Message)
-	}
-	// A verdict from an earlier deploy still comes first.
-	f.drift = "an earlier verdict"
-	if d := f.driverStatus()[0]; d.Message != "an earlier verdict" {
-		t.Errorf("status with a drift verdict standing: %q", d.Message)
-	}
-	// Read in full after the next deploy, both clear.
-	srv.FailReads("Program:Main", false)
-	f.rebrowse(ctx)
-	if d := f.driverStatus()[0]; strings.Contains(d.Message, "could not be read") || f.tagsChanged() != "" {
-		t.Errorf("status after a full browse: %q", d.Message)
+	r.srv.FailReads("Program:MainProgram", false)
+	waitFor(t, "the scope's new tag", func() bool { _, ok := state(t, r.url)["MainProgram_Pump"]; return ok })
+	if g := gateway(t, r.url); g.State != "connected" {
+		t.Errorf("gateway once the scope was read: %s, %q", g.State, g.Message)
 	}
 }
 
@@ -193,19 +167,14 @@ func TestServeWithAProjectStartsOnAControllerWithOnlyModuleTags(t *testing.T) {
 	}
 }
 
-// A project with no tags, downloaded, leaves a controller with none: the
-// browse after it is no failure, and it clears an earlier drift verdict.
-func TestABrowseAfterADeployOfATaglessProjectFindsNoDrift(t *testing.T) {
-	port := emulatorPort(t, &logixserver.TagSurfaceSpec{ControllerName: "Line1"})
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, Poll: 20 * time.Millisecond, Program: projectPlane()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.drift = "an earlier deploy's verdict"
-	f.rebrowse(ctx)
-	if f.drift != "" {
-		t.Errorf("drift after a browse of a controller with no tags, as bound: %q", f.drift)
+// A project with no tags, downloaded over one with some, leaves serve with
+// none, and no complaint.
+func TestADownloadOfATaglessProjectBindsNone(t *testing.T) {
+	r := startRig(t, spec(), projectPlane(), nil)
+	r.load(t, &logixserver.TagSurfaceSpec{ControllerName: "Line1"})
+	r.edit(t)
+	waitFor(t, "no tags bound", func() bool { return r.f.Tags() == 0 })
+	if g := gateway(t, r.url); g.State != "connected" {
+		t.Errorf("gateway: %s, %q", g.State, g.Message)
 	}
 }
