@@ -26,6 +26,7 @@ test("logixController reads target.logix.controller in block and flow form", () 
 function rig(state = new Map<string, string>(), projects = ["/p"]) {
   const log: string[] = [];
   let fails = false;
+  let during: () => Promise<unknown> = async () => undefined;
   let answer: (a: string | undefined) => void = () => undefined;
   const deps: Deps = {
     projects: async () => (log.push("projects"), projects),
@@ -33,6 +34,9 @@ function rig(state = new Map<string, string>(), projects = ["/p"]) {
     pull: async (p) => {
       log.push("pull " + p.join());
       if (fails) throw new Error("refused");
+      const pulled = n.pulling();
+      await during();
+      pulled("Line1");
     },
     answered: (c) => state.get(c),
     remember: (c, id) => void state.set(c, id),
@@ -46,6 +50,7 @@ function rig(state = new Map<string, string>(), projects = ["/p"]) {
     looks: () => log.filter((l) => l === "projects").length,
     pulls: () => log.filter((l) => l.startsWith("pull")),
     fail: () => (fails = true),
+    during: (f: () => Promise<unknown>) => (during = f),
     see: async (id: string) => (void n.seen(codeChangeIn(drivers(id))).catch(() => undefined), await tick()),
     answer: async (a: string | undefined) => (answer(a), await tick()),
   };
@@ -114,7 +119,7 @@ test("a pull by the command answers it; a controller with no project here is not
   await r.see("a");
   await r.answer(NOT_NOW);
   r.state.clear();
-  r.n.pulled("LINE1");
+  r.n.pulling()("LINE1");
   await r.see("a");
   assert.equal(r.asks(), 1);
 
@@ -123,4 +128,39 @@ test("a pull by the command answers it; a controller with no project here is not
   await none.see("a");
   assert.equal(none.asks(), 0);
   assert.equal(none.looks(), 1);
+});
+
+test("a change that comes while a pull runs is offered after it", async () => {
+  const r = rig();
+  let end: () => void = () => undefined;
+  r.during(() => new Promise<void>((done) => (end = done)));
+  await r.see("a");
+  await r.answer(PULL);
+  await r.see("b");
+  assert.equal(r.asks(), 1);
+  end();
+  await new Promise((done) => setImmediate(done));
+  await r.see("b");
+  assert.equal(r.asks(), 2);
+
+  // The same when the pull was started by the command.
+  const byHand = rig();
+  const pulled = byHand.n.pulling();
+  await byHand.see("a");
+  await byHand.answer(undefined);
+  byHand.state.clear();
+  pulled("Line1");
+  await byHand.see("a");
+  assert.equal(byHand.asks(), 2);
+});
+
+test("an answer given while a pull runs stands after it", async () => {
+  const r = rig();
+  await r.see("a");
+  const pulled = r.n.pulling();
+  await r.see("b");
+  await r.answer(NOT_NOW);
+  pulled("Line1");
+  await r.see("b");
+  assert.equal(r.asks(), 1);
 });

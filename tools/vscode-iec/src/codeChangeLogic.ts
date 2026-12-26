@@ -63,17 +63,25 @@ export class CodeChangeNotice {
       }
       const pick = await this.deps.ask();
       // What came while the question stood is answered with it.
-      this.pulled(c.controller);
+      const id = this.latest.get(who);
+      if (id) this.deps.remember(who, id);
       if (pick === PULL) await this.deps.pull(projects);
     } finally {
       this.busy = false;
     }
   }
 
-  /** The controller's program was read into the project, by any way. */
-  pulled(controller: string): void {
-    const who = controller.toLowerCase();
-    const id = this.latest.get(who);
-    if (id) this.deps.remember(who, id);
+  /** A pull starts, by any way. What it returns is told the controller's name
+   * once its program is in the project. That answers the changes known at the
+   * start: one that comes while the pull runs may have missed the upload, so
+   * it is still asked about. An answer given meanwhile stands. */
+  pulling(): (controller: string) => void {
+    const known = new Map(this.latest);
+    const before = new Map([...known.keys()].map((who) => [who, this.deps.answered(who)]));
+    return (controller) => {
+      const who = controller.toLowerCase();
+      const id = known.get(who);
+      if (id && this.deps.answered(who) === before.get(who)) this.deps.remember(who, id);
+    };
   }
 }

@@ -414,6 +414,33 @@ func TestATerminalsDeployThatNeverEnded(t *testing.T) {
 	waitFor(t, "the change reported", func() bool { return change(t, r) != nil })
 }
 
+// A deploy that never ended is still judged after a later one accounted for
+// a change of its own and verified it.
+func TestALaterTerminalDeployDoesNotHideOneThatNeverEnded(t *testing.T) {
+	var m atomic.Pointer[[]SentDeploy]
+	r := watchRig(t, projectPlane(), func() []SentDeploy {
+		if d := m.Load(); d != nil {
+			return *d
+		}
+		return nil
+	}, func(r *rig) { r.f.sentLimit = 4 * time.Second })
+	a := SentDeploy{ID: "a", At: time.Now()}
+	m.Store(&[]SentDeploy{a})
+	r.moved(2)
+	r.ticks()
+	b := SentDeploy{ID: "b", At: time.Now()}
+	m.Store(&[]SentDeploy{a, b})
+	r.moved(2)
+	r.ticks()
+	b.Ended, b.Verified = time.Now(), true
+	m.Store(&[]SentDeploy{a, b})
+	r.ticks()
+	if ch := change(t, r); ch != nil {
+		t.Fatalf("reported while the first may run: %+v", ch)
+	}
+	waitFor(t, "the first deploy's change reported", func() bool { return change(t, r) != nil })
+}
+
 // One deploy in a terminal accounts for one change, though it still runs
 // when somebody else's edit comes.
 func TestATerminalsDeployAccountsForOneChange(t *testing.T) {

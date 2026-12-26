@@ -118,7 +118,7 @@ func unsettled(sig string) bool { return len(sig) >= 16 && sig[12:16] == "ffff" 
 
 // watchCode reads the change counters until ctx ends.
 func (f *Facade) watchCode(ctx context.Context) {
-	w := &codeWatcher{f: f, began: time.Now(), used: map[string]bool{}}
+	w := &codeWatcher{f: f, began: time.Now(), used: map[string]bool{}, doubt: map[string]bool{}}
 	var c *logix.Controller
 	hangUp := func() {
 		if c != nil {
@@ -199,9 +199,9 @@ type codeWatcher struct {
 	moved string // another value, seen once
 	since time.Time
 	// used are the terminal's deploys that have accounted for a change;
-	// doubt is the one of them whose end is not known yet.
+	// doubt are those of them whose end is not known yet.
 	used  map[string]bool
-	doubt string
+	doubt map[string]bool
 }
 
 // read takes one value. No deploy ran through serve while it was read, and
@@ -238,7 +238,7 @@ func (w *codeWatcher) read(sig string, deploys int) {
 	}
 	w.f.Refresh()
 	if d := w.sent(before, sig); d != nil {
-		w.used[d.ID], w.doubt = true, d.ID
+		w.used[d.ID], w.doubt[d.ID] = true, true
 		if d.Download {
 			w.f.setCodeChange(nil)
 		}
@@ -256,7 +256,6 @@ func (w *codeWatcher) own(deploys int) (ownSteps, bool) {
 }
 
 func (w *codeWatcher) report() {
-	w.doubt = ""
 	w.f.log.Info("logix serve: the controller's logic was changed outside this project; naut logix pull brings it in")
 	c := &CodeChange{ID: w.known, AtMs: time.Now().UnixMilli()}
 	if p := w.f.opts.Program; p != nil {
@@ -289,24 +288,28 @@ func (w *codeWatcher) sent(before, sig string) *SentDeploy {
 	return nil
 }
 
-// resolve reports the change a terminal's deploy accounted for when that
-// deploy then ended without having verified it, or never said it ended.
+// resolve reports the changes that terminal's deploys accounted for when such
+// a deploy then ended without having verified it, or never said it ended.
 func (w *codeWatcher) resolve() {
-	if w.doubt == "" {
+	if len(w.doubt) == 0 {
 		return
 	}
+	marks := map[string]SentDeploy{}
 	for _, d := range w.list() {
-		if d.ID != w.doubt {
-			continue
-		}
-		switch {
-		case d.Ended.IsZero() && time.Since(d.At) <= w.f.sentLimit:
-		case d.Verified:
-			w.doubt = ""
-		default:
-			w.report()
-		}
-		return
+		marks[d.ID] = d
 	}
-	w.report() // its mark is gone
+	report := false
+	for id := range w.doubt {
+		d, ok := marks[id]
+		if ok && d.Ended.IsZero() && time.Since(d.At) <= w.f.sentLimit {
+			continue // it may still run
+		}
+		delete(w.doubt, id)
+		if !ok || !d.Verified { // no mark: it is gone
+			report = true
+		}
+	}
+	if report {
+		w.report()
+	}
 }

@@ -38,6 +38,6 @@ export function codeChangeNotice(state: vscode.Memento, read: LogixRead): CodeCh
     answered: (controller) => state.get<string>(ANSWERED + controller),
     remember: (controller, id) => void state.update(ANSWERED + controller, id),
   });
-  read.onPulled = (controller) => notice.pulled(controller);
+  read.onPull = () => notice.pulling();
   return notice;
 }
