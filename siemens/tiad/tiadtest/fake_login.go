@@ -28,7 +28,7 @@ func loginBlocked(bt *tiad.BlindTrust) string {
 
 // onlineRefused is the agent's TiaNames.OnlineRefused for one question.
 func onlineRefused(address, asked string) string {
-	return fmt.Sprintf("going online to %s, TIA asked: %s. tiad trusts no CPU certificate unless the request opts in (trustUnverifiedCertificate), and answers credentials only as the CPU's user \"nautilus\" with the request's secrets.fullAccessPassword, so it answered no (TIA: Online connection failed.)",
+	return fmt.Sprintf("going online to %s, TIA asked: %s. tiad trusts a CPU certificate only when the request pins exactly it (trustCertificate) or, for an upload or a fingerprint read, opts in to trust it blindly (trustUnverifiedCertificate), and answers credentials only as the CPU's user \"nautilus\" with the request's secrets.fullAccessPassword, so it answered no (TIA: Online connection failed.)",
 		address, asked)
 }
 

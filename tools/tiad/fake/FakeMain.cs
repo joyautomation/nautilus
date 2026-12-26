@@ -300,6 +300,8 @@ namespace Tiad.Fake
         string downloadState = "";
         bool uploadAsksTls;
         bool fingerprintAsksTls, fingerprintAsksPasswordOnly;
+        List<string> onlineCertificate = new List<string>(), onlineCertificateAfter = new List<string>();
+        bool onlineCertificateAsksAlways;
         List<KeyValuePair<string, string>> fingerprintItems = new List<KeyValuePair<string, string>>();
         bool fingerprintNoItems;
         string cannotApply = "";
@@ -479,6 +481,48 @@ namespace Tiad.Fake
                 lock (mu)
                 {
                     return uploadAsksTls;
+                }
+            }
+        }
+
+        // OnlineCertificate, when set, makes going online for a download or
+        // a compare ask TLS trust presenting these certificates (their
+        // SHA-256), as a CPU with secure PG/PC communication whose
+        // certificate TIA does not know does (#2177).
+        // OnlineCertificateAfter, when set, is what the question presents
+        // when read again: a certificate that changed under the answer.
+        public List<string> OnlineCertificate
+        {
+            get
+            {
+                lock (mu)
+                {
+                    return new List<string>(onlineCertificate);
+                }
+            }
+        }
+
+        // OnlineCertificateAsksAlways makes every go-online ask, even after
+        // the instance trusted the certificate: so the compare right after
+        // a download has to answer it too.
+        public bool OnlineCertificateAsksAlways
+        {
+            get
+            {
+                lock (mu)
+                {
+                    return onlineCertificateAsksAlways;
+                }
+            }
+        }
+
+        public List<string> OnlineCertificateAfter
+        {
+            get
+            {
+                lock (mu)
+                {
+                    return new List<string>(onlineCertificateAfter);
                 }
             }
         }
@@ -962,6 +1006,9 @@ namespace Tiad.Fake
             string dlState = r.Str("downloadState");
             bool asksTls = r.Bool("uploadAsksTls");
             bool fpAsksTls = r.Bool("fingerprintAsksTls");
+            List<string> onCert = r.Strs("onlineCertificate");
+            List<string> onCertAfter = r.Strs("onlineCertificateAfter");
+            bool onCertAlways = r.Bool("onlineCertificateAsksAlways");
             bool fpAsksPw = r.Bool("fingerprintAsksPasswordOnly");
             var fpItems = new List<KeyValuePair<string, string>>();
             foreach (var x in r.Children("fingerprintItems")) fpItems.Add(new KeyValuePair<string, string>(x.Str("identifier"), x.Str("value")));
@@ -1034,6 +1081,9 @@ namespace Tiad.Fake
                 downloadState = dlState;
                 uploadAsksTls = asksTls;
                 fingerprintAsksTls = fpAsksTls;
+                onlineCertificate = onCert;
+                onlineCertificateAfter = onCertAfter;
+                onlineCertificateAsksAlways = onCertAlways;
                 fingerprintAsksPasswordOnly = fpAsksPw;
                 fingerprintItems = fpItems;
                 fingerprintNoItems = fpNone;
@@ -2027,6 +2077,7 @@ namespace Tiad.Fake
                     // Going online for the download asks credentials first,
                     // or, with credentialsAfterChecks, after the checks.
                     bool credsAfter = script.CredentialsAfterChecks;
+                    AskOnlineTls(address, use);
                     if (!credsAfter) AskLogin(address, use, refusedOnline, script.OnlineGoesOn);
                     bool stopped = false;
                     try
@@ -2163,6 +2214,7 @@ namespace Tiad.Fake
         public OnlineCompare Compare(object project, string address, LoginUse use)
         {
             script.Enter("Compare");
+            AskOnlineTls(address, use);
             AskLogin(address, use, new List<string>());
             var p = (FakeProject)project;
             string cpu = p.Station == null ? "" : p.Station.Cpu.Name;
@@ -2617,6 +2669,44 @@ namespace Tiad.Fake
             tlsTrusted = true;
             trusted.Add(ask);
             use.Trusted();
+        }
+
+        // AskOnlineTls asks TLS trust going online for a download or a
+        // compare when the script presents a certificate
+        // (OnlineCertificate), unless this instance trusted one already,
+        // and answers through the same TlsAnswer tiad.Openness runs, with
+        // the operation's pinned certificate (#2177). A question answered
+        // no fails going online, as TIA does.
+        void AskOnlineTls(string address, LoginUse use)
+        {
+            List<string> presented = script.OnlineCertificate;
+            if (presented.Count == 0) return;
+            if (tlsTrusted && !script.OnlineCertificateAsksAlways) return;
+            List<string> after = script.OnlineCertificateAfter;
+            var rec = new OnlineRecord { Use = use };
+            int reads = 0;
+            bool selected = false;
+            try
+            {
+                rec.Handle(delegate { return "TlsVerificationConfiguration"; }, delegate(string type, OnlineRecord.Call call)
+                {
+                    TlsAnswer.Run(new OnlineAnswers(false, use.TrustCertificate), use, call, type, use.Call, address, delegate
+                    {
+                        reads++;
+                        return new TlsSeen { Plc = "PLC_1", Info = "certificate not matching", Fingerprints = new List<string>(reads > 1 && after.Count > 0 ? after : presented) };
+                    }, delegate(bool trust) { selected = trust; });
+                });
+            }
+            catch (OperationCanceledException)
+            {
+                // Boundary.Fail's cancel, which TIA gets: it fails the
+                // connection.
+            }
+            if (rec.Asked.Count > 0 || !selected)
+            {
+                throw new TiaException(TiaNames.OnlineRefused(address, rec.Asked, "Online connection failed."));
+            }
+            tlsTrusted = true;
         }
 
         // AskPasswordOnly asks the password-only logon TIA's fingerprint

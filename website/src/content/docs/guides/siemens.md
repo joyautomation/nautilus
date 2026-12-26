@@ -167,7 +167,7 @@ Answers are never implied. Each acting answer has its own flag:
 | `--start` or `--no-start` | one of them is required: whether TIA starts the CPU after the load |
 | `--hardware` | load the hardware configuration too. Needs `--attest-hardware "<statement>"`; `--cpu-access-control disabled\|enabled` is your observation of the CPU's access control now |
 | `--turn-on-access-control` | turn on the access control of a CPU whose project has it off (below). With `--download`, needs `--hardware` and `--cpu-access-control disabled` |
-| `--trust-certificate SHA256` | the CPU certificate TIA may trust |
+| `--trust-certificate SHA256` | the CPU certificate TIA may trust, by its SHA-256. It answers TIA's question going online, for the verify that runs first, the download and the compare after it, but only when the CPU presents exactly that certificate. Any other certificate is not trusted. Give 64 hex characters; colons and spaces, as openssl prints them, are fine, and anything else is refused before anything runs. TIA keeps a trust until the agent restarts and asks nothing again for that CPU, so the agent remembers the certificate it trusted: a later deploy pinning another one is refused, and one TIA asks nothing for is logged as not compared |
 
 **First deploy to a CPU that already runs a program.** A new project built
 from the station spec cannot load software only onto such a CPU, because

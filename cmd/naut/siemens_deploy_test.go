@@ -626,6 +626,51 @@ func TestSiemensDeployRefusesACPUChangedOutside(t *testing.T) {
 	}
 }
 
+// TestSiemensDeployPinsTheCertificateForItsVerify (#2177): a deploy over
+// an existing record verifies first, and that compare goes online before
+// the download does; --trust-certificate pins the CPU's certificate for
+// both, and a deploy without it pins none.
+func TestSiemensDeployPinsTheCertificateForItsVerify(t *testing.T) {
+	r := newDeployRig(t)
+	r.adopt()
+	r.fake.SetQuestions([]tiad.Question{{ID: tiad.QuestionStopCPU, Message: "stop the CPU"}})
+	if out, code := r.run("", false, "--download", "--yes", "--allow-stop", "--reset-data"); code != 0 {
+		t.Fatalf("the first deploy: exit %d:\n%s", code, out)
+	}
+	const pin = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
+	base, downloads := len(r.fake.Verifies()), len(r.downloads())
+	// A pin that is not a SHA-256 is refused before anything runs (#2177
+	// review B1).
+	for _, bad := range []string{"AB:12:not a fingerprint", "sha256:" + pin, pin[:63], pin + "0", "garbage"} {
+		out, code := r.run("", false, "--download", "--yes", "--allow-stop", "--reset-data", "--trust-certificate", bad)
+		if code != 2 || !strings.Contains(out, "--trust-certificate") || !strings.Contains(out, tiad.NotACertificatePin) {
+			t.Errorf("--trust-certificate %q: exit %d:\n%s", bad, code, out)
+		}
+	}
+	if len(r.fake.Verifies()) != base || len(r.downloads()) != downloads {
+		t.Fatalf("a bad pin reached the agent: %d verifies, %d downloads", len(r.fake.Verifies())-base, len(r.downloads())-downloads)
+	}
+	// The colon-separated form openssl prints is the same pin, sent in
+	// its normal form.
+	var colons []string
+	for i := 0; i < len(pin); i += 2 {
+		colons = append(colons, strings.ToUpper(pin[i:i+2]))
+	}
+	if out, code := r.run("", false, "--download", "--yes", "--allow-stop", "--reset-data", "--trust-certificate", strings.Join(colons, ":")); code != 0 {
+		t.Fatalf("the pinned deploy: exit %d:\n%s", code, out)
+	}
+	if out, code := r.run("", false, "--download", "--yes", "--allow-stop", "--reset-data"); code != 0 {
+		t.Fatalf("the third deploy: exit %d:\n%s", code, out)
+	}
+	v := r.fake.Verifies()[base:]
+	if len(v) != 2 || v[0].TrustCertificate != pin || v[1].TrustCertificate != "" {
+		t.Fatalf("verify requests: %+v, want the pinned deploy's only to carry the pin", v)
+	}
+	if d := r.downloads(); len(d) != 3 || d[1].Request.Decisions.TrustCertificate != pin {
+		t.Fatalf("downloads: %+v", d)
+	}
+}
+
 // TestSiemensDeployOutcomeUnknownComparesOnTheSession: a load whose
 // compare is not equal ends in doubt; the deploy compares again on the
 // same session and says what TIA may have done, never "done".

@@ -81,6 +81,11 @@ namespace Tiad
             Reader fpr = r.Child("fingerprint");
             bool readFp = fpr != null;
             bool trust = readFp && fpr.Bool("trustUnverifiedCertificate");
+            // trustCertificate pins the CPU's certificate for the compare's
+            // go-online TLS question (#2177): only that one is trusted.
+            string pinWhy;
+            string pin = CertificatePin.Normalize(r.Str("trustCertificate"), out pinWhy);
+            if (pinWhy != null) throw TiadException.BadRequest("verify: trustCertificate {0}", pinWhy);
             string password = OnlinePassword(r);
             DeviceAttestation att = ReadDeviceAttestation(r);
             r.Done();
@@ -152,7 +157,7 @@ namespace Tiad
             if (record.TryGetValue("group", out group) && group is string) s.ImportGroup = (string)group;
             try
             {
-                result = VerifyOpen(s, id, address, record, trust, readFp, password, att, o);
+                result = VerifyOpen(s, id, address, record, trust, readFp, password, pin, att, o);
             }
             catch (Exception e)
             {
@@ -249,7 +254,7 @@ namespace Tiad
 
         // VerifyOpen is the verify's part on its open session: the address
         // check, the device pin, the compare, the optional fingerprint read.
-        Obj VerifyOpen(Session s, string id, string address, IDictionary<string, object> record, bool trust, bool readFp, string password, DeviceAttestation att, Obj o)
+        Obj VerifyOpen(Session s, string id, string address, IDictionary<string, object> record, bool trust, bool readFp, string password, string pin, DeviceAttestation att, Obj o)
         {
             o["session"] = s.Id;
             string at = OnSession(s, delegate(ITia t) { return t.ProjectCpuAddress(s.Handle); }) ?? "";
@@ -276,7 +281,7 @@ namespace Tiad
                 {
                     Log.Line("audit compare session={0} project={1} address={2} blindTrust={3}", s.Id, Json.Quote(s.Project), Json.Quote(address), BlindTrust.Audit(bt));
                 }
-                return CompareOnline(t, s, address, password, bt, "verify", diffs, out eq);
+                return CompareOnline(t, s, address, password, bt, "verify", pin, diffs, out eq);
             });
             bool equal = eq;
             var list = new List<object>();

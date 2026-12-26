@@ -99,6 +99,12 @@ func (f *Fake) verifyDeploy(r *http.Request) (any, *failure) {
 	if req.Deploy == "" {
 		return nil, fail(http.StatusBadRequest, tiad.KindBadRequest, "verify: deploy is required")
 	}
+	if _, err := tiad.NormalizeCertificatePin(req.TrustCertificate); err != nil {
+		return nil, fail(http.StatusBadRequest, tiad.KindBadRequest, "verify: trustCertificate %v", err)
+	}
+	kept := req
+	kept.Secrets = nil
+	f.verifies = append(f.verifies, kept)
 	if !deployIDShape.MatchString(req.Deploy) {
 		return nil, fail(http.StatusNotFound, tiad.KindNotFound, "no deploy %q", req.Deploy)
 	}

@@ -114,7 +114,9 @@ type Decisions struct {
 	IdentificationDataLoadNothing *bool `json:"identificationDataLoadNothing,omitempty"`
 	StartAfter                    *bool `json:"startAfter,omitempty"`
 	// TrustCertificate is the fingerprint of the CPU certificate the
-	// caller trusts; it must equal the question's.
+	// caller trusts; it must equal the question's. It answers TIA's TLS
+	// question going online too, for the download and the compare right
+	// after it, only when TIA presents exactly that certificate (#2177).
 	TrustCertificate string `json:"trustCertificate,omitempty"`
 	// KeptDevices names every device the caller agrees to load as the
 	// project keeps it (QuestionKeptDevices). It must be exactly the kept
@@ -534,9 +536,43 @@ func KeptDevicesOf(err error) []KeptDevice {
 }
 
 // Validate checks the request's own shape.
+// NotACertificatePin is why a pin is refused (NormalizeCertificatePin);
+// tiad says the same.
+const NotACertificatePin = "is not a certificate's SHA-256: 64 hex characters, optionally separated by ':' or spaces"
+
+// NormalizeCertificatePin is the one form a certificate pin is compared
+// in, the same as tiad's (CertificatePin.Normalize, #2177): ':' and spaces
+// dropped, lower case, and then exactly 64 hex characters. "" stays ""
+// (no pin); anything else is an error.
+func NormalizeCertificatePin(raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	var b strings.Builder
+	for _, c := range raw {
+		if c == ':' || c == ' ' {
+			continue
+		}
+		if c >= 'A' && c <= 'F' {
+			c += 'a' - 'A'
+		}
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return "", errors.New(NotACertificatePin)
+		}
+		b.WriteRune(c)
+	}
+	if b.Len() != 64 {
+		return "", errors.New(NotACertificatePin)
+	}
+	return b.String(), nil
+}
+
 func (r DownloadRequest) Validate() error {
 	if !isIPv4(r.Address) {
 		return fmt.Errorf("download: address %q is not an IPv4 address", r.Address)
+	}
+	if _, err := NormalizeCertificatePin(r.Decisions.TrustCertificate); err != nil {
+		return fmt.Errorf("decisions.trustCertificate %v", err)
 	}
 	if !r.Hardware && !r.Software {
 		return fmt.Errorf("download: neither hardware nor software selected")

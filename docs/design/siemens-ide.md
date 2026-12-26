@@ -1866,6 +1866,22 @@ behaviour. So, until then:
     answers no TLS question the download asks itself: that still takes
     `trustCertificate`. The error's data and a successful download carry
     `blindTrust`, the record it rode on, for the deploy record.
+  - `trustCertificate` also answers TIA's TLS question going online, for
+    the download and the compare right after it (a verify takes its own
+    `trustCertificate`), #2177: Trusted only when every certificate TIA
+    presents has exactly that SHA-256, read again after the answer is
+    written; any other certificate, none, or one tiad cannot read stays
+    not trusted. A pinned trust is not a blind one: the password still
+    goes and no blind-trust record is made. Each answer is an
+    `audit online-tls` line. A pin is compared in one form, the same in
+    naut and tiad: `:` and spaces dropped, lower case, then exactly 64
+    hex characters; anything else is `bad_request`. TIA keeps the trust
+    in its instance and asks nothing again for that CPU, so tiad records
+    the fingerprint it trusted as pinned per address and instance
+    (`PinnedTrusts`): a later download or verify there pinning another
+    certificate is refused before going online, naming the trusted one,
+    and a pin TIA asked no question for is audited `answer=not-compared`
+    ("pin not compared: TIA asked no certificate question").
   - `other` (the check's own text).
 - **A real download** answers each question only from `decisions`.
   - The first check the request does not answer fails the call with

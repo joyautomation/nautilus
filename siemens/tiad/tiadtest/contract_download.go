@@ -74,8 +74,8 @@ var ResolveCases = []struct {
 	{"reinit naming nothing, with the consent and the stop", []tiad.Question{{ID: tiad.QuestionReinitialize}}, tiad.Decisions{ResetData: tiad.Yes(), StopCPU: tiad.Yes()}, false, false, "", ""},
 	// Its yes is StopPlcAndReinitialize: never without the stop's consent.
 	{"reinit with the consent, no stop", []tiad.Question{qReinit}, tiad.Decisions{ResetData: tiad.Yes(), StopCPU: tiad.No()}, false, false, "reinitialize", ""},
-	{"cert matches, any case", []tiad.Question{qCert}, tiad.Decisions{ResetData: tiad.Yes(), TrustCertificate: "ab12"}, false, false, "", ""},
-	{"cert differs", []tiad.Question{qCert}, tiad.Decisions{ResetData: tiad.Yes(), TrustCertificate: "FFFF"}, false, false, "", "certificate"},
+	{"cert matches, any case", []tiad.Question{qCert}, tiad.Decisions{ResetData: tiad.Yes(), TrustCertificate: "ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34"}, false, false, "", ""},
+	{"cert differs", []tiad.Question{qCert}, tiad.Decisions{ResetData: tiad.Yes(), TrustCertificate: "FFEE0011FFEE0011FFEE0011FFEE0011FFEE0011FFEE0011FFEE0011FFEE0011"}, false, false, "", "certificate"},
 	{"cert unanswered", []tiad.Question{qCert}, tiad.Decisions{ResetData: tiad.Yes()}, false, false, "certificate", ""},
 	{"password from secret", []tiad.Question{{ID: tiad.QuestionPassword}}, tiad.Decisions{ResetData: tiad.Yes()}, true, false, "", ""},
 	{"password missing", []tiad.Question{{ID: tiad.QuestionPassword}}, tiad.Decisions{ResetData: tiad.Yes()}, false, false, "password", ""},
@@ -94,13 +94,13 @@ var ResolveCases = []struct {
 	// still clean.
 	{"start-after no first, then a refusal", []tiad.Question{{ID: tiad.QuestionStartAfter}, {ID: tiad.QuestionOverwrite}}, tiad.Decisions{ResetData: tiad.Yes(), StartAfter: tiad.No()}, false, false, "overwrite", ""},
 	{"all answered", []tiad.Question{qStop, qReinit, {ID: tiad.QuestionOverwrite}, {ID: tiad.QuestionStartAfter}, qCert, {ID: tiad.QuestionPassword}},
-		tiad.Decisions{StopCPU: tiad.Yes(), ResetData: tiad.Yes(), Overwrite: tiad.Yes(), StartAfter: tiad.Yes(), TrustCertificate: "AB12"}, true, false, "", ""},
+		tiad.Decisions{StopCPU: tiad.Yes(), ResetData: tiad.Yes(), Overwrite: tiad.Yes(), StartAfter: tiad.Yes(), TrustCertificate: "AB12CD34AB12CD34AB12CD34AB12CD34AB12CD34AB12CD34AB12CD34AB12CD34"}, true, false, "", ""},
 }
 
 var (
 	qStop   = tiad.Question{ID: tiad.QuestionStopCPU, Message: "The CPU must stop"}
 	qReinit = tiad.Question{ID: tiad.QuestionReinitialize, Message: "Reinitialise", Objects: []string{"Tags", "Prog_DB"}}
-	qCert   = tiad.Question{ID: tiad.QuestionCertificate, Detail: "AB12"}
+	qCert   = tiad.Question{ID: tiad.QuestionCertificate, Detail: "AB12CD34AB12CD34AB12CD34AB12CD34AB12CD34AB12CD34AB12CD34AB12CD34"}
 	// qConfigPw is TIA's PlcMasterSecretPassword check.
 	qConfigPw = tiad.Question{ID: tiad.QuestionConfigurationPassword, Message: "password for the confidential PLC configuration data", Detail: "PlcMasterSecretPassword"}
 )
