@@ -281,8 +281,12 @@ type refusals struct {
 	last  audit.Entry // the latest refusal not journalled in full
 }
 
-func newAuditor(rec audit.Recorder) *auditor {
-	ring := audit.NewRing(auditRing)
+// newAuditor records to rec, and to ring for GET /api/audit; nil for
+// either is the ring alone, and a ring of its own.
+func newAuditor(rec audit.Recorder, ring *audit.Ring) *auditor {
+	if ring == nil {
+		ring = audit.NewRing(auditRing)
+	}
 	if rec == nil {
 		rec = ring
 	}

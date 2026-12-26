@@ -23,8 +23,12 @@ const fragLimit = 480
 // clients open via Forward_Open and answers symbolic Read/Write Tag, batched
 // Multiple Service Packet, tag-list upload, and Template requests.
 type Server struct {
+	// surface guards store and schema: held shared for each request, and
+	// exclusively while Load replaces them.
+	surface        sync.RWMutex
 	store          *TagStore
 	schema         *Schema
+	templates      *TemplateObject
 	controllerName string
 	log            *slog.Logger
 	addr           string
@@ -68,6 +72,7 @@ func NewServer(store *TagStore, schema *Schema, controllerName, addr string, log
 	return &Server{
 		store:          store,
 		schema:         schema,
+		templates:      NewTemplateObject(schema),
 		controllerName: controllerName,
 		log:            log,
 		addr:           addr,
@@ -81,7 +86,7 @@ func (s *Server) build() *cip.Server {
 		srv := cip.NewServer(s.addr, s.log)
 		srv.Dispatcher.Register(cip.ClassIdentity, NewIdentityObject())
 		srv.Dispatcher.Register(cip.ClassProgramName, NewProgramNameObject(s.controllerName))
-		srv.Dispatcher.Register(cip.ClassTemplate, NewTemplateObject(s.schema))
+		srv.Dispatcher.Register(cip.ClassTemplate, s.templates)
 		srv.ListIdentityPayload = func(local net.IP, port uint16) []byte {
 			return ListIdentityPayload(local, port)
 		}
@@ -102,6 +107,16 @@ func (s *Server) Addr() string { return s.build().BoundAddr() }
 
 // Run starts the CIP server and blocks until ctx is cancelled.
 func (s *Server) Run(ctx context.Context) error { return s.build().Run(ctx) }
+
+// Load replaces the tags the server holds with store and schema, as a
+// download replaces a controller's project: the next request sees them.
+// Connections stay up, and the write log goes on.
+func (s *Server) Load(store *TagStore, schema *Schema) {
+	s.surface.Lock()
+	defer s.surface.Unlock()
+	s.store, s.schema = store, schema
+	s.templates.schema.Store(schema)
+}
 
 // Stop tears the server down.
 func (s *Server) Stop() {
@@ -135,6 +150,8 @@ func (s *Server) handleForwardOpen(req cip.ForwardOpenRequest) (cip.ForwardOpenR
 // Packet (0x0A) is unwrapped and each embedded sub-request dispatched
 // individually — the client's batched-read hot path.
 func (s *Server) handleConnected(_ uint32, _ uint16, mr cip.MessageRouterRequest) cip.MessageRouterResponse {
+	s.surface.RLock()
+	defer s.surface.RUnlock()
 	if mr.Service == cip.ServiceMultipleServicePkt {
 		return s.multipleService(mr)
 	}

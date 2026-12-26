@@ -226,7 +226,7 @@ func (p *programPlane) planRecorded(w http.ResponseWriter, r *http.Request, req 
 			"error": "nothing sent: " + rt.File + " on disk is not the text you push, and the plan reads the project from disk: save it first"})
 		return
 	}
-	if !p.begin(w, "") {
+	if !p.begin(w, "", false) {
 		return
 	}
 	defer p.end()
@@ -287,7 +287,7 @@ func (p *programPlane) sendRecorded(w http.ResponseWriter, r *http.Request, req 
 		writeJSON(w, http.StatusConflict, planFirst)
 		return
 	}
-	if !p.begin(w, "") {
+	if !p.begin(w, "", true) {
 		return
 	}
 	defer p.end()

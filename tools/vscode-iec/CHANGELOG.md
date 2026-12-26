@@ -5,11 +5,10 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
-### Added
+### Changed
 
-- A notice when `naut logix serve` reports tags the controller gained since it started (after a
-  download or an online edit), saying to restart serve to see them. It shows once, while live
-  values are connected.
+- With a naut newer than 0.24.1, live values show the tags that a download or an online edit to a
+  Logix controller adds, by themselves: `naut logix serve` no longer has to be restarted.
 
 ### Fixed
 

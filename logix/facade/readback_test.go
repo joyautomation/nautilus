@@ -60,7 +60,7 @@ func TestTheFrameShowsTheReadBackNotTheRequest(t *testing.T) {
 		// then the frame may rightly show the read-back.)
 		base, store, f := startFacadeOn(t, spec(), time.Hour, map[string]any{"Speed": 10.0})
 		waitFor(t, "the startup poll", func() bool { return state(t, base)["Speed"] == 10.0 })
-		polls := f.drv.Health().Polls
+		polls := f.current().drv.Health().Polls
 		if code, body := post(t, base, `{"name": "Speed", "value": 55.5}`); code != http.StatusNoContent {
 			t.Fatalf("write = %d %s", code, body)
 		}
@@ -69,7 +69,7 @@ func TestTheFrameShowsTheReadBackNotTheRequest(t *testing.T) {
 		}
 		for i := 0; i < 5; i++ {
 			got := state(t, base)["Speed"]
-			if f.drv.Health().Polls != polls {
+			if f.current().drv.Health().Polls != polls {
 				t.Logf("a poll ran after %d checks; the frame may now hold the read-back", i)
 				break
 			}

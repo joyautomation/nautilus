@@ -2,6 +2,7 @@ package logixserver
 
 import (
 	"encoding/binary"
+	"sync/atomic"
 
 	"github.com/joyautomation/nautilus/eip/cip"
 )
@@ -11,18 +12,22 @@ import (
 // instance id selects which UDT; it is the template id encoded in a struct
 // symbol's type (Symbol attribute 2, low 12 bits).
 type TemplateObject struct {
-	schema *Schema
+	schema atomic.Pointer[Schema] // replaced by Server.Load
 }
 
 // NewTemplateObject returns a Template handler backed by the schema.
-func NewTemplateObject(schema *Schema) *TemplateObject { return &TemplateObject{schema: schema} }
+func NewTemplateObject(schema *Schema) *TemplateObject {
+	o := &TemplateObject{}
+	o.schema.Store(schema)
+	return o
+}
 
 // HandleService answers the two services clients use on the Template class:
 // GetAttributeList (0x03) for the structure makeup, and ReadTag (0x4C) for the
 // template body. The Read Tag interception in the server forwards class-0x6C
 // reads here.
 func (o *TemplateObject) HandleService(service uint8, instance uint32, _ uint32, data []byte) cip.MessageRouterResponse {
-	tmpl, ok := o.schema.templates[instance]
+	tmpl, ok := o.schema.Load().templates[instance]
 	if !ok {
 		return cip.MRError(service, cip.StatusObjDoesNotExist)
 	}

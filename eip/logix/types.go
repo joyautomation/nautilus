@@ -164,6 +164,38 @@ type BrowseResult struct {
 	SkippedScopes []string
 }
 
+// UnreadTypes names the struct tags whose type could not be read, or has a
+// member whose type could not: Browse skips a template the controller does
+// not answer for, so such a tag is missing its members, or all of its type.
+func (b *BrowseResult) UnreadTypes() []string {
+	known := map[uint16]bool{} // whether all of a template was read
+	var whole func(id uint16) bool
+	whole = func(id uint16) bool {
+		if ok, done := known[id]; done {
+			return ok
+		}
+		t := b.Templates[id]
+		known[id] = t != nil
+		if t == nil {
+			return false
+		}
+		for _, m := range t.Members {
+			if m.IsStruct() && !whole(m.NestedID()) {
+				known[id] = false
+				break
+			}
+		}
+		return known[id]
+	}
+	var out []string
+	for _, s := range b.Symbols {
+		if s.IsStruct() && !whole(s.TemplateID()) {
+			out = append(out, s.Name)
+		}
+	}
+	return out
+}
+
 // TemplateByName finds a template by its Logix type name.
 func (b *BrowseResult) TemplateByName(name string) (*Template, bool) {
 	for _, t := range b.Templates {

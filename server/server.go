@@ -355,6 +355,13 @@ type Options struct {
 	// last 1000 are kept in a ring that GET /api/audit serves.
 	Audit audit.Recorder
 
+	// AuditRing, when set, is the ring GET /api/audit serves, in place of
+	// one of the server's own. It is for a caller that replaces its Server
+	// while it serves (logix/facade, when the controller's tags change): the
+	// same ring given to each one keeps the recent entries across the
+	// change.
+	AuditRing *audit.Ring
+
 	// AuditUnavailable is why the journal the project configures could not
 	// be opened (naut run sets it when audit.OpenFile fails, with Audit
 	// nil). The server then runs with the entries in memory only, and says
@@ -935,11 +942,12 @@ func newServer(rt *runtime.Runtime, opts ...Options) *Server {
 		}
 	}
 	var rec audit.Recorder
+	var ring *audit.Ring
 	var unavailable error
 	if len(opts) > 0 {
-		rec, unavailable = opts[0].Audit, opts[0].AuditUnavailable
+		rec, ring, unavailable = opts[0].Audit, opts[0].AuditRing, opts[0].AuditUnavailable
 	}
-	s.audit = newAuditor(rec)
+	s.audit = newAuditor(rec, ring)
 	s.unknowns = newUnknowns(s.audit.record)
 	if s.io != nil && s.io.OnRevert != nil {
 		s.io.OnRevert(s.recordIORevert)

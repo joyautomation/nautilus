@@ -12,7 +12,9 @@
 //
 //   - The tag set is discovered, not configured. The controller is browsed
 //     at startup and every user tag it can decode is bound (module I/O
-//     only on request), named the way `naut eip import` names them.
+//     only on request), named the way `naut eip import` names them. After
+//     a deploy it is browsed again, and tags that changed are bound anew
+//     without a restart (rebrowse.go).
 //   - The runtime runs no logic. Its program is empty; it exists to carry
 //     the polled values into the store the server reads.
 //   - A write goes to the controller, not to the store (server.Options
@@ -35,6 +37,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/joyautomation/nautilus/audit"
 	"github.com/joyautomation/nautilus/eip"
 	"github.com/joyautomation/nautilus/eip/codegen"
 	"github.com/joyautomation/nautilus/eip/logix"
@@ -144,30 +147,31 @@ func (e refusedWrite) HTTPStatus() int {
 
 // Facade is a running Logix-backed nautilus API.
 type Facade struct {
-	opts    Options
-	log     *slog.Logger
-	drv     *eip.Driver
-	rt      *runtime.Runtime
-	srv     *server.Server
-	w       *writer
-	skipped []string
-	prog    *programPlane
-	l5x     *l5xCache
-	// bg bounds the facade's own background work (an upload, a browse
-	// after a deploy); stop ends it when Run returns.
+	opts Options
+	log  *slog.Logger
+	w    *writer
+	prog *programPlane
+	l5x  *l5xCache
+	ring *audit.Ring // the recent audit entries, kept from set to set
+	// bg bounds the facade's own background work (an upload); stop ends it
+	// when Run returns.
 	bg   context.Context
 	stop context.CancelFunc
 
-	// manifest is what the start-up browse bound; browse browses the
-	// controller again after a deploy (rebrowse.go), one at a time
-	// (rebrowseMu), drift is the last verdict and unread why the last
-	// browse could give none (both under driftMu).
-	manifest   eip.Manifest
-	browse     func(context.Context) (*logix.BrowseResult, error)
-	rebrowseMu sync.Mutex
-	driftMu    sync.Mutex
-	drift      string
-	unread     string
+	mu      sync.Mutex
+	cur     *tagSet // what is served now (tagset.go)
+	rebinds int     // how many times it was replaced
+	note    string  // why the tags bound may not be the controller's
+
+	// wmu: a write holds it shared, a swap of the set exclusively.
+	wmu sync.RWMutex
+
+	// browse browses the controller again (rebrowse.go) when kick asks;
+	// settle is how long before a browse that found other tags is
+	// confirmed, and retry the longest wait after one that failed.
+	browse        func(context.Context) (*logix.BrowseResult, error)
+	kick          chan struct{}
+	settle, retry time.Duration
 }
 
 // emptyProgram is the runtime's program: the controller runs the logic.
@@ -198,42 +202,21 @@ func New(ctx context.Context, o Options) (*Facade, error) {
 		// A new or blank project has no tags yet (module I/O tags aside,
 		// which serve binds only when --tags names them). Serve with a
 		// project is how VS Code downloads, so it starts with none bound
-		// (#2160); after a deploy, rebrowse says the tags changed and to
-		// restart serve.
-		o.Log.Info("logix serve: the controller has no tags yet; restart serve after a download gives it some", "host", o.Host)
+		// (#2160); the browse after a deploy binds what it brought.
+		o.Log.Info("logix serve: the controller has no tags yet; a download from the editor brings them", "host", o.Host)
 		gen = codegen.Output{}
 	}
-	m := gen.Manifest
-
-	dopts := []eip.Option{eip.WithSlot(o.Slot), eip.WithLogger(o.Log)}
-	if o.Port != 0 {
-		dopts = append(dopts, eip.WithPort(o.Port))
-	}
-	if o.Poll > 0 {
-		dopts = append(dopts, eip.WithScanRate(o.Poll))
-	}
-	drv, err := eip.New(o.Host, m, dopts...)
-	if err != nil {
-		return nil, err
-	}
-	rt, err := runtime.New(runtime.Options{
-		Program: emptyProgram,
-		Driver:  drv,
-		Inputs:  drv.InputNames(),
-		Meta:    newNames(m).meta(o.Meta),
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	f := &Facade{opts: o, log: o.Log, drv: drv, rt: rt, skipped: gen.Skipped, manifest: m,
+	f := &Facade{opts: o, log: o.Log, ring: o.Server.AuditRing, kick: make(chan struct{}, 1), settle: 2 * time.Second, retry: 30 * time.Second,
 		browse: func(ctx context.Context) (*logix.BrowseResult, error) { return browseController(ctx, o) }}
+	if f.ring == nil {
+		f.ring = audit.NewRing(0)
+	}
 	// Not New's ctx: the serve cancels that once the browse is done.
 	f.bg, f.stop = context.WithCancel(context.Background())
-	f.w = newWriter(o, m)
+	f.w = newWriter(o, gen.Manifest)
 	f.w.who = func(ctx context.Context, name string) TagWrite {
 		tw, _ := ctx.Value(tagWhoKey{}).(TagWrite)
-		if v, ok := rt.Tags().ReadPath(name); ok {
+		if v, ok := f.Runtime().Tags().ReadPath(name); ok {
 			switch v.(type) {
 			case bool, string, float32, float64, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
 				tw.Before = v // a scalar; a whole struct is never written
@@ -241,26 +224,12 @@ func New(ctx context.Context, o Options) (*Facade, error) {
 		}
 		return tw
 	}
-	sopts := o.Server
-	sopts.TagWriter = nil
-	sopts.TagWriterContext = f.w.write
-	sopts.Drivers = f.driverStatus
-	// The runtime runs no program, so it declares no types: /api/meta takes
-	// the browsed ones, and a client sees which tags are instances of which
-	// Add-On Instruction (the editor's instance picker).
-	if sopts.Fronted == nil {
-		sopts.Fronted = &server.Fronted{}
-	}
-	if sopts.Fronted.TagTypes == nil {
-		sopts.Fronted.TagTypes = drv.TagTypes
-	}
-	f.srv = server.New(rt, sopts)
 	if o.L5X != nil {
 		f.l5x = newL5XCache(f.bg, *o.L5X)
 	}
 	if o.Program != nil {
-		f.prog = &programPlane{cfg: *o.Program, source: o.Program.Source, auth: func(r *http.Request, perm string) (int, string) { return f.srv.Authorize(r, perm, "") }}
-		f.prog.principal = f.srv.PrincipalOf
+		f.prog = &programPlane{cfg: *o.Program, source: o.Program.Source, auth: func(r *http.Request, perm string) (int, string) { return f.current().srv.Authorize(r, perm, "") }}
+		f.prog.principal = func(r *http.Request) string { return f.current().srv.PrincipalOf(r) }
 		f.prog.deployed = f.deployed
 		if o.Program.Recorded != nil {
 			if f.prog.rec, err = newRecordedState(o.Program.Recorded); err != nil {
@@ -268,6 +237,11 @@ func New(ctx context.Context, o Options) (*Facade, error) {
 			}
 		}
 	}
+	first, err := f.build(gen)
+	if err != nil {
+		return nil, err
+	}
+	f.cur = first
 	return f, nil
 }
 
@@ -276,13 +250,13 @@ func New(ctx context.Context, o Options) (*Facade, error) {
 func (f *Facade) deployed() {
 	// What the controller refused while it was being changed (a download
 	// refuses every tag until it is done) is asked for again (#1629).
-	f.drv.RetryRefused()
+	f.current().drv.RetryRefused()
 	if f.l5x != nil {
 		// The copy no longer shows what runs.
 		f.l5x.refresh()
 	}
-	// Its tags may not be the ones bound any more (rebrowse.go).
-	go f.rebrowse(f.bg)
+	// Its tags may not be the ones bound any more.
+	f.Refresh()
 }
 
 func dial(ctx context.Context, o Options) (*logix.Controller, error) {
@@ -296,43 +270,49 @@ func dial(ctx context.Context, o Options) (*logix.Controller, error) {
 }
 
 // Tags is the number of controller tags bound.
-func (f *Facade) Tags() int { return len(f.drv.InputNames()) }
+func (f *Facade) Tags() int { return len(f.current().drv.InputNames()) }
 
 // Skipped lists the tags the browse found but could not bind, with why.
-func (f *Facade) Skipped() []string { return f.skipped }
+func (f *Facade) Skipped() []string { return f.current().skipped }
 
-// Run polls the controller and serves frames until ctx is cancelled.
+// Run polls the controller and serves frames until ctx is cancelled, and
+// binds the controller's tags again when Refresh asks and they changed.
 func (f *Facade) Run(ctx context.Context) {
 	defer f.stop()
-	f.drv.Start(ctx)
-	defer f.drv.Stop()
 	defer f.w.close()
-	go f.rt.Run(ctx)
-	f.srv.Run(ctx)
+	f.current().start()
+	defer func() { f.current().stop() }()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-f.kick:
+			f.rebind(ctx)
+		}
+	}
 }
 
-// Handler is the nautilus API, with the program endpoints answered for a
-// controller whose program lives in Logix Designer.
-func (f *Facade) Handler() http.Handler {
-	api := f.srv.Handler()
+// routes is the API over s: its server's, with the facade's own in front.
+func (f *Facade) routes(s *tagSet) http.Handler {
+	api := s.srv.Handler()
 	mux := http.NewServeMux()
 	mux.Handle("/", api)
-	mux.Handle("POST /api/tags", f.tagRoute(api))
+	mux.Handle("POST /api/tags", f.tagRoute(s, api))
 	if f.prog != nil {
 		mux.HandleFunc("GET /api/program", f.prog.get)
-		mux.Handle("PUT /api/program", f.srv.Audited("program.edit", f.prog.auditTarget(false), f.prog.put))
-		mux.Handle("POST /api/logix/deploy", f.srv.AuditedStream("logix.deploy", f.prog.auditTarget(true), f.prog.deployStream))
-		mux.Handle("POST /api/logix/run", f.srv.Audited("logix.run", f.prog.auditTarget(false), f.prog.runAfter))
+		mux.Handle("PUT /api/program", s.srv.Audited("program.edit", f.prog.auditTarget(false), f.prog.put))
+		mux.Handle("POST /api/logix/deploy", s.srv.AuditedStream("logix.deploy", f.prog.auditTarget(true), f.prog.deployStream))
+		mux.Handle("POST /api/logix/run", s.srv.Audited("logix.run", f.prog.auditTarget(false), f.prog.runAfter))
 	} else {
 		mux.HandleFunc("GET /api/program", programGone)
-		mux.Handle("PUT /api/program", f.srv.Audited("program.edit", nil, programLocked))
-		mux.Handle("POST /api/logix/deploy", f.srv.AuditedStream("logix.deploy", nil, noProject))
-		mux.Handle("POST /api/logix/run", f.srv.Audited("logix.run", nil, noProject))
+		mux.Handle("PUT /api/program", s.srv.Audited("program.edit", nil, programLocked))
+		mux.Handle("POST /api/logix/deploy", s.srv.AuditedStream("logix.deploy", nil, noProject))
+		mux.Handle("POST /api/logix/run", s.srv.Audited("logix.run", nil, noProject))
 	}
 	if f.l5x != nil {
 		// The copy is a read: the server's read gate (GuardHost) decides
 		// it. Starting an upload takes the edit permission, by either route.
-		mayUpload := func(r *http.Request) (int, string) { return f.srv.Authorize(r, server.PermEdit, "") }
+		mayUpload := func(r *http.Request) (int, string) { return s.srv.Authorize(r, server.PermEdit, "") }
 		// Without an auth: block there are no permissions: whoever may
 		// read starts the first upload. Authorize would apply the write
 		// rule there, which asks a GET for NAUTILUS_TOKEN.
@@ -353,11 +333,11 @@ func (f *Facade) Handler() http.Handler {
 	mux.HandleFunc("GET /_nautilus/{$}", gatewayPage)
 	mux.HandleFunc("GET /api/logix/gateway", f.gatewayJSON)
 	mux.HandleFunc("GET /api/program/history", programGone)
-	mux.Handle("POST /api/program/rollback", f.srv.Audited("program.rollback", nil, programLocked))
-	mux.Handle("POST /api/program/activate", f.srv.Audited("program.activate", nil, programLocked))
+	mux.Handle("POST /api/program/rollback", s.srv.Audited("program.rollback", nil, programLocked))
+	mux.Handle("POST /api/program/activate", s.srv.Audited("program.activate", nil, programLocked))
 	// The facade's own routes (the program source among them) keep the
 	// server's Host rule (#819), as the server's routes do.
-	return f.srv.GuardHost(mux)
+	return s.srv.GuardHost(mux)
 }
 
 // The messages are what the extension shows: it surfaces a refused
@@ -393,8 +373,10 @@ func writeJSON(w http.ResponseWriter, code int, msg string) {
 // driverStatus reports the poll connection, plus the write connection's
 // last failure — a write path that is failing while the polls succeed would
 // otherwise be invisible until someone tried to set a value.
-func (f *Facade) driverStatus() []server.DriverStatus {
-	h := f.drv.Health()
+func (f *Facade) driverStatus() []server.DriverStatus { return f.statusOf(f.current()) }
+
+func (f *Facade) statusOf(set *tagSet) []server.DriverStatus {
+	h := set.drv.Health()
 	s := server.DriverStatus{
 		Kind:      "ethernet-ip",
 		Name:      h.Host,
@@ -418,14 +400,13 @@ func (f *Facade) driverStatus() []server.DriverStatus {
 		s.Message = "Polling, but the last write failed"
 		s.LastError = werr
 	}
-	// A controller whose tags changed under a deploy outranks both: what
-	// is polled is no longer what it has (rebrowse.go). One whose tags
-	// could not all be read again may have, and says that.
-	if drift := f.tagsChanged(); drift != "" {
+	// Tags that could not be read or bound again after a deploy outrank
+	// both: what is polled may not be what the controller has (rebrowse.go).
+	if note := f.tagsNote(); note != "" {
 		if s.State == "connected" {
 			s.State = "degraded"
 		}
-		s.Message = drift
+		s.Message = note
 	}
 	return []server.DriverStatus{s}
 }
@@ -640,13 +621,15 @@ func (w *writer) close() {
 }
 
 // Runtime is the mirror store the controller's values are polled into —
-// what a live acceptance run reads (acceptance.Live).
-func (f *Facade) Runtime() *runtime.Runtime { return f.rt }
+// what a live acceptance run reads (acceptance.Live). Binding the tags
+// again replaces it; without a deploy through this facade or a Refresh,
+// that never happens.
+func (f *Facade) Runtime() *runtime.Runtime { return f.current().rt }
 
 // Write sends one value to the controller, the way an authorized POST
 // /api/tags does: through Options.TagWrites first.
 func (f *Facade) Write(name string, value any) error {
-	return f.w.write(context.Background(), name, value)
+	return f.writeTo(context.Background(), f.current(), name, value)
 }
 
 // tagWhoKey carries, on a POST /api/tags request's context, who asks and
@@ -657,9 +640,9 @@ type tagWhoKey struct{}
 // the request's context, where the writer's hooks see it. Nothing is
 // held across the request, so a client slow to send its body blocks no
 // other write (the writer's own lock covers only the send).
-func (f *Facade) tagRoute(api http.Handler) http.Handler {
+func (f *Facade) tagRoute(s *tagSet, api http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		who := TagWrite{Requester: Requester{Caller: f.srv.PrincipalOf(r), From: r.RemoteAddr}, Source: sourceOf(r)}
+		who := TagWrite{Requester: Requester{Caller: s.srv.PrincipalOf(r), From: r.RemoteAddr}, Source: sourceOf(r)}
 		api.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), tagWhoKey{}, who)))
 	})
 }
@@ -681,7 +664,7 @@ func sourceOf(r *http.Request) string {
 // Ready blocks until the first poll has landed, or ctx ends.
 func (f *Facade) Ready(ctx context.Context) error {
 	for {
-		if h := f.drv.Health(); h.Connected && len(f.rt.Tags().Snapshot()) > 0 {
+		if s := f.current(); s.drv.Health().Connected && len(s.rt.Tags().Snapshot()) > 0 {
 			return nil
 		}
 		select {

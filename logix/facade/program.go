@@ -172,6 +172,8 @@ type programPlane struct {
 	mu       sync.Mutex
 	source   string
 	busy     bool
+	changing bool // busy with a deploy that may change the controller's tags
+	changes  int  // how many of those began
 	last     *deploy.Report
 	lastAt   time.Time
 	// runnable says the last deploy was a verified download of a
@@ -327,7 +329,7 @@ func (p *programPlane) put(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, "body must be {\"source\": \"...\"}")
 		return
 	}
-	if !p.begin(w, req.BaseHash) {
+	if !p.begin(w, req.BaseHash, true) {
 		return
 	}
 	defer p.end()
@@ -359,7 +361,8 @@ func (p *programPlane) changed(err error) {
 
 // begin claims the plane for one deploy, or answers why not: another
 // deploy is running, or the editor's base is not what the controller runs.
-func (p *programPlane) begin(w http.ResponseWriter, baseHash string) bool {
+// changing says it may change the controller, as a plan does not.
+func (p *programPlane) begin(w http.ResponseWriter, baseHash string, changing bool) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.busy {
@@ -372,13 +375,25 @@ func (p *programPlane) begin(w http.ResponseWriter, baseHash string) bool {
 		})
 		return false
 	}
-	p.busy, p.runnable = true, false
+	p.busy, p.changing, p.runnable = true, changing, false
+	if changing {
+		p.changes++
+	}
 	return true
+}
+
+// deploying says a deploy that may change the controller's tags is under
+// way: not a plan, nor the way back to Run, which can take minutes. n is
+// how many of them have begun.
+func (p *programPlane) deploying() (now bool, n int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.changing, p.changes
 }
 
 func (p *programPlane) end() {
 	p.mu.Lock()
-	p.busy = false
+	p.busy, p.changing = false, false
 	p.mu.Unlock()
 }
 
@@ -594,7 +609,7 @@ func (p *programPlane) deployStream(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, "mode must be \"online\", \"plan\" or \"download\"")
 		return
 	}
-	if !p.begin(w, req.BaseHash) {
+	if !p.begin(w, req.BaseHash, req.Mode != "plan") {
 		return
 	}
 	// The plane is let go of when the report is out, before a warm-up.

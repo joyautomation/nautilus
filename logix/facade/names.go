@@ -127,4 +127,4 @@ func (n names) meta(in map[string]runtime.TagMeta) map[string]runtime.TagMeta {
 // path with any name the tag goes by: the controller's, the project's
 // (`retain_` for a tag retain) or the served one. ok is false when the
 // controller serves no such tag.
-func (f *Facade) Served(path string) (name string, ok bool) { return f.w.names.of(path) }
+func (f *Facade) Served(path string) (name string, ok bool) { return f.current().names.of(path) }
