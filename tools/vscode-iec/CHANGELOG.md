@@ -7,7 +7,7 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Changed
 
-- With a naut newer than 0.24.0, live values show the tags that a download or an online edit to a
+- With a naut newer than 0.24.1, live values show the tags that a download or an online edit to a
   Logix controller adds, by themselves: `naut logix serve` no longer has to be restarted.
 
 ### Fixed
