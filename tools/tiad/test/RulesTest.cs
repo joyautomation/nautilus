@@ -217,6 +217,8 @@ namespace Tiad.Test
                 T("OnlineAnswersAfterStop", OnlineAnswersAfterStop),
                 T("PinnedCertificateRule", PinnedCertificateRule),
                 T("PinnedTlsAnswer", PinnedTlsAnswer),
+                T("CertificatePinNormalize", CertificatePinNormalize),
+                T("PinnedTrustsRecord", PinnedTrustsRecord),
                 T("LoginFor", LoginFor),
                 T("LoginDecides", LoginDecides),
                 T("LoginOncePerOperation", LoginOncePerOperation),
@@ -1663,7 +1665,9 @@ namespace Tiad.Test
             Contains(e.Message, "TLS certificate of PLC_1", "the question");
         }
 
-        const string PinA = "ab12cd34", PinB = "ff00ee11";
+        // Made-up SHA-256 fingerprints, in Normalize's form.
+        const string PinA = "ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34",
+            PinB = "ff00ee11ff00ee11ff00ee11ff00ee11ff00ee11ff00ee11ff00ee11ff00ee11";
 
         // #2177: a pinned certificate is trusted only when TIA presents
         // exactly it; no pin, no certificate, an unreadable one, another
@@ -1672,7 +1676,8 @@ namespace Tiad.Test
         {
             var one = new List<string> { PinA };
             Eq(new OnlineAnswers(false, PinA).Certificate(one), OnlineChecks.Pinned, "pin matches");
-            Eq(new OnlineAnswers(false, PinA.ToUpperInvariant()).Certificate(one), OnlineChecks.Pinned, "pin matches, any case");
+            Eq(new OnlineAnswers(false, PinA).Certificate(new List<string> { PinA.ToUpperInvariant() }), OnlineChecks.Pinned, "pin matches what TIA presents in any case");
+            Eq(new OnlineAnswers(false, PinA.ToUpperInvariant()).Certificate(one), OnlineChecks.NotTrusted, "a pin not normalized is not a pin");
             Eq(new OnlineAnswers(false, PinB).Certificate(one), OnlineChecks.NotTrusted, "pin differs");
             Eq(new OnlineAnswers(false, "").Certificate(one), OnlineChecks.NotTrusted, "no pin");
             Eq(new OnlineAnswers(false).Certificate(one), OnlineChecks.NotTrusted, "no pin (old constructor)");
@@ -1688,6 +1693,63 @@ namespace Tiad.Test
             Contains(CertificatePin.Why(PinB, one), "SHA-256 " + PinA + ", not the pinned " + PinB, "the refusal names both");
             Contains(CertificatePin.Why("", one), "pins no certificate", "no pin says so");
             Eq(CertificatePin.Why(PinA, one), null, "a match has no why");
+            // The whole string, never a prefix, either way round.
+            Eq(new OnlineAnswers(false, PinA).Certificate(new List<string> { PinA + "00" }), OnlineChecks.NotTrusted, "the pin is a prefix of what TIA presents");
+            Eq(new OnlineAnswers(false, PinA).Certificate(new List<string> { PinA.Substring(0, 62) }), OnlineChecks.NotTrusted, "what TIA presents is a prefix of the pin");
+            Eq(new OnlineAnswers(false, PinA.Substring(0, 8)).Certificate(one), OnlineChecks.NotTrusted, "a short pin");
+            Contains(CertificatePin.Why(PinA.Substring(0, 8), one), CertificatePin.NotAPin, "a short pin is not a pin");
+        }
+
+        // #2177: one form a pin is compared in, the same as naut's: ':'
+        // and spaces dropped, lower case, then exactly 64 hex characters.
+        static void CertificatePinNormalize()
+        {
+            string why;
+            Eq(CertificatePin.Normalize("", out why), "", "no pin");
+            Eq(why, null, "no pin: no why");
+            Eq(CertificatePin.Normalize(PinA, out why), PinA, "already normal");
+            Eq(CertificatePin.Normalize(PinA.ToUpperInvariant(), out why), PinA, "upper case");
+            var colons = new System.Text.StringBuilder();
+            for (int i = 0; i < PinA.Length; i += 2) colons.Append(i == 0 ? "" : ":").Append(PinA.Substring(i, 2).ToUpperInvariant());
+            Eq(CertificatePin.Normalize(colons.ToString(), out why), PinA, "colon-separated, as openssl prints it");
+            Eq(CertificatePin.Normalize(PinA.Substring(0, 32) + " " + PinA.Substring(32), out why), PinA, "a space");
+            foreach (string bad in new[] { "AB:12:not a fingerprint", "sha256:" + PinA, PinA.Substring(0, 63), PinA + "0", PinA.Substring(0, 32) + "\n" + PinA.Substring(32), "garbage", "g" + PinA.Substring(1) })
+            {
+                Eq(CertificatePin.Normalize(bad, out why), null, bad + ": refused");
+                Eq(why, CertificatePin.NotAPin, bad + ": why");
+            }
+            True(CertificatePin.IsPin(PinA) && !CertificatePin.IsPin(PinA.ToUpperInvariant()) && !CertificatePin.IsPin(""), "IsPin: the normal form only");
+        }
+
+        // #2177: the certificate trusted as pinned is kept per address and
+        // TIA instance; a later pin that differs is refused, the same one or
+        // another address or instance is not, and a pin TIA asked nothing
+        // for is audited as not compared.
+        static void PinnedTrustsRecord()
+        {
+            var p = new PinnedTrusts();
+            object inst = new object(), other = new object();
+            Eq(p.Refusal(inst, "192.0.2.10", PinB), null, "no record: nothing refused");
+            var use = new LoginUse(OnlineLogin.For("pw", null), "download", "192.0.2.10", PinA);
+            use.TlsAsked();
+            use.TrustedPinned(PinA);
+            p.After(inst, "192.0.2.10", use);
+            Eq(p.Recorded(inst, "192.0.2.10"), PinA, "the pinned trust is recorded");
+            Eq(p.Refusal(inst, "192.0.2.10", PinA), null, "the same pin");
+            Eq(p.Refusal(inst, "192.0.2.10", ""), null, "no pin");
+            Eq(p.Refusal(inst, "192.0.2.11", PinB), null, "another address");
+            Eq(p.Refusal(other, "192.0.2.10", PinB), null, "another TIA instance");
+            Eq(p.Recorded(other, "192.0.2.10"), "", "another instance has no record");
+            string why = p.Refusal(inst, "192.0.2.10", PinB);
+            True(why != null, "another pin in the same instance is refused");
+            Contains(why, "already trusts the certificate SHA-256 " + PinA, "it names the trusted one");
+            Contains(why, "not the pinned " + PinB, "and the pin");
+            Contains(why, "nothing was sent to the CPU", "and that nothing was sent");
+            // A pin TIA asked nothing for: not compared, nothing recorded.
+            var quiet = new LoginUse(OnlineLogin.For("pw", null), "verify", "192.0.2.11", PinB);
+            p.After(inst, "192.0.2.11", quiet);
+            Eq(p.Recorded(inst, "192.0.2.11"), "", "not compared: nothing recorded");
+            Contains(CertificatePin.NotCompared("verify", "192.0.2.11", PinB, ""), "answer=not-compared why=\"pin not compared: TIA asked no certificate question", "the not-compared audit line");
         }
 
         // PinRun answers one go-online TLS question the way tiad.Openness
@@ -1988,7 +2050,7 @@ namespace Tiad.Test
             Eq(TiaNames.LogSafe("PLC_1\n2026 audit download forged\r\u2028x"), "\"PLC_1\\n2026 audit download forged\\r\\u2028x\"", "log escaping");
             Eq(TiaNames.LogSafe(null), "\"\"", "log escaping, null");
             Eq(TiaNames.OnlineRefused("192.0.2.10", new List<string> { "one", "two" }, "Online connection failed."),
-                "going online to 192.0.2.10, TIA asked: one; two. tiad trusts no CPU certificate unless the request opts in (trustUnverifiedCertificate), and answers credentials only as the CPU's user \"nautilus\" with the request's secrets.fullAccessPassword, so it answered no (TIA: Online connection failed.)",
+                "going online to 192.0.2.10, TIA asked: one; two. tiad trusts a CPU certificate only when the request pins exactly it (trustCertificate) or, for an upload or a fingerprint read, opts in to trust it blindly (trustUnverifiedCertificate), and answers credentials only as the CPU's user \"nautilus\" with the request's secrets.fullAccessPassword, so it answered no (TIA: Online connection failed.)",
                 "the refusal");
             Eq(TiaNames.LoginFailed("192.0.2.10", "Online connection failed."),
                 "going online to 192.0.2.10, tiad answered TIA's credentials question as the CPU's user \"nautilus\" with the request's secrets.fullAccessPassword, and TIA failed (TIA: Online connection failed.): the CPU may have refused the password",

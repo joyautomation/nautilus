@@ -1040,7 +1040,7 @@ func TestAgentAuditsEveryDownload(t *testing.T) {
 	p, s := downloadReady(t)
 	p.SetQuestions(t, []tiad.Question{{ID: tiad.QuestionStopCPU, Message: "TIA text\nmust not be logged"}, {ID: tiad.QuestionPassword}, {ID: tiad.QuestionConfigurationPassword}})
 	req := tiad.DownloadRequest{Address: "192.0.2.10", Software: true, Announced: true,
-		Decisions: tiad.Decisions{StopCPU: tiad.Yes(), ResetData: tiad.Yes(), StartAfter: tiad.No(), TrustCertificate: "evil\naudit download forged"},
+		Decisions: tiad.Decisions{StopCPU: tiad.Yes(), ResetData: tiad.Yes(), StartAfter: tiad.No(), TrustCertificate: "0F:1E:2D:3C:4B:5A:69:78:87:96:A5:B4:C3:D2:E1:F0:0F:1E:2D:3C:4B:5A:69:78:87:96:A5:B4:C3:D2:E1:F0"},
 		Secrets:   &tiad.Secrets{Protection: "audit-must-not-leak", ConfigurationPassword: "Audit-must-not-leak-2", FullAccessPassword: tiadtest.BenchFullAccessPassword}}
 	if _, err := s.Download(ctx, req); err != nil {
 		t.Fatal(err)
@@ -1053,13 +1053,15 @@ func TestAgentAuditsEveryDownload(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"address=\"192.0.2.10\"", "dryRun=False", "announced=True", "stopCpu=yes", "startAfter=no",
-		"protection=set", "configurationPassword=set", `asked=["stop-cpu","password","configuration-password"]`, `acting=["stop-cpu"]`, `trustCertificate="evil\naudit download forged"`} {
+		"protection=set", "configurationPassword=set", `asked=["stop-cpu","password","configuration-password"]`, `acting=["stop-cpu"]`, `trustCertificate="0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"`} {
 		if !strings.Contains(line, want) {
 			t.Errorf("the audit line lacks %s:\n%s", want, line)
 		}
 	}
-	// Exactly one audit line: the newline in a request-supplied name
-	// stays escaped inside its quotes and starts no line of its own.
+	// Exactly one audit line: the newline in TIA's text starts no line
+	// of its own. A pin is written in its normal form (#2177); one that
+	// holds a newline is no pin and is refused before any line
+	// (TestPinnedCertificateRefusesABadPin).
 	if strings.Count(log, "Z audit download") != 1 || strings.Contains(log, "\naudit download") || strings.Contains(log, "must not be logged") || strings.Contains(log, "audit-must-not-leak") || strings.Contains(log, "Audit-must-not-leak-2") {
 		t.Fatalf("the audit log is forged, carries TIA's text or a secret:\n%s", log)
 	}
@@ -1367,7 +1369,7 @@ func TestAgentTrustsACertificateOnlyOnTheUploadsOptIn(t *testing.T) {
 	p, s := downloadReady(t)
 	p.SetScript(t, tiadtest.Script{UploadAsksTLS: true})
 	err := s.Upload(ctx)
-	if tiad.Kind(err) != tiad.KindOperationFailed || !strings.Contains(err.Error(), "trust the TLS certificate of PLC_1") || !strings.Contains(err.Error(), "tiad trusts no CPU certificate") {
+	if tiad.Kind(err) != tiad.KindOperationFailed || !strings.Contains(err.Error(), "trust the TLS certificate of PLC_1") || !strings.Contains(err.Error(), "tiad trusts a CPU certificate only when the request pins exactly it") {
 		t.Fatalf("an upload a CPU asks TLS trust for, no opt-in: %v, want operation_failed naming the question", err)
 	}
 	// A failed upload leaves the project part-way: no apply, no save,

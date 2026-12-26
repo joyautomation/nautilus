@@ -986,12 +986,53 @@ namespace Tiad
     // certificate is asked no TLS question.
     public static class CertificatePin
     {
+        // NotAPin is why a pin is refused: what is left after Normalize is
+        // not a SHA-256.
+        public const string NotAPin = "is not a certificate's SHA-256: 64 hex characters, optionally separated by ':' or spaces";
+
+        // Normalize is the one form a pin is compared in, the same as
+        // naut's (tiad.NormalizeCertificatePin): ':' and spaces dropped,
+        // lower case, and then exactly 64 hex characters. "" stays "" (no
+        // pin). Anything else returns null, with why set.
+        public static string Normalize(string raw, out string why)
+        {
+            why = null;
+            if (string.IsNullOrEmpty(raw)) return "";
+            var b = new StringBuilder(64);
+            foreach (char ch in raw)
+            {
+                if (ch == ':' || ch == ' ') continue;
+                char c = char.ToLowerInvariant(ch);
+                if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+                {
+                    why = NotAPin;
+                    return null;
+                }
+                b.Append(c);
+            }
+            if (b.Length != 64)
+            {
+                why = NotAPin;
+                return null;
+            }
+            return b.ToString();
+        }
+
+        // IsPin is whether pin is already in Normalize's form.
+        public static bool IsPin(string pin)
+        {
+            string why;
+            return !string.IsNullOrEmpty(pin) && Normalize(pin, out why) == pin;
+        }
+
         // Why is null when presented is exactly the pinned certificate:
-        // a pin, at least one certificate, every one read, and every one
-        // equal to the pin (any case). Otherwise it says why not.
+        // a pin in Normalize's form, at least one certificate, every one
+        // read, and every one equal to the pin over the whole string (any
+        // case). Otherwise it says why not.
         public static string Why(string pin, List<string> presented)
         {
             if (string.IsNullOrEmpty(pin)) return "the request pins no certificate (trustCertificate)";
+            if (!IsPin(pin)) return "the pinned certificate " + NotAPin;
             if (presented == null) return "tiad could not read the certificates TIA presented";
             if (presented.Count == 0) return "TIA presented no certificate to compare with the pinned one";
             foreach (string fp in presented)
@@ -1007,6 +1048,18 @@ namespace Tiad
         public static string Changed(string pin, List<string> after)
         {
             return "the certificate TIA presents changed after tiad trusted the pinned one (" + Why(pin, after) + "), so tiad took the trust back and cancels going online";
+        }
+
+        // NotCompared is the audit line of an operation that carried a pin
+        // when TIA asked no certificate question going online: TIA rode on
+        // a trust its instance kept, so the pin was compared with nothing
+        // (#2177). recorded is the fingerprint tiad trusted for the
+        // address in this instance (PinnedTrusts), "" for none.
+        public static string NotCompared(string call, string address, string pin, string recorded)
+        {
+            return "audit online-tls call=" + call + " address=" + Json.Quote(address) + " pin=" + Json.Quote(pin) +
+                " answer=not-compared why=" + Json.Quote("pin not compared: TIA asked no certificate question" +
+                (recorded == "" ? "; tiad trusted no pinned certificate for this address in this TIA instance, so TIA rode on a trust it kept from elsewhere" : "; it equals the certificate tiad trusted for this address earlier in this TIA instance"));
         }
 
         // Audit is the audit line of one TLS question an operation answered.
@@ -1051,6 +1104,7 @@ namespace Tiad
         public static string Run(OnlineAnswers answers, LoginUse use, OnlineRecord.Call call, string type, string op, string address,
             Func<TlsSeen> read, Action<bool> write)
         {
+            if (use != null) use.TlsAsked();
             write(false);
             TlsSeen seen = Read(read);
             List<string> fps = seen == null ? null : seen.Fingerprints;
@@ -1080,6 +1134,7 @@ namespace Tiad
                     throw new TiaException("tiad cancels going online: TIA asked " + question + ": " + why);
                 }
                 call.Pinned(question);
+                if (use != null) use.TrustedPinned(answers.Pin);
                 Log.Line("{0}", CertificatePin.Audit(op, address, answers.Pin, fps, "trusted-pinned", null));
                 return answer;
             }
@@ -1203,7 +1258,8 @@ namespace Tiad
         // pin is the SHA-256 of the one CPU certificate the operation may
         // trust going online (#2177, CertificatePin), "" for none.
         readonly string pin;
-        bool answered, refused, trusted, asked, refusedAll;
+        bool answered, refused, trusted, asked, refusedAll, tlsAsked;
+        string pinned = "";
 
         public LoginUse(OnlineLogin login, string call, string address) : this(login, call, address, null, "")
         {
@@ -1236,6 +1292,30 @@ namespace Tiad
         public string Call
         {
             get { return call; }
+        }
+
+        // TlsAsked records that TIA asked a certificate question going
+        // online in this operation (TlsAnswer.Run, any answer).
+        public void TlsAsked()
+        {
+            lock (mu) tlsAsked = true;
+        }
+
+        public bool AskedTls
+        {
+            get { lock (mu) return tlsAsked; }
+        }
+
+        // TrustedPinned records the fingerprint a handler of this operation
+        // answered Trusted as the pinned one; Pinned reads it ("" for none).
+        public void TrustedPinned(string fingerprint)
+        {
+            lock (mu) pinned = fingerprint ?? "";
+        }
+
+        public string Pinned
+        {
+            get { lock (mu) return pinned; }
         }
 
         // Refusing is the LoginUse of an operation that never logs on: every
@@ -1702,10 +1782,14 @@ namespace Tiad
         // OnlineRefused is the failure when TIA asked questions going online
         // that tiad answered no (OnlineChecks, LoginUse), and the operation
         // fails even if TIA went on.
+        // OnlineRefusedMark is the text every OnlineRefused carries, which
+        // FingerprintRule.CertificateOnly looks for.
+        public const string OnlineRefusedMark = "tiad trusts a CPU certificate only when";
+
         public static string OnlineRefused(string address, List<string> asked, string tiaMessage)
         {
             return "going online to " + address + ", TIA asked: " + string.Join("; ", asked.ToArray()) +
-                ". tiad trusts no CPU certificate unless the request opts in (trustUnverifiedCertificate), and answers credentials only as the CPU's user \"nautilus\" with the request's secrets.fullAccessPassword, so it answered no (TIA: " + tiaMessage + ")";
+                ". " + OnlineRefusedMark + " the request pins exactly it (trustCertificate) or, for an upload or a fingerprint read, opts in to trust it blindly (trustUnverifiedCertificate), and answers credentials only as the CPU's user \"nautilus\" with the request's secrets.fullAccessPassword, so it answered no (TIA: " + tiaMessage + ")";
         }
 
         // Message is an exception's text with the inner ones it wraps, each

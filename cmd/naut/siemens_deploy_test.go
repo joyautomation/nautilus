@@ -638,8 +638,25 @@ func TestSiemensDeployPinsTheCertificateForItsVerify(t *testing.T) {
 		t.Fatalf("the first deploy: exit %d:\n%s", code, out)
 	}
 	const pin = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
-	base := len(r.fake.Verifies())
-	if out, code := r.run("", false, "--download", "--yes", "--allow-stop", "--reset-data", "--trust-certificate", pin); code != 0 {
+	base, downloads := len(r.fake.Verifies()), len(r.downloads())
+	// A pin that is not a SHA-256 is refused before anything runs (#2177
+	// review B1).
+	for _, bad := range []string{"AB:12:not a fingerprint", "sha256:" + pin, pin[:63], pin + "0", "garbage"} {
+		out, code := r.run("", false, "--download", "--yes", "--allow-stop", "--reset-data", "--trust-certificate", bad)
+		if code != 2 || !strings.Contains(out, "--trust-certificate") || !strings.Contains(out, tiad.NotACertificatePin) {
+			t.Errorf("--trust-certificate %q: exit %d:\n%s", bad, code, out)
+		}
+	}
+	if len(r.fake.Verifies()) != base || len(r.downloads()) != downloads {
+		t.Fatalf("a bad pin reached the agent: %d verifies, %d downloads", len(r.fake.Verifies())-base, len(r.downloads())-downloads)
+	}
+	// The colon-separated form openssl prints is the same pin, sent in
+	// its normal form.
+	var colons []string
+	for i := 0; i < len(pin); i += 2 {
+		colons = append(colons, strings.ToUpper(pin[i:i+2]))
+	}
+	if out, code := r.run("", false, "--download", "--yes", "--allow-stop", "--reset-data", "--trust-certificate", strings.Join(colons, ":")); code != 0 {
 		t.Fatalf("the pinned deploy: exit %d:\n%s", code, out)
 	}
 	if out, code := r.run("", false, "--download", "--yes", "--allow-stop", "--reset-data"); code != 0 {

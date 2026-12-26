@@ -141,7 +141,11 @@ namespace Tiad
             d.UserManagementResetToProject = r.OptBool("userManagementResetToProject");
             d.IdentificationDataLoadNothing = r.OptBool("identificationDataLoadNothing");
             d.StartAfter = r.OptBool("startAfter");
-            d.TrustCertificate = r.Str("trustCertificate");
+            // One form, checked here: a pin that is not a SHA-256 is a bad
+            // request, never a pin compared with nothing (#2177).
+            string pinWhy;
+            d.TrustCertificate = CertificatePin.Normalize(r.Str("trustCertificate"), out pinWhy);
+            if (pinWhy != null) throw TiadException.BadRequest("decisions.trustCertificate {0}", pinWhy);
             d.KeptDevices = r.Strs("keptDevices");
             d.AcceptUnverifiedHardware = r.OptBool("acceptUnverifiedHardware");
             d.AcceptBlindTrust = r.OptBool("acceptBlindTrust");

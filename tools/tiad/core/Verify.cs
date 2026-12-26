@@ -83,7 +83,9 @@ namespace Tiad
             bool trust = readFp && fpr.Bool("trustUnverifiedCertificate");
             // trustCertificate pins the CPU's certificate for the compare's
             // go-online TLS question (#2177): only that one is trusted.
-            string pin = r.Str("trustCertificate");
+            string pinWhy;
+            string pin = CertificatePin.Normalize(r.Str("trustCertificate"), out pinWhy);
+            if (pinWhy != null) throw TiadException.BadRequest("verify: trustCertificate {0}", pinWhy);
             string password = OnlinePassword(r);
             DeviceAttestation att = ReadDeviceAttestation(r);
             r.Done();

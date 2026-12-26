@@ -105,7 +105,7 @@ namespace Tiad
         // answers no credentials and no question tiad does not know.
         public static bool CertificateOnly(string message)
         {
-            return message.IndexOf("tiad trusts no CPU certificate", StringComparison.Ordinal) >= 0 &&
+            return message.IndexOf(TiaNames.OnlineRefusedMark, StringComparison.Ordinal) >= 0 &&
                 message.IndexOf("TIA asked: trust the TLS certificate", StringComparison.Ordinal) >= 0 &&
                 message.IndexOf("credentials (", StringComparison.Ordinal) < 0 &&
                 message.IndexOf("a question tiad does not know", StringComparison.Ordinal) < 0;
@@ -182,6 +182,9 @@ namespace Tiad
         // (InstanceLogons, UserManagementRule.Gate.At): equal compares that
         // logged on, per address, in the current TIA instance.
         readonly InstanceLogons instanceLogons = new InstanceLogons();
+        // pinnedTrusts are the certificates trusted as pinned, per address
+        // and TIA instance (#2177).
+        readonly PinnedTrusts pinnedTrusts = new PinnedTrusts();
 
         // UnknownTrust stands for the questions of a call that took the
         // opt-in and then failed inside TIA's side: whether TIA trusted
@@ -256,6 +259,8 @@ namespace Tiad
         // certificate (#2177, CertificatePin), "" for none.
         OnlineCompare CompareOnline(ITia t, Session s, string address, string password, BlindTrust bt, string call, string pin, List<Difference> diffs, out bool equal)
         {
+            string pinWhy = pinnedTrusts.Refusal(t, address, pin);
+            if (pinWhy != null) throw TiadException.BadRequest("{0}: {1}", call, pinWhy);
             var use = new LoginUse(LoginFor(t, password, bt, address, call), call, address, pin);
             OnlineCompare cmp;
             try
@@ -266,6 +271,10 @@ namespace Tiad
             {
                 if (use.MayHaveAskedCredentials) instanceLogons.Forget(address, call + " failed after TIA asked credentials");
                 throw;
+            }
+            finally
+            {
+                pinnedTrusts.After(t, address, use);
             }
             // The data types of the session's import group are required by
             // name (TiaNames.CompareEqual); a session with no import group

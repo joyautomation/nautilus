@@ -299,6 +299,13 @@ func gitHead(dir string) string {
 	return strings.TrimSpace(out)
 }
 
+// validPin is whether --trust-certificate is a certificate's SHA-256
+// (tiad.NormalizeCertificatePin).
+func validPin(s string) bool {
+	_, err := tiad.NormalizeCertificatePin(s)
+	return err == nil
+}
+
 // siemensDeployFlagsError refuses flag combinations before anything is read.
 func (o siemensDeployOptions) flagsError() error {
 	if _, err := o.device.attestation(o.by); err != nil {
@@ -327,6 +334,9 @@ func (o siemensDeployOptions) flagsError() error {
 		return fmt.Errorf("--attest-hardware is %d bytes, over %d", len(o.attest), tiad.MaxAttestationText)
 	case o.adopt != "" && o.adopt != adoptLastDeploy && o.adopt != adoptUpload && !strings.EqualFold(filepath.Ext(o.adopt), ".zap21"):
 		return fmt.Errorf("--adopt %q: want a project archive (.zap21), last-deploy or upload", o.adopt)
+	case o.trustCertificate != "" && !validPin(o.trustCertificate):
+		_, err := tiad.NormalizeCertificatePin(o.trustCertificate)
+		return fmt.Errorf("--trust-certificate %q %v", o.trustCertificate, err)
 	case o.trustUnverified && o.adopt != adoptUpload:
 		return errors.New("--trust-unverified-certificate goes with --adopt upload: no other step of a deploy trusts a certificate blindly")
 	case o.allowStop && !o.resetData:
@@ -1219,6 +1229,9 @@ func siemensDeploy(ctx context.Context, o siemensDeployOptions) int {
 		d.fail("%v", err)
 		return 2
 	}
+	// One form for the pin from here on, the one tiad compares (#2177).
+	o.trustCertificate, _ = tiad.NormalizeCertificatePin(o.trustCertificate)
+	d.o.trustCertificate = o.trustCertificate
 	// naut check --target siemens first (#1826): an error refuses before
 	// any file is read for the writer or any tiad or CPU contact.
 	if code := checkBeforeWrite("naut siemens deploy", o.dir, "siemens", "nothing written or downloaded"); code != 0 {

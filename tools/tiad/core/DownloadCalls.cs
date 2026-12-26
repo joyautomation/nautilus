@@ -584,6 +584,11 @@ namespace Tiad
                         lateRefused = true;
                         throw late;
                     }
+                    // A pin other than the certificate this instance already
+                    // trusts for the CPU could not be compared (#2177):
+                    // refused before the record, so nothing is recorded.
+                    string pinWhy = pinnedTrusts.Refusal(t, req.Address, req.Decisions.TrustCertificate);
+                    if (pinWhy != null) throw TiadException.BadRequest("{0}", pinWhy);
                     // The deploy record, in this same work item, so what is
                     // archived is what TIA loads: the project archived, then
                     // the intent line. Either failing refuses the download.
@@ -642,6 +647,7 @@ namespace Tiad
                         }
                         finally
                         {
+                            pinnedTrusts.After(t, req.Address, use);
                             // Only a download TIA ended cleanly, loading
                             // nothing, with no acting answer and no
                             // credentials refused, leaves the evidence: any

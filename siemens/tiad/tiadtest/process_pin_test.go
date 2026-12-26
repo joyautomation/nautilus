@@ -1,6 +1,7 @@
 package tiadtest_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -110,5 +111,123 @@ func TestPinnedCertificateAnswersTheVerify(t *testing.T) {
 	}
 	if log := p.Log(); !strings.Contains(log, `audit online-tls call=verify address="192.0.2.10" pin="`+pinnedCert+`" presented=["`+pinnedCert+`"] answer=trusted-pinned`) {
 		t.Errorf("no pinned audit line for the verify in:\n%s", log)
+	}
+}
+
+// colonPin is pinnedCert as openssl prints a fingerprint: upper case,
+// colon-separated.
+func colonPin() string {
+	var parts []string
+	for i := 0; i < len(pinnedCert); i += 2 {
+		parts = append(parts, strings.ToUpper(pinnedCert[i:i+2]))
+	}
+	return strings.Join(parts, ":")
+}
+
+// TestPinnedCertificateRefusesABadPin (#2177 review B1): tiad itself
+// refuses, as a bad request, a pin that is not a SHA-256 after one
+// normalization (':' and spaces dropped, lower case), for a download and
+// a verify, past the client's own checks; even when TIA would ask
+// nothing. The colon-separated form is the same pin.
+func TestPinnedCertificateRefusesABadPin(t *testing.T) {
+	p, s := loggedOnBench(t)
+	before := len(p.Loaded(t))
+	bad := []string{"AB:12:not a fingerprint", "sha256:" + pinnedCert, pinnedCert[:63], pinnedCert + "0", pinnedCert[:32] + "\n" + pinnedCert[32:], "garbage"}
+	for _, pin := range bad {
+		code, body := rawPost(t, p, "/v1/sessions/"+s.ID+"/download", pinnedDownload(pin))
+		if code != 400 || !strings.Contains(body, "bad_request") || !strings.Contains(body, "64 hex characters") {
+			t.Errorf("download pinned %q: HTTP %d %s", pin, code, body)
+		}
+		if _, err := s.Download(ctx, pinnedDownload(pin)); tiad.Kind(err) != tiad.KindBadRequest {
+			t.Errorf("the client, download pinned %q: %v", pin, err)
+		}
+	}
+	if n := len(p.Loaded(t)); n != before {
+		t.Fatalf("bad pins loaded: %d loads, want %d", n, before)
+	}
+	p.SetScript(t, tiadtest.Script{OnlineCertificate: []string{pinnedCert}})
+	code, body := rawPost(t, p, "/v1/sessions/"+s.ID+"/download", pinnedDownload(colonPin()))
+	if code != 200 || len(p.Loaded(t)) != before+1 {
+		t.Fatalf("the colon-separated pin: HTTP %d %s", code, body)
+	}
+	if !strings.Contains(p.Log(), `audit online-tls call=download address="192.0.2.10" pin="`+pinnedCert+`"`) {
+		t.Error("the colon-separated pin was not compared in its normal form")
+	}
+	var env struct {
+		Data tiad.DownloadResult `json:"data"`
+	}
+	err := json.Unmarshal([]byte(body), &env)
+	r := env.Data
+	if err != nil || r.Deploy == nil {
+		t.Fatalf("%s: %v", body, err)
+	}
+	if err := s.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, pin := range bad {
+		code, body := rawPost(t, p, "/v1/deploys/verify", map[string]any{"deploy": r.Deploy.ID, "secrets": tiadtest.BenchLogin, "trustCertificate": pin})
+		if code != 400 || !strings.Contains(body, "bad_request") || !strings.Contains(body, "64 hex characters") {
+			t.Errorf("verify pinned %q: HTTP %d %s", pin, code, body)
+		}
+	}
+}
+
+// TestPinnedTrustIsRecordedPerAddress (#2177 review B2): TIA keeps a
+// trust in its instance and asks nothing again, so tiad records the
+// certificate it trusted as pinned for the address. A later download or
+// verify pinning another certificate is refused before going online, with
+// the trusted one named; the same pin goes on, audited as not compared.
+func TestPinnedTrustIsRecordedPerAddress(t *testing.T) {
+	p, s := loggedOnBench(t)
+	p.SetScript(t, tiadtest.Script{OnlineCertificate: []string{pinnedCert}})
+	r, err := s.Download(ctx, pinnedDownload(pinnedCert))
+	if err != nil || r.Deploy == nil {
+		t.Fatalf("the pinned download: %+v %v", r, err)
+	}
+	loaded := len(p.Loaded(t))
+	_, err = s.Download(ctx, pinnedDownload(otherCert))
+	if tiad.Kind(err) != tiad.KindBadRequest || !strings.Contains(err.Error(), "already trusts the certificate SHA-256 "+pinnedCert) ||
+		!strings.Contains(err.Error(), "not the pinned "+otherCert) || !strings.Contains(err.Error(), "nothing was sent to the CPU") {
+		t.Fatalf("another pin in the same TIA instance: %v", err)
+	}
+	if n := len(p.Loaded(t)); n != loaded {
+		t.Fatalf("another pin loaded: %d loads, want %d", n, loaded)
+	}
+	r, err = s.Download(ctx, pinnedDownload(pinnedCert))
+	if err != nil || r.Deploy == nil {
+		t.Fatalf("the same pin again: %+v %v", r, err)
+	}
+	if err := s.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c := p.Client()
+	if _, err := c.VerifyDeploy(ctx, tiad.VerifyRequest{Deploy: r.Deploy.ID, Secrets: tiadtest.BenchLogin, TrustCertificate: otherCert}); tiad.Kind(err) != tiad.KindBadRequest ||
+		!strings.Contains(err.Error(), "already trusts the certificate SHA-256 "+pinnedCert) {
+		t.Fatalf("a verify pinning another certificate: %v", err)
+	}
+	if v, err := c.VerifyDeploy(ctx, tiad.VerifyRequest{Deploy: r.Deploy.ID, Secrets: tiadtest.BenchLogin, TrustCertificate: pinnedCert}); err != nil || v.Verdict != tiad.VerifyEqual {
+		t.Fatalf("a verify pinning the same certificate: %+v %v", v, err)
+	}
+	log := p.Log()
+	for _, call := range []string{"download", "download compare", "verify"} {
+		want := `audit online-tls call=` + call + ` address="192.0.2.10" pin="` + pinnedCert + `" answer=not-compared why="pin not compared: TIA asked no certificate question; it equals the certificate tiad trusted for this address earlier in this TIA instance"`
+		if !strings.Contains(log, want) {
+			t.Errorf("the log lacks %q", want)
+		}
+	}
+}
+
+// TestPinNotComparedWhenTIAAsksNothing (#2177 review B2): a pin given
+// when TIA asks no certificate question, and tiad trusted none for the
+// address, goes on (a repeat deploy must work) and the audit says it was
+// not compared.
+func TestPinNotComparedWhenTIAAsksNothing(t *testing.T) {
+	p, s := loggedOnBench(t)
+	if _, err := s.Download(ctx, pinnedDownload(pinnedCert)); err != nil {
+		t.Fatalf("a pinned download TIA asks no certificate for: %v", err)
+	}
+	want := `audit online-tls call=download address="192.0.2.10" pin="` + pinnedCert + `" answer=not-compared why="pin not compared: TIA asked no certificate question; tiad trusted no pinned certificate for this address in this TIA instance`
+	if log := p.Log(); !strings.Contains(log, want) || strings.Contains(log, "audit pinned-trust recorded") {
+		t.Errorf("the log lacks %q, or recorded a trust", want)
 	}
 }
