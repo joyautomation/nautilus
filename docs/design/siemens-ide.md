@@ -1866,6 +1866,15 @@ behaviour. So, until then:
     answers no TLS question the download asks itself: that still takes
     `trustCertificate`. The error's data and a successful download carry
     `blindTrust`, the record it rode on, for the deploy record.
+  - `trustCertificate` also answers TIA's TLS question going online, for
+    the download and the compare right after it (a verify takes its own
+    `trustCertificate`), #2177: Trusted only when every certificate TIA
+    presents has exactly that SHA-256, read again after the answer is
+    written; any other certificate, none, or one tiad cannot read stays
+    not trusted. A pinned trust is not a blind one: the password still
+    goes and no blind-trust record is made. Each answer is an
+    `audit online-tls` line. TIA keeps the trust in its instance, so a
+    later operation there to the same certificate is asked nothing.
   - `other` (the check's own text).
 - **A real download** answers each question only from `decisions`.
   - The first check the request does not answer fails the call with

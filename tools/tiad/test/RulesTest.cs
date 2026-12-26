@@ -215,6 +215,8 @@ namespace Tiad.Test
                 T("OnlineRecordFailsClosed", OnlineRecordFailsClosed),
                 T("UploadAsksRecordsFirst", UploadAsksRecordsFirst),
                 T("OnlineAnswersAfterStop", OnlineAnswersAfterStop),
+                T("PinnedCertificateRule", PinnedCertificateRule),
+                T("PinnedTlsAnswer", PinnedTlsAnswer),
                 T("LoginFor", LoginFor),
                 T("LoginDecides", LoginDecides),
                 T("LoginOncePerOperation", LoginOncePerOperation),
@@ -1659,6 +1661,109 @@ namespace Tiad.Test
                 delegate { return new List<string> { "trust the TLS certificate of PLC_1" }; }, out o);
             True(e != null && e.InDoubt, "asked going online, TIA went on: in doubt");
             Contains(e.Message, "TLS certificate of PLC_1", "the question");
+        }
+
+        const string PinA = "ab12cd34", PinB = "ff00ee11";
+
+        // #2177: a pinned certificate is trusted only when TIA presents
+        // exactly it; no pin, no certificate, an unreadable one, another
+        // one, or a chain with another one: not trusted.
+        static void PinnedCertificateRule()
+        {
+            var one = new List<string> { PinA };
+            Eq(new OnlineAnswers(false, PinA).Certificate(one), OnlineChecks.Pinned, "pin matches");
+            Eq(new OnlineAnswers(false, PinA.ToUpperInvariant()).Certificate(one), OnlineChecks.Pinned, "pin matches, any case");
+            Eq(new OnlineAnswers(false, PinB).Certificate(one), OnlineChecks.NotTrusted, "pin differs");
+            Eq(new OnlineAnswers(false, "").Certificate(one), OnlineChecks.NotTrusted, "no pin");
+            Eq(new OnlineAnswers(false).Certificate(one), OnlineChecks.NotTrusted, "no pin (old constructor)");
+            Eq(new OnlineAnswers(false, PinA).Certificate(new List<string>()), OnlineChecks.NotTrusted, "no certificate presented");
+            Eq(new OnlineAnswers(false, PinA).Certificate(null), OnlineChecks.NotTrusted, "certificates unreadable");
+            Eq(new OnlineAnswers(false, PinA).Certificate(new List<string> { PinA, null }), OnlineChecks.NotTrusted, "one certificate unreadable");
+            Eq(new OnlineAnswers(false, PinA).Certificate(new List<string> { PinA, PinB }), OnlineChecks.NotTrusted, "another certificate beside the pinned one");
+            Eq(new OnlineAnswers(true, "").Certificate(one), OnlineChecks.Trusted, "the upload's blind opt-in is unchanged");
+            Eq(new OnlineAnswers(false, PinA).Answer("TlsVerificationConfiguration"), OnlineChecks.NotTrusted, "Answer by type alone never trusts a pin");
+            var stopped = new OnlineAnswers(false, PinA);
+            stopped.Stop(delegate { }, "test: detaching");
+            Eq(stopped.Certificate(one), OnlineChecks.NotTrusted, "a stopped handler, pin matches");
+            Contains(CertificatePin.Why(PinB, one), "SHA-256 " + PinA + ", not the pinned " + PinB, "the refusal names both");
+            Contains(CertificatePin.Why("", one), "pins no certificate", "no pin says so");
+            Eq(CertificatePin.Why(PinA, one), null, "a match has no why");
+        }
+
+        // PinRun answers one go-online TLS question the way tiad.Openness
+        // and the fake do (OnlineRecord.Handle, TlsAnswer.Run), with pin as
+        // the operation's pinned certificate: first is what TIA presents,
+        // again what a second read shows (null: the same).
+        static OnlineRecord PinRun(string pin, List<string> first, List<string> again, List<bool> writes, out LoginUse use, out string threw)
+        {
+            var u = new LoginUse(OnlineLogin.For("pw", null), "download", "192.0.2.10", pin);
+            use = u;
+            var rec = new OnlineRecord { Use = u };
+            int reads = 0;
+            threw = null;
+            try
+            {
+                rec.Handle(delegate { return "TlsVerificationConfiguration"; }, delegate(string type, OnlineRecord.Call call)
+                {
+                    TlsAnswer.Run(new OnlineAnswers(false, u.TrustCertificate), u, call, type, u.Call, "192.0.2.10", delegate
+                    {
+                        reads++;
+                        return new TlsSeen { Plc = "PLC_1", Info = "certificate not matching", Fingerprints = new List<string>(reads > 1 && again != null ? again : first) };
+                    }, delegate(bool trust) { writes.Add(trust); });
+                });
+            }
+            catch (OperationCanceledException e)
+            {
+                threw = e.Message;
+            }
+            return rec;
+        }
+
+        static string Writes(List<bool> w)
+        {
+            var l = new List<string>();
+            foreach (bool b in w) l.Add(b ? "trusted" : "not-trusted");
+            return string.Join(",", l.ToArray());
+        }
+
+        static void PinnedTlsAnswer()
+        {
+            var one = new List<string> { PinA };
+            var creds = new List<string> { LoginUse.ProjectUser };
+            LoginUse use;
+            string threw;
+
+            var w = new List<bool>();
+            OnlineRecord r = PinRun(PinA, one, null, w, out use, out threw);
+            Eq(Writes(w), "not-trusted,trusted", "pin matches: NonTrusted first, then Trusted");
+            Eq(r.TrustedPinned.Count, 1, "pin matches: recorded as pinned");
+            Eq(r.TrustedBlindly.Count, 0, "pin matches: not a blind trust");
+            Eq(r.Asked.Count, 0, "pin matches: nothing answered no");
+            True(!use.TrustedAny, "pin matches: the operation trusted nothing blindly");
+            Eq(use.Decide(true, creds), null, "pin matches: the password still goes");
+            Eq(threw, null, "pin matches: going online goes on");
+
+            w = new List<bool>();
+            r = PinRun(PinB, one, null, w, out use, out threw);
+            Eq(Writes(w), "not-trusted", "pin differs: only NonTrusted written");
+            Eq(r.TrustedPinned.Count, 0, "pin differs: nothing pinned");
+            Eq(r.Asked.Count, 1, "pin differs: answered no");
+            Contains(r.Asked[0], "not the pinned " + PinB, "pin differs: the refusal names the pin");
+            Eq(use.Decide(true, creds), LoginUse.RefusedBefore, "pin differs: no password after the no");
+
+            w = new List<bool>();
+            r = PinRun("", one, null, w, out use, out threw);
+            Eq(Writes(w), "not-trusted", "no pin: only NonTrusted written");
+            Eq(r.Asked.Count, 1, "no pin: answered no");
+            Eq(r.TrustedPinned.Count + r.TrustedBlindly.Count, 0, "no pin: nothing trusted");
+
+            w = new List<bool>();
+            r = PinRun(PinA, one, new List<string> { PinB }, w, out use, out threw);
+            Eq(Writes(w), "not-trusted,trusted,not-trusted", "changed after the write: the trust is taken back");
+            Eq(r.TrustedPinned.Count, 0, "changed after the write: nothing pinned");
+            Eq(r.Asked.Count, 1, "changed after the write: answered no");
+            Contains(r.Asked[0], "changed after tiad trusted the pinned one", "changed after the write: says so");
+            True(threw != null, "changed after the write: going online is cancelled");
         }
 
         // A handler that could not be detached answers no from then on,

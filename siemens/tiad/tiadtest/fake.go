@@ -180,9 +180,11 @@ type Fake struct {
 	sessions  map[string]*session
 	next      int
 	downloads []Download
-	shown     []string
-	online    []string          // "online <address>" / "offline <address>", in order
-	loaded    map[string]string // CPU address → session that last downloaded
+	// verifies are the verify requests, secrets left out, in order.
+	verifies []tiad.VerifyRequest
+	shown    []string
+	online   []string          // "online <address>" / "offline <address>", in order
+	loaded   map[string]string // CPU address → session that last downloaded
 	// saved is what a saved project holds besides its file: its CPU, the
 	// devices besides it and its protection, restored when it is opened.
 	saved  map[string]savedProject
@@ -569,6 +571,13 @@ func (f *Fake) Downloads() []Download {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]Download(nil), f.downloads...)
+}
+
+// Verifies returns every verify request so far, its secrets left out.
+func (f *Fake) Verifies() []tiad.VerifyRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]tiad.VerifyRequest(nil), f.verifies...)
 }
 
 // File returns a work-dir file.

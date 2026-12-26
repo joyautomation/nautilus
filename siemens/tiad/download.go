@@ -114,7 +114,9 @@ type Decisions struct {
 	IdentificationDataLoadNothing *bool `json:"identificationDataLoadNothing,omitempty"`
 	StartAfter                    *bool `json:"startAfter,omitempty"`
 	// TrustCertificate is the fingerprint of the CPU certificate the
-	// caller trusts; it must equal the question's.
+	// caller trusts; it must equal the question's. It answers TIA's TLS
+	// question going online too, for the download and the compare right
+	// after it, only when TIA presents exactly that certificate (#2177).
 	TrustCertificate string `json:"trustCertificate,omitempty"`
 	// KeptDevices names every device the caller agrees to load as the
 	// project keeps it (QuestionKeptDevices). It must be exactly the kept

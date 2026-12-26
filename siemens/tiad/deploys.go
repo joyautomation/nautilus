@@ -342,6 +342,10 @@ type VerifyRequest struct {
 	// number and firmware off the device, for a pinned CPU the agent
 	// cannot identify online (DeviceAttestation, #1325); unused otherwise.
 	DeviceAttestation *DeviceAttestation `json:"deviceAttestation,omitempty"`
+	// TrustCertificate is the SHA-256 of the CPU certificate the compare
+	// may trust when TIA asks going online (#2177): only exactly that
+	// certificate is trusted, never blindly. "" trusts none.
+	TrustCertificate string `json:"trustCertificate,omitempty"`
 }
 
 // VerifyFingerprint is a verify's fingerprint read, with whether its

@@ -99,6 +99,9 @@ func (f *Fake) verifyDeploy(r *http.Request) (any, *failure) {
 	if req.Deploy == "" {
 		return nil, fail(http.StatusBadRequest, tiad.KindBadRequest, "verify: deploy is required")
 	}
+	kept := req
+	kept.Secrets = nil
+	f.verifies = append(f.verifies, kept)
 	if !deployIDShape.MatchString(req.Deploy) {
 		return nil, fail(http.StatusNotFound, tiad.KindNotFound, "no deploy %q", req.Deploy)
 	}

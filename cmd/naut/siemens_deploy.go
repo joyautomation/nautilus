@@ -106,7 +106,8 @@ Answers are never implied: each acting one has its own flag.
                       access-control: full-access-user. With --download
                       it needs --hardware and --cpu-access-control
                       disabled; without, it only builds (nothing saved)
-  --trust-certificate SHA256   the CPU certificate TIA may trust
+  --trust-certificate SHA256   the CPU certificate TIA may trust (exactly that
+                      one, going online too, for the verify first)
   --accept-outside-changes     download although the CPU was changed
                       outside nautilus since its last deploy (or the
                       record cannot say)
@@ -677,7 +678,9 @@ func (d *siemensDeployer) checkLastDeploy(ctx context.Context, address string, o
 		return lastDeploy{why: why}, nil
 	}
 	ld := lastDeploy{id: latest.ID, status: latest.Status, project: latest.Project}
-	r, err := d.client.VerifyDeploy(ctx, tiad.VerifyRequest{Deploy: latest.ID, Secrets: online, DeviceAttestation: d.o.deviceAttestation()})
+	// The download's pinned certificate answers the verify's go-online
+	// TLS question too (#2177): it reaches the CPU first.
+	r, err := d.client.VerifyDeploy(ctx, tiad.VerifyRequest{Deploy: latest.ID, Secrets: online, DeviceAttestation: d.o.deviceAttestation(), TrustCertificate: d.o.trustCertificate})
 	if err != nil {
 		return ld, fmt.Errorf("verify of the last deploy %s: %w", latest.ID, err)
 	}

@@ -625,7 +625,10 @@ namespace Tiad
                         // start-after is NoAction.
                         // Its logon answers by the blind trust read here,
                         // on the TIA thread.
-                        use = new LoginUse(LoginFor(t, req.Secrets.FullAccessPassword, ranWith, req.Address, "download"), "download", req.Address);
+                        // The request's pinned certificate answers TIA's TLS
+                        // question going online (#2177), as it answers the
+                        // pre-download one.
+                        use = new LoginUse(LoginFor(t, req.Secrets.FullAccessPassword, ranWith, req.Address, "download"), "download", req.Address, req.Decisions.TrustCertificate);
                         // The evidence as it stands now, in this instance,
                         // before anything of this download reaches TIA.
                         held = ranWith == null && blindTrust == null && instanceLogons.Holds(t, req.Address, req.Secrets.FullAccessPassword);
@@ -798,7 +801,7 @@ namespace Tiad
             OnlineCompare cmp;
             try
             {
-                cmp = OnSession(s, delegate(ITia t) { return CompareOnline(t, s, req.Address, req.Secrets.FullAccessPassword, blindTrust, "download compare", diffs, out equal); });
+                cmp = OnSession(s, delegate(ITia t) { return CompareOnline(t, s, req.Address, req.Secrets.FullAccessPassword, blindTrust, "download compare", req.Decisions.TrustCertificate, diffs, out equal); });
             }
             catch (TiadException e)
             {
@@ -946,7 +949,7 @@ namespace Tiad
                     {
                         Log.Line("audit compare session={0} project={1} address={2} blindTrust={3}", s.Id, Json.Quote(s.Project), Json.Quote(address), BlindTrust.Audit(bt));
                     }
-                    OnlineCompare oc = CompareOnline(t, s, address, password, bt, "compare", diffs, out equal);
+                    OnlineCompare oc = CompareOnline(t, s, address, password, bt, "compare", "", diffs, out equal);
                     if (wantBaseline && baselineWhy == null)
                     {
                         if (!equal) baselineWhy = "the compare found the project not equal to the CPU";

@@ -252,10 +252,11 @@ namespace Tiad
         // (InstanceLogons): a compare that logged on as "nautilus" with
         // password, with no blind trust, and came back equal records it; one
         // that asked credentials and did not log on, or failed after TIA
-        // asked any, forgets it.
-        OnlineCompare CompareOnline(ITia t, Session s, string address, string password, BlindTrust bt, string call, List<Difference> diffs, out bool equal)
+        // asked any, forgets it. pin is the operation's pinned CPU
+        // certificate (#2177, CertificatePin), "" for none.
+        OnlineCompare CompareOnline(ITia t, Session s, string address, string password, BlindTrust bt, string call, string pin, List<Difference> diffs, out bool equal)
         {
-            var use = new LoginUse(LoginFor(t, password, bt, address, call), call, address);
+            var use = new LoginUse(LoginFor(t, password, bt, address, call), call, address, pin);
             OnlineCompare cmp;
             try
             {

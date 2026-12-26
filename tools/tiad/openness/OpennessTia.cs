@@ -107,7 +107,9 @@ namespace Tiad.Openness
         {
             this.cc = cc;
             this.gone = gone;
-            answers = new OnlineAnswers(trustUnverifiedCertificate);
+            // The operation's pinned certificate (#2177), if any: the
+            // download's, the compare's after it, a verify's.
+            answers = new OnlineAnswers(trustUnverifiedCertificate, use == null ? "" : use.TrustCertificate);
             this.address = address;
             this.use = use;
             // Every question answered no tells the operation's login.
@@ -160,46 +162,56 @@ namespace Tiad.Openness
                 Login(auth, type, call);
                 return;
             }
-            if ((answer == OnlineChecks.NotTrusted || answer == OnlineChecks.Trusted) && tls != null)
+            if (OnlineChecks.Kind(type) == OnlineChecks.Certificate && tls != null)
             {
-                bool trust = answer == OnlineChecks.Trusted;
-                // No password follows a trust, even if what comes after
-                // this write fails: recorded before the write.
-                if (trust) use.Trusted();
-                tls.CurrentSelection = trust ? TlsVerificationConfigurationSelection.Trusted : TlsVerificationConfigurationSelection.NonTrusted;
-                string plc = "", info = "";
-                var fps = new List<string>();
-                try
-                {
-                    plc = tls.PlcName ?? "";
-                    info = tls.VerificationInfo ?? "";
-                    int n = 0;
-                    foreach (VerificationCertificate v in tls.Certificates)
-                    {
-                        n++;
-                        if (v.Certificate == null) continue;
-                        string fp = TiaNames.Fingerprint(v.Certificate.RawData);
-                        fps.Add(fp);
-                        Log.Line("online: TLS certificate {0}: SHA-256 {1}, subject {2}, issuer {3}, valid {4:o} to {5:o}", n, fp,
-                            TiaNames.LogSafe(v.Certificate.Subject), TiaNames.LogSafe(v.Certificate.Issuer),
-                            v.Certificate.NotBefore.ToUniversalTime(), v.Certificate.NotAfter.ToUniversalTime());
-                    }
-                    Log.Line("online: {0} asks TLS trust ({1} certificate(s)); answered {2}; {3}", TiaNames.LogSafe(plc), n,
-                        trust ? "TRUSTED BLINDLY on the request's trustUnverifiedCertificate opt-in (target " + TiaNames.LogSafe(address) + ")" : "not trusted",
-                        TiaNames.LogSafe(Describe(tls)));
-                }
-                catch (Exception e)
-                {
-                    Log.Line("online: reading a TLS question failed ({0}); answered {1}", e.GetType().Name, trust ? "TRUSTED BLINDLY" : "not trusted");
-                }
-                string question = OnlineChecks.Ask(type, plc, info, fps);
-                if (trust) call.Trust(question);
-                else call.Refuse(question);
+                // Set NonTrusted before anything else is read; Trusted only
+                // on the upload's opt-in, or when TIA presents exactly the
+                // operation's pinned certificate, read again after the
+                // write (TlsAnswer, #2177).
+                TlsAnswer.Run(answers, use, call, type, use == null ? "online" : use.Call, address, delegate { return ReadTls(tls); },
+                    delegate(bool trust) { tls.CurrentSelection = trust ? TlsVerificationConfigurationSelection.Trusted : TlsVerificationConfigurationSelection.NonTrusted; });
                 return;
             }
             string ask = OnlineChecks.Ask(type, "", "", new List<string>());
             call.Refuse(ask);
             throw new TiaException("tiad cancels going online: TIA asked " + ask);
+        }
+
+        // ReadTls reads what a TLS question presents: TIA's PLC name and
+        // text, and each certificate's SHA-256 (null for one it holds no
+        // certificate for), logging each certificate. It may throw: then
+        // nothing counts as read (TlsAnswer).
+        TlsSeen ReadTls(TlsVerificationConfiguration tls)
+        {
+            var seen = new TlsSeen { Plc = tls.PlcName ?? "", Info = tls.VerificationInfo ?? "" };
+            int n = 0;
+            foreach (VerificationCertificate v in tls.Certificates)
+            {
+                n++;
+                if (v.Certificate == null)
+                {
+                    seen.Fingerprints.Add(null);
+                    continue;
+                }
+                string fp = TiaNames.Fingerprint(v.Certificate.RawData);
+                seen.Fingerprints.Add(fp);
+                Log.Line("online: TLS certificate {0}: SHA-256 {1}, subject {2}, issuer {3}, valid {4:o} to {5:o}", n, fp,
+                    TiaNames.LogSafe(v.Certificate.Subject), TiaNames.LogSafe(v.Certificate.Issuer),
+                    v.Certificate.NotBefore.ToUniversalTime(), v.Certificate.NotAfter.ToUniversalTime());
+            }
+            // The attributes are for the log only: failing to read them
+            // fails nothing.
+            string attrs;
+            try
+            {
+                attrs = Describe(tls);
+            }
+            catch (Exception e)
+            {
+                attrs = "attributes unreadable (" + e.GetType().Name + ")";
+            }
+            Log.Line("online: {0} asks TLS trust ({1} certificate(s)); {2}", TiaNames.LogSafe(seen.Plc), n, TiaNames.LogSafe(attrs));
+            return seen;
         }
 
         // Login answers a project user's legitimation as LoginUse decides:

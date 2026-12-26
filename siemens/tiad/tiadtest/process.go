@@ -123,6 +123,17 @@ type Script struct {
 	// FingerprintAsksTLS makes a fingerprint read ask TLS trust, as the
 	// bench CPU's does, until the fake's TIA trusted once.
 	FingerprintAsksTLS bool `json:"fingerprintAsksTls,omitempty"`
+	// OnlineCertificate, when set, makes going online for a download or a
+	// compare (a verify's too) ask TLS trust presenting these certificates
+	// (SHA-256), until the fake's TIA trusted once (#2177).
+	// OnlineCertificateAfter is what the question shows when read again:
+	// a certificate that changed under the answer.
+	OnlineCertificate      []string `json:"onlineCertificate,omitempty"`
+	OnlineCertificateAfter []string `json:"onlineCertificateAfter,omitempty"`
+	// OnlineCertificateAsksAlways makes every go-online ask, even after
+	// the fake's TIA trusted the certificate once (the compare right after
+	// a download too).
+	OnlineCertificateAsksAlways bool `json:"onlineCertificateAsksAlways,omitempty"`
 	// FingerprintAsksPasswordOnly makes TIA's fingerprint service ask its
 	// password-only logon even when the project's connection asked no
 	// credentials (FingerprintScript.AsksPasswordOnly).
