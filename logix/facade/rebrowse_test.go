@@ -341,7 +341,9 @@ func TestADownloadOutlivesTheChangeOfTags(t *testing.T) {
 		t.Errorf("Run after the change of tags: %d, want it accepted", res.StatusCode)
 	}
 	for _, action := range []string{"tag.write", "logix.deploy", "logix.run"} {
-		waitEntries(t, r.url, action, 1)
+		if es := waitEntries(t, r.url, action, 1); len(es) != 1 {
+			t.Errorf("%d %s entries in the audit list after the change of tags, want 1", len(es), action)
+		}
 	}
 }
 

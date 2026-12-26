@@ -21,9 +21,10 @@ import (
 // (tagset.go), and nobody has to restart serve.
 //
 // Only what the controller holds for certain is bound: a browse that read
-// every program scope, confirmed by an equal one a little later, with no
-// deploy running between them. Until then the old set is served. A browse
-// that fails is tried again, and the gateway's status says so meanwhile.
+// every program scope, confirmed by an equal one a little later. None is
+// started while a deploy runs, and one that begins during a browse asks for
+// another when it ends. Until then the old set is served. A browse that
+// fails is tried again, and the gateway's status says so meanwhile.
 //
 // Nothing here writes to the controller: a browse and a poll only read.
 
@@ -61,17 +62,12 @@ func (f *Facade) rebind(ctx context.Context) {
 	var found *codegen.Output // what the last browse found, to be confirmed
 	wait := min(f.settle, f.retry)
 	for {
-		deploys, ok := f.noDeploy(ctx)
-		if !ok {
+		if !f.noDeploy(ctx) {
 			return
 		}
 		out, err := f.readTags(ctx)
 		if ctx.Err() != nil {
 			return
-		}
-		if now, busy := f.deploys(); busy || now != deploys {
-			found = nil // it may have been read half changed
-			continue
 		}
 		if err == nil {
 			bound := f.current().manifest
@@ -136,28 +132,15 @@ func (f *Facade) readTags(ctx context.Context) (codegen.Output, error) {
 	return out, nil
 }
 
-// deploys counts the deploys (and plans) begun through the program plane,
-// and says whether one is running.
-func (f *Facade) deploys() (begun uint64, running bool) {
-	if f.prog == nil {
-		return 0, false
-	}
-	f.prog.mu.Lock()
-	defer f.prog.mu.Unlock()
-	return f.prog.begun, f.prog.busy
-}
-
-// noDeploy waits until no deploy is running; false when ctx ended.
-func (f *Facade) noDeploy(ctx context.Context) (begun uint64, ok bool) {
-	for {
-		n, running := f.deploys()
-		if !running {
-			return n, ctx.Err() == nil
-		}
+// noDeploy waits until no deploy (or plan) runs on the program plane;
+// false when ctx ended.
+func (f *Facade) noDeploy(ctx context.Context) bool {
+	for f.prog != nil && f.prog.running() {
 		if !sleep(ctx, min(f.settle, 100*time.Millisecond)) {
-			return n, false
+			return false
 		}
 	}
+	return ctx.Err() == nil
 }
 
 // setNote sets what the gateway says about the tags bound; "" is nothing.
