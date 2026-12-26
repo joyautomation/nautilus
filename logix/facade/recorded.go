@@ -305,7 +305,7 @@ func (p *programPlane) sendRecorded(w http.ResponseWriter, r *http.Request, req 
 	defer cancel()
 	st.progress("starting an online edit of " + h.routine.Name + " on " + p.where())
 	rep, err := h.plan.Send(WithRequester(ctx, p.requester(r)), st.progress)
-	p.changed(err)
+	p.changed(rep, err)
 	// The record before the answer: whoever the answer does not reach asks
 	// for it, and must not find the edit neither running nor ended.
 	p.ended(h, rep, err)

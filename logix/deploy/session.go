@@ -117,15 +117,26 @@ func oneOnlineEdit(before, now Signal) bool {
 	if before.Serial != now.Serial || before.Vendor != now.Vendor {
 		return false
 	}
-	b, err1 := hex.DecodeString(before.Counters)
-	n, err2 := hex.DecodeString(now.Counters)
-	if err1 != nil || err2 != nil || len(b) != len(n) || len(b) < 8 {
+	return OwnStep(before.Counters, now.Counters, false, 1)
+}
+
+// OwnStep reports whether the change counters now are before moved by
+// exactly these verified deploys: edits online edits, after a download when
+// download is set. An edit moves the first counter by onlineEditStep and
+// nothing else; a download sets it to 0 and changes attribute 3 (both
+// measured on Echo, v38). What anyone else changed in between makes it
+// false, but for a second download, which leaves the same trace.
+func OwnStep(before, now string, download bool, edits int) bool {
+	b, err1 := hex.DecodeString(before)
+	n, err2 := hex.DecodeString(now)
+	if err1 != nil || err2 != nil || len(b) != len(n) || len(b) < 8 || !download && edits == 0 {
 		return false
 	}
-	if binary.LittleEndian.Uint16(n[6:])-binary.LittleEndian.Uint16(b[6:]) != onlineEditStep {
-		return false
+	first, step := binary.LittleEndian.Uint16(n[6:]), uint16(edits*onlineEditStep)
+	if download {
+		return len(n) >= 22 && !bytes.Equal(b[18:22], n[18:22]) && first == step
 	}
-	return bytes.Equal(b[:6], n[:6]) && bytes.Equal(b[8:], n[8:])
+	return first-binary.LittleEndian.Uint16(b[6:]) == step && bytes.Equal(b[:6], n[:6]) && bytes.Equal(b[8:], n[8:])
 }
 
 // sessionFresh is how long after its open a session without usable

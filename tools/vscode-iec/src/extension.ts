@@ -31,6 +31,8 @@ import { broadcastSyncState, FbdEditorProvider, FbdPreview } from "./fbdPreview"
 import { LdEditorProvider, LdPreview } from "./ldPreview";
 import { registerLogixView } from "./logixView";
 import { LogixCompare } from "./logixCompare";
+import { codeChangeNotice } from "./codeChange";
+import { codeChangeIn } from "./codeChangeLogic";
 import { LogixRead } from "./logixRead";
 import { SfcEditorProvider, SfcPreview } from "./sfcPreview";
 import { registerDiagramExport } from "./diagramExport";
@@ -162,7 +164,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const logixCompare = IS_WEB ? undefined : new LogixCompare();
   if (logixCompare) context.subscriptions.push(logixCompare);
   const logixRead = IS_WEB ? undefined : new LogixRead();
-  if (logixRead) context.subscriptions.push(logixRead);
+  if (logixRead) {
+    context.subscriptions.push(logixRead);
+    const notice = codeChangeNotice(context.workspaceState, logixRead);
+    live.onDrivers = (drivers) => void notice.seen(codeChangeIn(drivers));
+  }
 
   const fbd = new FbdPreview(context, live);
   context.subscriptions.push(fbd);

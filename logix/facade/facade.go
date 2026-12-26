@@ -83,6 +83,9 @@ type Options struct {
 	// answered 500 saying the write went through and its entry was not
 	// written (TagWrittenNotJournalled).
 	TagWritten func(TagWrite) error
+	// CodeWatch, when set, watches for changes to the controller's code
+	// that were not deployed here (codewatch.go).
+	CodeWatch *CodeWatch
 }
 
 // TagWrite is one tag-value write, as Options.TagWrites and TagWritten
@@ -162,6 +165,7 @@ type Facade struct {
 	cur     *tagSet // what is served now (tagset.go)
 	rebinds int     // how many times it was replaced
 	note    string  // why the tags bound may not be the controller's
+	code    codeState
 
 	// wmu: a write holds it shared, a swap of the set exclusively.
 	wmu sync.RWMutex
@@ -172,6 +176,15 @@ type Facade struct {
 	browse        func(context.Context) (*logix.BrowseResult, error)
 	kick          chan struct{}
 	settle, retry time.Duration
+	// slow is how often what is not worth retrying is tried all the same:
+	// a browse that keeps missing the same types, a controller without
+	// change counters.
+	slow time.Duration
+	// codeEvery is how often the change counters are read.
+	codeEvery time.Duration
+	// sentLimit is how long a terminal's deploy that has not said it ended
+	// may account for a change: past it, it was killed.
+	sentLimit time.Duration
 }
 
 // emptyProgram is the runtime's program: the controller runs the logic.
@@ -206,7 +219,7 @@ func New(ctx context.Context, o Options) (*Facade, error) {
 		o.Log.Info("logix serve: the controller has no tags yet; a download from the editor brings them", "host", o.Host)
 		gen = codegen.Output{}
 	}
-	f := &Facade{opts: o, log: o.Log, ring: o.Server.AuditRing, kick: make(chan struct{}, 1), settle: 2 * time.Second, retry: 30 * time.Second,
+	f := &Facade{opts: o, log: o.Log, ring: o.Server.AuditRing, kick: make(chan struct{}, 1), settle: 2 * time.Second, retry: 30 * time.Second, slow: 10 * time.Minute, codeEvery: codeEvery, sentLimit: 15 * time.Minute,
 		browse: func(ctx context.Context) (*logix.BrowseResult, error) { return browseController(ctx, o) }}
 	if f.ring == nil {
 		f.ring = audit.NewRing(0)
@@ -282,6 +295,11 @@ func (f *Facade) Run(ctx context.Context) {
 	defer f.w.close()
 	f.current().start()
 	defer func() { f.current().stop() }()
+	if f.opts.CodeWatch != nil {
+		done := make(chan struct{})
+		go func() { defer close(done); f.watchCode(ctx) }()
+		defer func() { <-done }()
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -407,6 +425,9 @@ func (f *Facade) statusOf(set *tagSet) []server.DriverStatus {
 			s.State = "degraded"
 		}
 		s.Message = note
+	}
+	if c := f.codeState().Change; c != nil {
+		s.Extra = map[string]any{"codeChange": *c}
 	}
 	return []server.DriverStatus{s}
 }

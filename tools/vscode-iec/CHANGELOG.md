@@ -10,6 +10,14 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 - With a naut newer than 0.24.1, live values show the tags that a download or an online edit to a
   Logix controller adds, by themselves: `naut logix serve` no longer has to be restarted.
 
+### Added
+
+- When a Logix controller's logic is changed outside the project (a rung edited in Studio 5000, a
+  download from another computer), the extension says so and offers to pull it. *Pull* runs
+  **nautilus: Read Controller into Project**; *Not now* leaves that change alone for good. Nothing
+  is pulled without the click. It works while live values are connected to `naut logix serve
+  --project`, and needs a naut newer than 0.24.1.
+
 ### Fixed
 
 - The diagram viewer takes what a host sends it from `naut diagram model`: ladder and SFC diffs

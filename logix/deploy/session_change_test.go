@@ -584,3 +584,34 @@ func TestSessionFreshShortcutIsOneShot(t *testing.T) {
 		}
 	}
 }
+
+// Which moves of the counters a deploy, or some in a row, account for.
+func TestOwnStep(t *testing.T) {
+	sig := func(edits uint16, download byte) string {
+		return hex.EncodeToString([]byte{5, 0, 1, 0, 0, 0, byte(edits), byte(edits >> 8), 2, 0, 0, 0, 2, 0,
+			3, 0, 0, 0, download, 0, 0, 0, 4, 0, 0, 0, 1, 0, 0, 0, 10, 0, 0, 0, 1, 0, 0, 0})
+	}
+	for _, c := range []struct {
+		name        string
+		before, now string
+		download    bool
+		edits       int
+		want        bool
+	}{
+		{"an edit", sig(4, 1), sig(6, 1), false, 1, true},
+		{"two edits", sig(4, 1), sig(8, 1), false, 2, true},
+		{"an edit and somebody's", sig(4, 1), sig(8, 1), false, 1, false},
+		{"over the top", sig(0xfffe, 1), sig(0, 1), false, 1, true},
+		{"a download for an edit", sig(0, 1), sig(2, 2), false, 1, false},
+		{"nothing deployed", sig(4, 1), sig(4, 1), false, 0, false},
+		{"a download", sig(4, 1), sig(0, 2), true, 0, true},
+		{"a download and an edit after it", sig(4, 1), sig(2, 2), true, 1, true},
+		{"a download and somebody's edit", sig(4, 1), sig(2, 2), true, 0, false},
+		{"an edit for a download", sig(4, 1), sig(0, 1), true, 0, false},
+		{"not counters", "zz", "zz", true, 0, false},
+	} {
+		if got := OwnStep(c.before, c.now, c.download, c.edits); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}

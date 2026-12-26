@@ -245,6 +245,27 @@ In VS Code, **nautilus: Read Controller into Project** runs this pull (reads the
 controller only), shows the verdicts beside the editor and in the Problems panel, and never
 passes a flag that overwrites a file you changed.
 
+An online edit that is accepted in Studio 5000 and not assembled stops the pull: the upload
+then has the old rung and the new one side by side, and neither is the program. The pull names
+the routine and writes nothing. Assemble or cancel the edit, then pull.
+
+#### Changed in Studio 5000
+
+`naut logix serve --project` notices when the controller's logic is changed by anything but a
+deploy of the project: a rung edited online in Studio 5000, or a download from another computer.
+VS Code, with live values connected to it, then asks:
+
+> The controller's logic changed outside this project (for example in Studio 5000). Pull it
+> into the project?
+
+**Pull** runs *Read Controller into Project*, by the rules above. **Not now** leaves it, and
+that change is not asked about again; the next one is. Nothing is pulled without the click.
+An edit made in steps (accept, test, assemble) is a change at each step.
+
+Serve reads the controller's change counters every five seconds for this, one small read on a
+connection of its own, and writes nothing. What it cannot tell is in
+[the limits](/guides/logix-authoring/#what-it-does-not-do-yet).
+
 In VS Code, **nautilus: Plan Online Edit / Download** shows the plan alone, beside the
 editor: it asks which, requests only the plan, and never confirms or sends.
 
@@ -395,8 +416,8 @@ time is in Logix Designer.
 - **Tags are discovered, not configured.** The controller is browsed at
   startup and every user tag it can decode is served, except module I/O
   (`--tags` narrows it with globs such as `"Program:MainProgram.*"`).
-  After a download or an online edit from the editor it is browsed again,
-  so new tags show within a few seconds, with no restart.
+  After a download or an online edit, from the editor or from Studio 5000,
+  it is browsed again, so new tags show by themselves, with no restart.
   Controller-scope tags keep their names. A program-scope tag is served as
   `<Program>_<Tag>`, because two programs may each have a `Sts`.
 - **A name that is an IEC keyword** (`retain`, `of`, `to`) has a `_` after it

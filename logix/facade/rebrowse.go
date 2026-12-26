@@ -14,7 +14,8 @@ import (
 	"github.com/joyautomation/nautilus/eip/logix"
 )
 
-// After a deploy through serve, the facade browses the controller again. A
+// After a deploy through serve, and when the watch of the controller's code
+// (codewatch.go) sees any other, the facade browses the controller again. A
 // deploy can add a tag (a first download brings them all), take one away or
 // change its type, and what serves the tags is fixed when it is built. So
 // when they changed, a new set is built and put in the old one's place
@@ -63,6 +64,8 @@ func (f *Facade) Refresh() {
 func (f *Facade) rebind(ctx context.Context) {
 	var found *codegen.Output // what the last browse found, to be confirmed
 	wait := min(f.settle, f.retry)
+	var missed missedError // what the last browse could not read
+	misses := 0            // how many in a row could not read just that
 	for {
 		deploys, ok := f.noDeploy(ctx)
 		if !ok {
@@ -103,16 +106,43 @@ func (f *Facade) rebind(ctx context.Context) {
 			err = fmt.Errorf("%s, and they could not be bound: %w", drift, err)
 		}
 		found = nil
-		f.setNote(err.Error() + ". Serve keeps trying; if this stays, restart `naut logix serve`")
+		var m missedError
+		if errors.As(err, &m) && m == missed {
+			misses++
+		} else {
+			missed, misses = m, 1
+		}
+		tick, next := time.After(wait), "Serve keeps trying; if this stays, restart `naut logix serve`"
+		if m != "" && misses >= maxMisses {
+			// It will not read by itself: a browse of a large controller
+			// every 30 s for ever is no use to anyone.
+			if f.codeState().Watch == watching {
+				tick, next = nil, "Serve stopped trying; it looks again after a deploy or when the controller's code changes, or restart `naut logix serve`"
+			} else {
+				tick, next = time.After(f.slow), "Serve now tries only every 10 minutes and after a deploy, or restart `naut logix serve`"
+			}
+		}
+		f.setNote(err.Error() + ". " + next)
 		select {
 		case <-ctx.Done():
 			return
 		case <-f.kick: // another deploy: look now
-			wait = min(f.settle, f.retry)
-		case <-time.After(wait):
+			wait, misses = min(f.settle, f.retry), 0
+		case <-tick:
 			wait = min(2*wait, f.retry)
 		}
 	}
+}
+
+// maxMisses is how many browses in a row may miss the same program scopes or
+// types before serve stops retrying.
+const maxMisses = 5
+
+// missedError is a browse that could not read all the controller has.
+type missedError string
+
+func (e missedError) Error() string {
+	return "the controller's tags may have changed: " + string(e) + " could not be read"
 }
 
 // readTags browses the controller for the tags to bind. A browse that
@@ -126,10 +156,10 @@ func (f *Facade) readTags(ctx context.Context) (codegen.Output, error) {
 		return codegen.Output{}, fmt.Errorf("the controller's tags may have changed, and they could not be read again: %w", err)
 	}
 	if len(br.SkippedScopes) > 0 {
-		return codegen.Output{}, fmt.Errorf("the controller's tags may have changed: the tag list of %s could not be read", strings.Join(br.SkippedScopes, ", "))
+		return codegen.Output{}, missedError("the tag list of " + strings.Join(br.SkippedScopes, ", "))
 	}
 	if unread := br.UnreadTypes(); len(unread) > 0 {
-		return codegen.Output{}, fmt.Errorf("the controller's tags may have changed: the type of %s could not be read", listSome(unread))
+		return codegen.Output{}, missedError("the type of " + listSome(unread))
 	}
 	out, err := codegen.Generate(br, codegen.Options{Patterns: f.opts.Tags, Host: f.opts.Host, Slot: f.opts.Slot})
 	if errors.Is(err, codegen.ErrNoTagsMatched) {

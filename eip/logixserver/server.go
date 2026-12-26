@@ -29,6 +29,7 @@ type Server struct {
 	store          *TagStore
 	schema         *Schema
 	templates      *TemplateObject
+	counters       *countersObject
 	controllerName string
 	log            *slog.Logger
 	addr           string
@@ -73,6 +74,7 @@ func NewServer(store *TagStore, schema *Schema, controllerName, addr string, log
 		store:          store,
 		schema:         schema,
 		templates:      NewTemplateObject(schema),
+		counters:       &countersObject{},
 		controllerName: controllerName,
 		log:            log,
 		addr:           addr,
@@ -87,6 +89,7 @@ func (s *Server) build() *cip.Server {
 		srv.Dispatcher.Register(cip.ClassIdentity, NewIdentityObject())
 		srv.Dispatcher.Register(cip.ClassProgramName, NewProgramNameObject(s.controllerName))
 		srv.Dispatcher.Register(cip.ClassTemplate, s.templates)
+		srv.Dispatcher.Register(classChangeCounters, s.counters)
 		srv.ListIdentityPayload = func(local net.IP, port uint16) []byte {
 			return ListIdentityPayload(local, port)
 		}

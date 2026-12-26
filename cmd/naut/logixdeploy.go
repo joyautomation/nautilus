@@ -569,6 +569,9 @@ func runLogixDeploy(args []string) (code int) {
 		// right before the send.
 		opts.BeforeDownload, opts.BeforeEdit = guard.before(opts.BeforeDownload), guard.before(opts.BeforeEdit)
 	}
+	// Last of all: a serve of this project must know the change for ours.
+	sent := &sentMark{CommPath: p.target.CommPath, Download: *download}
+	opts.BeforeDownload, opts.BeforeEdit = sent.before(dir, opts.BeforeDownload), sent.before(dir, opts.BeforeEdit)
 	// A recorded project's download refuses the missing token itself,
 	// before its upload.
 	noPlan := byFlags && *planToken == "" && !recordedDownload
@@ -663,6 +666,7 @@ func runLogixDeploy(args []string) (code int) {
 	default:
 		rep, err = deploy.Run(rec.withRef(ctx), p.source, opts)
 	}
+	sent.end(rep, err)
 	rec.deployOutcome(rep, err)
 	erec.editOutcome(rep, err)
 	for _, w := range rep.Warnings {

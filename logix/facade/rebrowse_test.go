@@ -37,6 +37,8 @@ type rig struct {
 	srv     *logixserver.Server
 	store   *logixserver.TagStore // what it held at the start
 	browses atomic.Int32          // browses since New
+
+	counters logixserver.Counters // what the emulator's change counters say
 }
 
 // surface compiles s into what the emulator serves, with spec()'s values.
@@ -71,13 +73,15 @@ func startRig(t *testing.T, s *logixserver.TagSurfaceSpec, plane *ProgramPlane, 
 	port, _ := strconv.Atoi(ps)
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { _ = r.srv.Run(ctx) }()
+	r.counters = logixserver.Counters{Second: 2, Download: 100, Fourth: 1, Tenth: 1}
+	r.srv.SetCounters(r.counters)
 	f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, TagWrites: allowWrites, Poll: 20 * time.Millisecond, Program: plane})
 	if err != nil {
 		cancel()
 		t.Fatal(err)
 	}
 	r.f = f
-	f.settle, f.retry = 20*time.Millisecond, 50*time.Millisecond
+	f.settle, f.retry, f.codeEvery = 20*time.Millisecond, 50*time.Millisecond, 20*time.Millisecond
 	browse := f.browse
 	f.browse = func(ctx context.Context) (*logix.BrowseResult, error) { r.browses.Add(1); return browse(ctx) }
 	if before != nil {

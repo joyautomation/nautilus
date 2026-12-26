@@ -2407,10 +2407,18 @@ one of several before the plan and before the push.
   uploaded about half a minute before the controller stops. There is no
   warm download: it still stops the controller. An online edit keeps every
   value and does not stop anything, but cannot add tags.
-- **Serve follows the deploys it sends, and no others.** After a download
-  or an online edit from the editor, `naut logix serve` reads the
-  controller's tags again and shows the new ones by itself. For a tag that
-  Logix Designer or `naut logix deploy` in a terminal added, restart serve.
+- **Serve notices changes by the controller's change counters.** It reads
+  them every five seconds. After any download or online edit, from the
+  editor, a terminal or Logix Designer, it reads the controller's tags
+  again and shows the new ones by itself, and VS Code
+  [offers to pull](/guides/logix/#changed-in-studio-5000) what the project did
+  not deploy. A changed tag value, a timer preset too, is no change of
+  logic and moves no counter. A `naut logix deploy` in a terminal is known
+  as the project's own only when it runs as the same user on the same
+  computer as serve; from elsewhere the offer comes too, and the pull then
+  finds nothing to take. A controller that does not answer for the counters
+  is served without this: the gateway page says so, and a tag Logix
+  Designer added needs a restart of serve.
 - **Import is not complete.** A rung with no nautilus form stays a
   comment and is reported; a CIP Generic `MSG` that a rung
   sends, and the byte-buffer copies that feed it, stay refused.

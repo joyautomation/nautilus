@@ -1,0 +1,110 @@
+import { test } from "node:test";
+import * as assert from "node:assert/strict";
+import { codeChangeIn, CodeChangeNotice, Deps, logixController, NOT_NOW, PULL } from "./codeChangeLogic";
+
+const drivers = (id: string, controller = "Line1") => [{ kind: "logix", extra: { codeChange: { id, atMs: 1, controller } } }];
+
+test("codeChangeIn reads the driver block, and takes nothing for a change that is none", () => {
+  assert.deepEqual(codeChangeIn([{ kind: "mqtt" }, null, ...drivers("a")]), { id: "a", controller: "Line1" });
+  for (const none of [undefined, {}, [], [{ kind: "logix" }], drivers(""), drivers("a", ""), [{ extra: { codeChange: { id: 3 } } }]]) {
+    assert.equal(codeChangeIn(none), undefined);
+  }
+});
+
+test("logixController reads target.logix.controller in block and flow form", () => {
+  for (const [yaml, want] of [
+    ["name: x\ntarget:\n  logix:\n    host: 192.0.2.1\n    # controller: Old\n\n    controller: Line1 # here\nother:\n  controller: No\n", "Line1"],
+    ["target: { logix: { host: h, controller: Line1 } }\n", "Line1"],
+    ['target:\r\n  logix:\r\n    controller: "Line1"\r\n', "Line1"],
+    ["target:\n  logix:\n    host: h\nother:\n  controller: No\n", undefined],
+    ["controller: No\n", undefined],
+  ] as const) {
+    assert.equal(logixController(yaml), want, yaml);
+  }
+});
+
+function rig(state = new Map<string, string>(), projects = ["/p"]) {
+  const log: string[] = [];
+  let answer: (a: string | undefined) => void = () => undefined;
+  const deps: Deps = {
+    projects: async () => (log.push("projects"), projects),
+    ask: () => (log.push("ask"), new Promise((r) => (answer = r))),
+    pull: async (p) => void log.push("pull " + p.join()),
+    answered: (c) => state.get(c),
+    remember: (c, id) => void state.set(c, id),
+  };
+  const n = new CodeChangeNotice(deps);
+  const tick = () => new Promise((r) => setImmediate(r));
+  return {
+    n,
+    state,
+    asks: () => log.filter((l) => l === "ask").length,
+    looks: () => log.filter((l) => l === "projects").length,
+    pulls: () => log.filter((l) => l.startsWith("pull")),
+    see: async (id: string) => (void n.seen(codeChangeIn(drivers(id))), await tick()),
+    answer: async (a: string | undefined) => (answer(a), await tick()),
+  };
+}
+
+test("one question a change, and a pull only on the click", async () => {
+  const r = rig();
+  await r.see("a");
+  await r.see("a");
+  assert.equal(r.asks(), 1);
+  assert.deepEqual(r.pulls(), []);
+  await r.answer(PULL);
+  assert.deepEqual(r.pulls(), ["pull /p"]);
+  await r.see("a");
+  assert.equal(r.asks(), 1);
+  await r.see("b");
+  assert.equal(r.asks(), 2);
+});
+
+test("a dismissed change stays dismissed, over a reload too; the next one asks", async () => {
+  for (const no of [NOT_NOW, undefined]) {
+    const r = rig();
+    await r.see("a");
+    await r.answer(no);
+    assert.deepEqual(r.pulls(), []);
+    const again = rig(r.state);
+    await again.see("a");
+    assert.equal(again.asks(), 0);
+    await again.see("b");
+    assert.equal(again.asks(), 1);
+  }
+});
+
+test("a question not answered comes back after a reload", async () => {
+  const r = rig();
+  await r.see("a");
+  const again = rig(r.state);
+  await again.see("a");
+  assert.equal(again.asks(), 1);
+});
+
+test("a change that comes while the question stands is answered with it", async () => {
+  const r = rig();
+  await r.see("a");
+  await r.see("b");
+  assert.equal(r.asks(), 1);
+  await r.answer(PULL);
+  await r.see("b");
+  assert.equal(r.asks(), 1);
+  assert.equal(r.pulls().length, 1);
+});
+
+test("a pull by the command answers it; a controller with no project here is not asked about", async () => {
+  const r = rig();
+  await r.see("a");
+  await r.answer(NOT_NOW);
+  r.state.clear();
+  r.n.pulled("LINE1");
+  await r.see("a");
+  assert.equal(r.asks(), 1);
+
+  const none = rig(undefined, []);
+  await none.see("a");
+  await none.see("a");
+  assert.equal(none.asks(), 0);
+  assert.equal(none.looks(), 1);
+});

@@ -221,6 +221,11 @@ func runLogixServe(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// Code changed from elsewhere, a terminal's deploy of the project apart.
+	watch := &facade.CodeWatch{}
+	if *projectDir != "" {
+		watch.Sent = func() []facade.SentDeploy { return sentDeploys(*projectDir, *commPath) }
+	}
 	tagGate, tagWritten := serveTagHooks(*projectDir, *host, *slot, *port, os.Stderr)
 	fmt.Fprintf(os.Stderr, "browsing %s (slot %d)...\n", *host, *slot)
 	bctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
@@ -239,6 +244,7 @@ func runLogixServe(args []string) int {
 		// is journalled at its audit.path (#1894).
 		TagWrites:  tagGate,
 		TagWritten: tagWritten,
+		CodeWatch:  watch,
 	})
 	cancel()
 	if err != nil {
