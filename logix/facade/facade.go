@@ -441,13 +441,14 @@ func (f *Facade) statusOf(set *tagSet) []server.DriverStatus {
 	if c := f.codeState().Change; c != nil {
 		s.Extra = map[string]any{"codeChange": *c}
 	}
-	if c := f.presetChange(); c != nil {
+	pc, agree := f.presetState()
+	if c := pc; c != nil {
 		if s.Extra == nil {
 			s.Extra = map[string]any{}
 		}
 		s.Extra["presetChange"] = *c
 	}
-	if p := f.opts.Program; p != nil && p.Controller != "" && f.presetsAgreed() {
+	if p := f.opts.Program; p != nil && p.Controller != "" && agree {
 		if s.Extra == nil {
 			s.Extra = map[string]any{}
 		}

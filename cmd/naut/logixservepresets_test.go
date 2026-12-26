@@ -168,6 +168,72 @@ func TestLogixPullOfATuneRecordsThePreset(t *testing.T) {
 	}
 }
 
+// withMixTask is a built Fill upload with a second program, Mix, in its
+// own periodic task: an import of it records no programs and has more than
+// one task.
+func withMixTask(t *testing.T, doc string) string {
+	t.Helper()
+	mix := `<Program Name="Mix" TestEdits="false" MainRoutineName="MainRoutine" Disabled="false" UseAsFolder="false">
+<Tags/>
+<Routines>
+<Routine Name="MainRoutine" Type="RLL">
+<RLLContent>
+<Rung Number="0" Type="N">
+<Text>
+<![CDATA[NOP();]]>
+</Text>
+</Rung>
+</RLLContent>
+</Routine>
+</Routines>
+</Program>
+</Programs>`
+	task := `</Task>
+<Task Name="MixTask" Type="PERIODIC" Rate="100" Priority="9" Watchdog="500" DisableUpdateOutputs="false" InhibitTask="false">
+<ScheduledPrograms>
+<ScheduledProgram Name="Mix"/>
+</ScheduledPrograms>
+</Task>
+</Tasks>`
+	out := strings.Replace(strings.Replace(doc, "</Programs>", mix, 1), "</Task>\n</Tasks>", task, 1)
+	if strings.Count(out, "<Task ") != 2 || strings.Count(out, "<Program ") != 2 {
+		t.Fatal("the build has no place for a second program and task")
+	}
+	return out
+}
+
+// A project whose programs run in two tasks records no programs, and a
+// pull cannot make it a base: a pull that takes a file says nothing about
+// logix-base.json and writes none (re-check of #2182).
+func TestLogixPullOfTwoTasksWritesNoBase(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	was := withMixTask(t, builtTimerFill(t, timerFillSrc))
+	dir := filepath.Join(t.TempDir(), "line")
+	if p, code := pullFrom(t, dir, was); code != 0 {
+		t.Fatalf("fresh pull: exit %d %+v", code, p)
+	}
+	if recordsPrograms(dir) {
+		t.Fatal("the import records its programs: not the shape this is about")
+	}
+	p, code := pullFrom(t, dir, tuned(t, was))
+	taken := false
+	for _, it := range p.Items {
+		taken = taken || it.Verdict == "TAKEN"
+	}
+	if code != 0 || !taken {
+		t.Fatalf("pull of the tune: exit %d, nothing taken: %+v", code, p)
+	}
+	if len(p.Warnings) != 0 {
+		t.Errorf("warnings: %q", p.Warnings)
+	}
+	if slices.Contains(p.Written, deploy.BaseName) {
+		t.Errorf("says it wrote %s: %v", deploy.BaseName, p.Written)
+	}
+	if _, err := os.Stat(filepath.Join(dir, deploy.BaseName)); !os.IsNotExist(err) {
+		t.Errorf("%s: %v, want none", deploy.BaseName, err)
+	}
+}
+
 // A project that records its Logix programs, with ladder, ST and more
 // routines in one program: its ladder timer's preset is watched.
 func TestServePresetsOfARecordedProject(t *testing.T) {

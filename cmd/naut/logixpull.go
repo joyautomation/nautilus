@@ -496,13 +496,16 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 	// Instructions, so those need nothing more than the files. A project of
 	// one routine records none: its base holds presets only, and a pull that
 	// takes its routine is a base's first, as a verified deploy's is: the
-	// pull saw what the controller holds (review of #2182).
+	// pull saw what the controller holds (review of #2182). A project with
+	// no base that the pull cannot make one of (its programs run in more
+	// than one task) is told nothing: there is no base to update.
 	if b, err := deploy.ReadBase(dir); err == nil && len(take) > 0 && !recordsPrograms(dir) {
-		if b == nil {
+		had := b != nil
+		if !had {
 			b = deploy.NewBase()
 		}
 		wrote, perr := pullPresets(dir, b, uf, take)
-		if perr != nil {
+		if perr != nil && had {
 			// The next edit of a preset is then refused, never sent.
 			rep.Warnings = append(rep.Warnings, fmt.Sprintf("%s is not updated with the presets pulled: %v", deploy.BaseName, perr))
 		}

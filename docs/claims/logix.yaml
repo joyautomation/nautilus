@@ -546,6 +546,7 @@ claims:
       - go ./cmd/naut TestServePresetsOfARecordedProject
       - go ./cmd/naut TestLogixPullSaysThePresetsItTakes
       - go ./cmd/naut TestLogixPullOfATuneRecordsThePreset
+      - go ./cmd/naut TestLogixPullOfTwoTasksWritesNoBase
     partial: true
     note: >-
       Against the in-process emulator; the item and the question are in the

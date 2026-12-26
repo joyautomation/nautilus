@@ -71,19 +71,28 @@ func (f *Facade) setPresetChange(c *PresetChange) {
 	f.presets = c
 }
 
-// presetsAgreed says the last compare found no preset that differs. Before
-// the first compare (serve just started, the driver not primed) it is
-// false: nothing is known, so a Not now in the editor stands.
-func (f *Facade) presetsAgreed() bool {
+// presetState is the change told and whether the last compare found no
+// preset that differs, read together. Before the first compare (serve just
+// started, the driver not primed) agree is false: nothing is known, so a Not
+// now in the editor stands.
+func (f *Facade) presetState() (c *PresetChange, agree bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.presetsAgree
+	return f.presets, f.presetsAgree
 }
 
 func (f *Facade) setPresetsAgree(agree bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.presetsAgree = agree
+}
+
+// presetsAgreeNow says the two sides agree: the change goes with it, under
+// one lock, so no status carries both.
+func (f *Facade) presetsAgreeNow() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.presets, f.presetsAgree = nil, true
 }
 
 // watchPresets compares the presets until ctx ends.
@@ -204,12 +213,12 @@ func presetPath(p Preset) string {
 
 // judge takes one compare's differences.
 func (w *presetWatcher) judge(diffs []PresetDiff) {
-	w.f.setPresetsAgree(len(diffs) == 0)
 	if len(diffs) == 0 {
 		w.pending = ""
-		w.f.setPresetChange(nil)
+		w.f.presetsAgreeNow()
 		return
 	}
+	w.f.setPresetsAgree(false)
 	id := presetID(diffs)
 	if c := w.f.presetChange(); c != nil && c.ID == id {
 		w.pending = ""
