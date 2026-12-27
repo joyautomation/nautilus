@@ -27,6 +27,10 @@ finds the two sides agree again (then the same values set later show again). It 
 
 ### Fixed
 
+- After a change made in Studio 5000 is pulled into the project, the status bar no longer says
+  "program differs": `naut logix serve` now takes the pulled file as what the controller runs (also
+  after a deploy from a terminal). Between such a change and its pull the status bar says
+  "changed outside, not pulled", and a click pulls it. Needs a naut newer than 0.24.1.
 - The diagram viewer takes what a host sends it from `naut diagram model`: ladder and SFC diffs
   match rungs and transitions by `key`, and a read-only SFC shows no edit toolbar. The extension's
   own diffs use `naut ld graph` and `naut sfc graph`, which carry no keys, and match as before

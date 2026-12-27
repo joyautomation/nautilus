@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -700,9 +701,14 @@ func (d *deployRecord) noteHeld(rep *deploy.Report) (changed int, left []string,
 		return 0, nil, errors.New("a file of the project was saved while the deploy was being recorded")
 	}
 	if after, _ := json.Marshal(rec); bytes.Equal(before, after) {
+		markRead(d.dir, time.Now())
 		return 0, left, nil
 	}
-	return 1, left, rec.save(d.dir)
+	if err := rec.save(d.dir); err != nil {
+		return 1, left, err
+	}
+	markRead(d.dir, time.Now())
+	return 1, left, nil
 }
 
 // shapeOf is the shape rec has of a file. An import's or a pull's record has

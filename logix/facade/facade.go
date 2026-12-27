@@ -251,6 +251,12 @@ func New(ctx context.Context, o Options) (*Facade, error) {
 		f.prog = &programPlane{cfg: *o.Program, source: o.Program.Source, auth: func(r *http.Request, perm string) (int, string) { return f.current().srv.Authorize(r, perm, "") }}
 		f.prog.principal = func(r *http.Request) string { return f.current().srv.PrincipalOf(r) }
 		f.prog.deployed = f.deployed
+		f.prog.outside = func() time.Time {
+			if c := f.codeState().Change; c != nil {
+				return time.UnixMilli(c.AtMs)
+			}
+			return time.Time{}
+		}
 		if o.Program.Recorded != nil {
 			if f.prog.rec, err = newRecordedState(o.Program.Recorded); err != nil {
 				return nil, err

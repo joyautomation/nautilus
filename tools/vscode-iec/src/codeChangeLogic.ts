@@ -100,3 +100,17 @@ export class CodeChangeNotice {
     };
   }
 }
+
+/** The sync status while the controller runs logic changed outside the
+ * project that is not pulled yet: GET /api/program says changedOutside, and
+ * its source (what the live view draws) is from before the change. Undefined
+ * when it does not say so. */
+export function changedOutsideStatus(info: { changedOutside?: unknown }): { text: string; tooltip: string } | undefined {
+  if (info.changedOutside !== true) return undefined;
+  return {
+    text: "$(repo-pull) nautilus: changed outside, not pulled",
+    tooltip:
+      "The controller's logic was changed outside this project (for example in Studio 5000) and is not pulled yet: " +
+      "the live view shows the rungs from before that change. Click to pull it into the project.",
+  };
+}

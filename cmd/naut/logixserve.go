@@ -410,6 +410,7 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 	}
 	return &facade.ProgramPlane{
 		Source:     p.source,
+		Agreed:     serveAgreed(dir, p.program, p.target.Controller),
 		Controller: p.target.Controller,
 		CommPath:   p.target.CommPath,
 		Language:   p.target.Language,
