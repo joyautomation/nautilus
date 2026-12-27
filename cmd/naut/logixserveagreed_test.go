@@ -11,17 +11,21 @@ import (
 	"github.com/joyautomation/nautilus/logix/logixd"
 )
 
-// writePulled writes a logix-pulled.json for Fill.ld into dir.
+// writePulled writes a logix-pulled.json for Fill.ld into dir, and when read
+// is not zero, the mark of a pull that read the controller then.
 func writePulled(t *testing.T, dir, controller string, read time.Time, files, proj map[string]string) {
 	t.Helper()
 	rec := newPullRecord(controller)
-	rec.Files, rec.Project, rec.Read = files, proj, read
+	rec.Files, rec.Project = files, proj
 	b, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, pullRecordName), b, 0o644); err != nil {
 		t.Fatal(err)
+	}
+	if !read.IsZero() {
+		markRead(dir, read)
 	}
 }
 
@@ -62,9 +66,9 @@ func TestServeAgreedReadsThePullRecord(t *testing.T) {
 		t.Fatalf("after a pull: ok %v at %v src %q", ok, at, src)
 	}
 
-	writePulled(t, dir, "Line", time.Time{}, map[string]string{"Fill.ld": sumOf([]byte(pulled))}, nil)
+	writePulled(t, dir, "Line", time.Time{}, map[string]string{"Fill.ld": sumOf([]byte(pulled))}, map[string]string{"Fill.ld": sumOf([]byte(pulled))})
 	if _, _, ok := plane(); ok {
-		t.Error("ok on a record that says no time it was read (an import from a file)")
+		t.Error("ok on a record no pull or deploy marked (an import from a file, a git checkout)")
 	}
 
 	writePulled(t, dir, "Line", read, map[string]string{"Fill.ld": "0"}, map[string]string{"Fill.ld": sumOf([]byte(pulled))})
@@ -115,26 +119,25 @@ func TestServeAgreedFollowsATerminalDeploy(t *testing.T) {
 		t.Fatalf("after the terminal's online edit: ok %v, at %v, src %q", ok, first, src)
 	}
 
-	// git checkout of the file and its record, as after a later deploy:
-	// both are new on disk, but the record says when the controller was
-	// read, so serve's view does not take them for newer (review of #2184).
+	// A later pull or deploy, then a git checkout of the file and its
+	// record: both are new on disk, but no mark is for that record, so
+	// serve's view does not take it for newer (review of #2184).
 	recFile := filepath.Join(dir, pullRecordName)
 	kept, err := os.ReadFile(recFile)
 	if err != nil {
 		t.Fatal(err)
 	}
+	writePulled(t, dir, "Line", first.Add(time.Minute), map[string]string{"Fill.ld": "later"}, nil)
 	if err := os.WriteFile(recFile, kept, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := os.Stat(recFile); !st.ModTime().After(first) {
-		t.Fatalf("the restored record is not new on disk: %v", st.ModTime())
-	}
-	if _, at, ok := agreed(); !ok || !at.Equal(first) {
-		t.Errorf("the restored record: ok %v at %v, want the edit's own %v", ok, at, first)
+	if _, _, ok := agreed(); ok {
+		t.Error("ok on a record git restored")
 	}
 }
 
-// A pull records when it read the controller: from before its upload on.
+// A pull marks when it read the controller, from before its upload on, also
+// when it changes nothing in the project.
 func TestLogixPullRecordsWhenItRead(t *testing.T) {
 	t.Setenv("NAUTILUS_LOGIXD_URL", "")
 	was := builtTimerFill(t, timerFillSrc)
@@ -143,15 +146,26 @@ func TestLogixPullRecordsWhenItRead(t *testing.T) {
 	if p, code := pullFrom(t, dir, was); code != 0 {
 		t.Fatalf("fresh pull: exit %d %+v", code, p)
 	}
-	fresh, err := readPullRecord(dir)
-	if err != nil || fresh == nil || fresh.Read.Before(before) || fresh.Read.After(time.Now()) {
-		t.Fatalf("fresh pull: record %+v, %v", fresh, err)
+	readOf := func() time.Time {
+		raw, err := os.ReadFile(filepath.Join(dir, pullRecordName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		at, ok := readAt(dir, raw)
+		if !ok {
+			t.Fatal("no mark for the pull's record")
+		}
+		return at
 	}
+	fresh := readOf()
+	if fresh.Before(before) || fresh.After(time.Now()) {
+		t.Fatalf("fresh pull: read at %v, began %v", fresh, before)
+	}
+	tree := treeOf(t, dir)
 	if p, code := pullFrom(t, dir, was); code != 0 {
 		t.Fatalf("second pull: exit %d %+v", code, p)
 	}
-	again, err := readPullRecord(dir)
-	if err != nil || again == nil || !again.Read.After(fresh.Read) {
-		t.Fatalf("a pull that changed nothing: read %v, first %v (%v)", again.Read, fresh.Read, err)
+	if again := readOf(); !again.After(fresh) || !pullSameTree(tree, treeOf(t, dir)) {
+		t.Fatalf("a pull that changed nothing: read at %v, first %v; the project the same: %v", again, fresh, pullSameTree(tree, treeOf(t, dir)))
 	}
 }

@@ -12,7 +12,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/internal/stproject"
@@ -411,7 +410,7 @@ func runLogixImportProject(f *l5x.File, dir string, opts importer.Options, verbo
 		}
 		fmt.Println("wrote", filepath.Join(dir, filepath.FromSlash(name)))
 	}
-	if err := writePullRecord(dir, f.Controller.Name, p.Files, time.Time{}); err != nil {
+	if err := writePullRecord(dir, f.Controller.Name, p.Files); err != nil {
 		fmt.Fprintf(os.Stderr, "naut logix import: warning: %s is not written, so a later pull cannot tell who changed a file: %v\n", pullRecordName, err)
 	}
 	if p.Files[importer.DefinitionsFile] == nil {

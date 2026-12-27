@@ -46,7 +46,7 @@ type pullItem struct {
 // pullReport is the one JSON object `naut logix pull --json` prints.
 type pullReport struct {
 	// read is when the upload began: what the controller held then is what
-	// the pull takes (pullRecord.Read).
+	// the pull takes (markRead).
 	read       time.Time
 	Schema     int             `json:"schema"`
 	OK         bool            `json:"ok"`
@@ -271,9 +271,10 @@ func pullWriteFresh(rep *pullReport, dir string, p *importer.Project, uf *l5x.Fi
 		}
 		rep.Written = append(rep.Written, deploy.BaseName)
 	}
-	if err := writePullRecord(dir, uf.Controller.Name, p.Files, rep.read); err != nil {
+	if err := writePullRecord(dir, uf.Controller.Name, p.Files); err != nil {
 		return 1, err
 	}
+	markRead(dir, rep.read)
 	rep.Written = append(rep.Written, pullRecordName)
 	return 0, nil
 }
@@ -537,10 +538,10 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 		}
 		rep.Written = append(rep.Written, deploy.BaseName)
 	}
-	next.Read = rep.read
 	if err := next.save(dir); err != nil {
 		return 1, err
 	}
+	markRead(dir, rep.read)
 	rep.Written = append(rep.Written, pullRecordName)
 	return 0, nil
 }

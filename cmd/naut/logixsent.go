@@ -44,6 +44,12 @@ var sentRoot = os.UserCacheDir
 
 // sentDir is where the marks of the project in dir are.
 func sentDir(dir string) (string, error) {
+	return projectCache(dir, "logix-sent")
+}
+
+// projectCache is the directory of kind for the project in dir, in the
+// user's cache directory: this user's, on this machine, never in git.
+func projectCache(dir, kind string) (string, error) {
 	cache, err := sentRoot()
 	if err != nil {
 		return "", err
@@ -56,7 +62,7 @@ func sentDir(dir string) (string, error) {
 		abs = real
 	}
 	sum := sha256.Sum256([]byte(abs))
-	return filepath.Join(cache, "nautilus", "logix-sent", hex.EncodeToString(sum[:8])), nil
+	return filepath.Join(cache, "nautilus", kind, hex.EncodeToString(sum[:8])), nil
 }
 
 // markBefore wraps a deploy's hook, called right before it sends: the mark is

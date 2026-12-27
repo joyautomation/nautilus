@@ -53,12 +53,6 @@ type pullRecord struct {
 	// Asides are, by file, the tags of its program that one side alone had
 	// when the two agreed: said at every pull for as long as they hold.
 	Asides map[string][]string `json:"asides,omitempty"`
-	// Read is when the controller's side was read for what this record says:
-	// a pull's upload, a deploy's verified read-back. Zero for an import
-	// from a file, which says nothing of when. Serve's program view takes a
-	// file on a record newer than what it knows, by this time and not by the
-	// file's, which a git checkout makes new.
-	Read time.Time `json:"read,omitzero"`
 }
 
 // noProjectFile is pullRecord.Project's value for a file the project does
@@ -144,9 +138,8 @@ func (r *pullRecord) settledAs(old *pullRecord, name string) {
 
 // writePullRecord notes the controller's side of the project's files, those
 // an import just made (manifest excluded: it is the user's).
-func writePullRecord(dir, controller string, files map[string][]byte, read time.Time) error {
+func writePullRecord(dir, controller string, files map[string][]byte) error {
 	r := newPullRecord(controller)
-	r.Read = read
 	for name, b := range files {
 		if name != project.ManifestName {
 			r.Files[name] = sumOf(b)
@@ -708,10 +701,14 @@ func (d *deployRecord) noteHeld(rep *deploy.Report) (changed int, left []string,
 		return 0, nil, errors.New("a file of the project was saved while the deploy was being recorded")
 	}
 	if after, _ := json.Marshal(rec); bytes.Equal(before, after) {
+		markRead(d.dir, time.Now())
 		return 0, left, nil
 	}
-	rec.Read = time.Now()
-	return 1, left, rec.save(d.dir)
+	if err := rec.save(d.dir); err != nil {
+		return 1, left, err
+	}
+	markRead(d.dir, time.Now())
+	return 1, left, nil
 }
 
 // shapeOf is the shape rec has of a file. An import's or a pull's record has
