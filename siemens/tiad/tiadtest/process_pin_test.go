@@ -321,3 +321,55 @@ func TestOnlineInTIAsWindowKeepsThePinnedTrust(t *testing.T) {
 		t.Errorf("the log lacks %q", want)
 	}
 }
+
+// TestOnlineInTIAsWindowPinWhileHeld (#2185 review B1): naut siemens
+// show reuses a session held online, so a pin can come while the project
+// is online already. TIA asks nothing then: a pin other than the kept
+// trust is refused, still one connection; a pin with no kept trust goes
+// on, audited as not compared.
+func TestOnlineInTIAsWindowPinWhileHeld(t *testing.T) {
+	p, s := onlineReady(t)
+	p.SetScript(t, tiadtest.Script{OnlineCertificate: []string{pinnedCert}})
+	if _, err := s.Online(ctx, tiad.OnlineRequest{Online: true, Secrets: tiadtest.BenchLogin, TrustCertificate: pinnedCert}); err != nil {
+		t.Fatalf("the pinned go-online: %v", err)
+	}
+	_, err := s.Online(ctx, tiad.OnlineRequest{Online: true, Secrets: tiadtest.BenchLogin, TrustCertificate: otherCert})
+	if tiad.Kind(err) != tiad.KindBadRequest || !strings.Contains(err.Error(), "already trusts the certificate SHA-256 "+pinnedCert) {
+		t.Fatalf("another pin while held: %v", err)
+	}
+	if got := p.OnlineEvents(t); len(got) != 1 {
+		t.Fatalf("online events: %v, want one", got)
+	}
+
+	p2, s2 := onlineReady(t)
+	if _, err := s2.Online(ctx, tiad.OnlineRequest{Online: true, Secrets: tiadtest.BenchLogin}); err != nil {
+		t.Fatalf("online with no pin, no question: %v", err)
+	}
+	if r, err := s2.Online(ctx, tiad.OnlineRequest{Online: true, Secrets: tiadtest.BenchLogin, TrustCertificate: pinnedCert}); err != nil || r.State != "Online" {
+		t.Fatalf("a pin while held: %+v %v", r, err)
+	}
+	want := `audit online-tls call=online address="192.0.2.10" pin="` + pinnedCert + `" answer=not-compared why="pin not compared: TIA asked no certificate question; tiad trusted no pinned certificate for this address in this TIA instance`
+	if log := p2.Log(); !strings.Contains(log, want) {
+		t.Errorf("the log lacks %q", want)
+	}
+}
+
+// TestOnlineInTIAsWindowFailedAfterTheTrust (#2185 review B2): TIA keeps
+// a trust it gave even when going online then fails, so tiad records it
+// either way, and a later go-online pinning another certificate is
+// refused.
+func TestOnlineInTIAsWindowFailedAfterTheTrust(t *testing.T) {
+	p, s := onlineReady(t)
+	p.SetScript(t, tiadtest.Script{OnlineCertificate: []string{pinnedCert}, HoldOnlineFails: "Online connection failed."})
+	if _, err := s.Online(ctx, tiad.OnlineRequest{Online: true, Secrets: tiadtest.BenchLogin, TrustCertificate: pinnedCert}); err == nil || !strings.Contains(err.Error(), "Online connection failed.") {
+		t.Fatalf("a go-online that fails after the trust: %v", err)
+	}
+	p.SetScript(t, tiadtest.Script{OnlineCertificate: []string{pinnedCert}})
+	_, err := s.Online(ctx, tiad.OnlineRequest{Online: true, Secrets: tiadtest.BenchLogin, TrustCertificate: otherCert})
+	if tiad.Kind(err) != tiad.KindBadRequest || !strings.Contains(err.Error(), "already trusts the certificate SHA-256 "+pinnedCert) {
+		t.Fatalf("another pin after a failed pinned go-online: %v", err)
+	}
+	if got := p.OnlineEvents(t); len(got) != 0 {
+		t.Fatalf("online events: %v, want none", got)
+	}
+}

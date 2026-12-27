@@ -289,6 +289,9 @@ namespace Tiad.Fake
         // downloadThrows makes the download fail with an exception that is
         // not TIA's, before it asks anything: an internal error.
         string downloadThrows = "";
+        // holdOnlineFails makes a held online fail as TIA does after its
+        // questions were answered (TIA keeps a trust it gave).
+        string holdOnlineFails = "";
         string tiaDies = "";
         bool noDryRun;
         // archiveSame makes every archive the same bytes, so two deploys
@@ -696,6 +699,17 @@ namespace Tiad.Fake
             }
         }
 
+        public string HoldOnlineFails
+        {
+            get
+            {
+                lock (mu)
+                {
+                    return holdOnlineFails;
+                }
+            }
+        }
+
         public string FailInDoubt
         {
             get
@@ -988,6 +1002,7 @@ namespace Tiad.Fake
             string after = r.Str("failAfterDecide");
             string inDoubt = r.Str("failInDoubt");
             string throws = r.Str("downloadThrows");
+            string holdFails = r.Str("holdOnlineFails");
             string dies = r.Str("tiaDies");
             if (dies != "" && dies != "preparing" && dies != "downloading") throw new TiadException(400, Kinds.BadRequest, "tiaDies is preparing or downloading");
             bool noDry = r.Bool("noDryRun");
@@ -1070,6 +1085,7 @@ namespace Tiad.Fake
                 failAfterDecide = after;
                 failInDoubt = inDoubt;
                 downloadThrows = throws;
+                holdOnlineFails = holdFails;
                 tiaDies = dies;
                 noDryRun = noDry;
                 archiveSame = same;
@@ -2504,6 +2520,7 @@ namespace Tiad.Fake
             // TIA's go-online TLS question, as for a download or a compare
             // (#2177): answered by the operation's pinned certificate.
             AskOnlineTls(address, use);
+            if (script.HoldOnlineFails != "") throw new TiaException(script.HoldOnlineFails);
             p.HeldOnline = address;
             script.OnlineEvent("online " + address);
             return "Online";

@@ -178,6 +178,7 @@ func TestSiemensShowOnlineTrustsThePinnedCertificate(t *testing.T) {
 		want string
 	}{
 		{[]string{"--trust-certificate", pin, "naut_main"}, "--trust-certificate goes with --online"},
+		{[]string{"--close", "--online", "--trust-certificate", pin}, "--trust-certificate goes with --online, not --close"},
 		{[]string{"--online", "--trust-certificate", "sha256:" + pin, "naut_main"}, "is not a certificate's SHA-256"},
 		{[]string{"--online", "--trust-certificate", pin[:63], "naut_main"}, "is not a certificate's SHA-256"},
 	} {

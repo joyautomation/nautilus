@@ -78,6 +78,10 @@ type Script struct {
 	// is not TIA's, before it asks anything: an internal error of tiad's.
 	// With TiaDies set too, TIA is gone when it throws.
 	DownloadThrows string `json:"downloadThrows,omitempty"`
+	// HoldOnlineFails makes a held online (TIA's window) fail with this
+	// message after TIA's questions were answered: a trust TIA gave stays
+	// in its instance.
+	HoldOnlineFails string `json:"holdOnlineFails,omitempty"`
 	// TiaDies makes TIA die inside a download, as it did in #789 stage
 	// 2, taking its objects with it so that detaching tiad's handlers
 	// fails too: "preparing" before TIA's download call, "downloading"

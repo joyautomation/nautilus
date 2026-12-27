@@ -79,15 +79,22 @@ namespace Tiad
                 CheckDevicePin(s, address, "online", att);
                 string state = OnSession(s, delegate(ITia t)
                 {
-                    if (s.HeldOnline == address) return "Online";
+                    // A pin other than the certificate this instance already
+                    // trusts for the CPU could not be compared (#2177),
+                    // held already or not.
+                    string kept = pinnedTrusts.Refusal(t, address, pin);
+                    if (kept != null) throw TiadException.BadRequest("online: {0}", kept);
+                    if (s.HeldOnline == address)
+                    {
+                        // Already online: TIA asks nothing now, so a pin
+                        // given is not compared, and the audit says so.
+                        if (pin != "") Log.Line("{0}", CertificatePin.NotCompared("online", address, pin, pinnedTrusts.Recorded(t, address)));
+                        return "Online";
+                    }
                     if (s.HeldOnline != "") throw new TiadException(409, Kinds.Busy, "the session is held online to " + s.HeldOnline + ", not " + address + ": take it offline first");
                     // No blind trust rides along: tiad never sends a
                     // password over one, and holds no trusted connection.
                     if (blindTrust != null) throw TiadException.BadRequest("{0}", OnlineLogin.BlockedBy(blindTrust) + "; nothing went online");
-                    // A pin other than the certificate this instance already
-                    // trusts for the CPU could not be compared (#2177).
-                    string kept = pinnedTrusts.Refusal(t, address, pin);
-                    if (kept != null) throw TiadException.BadRequest("online: {0}", kept);
                     var use = new LoginUse(LoginFor(t, password, null, address, "online"), "online", address, pin);
                     string st;
                     try

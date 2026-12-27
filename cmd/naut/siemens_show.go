@@ -102,8 +102,8 @@ func parseSiemensShowFlags(o *siemensShowOptions, args []string, stderr io.Write
 		err = errors.New("--attest-order and --attest-firmware go with --online: only going online checks the CPU's device pin")
 	}
 	if err == nil && o.trustCertificate != "" {
-		if !o.online {
-			err = errors.New("--trust-certificate goes with --online: only going online asks TLS trust")
+		if !o.online || o.close {
+			err = errors.New("--trust-certificate goes with --online, not --close: only going online asks TLS trust")
 		} else if pin, perr := tiad.NormalizeCertificatePin(o.trustCertificate); perr != nil {
 			err = fmt.Errorf("--trust-certificate %q %v", o.trustCertificate, perr)
 		} else {
