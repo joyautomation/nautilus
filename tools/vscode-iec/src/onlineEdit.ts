@@ -41,6 +41,7 @@ import {
 } from "./programSync";
 import { declaredBlockNames, referencesAnyBlock } from "./composeCli";
 import { apiFetch } from "./apiFetch";
+import { changedOutsideStatus } from "./codeChangeLogic";
 
 /** One entry in the GET /api/program directory — every program in the
  * resource, source omitted. */
@@ -69,6 +70,9 @@ export type ProgramInfo = {
   /** "logix" when the runtime URL is `naut logix serve --project`: the
    * Download there is an online edit to a Logix controller (logixDeploy.ts). */
   target?: string;
+  /** serve's word that the controller's logic was changed outside the
+   * project and not pulled yet: source is from before it. */
+  changedOutside?: boolean;
 };
 
 /** All four IEC languages participate in online edits: a project's program
@@ -789,6 +793,18 @@ export class OnlineEdit implements vscode.Disposable {
       // a naut without `compose`): there is nothing honest to compare.
       this.status.text = "$(warning) nautilus: can't compose the program";
       this.status.tooltip = this.composeError;
+      this.showStatus();
+      return;
+    }
+    this.status.command = "nautilus.program.diff";
+    const outside = changedOutsideStatus(info);
+    if (outside) {
+      // Comparing with a source the controller no longer runs would say
+      // nothing true: say what is, and offer the pull.
+      this.status.text = outside.text;
+      this.status.tooltip = outside.tooltip;
+      this.status.command = "nautilus.logix.read";
+      this.reportState("differs", program?.uri);
       this.showStatus();
       return;
     }

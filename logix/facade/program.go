@@ -157,6 +157,13 @@ type ProgramPlane struct {
 	// it answers every program request, and Source, Language, Deploy,
 	// Download, Plan, RunAfter and Warm are not used.
 	Recorded *RecordedPlane
+	// Agreed, when set, is what the project's own records say the
+	// controller holds now: the program file's text, when a pull, an
+	// import or a deploy from elsewhere recorded that the controller held
+	// exactly it, and when that was recorded. ok is false when no record
+	// says so. The plane takes it for Source when it is newer than what
+	// the plane knows (agreed.go).
+	Agreed func() (src string, at time.Time, ok bool)
 }
 
 type programPlane struct {
@@ -185,6 +192,9 @@ type programPlane struct {
 	runnableUntil time.Time
 	// rec is a recorded project's state, nil for a project of one routine.
 	rec *recordedState
+	// outside, when set, is when the watch of the controller's code last
+	// told of a change made elsewhere (codewatch.go), zero for none.
+	outside func() time.Time
 }
 
 // runAfterWindow is how long after a verified download POST
@@ -227,6 +237,11 @@ type programInfo struct {
 	// CanPlan says downloads go plan first, with a typed confirmation
 	// (part 4): an extension that does not know it is refused.
 	CanPlan bool `json:"canPlan"`
+	// ChangedOutside says the controller's code was changed elsewhere (in
+	// Studio 5000, say) after the source above, and that change is not
+	// pulled yet: the source is what the controller ran before it
+	// (agreed.go).
+	ChangedOutside bool `json:"changedOutside,omitempty"`
 	// PlanEdits says an online edit goes plan first (recorded.go), and the
 	// rest is a recorded project's: the routine and its file, how its last
 	// edit ended, and every routine.
@@ -242,12 +257,14 @@ func (p *programPlane) get(w http.ResponseWriter, r *http.Request) {
 		p.getRecorded(w, r)
 		return
 	}
+	outside := p.refresh()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	info := p.info(p.source, p.language())
 	if !p.lastAt.IsZero() {
 		info.CompiledAt = p.lastAt.UnixMilli()
 	}
+	info.ChangedOutside = outside.After(p.lastAt)
 	writeAny(w, http.StatusOK, info)
 }
 
@@ -370,6 +387,7 @@ func (p *programPlane) changed(rep *deploy.Report, err error) {
 // deploy is running, or the editor's base is not what the controller runs.
 // changing says it may change the controller, as a plan does not.
 func (p *programPlane) begin(w http.ResponseWriter, baseHash string, changing bool) bool {
+	p.refresh()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.busy {

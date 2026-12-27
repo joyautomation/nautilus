@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
-import { codeChangeIn, CodeChangeNotice, Deps, logixController, NOT_NOW, PULL } from "./codeChangeLogic";
+import { changedOutsideStatus, codeChangeIn, CodeChangeNotice, Deps, logixController, NOT_NOW, PULL } from "./codeChangeLogic";
 
 const drivers = (id: string, controller = "Line1") => [{ kind: "logix", extra: { codeChange: { id, atMs: 1, controller } } }];
 
@@ -195,4 +195,11 @@ test("a change no pull took is untaken, whatever was answered: a pull now would 
   await tick();
   await tick();
   assert.equal(n.untaken(b), false, "taken by the pull");
+});
+
+test("changedOutsideStatus speaks only when serve says changedOutside", () => {
+  assert.match(changedOutsideStatus({ changedOutside: true })!.text, /changed outside, not pulled/);
+  for (const none of [{}, { changedOutside: false }, { changedOutside: "true" }]) {
+    assert.equal(changedOutsideStatus(none), undefined);
+  }
 });
