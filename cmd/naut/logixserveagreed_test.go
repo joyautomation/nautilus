@@ -12,10 +12,10 @@ import (
 )
 
 // writePulled writes a logix-pulled.json for Fill.ld into dir.
-func writePulled(t *testing.T, dir, controller string, files, proj map[string]string) {
+func writePulled(t *testing.T, dir, controller string, read time.Time, files, proj map[string]string) {
 	t.Helper()
 	rec := newPullRecord(controller)
-	rec.Files, rec.Project = files, proj
+	rec.Files, rec.Project, rec.Read = files, proj, read
 	b, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -55,24 +55,29 @@ func TestServeAgreedReadsThePullRecord(t *testing.T) {
 		t.Fatal("ok with no record")
 	}
 
-	writePulled(t, dir, "Line", map[string]string{"Fill.ld": sumOf([]byte(pulled))}, nil)
+	read := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	writePulled(t, dir, "Line", read, map[string]string{"Fill.ld": sumOf([]byte(pulled))}, nil)
 	src, at, ok := plane()
-	st, _ := os.Stat(filepath.Join(dir, pullRecordName))
-	if !ok || src != pulled || !at.Equal(st.ModTime()) {
+	if !ok || src != pulled || !at.Equal(read) {
 		t.Fatalf("after a pull: ok %v at %v src %q", ok, at, src)
 	}
 
-	writePulled(t, dir, "Line", map[string]string{"Fill.ld": "0"}, map[string]string{"Fill.ld": sumOf([]byte(pulled))})
+	writePulled(t, dir, "Line", time.Time{}, map[string]string{"Fill.ld": sumOf([]byte(pulled))}, nil)
+	if _, _, ok := plane(); ok {
+		t.Error("ok on a record that says no time it was read (an import from a file)")
+	}
+
+	writePulled(t, dir, "Line", read, map[string]string{"Fill.ld": "0"}, map[string]string{"Fill.ld": sumOf([]byte(pulled))})
 	if src, _, ok := plane(); !ok || src != pulled {
 		t.Fatalf("after a deploy from elsewhere: ok %v", ok)
 	}
 
-	writePulled(t, dir, "Other", map[string]string{"Fill.ld": sumOf([]byte(pulled))}, nil)
+	writePulled(t, dir, "Other", read, map[string]string{"Fill.ld": sumOf([]byte(pulled))}, nil)
 	if _, _, ok := plane(); ok {
 		t.Error("ok on another controller's record")
 	}
 
-	writePulled(t, dir, "Line", map[string]string{"Fill.ld": sumOf([]byte(pulled))}, nil)
+	writePulled(t, dir, "Line", read, map[string]string{"Fill.ld": sumOf([]byte(pulled))}, nil)
 	if err := os.WriteFile(file, []byte(pulled+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +110,48 @@ func TestServeAgreedFollowsATerminalDeploy(t *testing.T) {
 	if code != 0 || !imported(f) {
 		t.Fatalf("exit %d, imported %v\n%s%s", code, imported(f), out, errOut)
 	}
-	if src, _, ok := agreed(); !ok || src != timerFillEdited {
-		t.Errorf("after the terminal's online edit: ok %v, src %q", ok, src)
+	src, first, ok := agreed()
+	if !ok || src != timerFillEdited || time.Since(first) > time.Minute {
+		t.Fatalf("after the terminal's online edit: ok %v, at %v, src %q", ok, first, src)
+	}
+
+	// git checkout of the file and its record, as after a later deploy:
+	// both are new on disk, but the record says when the controller was
+	// read, so serve's view does not take them for newer (review of #2184).
+	recFile := filepath.Join(dir, pullRecordName)
+	kept, err := os.ReadFile(recFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(recFile, kept, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.Stat(recFile); !st.ModTime().After(first) {
+		t.Fatalf("the restored record is not new on disk: %v", st.ModTime())
+	}
+	if _, at, ok := agreed(); !ok || !at.Equal(first) {
+		t.Errorf("the restored record: ok %v at %v, want the edit's own %v", ok, at, first)
+	}
+}
+
+// A pull records when it read the controller: from before its upload on.
+func TestLogixPullRecordsWhenItRead(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	was := builtTimerFill(t, timerFillSrc)
+	dir := filepath.Join(t.TempDir(), "line")
+	before := time.Now()
+	if p, code := pullFrom(t, dir, was); code != 0 {
+		t.Fatalf("fresh pull: exit %d %+v", code, p)
+	}
+	fresh, err := readPullRecord(dir)
+	if err != nil || fresh == nil || fresh.Read.Before(before) || fresh.Read.After(time.Now()) {
+		t.Fatalf("fresh pull: record %+v, %v", fresh, err)
+	}
+	if p, code := pullFrom(t, dir, was); code != 0 {
+		t.Fatalf("second pull: exit %d %+v", code, p)
+	}
+	again, err := readPullRecord(dir)
+	if err != nil || again == nil || !again.Read.After(fresh.Read) {
+		t.Fatalf("a pull that changed nothing: read %v, first %v (%v)", again.Read, fresh.Read, err)
 	}
 }

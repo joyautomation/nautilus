@@ -45,6 +45,9 @@ type pullItem struct {
 
 // pullReport is the one JSON object `naut logix pull --json` prints.
 type pullReport struct {
+	// read is when the upload began: what the controller held then is what
+	// the pull takes (pullRecord.Read).
+	read       time.Time
 	Schema     int             `json:"schema"`
 	OK         bool            `json:"ok"`
 	Stopped    bool            `json:"stopped"`
@@ -157,6 +160,7 @@ func runLogixPull(args []string) int {
 	c := logixd.New(*agent, *token)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
+	rep.read = time.Now()
 	upRaw, evs, err := c.UploadL5XKeepACD(ctx, *commPath, newRunID(), false, "", nil)
 	printEvents(evs)
 	if err != nil {
@@ -267,7 +271,7 @@ func pullWriteFresh(rep *pullReport, dir string, p *importer.Project, uf *l5x.Fi
 		}
 		rep.Written = append(rep.Written, deploy.BaseName)
 	}
-	if err := writePullRecord(dir, uf.Controller.Name, p.Files); err != nil {
+	if err := writePullRecord(dir, uf.Controller.Name, p.Files, rep.read); err != nil {
 		return 1, err
 	}
 	rep.Written = append(rep.Written, pullRecordName)
@@ -533,6 +537,7 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 		}
 		rep.Written = append(rep.Written, deploy.BaseName)
 	}
+	next.Read = rep.read
 	if err := next.save(dir); err != nil {
 		return 1, err
 	}

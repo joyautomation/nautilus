@@ -15,9 +15,11 @@ import "time"
 // ProgramPlane.Agreed reads the project's record of what the controller
 // held (logix-pulled.json, written by a pull, an import and every deploy):
 // when it says the controller held exactly the program file now on disk,
-// and it was written after what the plane knows, the plane takes that file
-// for its source. A change the watch of the controller's code told of
-// after the record keeps the source as it is: the controller moved again
+// and the controller was read for it after what the plane knows, the plane
+// takes that file for its source, or the time alone when the file is its
+// source already (a pull that changed nothing in it ends the window below).
+// A change the watch of the controller's code told of after the read keeps
+// the source as it is: the controller moved again
 // since that pull, and the next pull says what it holds. Between such a
 // change and its pull, GET /api/program says changedOutside.
 
@@ -39,7 +41,7 @@ func (p *programPlane) refresh() time.Time {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !p.busy && src != p.source && at.After(p.lastAt) && !outside.After(at) {
+	if !p.busy && at.After(p.lastAt) && !outside.After(at) {
 		p.source, p.lastAt = src, at
 	}
 	return outside

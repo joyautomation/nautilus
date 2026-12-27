@@ -121,3 +121,36 @@ func TestProgramKeepsItsOwnDeployOverAnOlderRecord(t *testing.T) {
 		t.Fatalf("the older record took the place of the plane's own deploy: %v", got["source"])
 	}
 }
+
+// A pull that leaves the routine file as the source already is (a change
+// outside the routine, or Studio's Accept pulled, then its Assemble pulled
+// again) still ends the window: changedOutside clears (review of #2184).
+func TestProgramChangedOutsideClearsAfterAPullThatChangesNothing(t *testing.T) {
+	agreed := &agreedStub{}
+	url, f := startAgreed(t, agreed)
+	told := time.Now()
+	f.setCodeChange(&CodeChange{ID: "1", AtMs: told.UnixMilli()})
+	agreed.set(ladderA, told.Add(40*time.Second))
+	if got := getProgram(t, url); got["source"] != ladderA || got["changedOutside"] != nil {
+		t.Fatalf("after a pull of the same file: %v", got)
+	}
+}
+
+func TestProgramChangedOutsideClearsAfterASecondStep(t *testing.T) {
+	agreed := &agreedStub{}
+	url, f := startAgreed(t, agreed)
+	t0 := time.Now()
+	f.setCodeChange(&CodeChange{ID: "1", AtMs: t0.UnixMilli()})
+	agreed.set(ladderB, t0.Add(10*time.Second))
+	if got := getProgram(t, url); got["source"] != ladderB || got["changedOutside"] != nil {
+		t.Fatalf("first pull: %v", got)
+	}
+	f.setCodeChange(&CodeChange{ID: "2", AtMs: t0.Add(20 * time.Second).UnixMilli()})
+	if got := getProgram(t, url); got["changedOutside"] != true {
+		t.Fatalf("the second step, not pulled: %v", got)
+	}
+	agreed.set(ladderB, t0.Add(30*time.Second))
+	if got := getProgram(t, url); got["source"] != ladderB || got["changedOutside"] != nil {
+		t.Fatalf("second pull: %v", got)
+	}
+}
