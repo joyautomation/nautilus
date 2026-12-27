@@ -485,9 +485,9 @@ namespace Tiad.Fake
             }
         }
 
-        // OnlineCertificate, when set, makes going online for a download or
-        // a compare ask TLS trust presenting these certificates (their
-        // SHA-256), as a CPU with secure PG/PC communication whose
+        // OnlineCertificate, when set, makes going online for a download, a
+        // compare or a held online ask TLS trust presenting these
+        // certificates (their SHA-256), as a CPU with secure PG/PC communication whose
         // certificate TIA does not know does (#2177).
         // OnlineCertificateAfter, when set, is what the question presents
         // when read again: a certificate that changed under the answer.
@@ -2501,6 +2501,9 @@ namespace Tiad.Fake
             var p = (FakeProject)project;
             if (p.Cpu == null) throw new TiaException("the project has no CPU");
             if (p.HeldOnline != "") throw new TiaException("the project is already online");
+            // TIA's go-online TLS question, as for a download or a compare
+            // (#2177): answered by the operation's pinned certificate.
+            AskOnlineTls(address, use);
             p.HeldOnline = address;
             script.OnlineEvent("online " + address);
             return "Online";

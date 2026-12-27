@@ -43,6 +43,12 @@ namespace Tiad
                 bool online = r.Bool("online");
                 string password = OnlinePassword(r);
                 DeviceAttestation att = ReadDeviceAttestation(r);
+                // trustCertificate pins the CPU's certificate for TIA's
+                // go-online TLS question (#2177), as a verify's does: only
+                // that one is trusted, and no pin trusts none.
+                string pinWhy;
+                string pin = CertificatePin.Normalize(r.Str("trustCertificate"), out pinWhy);
+                if (pinWhy != null) throw TiadException.BadRequest("online: trustCertificate {0}", pinWhy);
                 r.Done();
                 var o = new Obj();
                 if (!online)
@@ -78,8 +84,20 @@ namespace Tiad
                     // No blind trust rides along: tiad never sends a
                     // password over one, and holds no trusted connection.
                     if (blindTrust != null) throw TiadException.BadRequest("{0}", OnlineLogin.BlockedBy(blindTrust) + "; nothing went online");
-                    var use = new LoginUse(LoginFor(t, password, null, address, "online"), "online", address);
-                    string st = t.HoldOnline(s.Handle, address, use);
+                    // A pin other than the certificate this instance already
+                    // trusts for the CPU could not be compared (#2177).
+                    string kept = pinnedTrusts.Refusal(t, address, pin);
+                    if (kept != null) throw TiadException.BadRequest("online: {0}", kept);
+                    var use = new LoginUse(LoginFor(t, password, null, address, "online"), "online", address, pin);
+                    string st;
+                    try
+                    {
+                        st = t.HoldOnline(s.Handle, address, use);
+                    }
+                    finally
+                    {
+                        pinnedTrusts.After(t, address, use);
+                    }
                     s.HeldOnline = address;
                     return st;
                 });

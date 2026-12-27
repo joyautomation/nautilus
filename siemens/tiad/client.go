@@ -1278,6 +1278,10 @@ type OnlineRequest struct {
 	// number and firmware off the device, for a pinned CPU the agent
 	// cannot identify online (DeviceAttestation, #1325); unused otherwise.
 	DeviceAttestation *DeviceAttestation `json:"deviceAttestation,omitempty"`
+	// TrustCertificate is the SHA-256 of the one CPU certificate TIA may
+	// trust going online (#2177), as a verify's: "" trusts none. Only the
+	// form NormalizeCertificatePin takes is sent; tiad refuses any other.
+	TrustCertificate string `json:"trustCertificate,omitempty"`
 }
 
 // OnlineResult is where an online call left the session.
@@ -1298,6 +1302,9 @@ type OnlineResult struct {
 // goes offline first.
 func (s *Session) Online(ctx context.Context, req OnlineRequest) (OnlineResult, error) {
 	var r OnlineResult
+	if _, err := NormalizeCertificatePin(req.TrustCertificate); err != nil {
+		return r, &Error{Kind: KindBadRequest, Message: "online: trustCertificate " + err.Error()}
+	}
 	_, err := s.c.doJSON(ctx, http.MethodPost, s.path("online"), req, &r)
 	return r, err
 }

@@ -163,3 +163,36 @@ func TestSiemensShowOnlineRefused(t *testing.T) {
 		t.Fatalf("exit %d, sessions %d, shown %v:\n%s", code, len(r.sessions()), r.fake.Shown(), out)
 	}
 }
+
+// TestSiemensShowOnlineTrustsThePinnedCertificate (#2177, the TIA
+// episode): --trust-certificate goes with --online, is refused before
+// anything opens when it is not a SHA-256, and reaches the agent's
+// go-online in the one form tiad compares it in.
+func TestSiemensShowOnlineTrustsThePinnedCertificate(t *testing.T) {
+	const pin = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
+	r := newDeployRig(t)
+	r.deployed()
+	r.fake.UI = true
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--trust-certificate", pin, "naut_main"}, "--trust-certificate goes with --online"},
+		{[]string{"--online", "--trust-certificate", "sha256:" + pin, "naut_main"}, "is not a certificate's SHA-256"},
+		{[]string{"--online", "--trust-certificate", pin[:63], "naut_main"}, "is not a certificate's SHA-256"},
+	} {
+		var out bytes.Buffer
+		o := siemensShowOptions{stdout: &out, stderr: &out}
+		err := parseSiemensShowFlags(&o, append(append([]string{"--agent", r.url}, tc.args...), r.dir), &out)
+		if err == nil || !strings.Contains(out.String(), tc.want) {
+			t.Fatalf("%v: %v:\n%s", tc.args, err, out.String())
+		}
+	}
+	out, code := r.show("--online", "--trust-certificate", strings.ToUpper(pin[:2])+":"+pin[2:], "naut_main")
+	if code != 0 || !strings.Contains(out, "TIA Portal is online to the CPU at "+deployCPU) {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	if got := r.fake.OnlinePins(); !slices.Equal(got, []string{pin}) {
+		t.Fatalf("pins sent %v, want [%s]", got, pin)
+	}
+}
