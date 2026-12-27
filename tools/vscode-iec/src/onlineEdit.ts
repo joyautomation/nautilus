@@ -775,6 +775,8 @@ export class OnlineEdit implements vscode.Disposable {
   }
 
   private async refreshStatusInner(): Promise<void> {
+    // Every state but "changed outside" opens the diff (set below).
+    this.status.command = "nautilus.program.diff";
     if (!iecSurfaceVisible()) {
       this.hideStatus();
       return;
@@ -796,7 +798,6 @@ export class OnlineEdit implements vscode.Disposable {
       this.showStatus();
       return;
     }
-    this.status.command = "nautilus.program.diff";
     const outside = changedOutsideStatus(info);
     if (outside) {
       // Comparing with a source the controller no longer runs would say

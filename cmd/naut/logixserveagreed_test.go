@@ -80,3 +80,32 @@ func TestServeAgreedReadsThePullRecord(t *testing.T) {
 		t.Error("ok on a file edited since the record")
 	}
 }
+
+// A terminal's online edit records what it sent; serve's view takes it.
+func TestServeAgreedFollowsATerminalDeploy(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	f, url, dir, stop := timerFillProject(t, nil)
+	defer stop()
+	p, err := loadLogixProject(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var agreed func() (string, time.Time, bool)
+	captureStderr(t, func() int {
+		pl, release := logixProgramPlane(dir, p, logixd.New(url, ""))
+		defer release()
+		agreed = pl.Agreed
+		return 0
+	})
+	writeFiles2(t, dir, map[string]string{"Fill.ld": timerFillEdited})
+	if src, _, ok := agreed(); ok && src == timerFillEdited {
+		t.Fatal("the edited file is taken before any deploy")
+	}
+	out, errOut, code := deployOnline(t, url, dir, "--online")
+	if code != 0 || !imported(f) {
+		t.Fatalf("exit %d, imported %v\n%s%s", code, imported(f), out, errOut)
+	}
+	if src, _, ok := agreed(); !ok || src != timerFillEdited {
+		t.Errorf("after the terminal's online edit: ok %v, src %q", ok, src)
+	}
+}
