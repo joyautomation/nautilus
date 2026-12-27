@@ -453,6 +453,7 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 	for _, name := range pullSortedNames(asked) {
 		rep.add(pullKind(name, p.RoutineResults), name, "STOPPED", "--take names it, and there is nothing to take: it is not a project file that only the controller changed since the last deploy")
 	}
+	pullTakenPresets(rep, dir, p, uf, upRaw, local, merges)
 	rep.Warnings = append(rep.Warnings, presetChanges(dir, rec, uf)...)
 	// A file the last import or pull made that the controller no longer
 	// has: the routine, tag file or type was deleted there. Never deleted
@@ -493,10 +494,18 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 	// holds fingerprints of routines, block settings and the names of what
 	// the controller had; it keeps no text of tags, types or Add-On
 	// Instructions, so those need nothing more than the files. A project of
-	// one routine records none: its base holds presets only.
-	if b, err := deploy.ReadBase(dir); err == nil && b != nil && len(take) > 0 && !recordsPrograms(dir) {
+	// one routine records none: its base holds presets only, and a pull that
+	// takes its routine is a base's first, as a verified deploy's is: the
+	// pull saw what the controller holds (review of #2182). A project with
+	// no base that the pull cannot make one of (its programs run in more
+	// than one task) is told nothing: there is no base to update.
+	if b, err := deploy.ReadBase(dir); err == nil && len(take) > 0 && !recordsPrograms(dir) {
+		had := b != nil
+		if !had {
+			b = deploy.NewBase()
+		}
 		wrote, perr := pullPresets(dir, b, uf, take)
-		if perr != nil {
+		if perr != nil && had {
 			// The next edit of a preset is then refused, never sent.
 			rep.Warnings = append(rep.Warnings, fmt.Sprintf("%s is not updated with the presets pulled: %v", deploy.BaseName, perr))
 		}
@@ -529,6 +538,50 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 	}
 	rep.Written = append(rep.Written, pullRecordName)
 	return 0, nil
+}
+
+// pullTakenPresets says, of each routine taken from the controller, the
+// presets it takes, and when it takes more than its presets, the rungs that
+// changed besides: VS Code's question about presets says when its pull takes
+// logic too, and the report lists both.
+func pullTakenPresets(rep *pullReport, dir string, p *importer.Project, uf *l5x.File, upRaw []byte, local *project.Manifest, merges *pullMerges) {
+	var settings []diff.SettingDiff
+	read := false
+	for i, it := range rep.Items {
+		if it.Verdict != "TAKEN" || it.Kind != "routine" {
+			continue
+		}
+		var rr *importer.RoutineResult
+		for j := range p.RoutineResults {
+			if p.RoutineResults[j].File == it.Name {
+				rr = &p.RoutineResults[j]
+			}
+		}
+		if rr == nil {
+			continue
+		}
+		if !read {
+			settings, _ = logixSettingDiffs(dir, upRaw)
+			read = true
+		}
+		var lines []string
+		for _, s := range settings {
+			if strings.EqualFold(s.Routine, rr.Program+"/"+rr.Routine) {
+				lines = append(lines, fmt.Sprintf("preset %s: %s on the controller, %s in the project", s.Name, s.Upload, s.Project))
+			}
+		}
+		if len(lines) == 0 {
+			continue
+		}
+		// A file merged rung by rung already says which rungs it takes.
+		if _, merged := merges.files[it.Name]; !merged {
+			if _, did, err := mergePulledFile(dir, it.Name, p, uf, local, nil); err == nil && len(did) > 0 {
+				lines = append(lines, "and its logic, besides the presets:")
+				lines = append(lines, did...)
+			}
+		}
+		rep.Items[i].Details = append(rep.Items[i].Details, lines...)
+	}
 }
 
 // controllerSame says the controller's side of a file a deploy recorded is as

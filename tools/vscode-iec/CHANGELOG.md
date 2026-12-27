@@ -17,6 +17,13 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
   **nautilus: Read Controller into Project**; *Not now* leaves that change alone for good. Nothing
   is pulled without the click. It works while live values are connected to `naut logix serve
   --project`, and needs a naut newer than 0.24.1.
+- When a timer's or counter's preset on a Logix controller differs from the project's (set from an
+  HMI, or typed in Studio 5000), a status-bar item says so, and nothing pops up: operators change
+  presets in normal running. A click asks whether to update the project; *Update the project* runs
+  **nautilus: Read Controller into Project**, and the question says when that pull takes a logic
+  change too. *Not now* hides the item for those values, until the controller holds others or serve
+finds the two sides agree again (then the same values set later show again). It needs a naut
+  newer than 0.24.1.
 
 ### Fixed
 

@@ -35,6 +35,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/joyautomation/nautilus/audit"
@@ -166,6 +167,12 @@ type Facade struct {
 	rebinds int     // how many times it was replaced
 	note    string  // why the tags bound may not be the controller's
 	code    codeState
+	presets *PresetChange // presetwatch.go
+	// presetsAgree says the last compare of the presets found none that
+	// differ: the editor forgets a Not now on it (presetwatch.go).
+	presetsAgree bool
+	// presetCompares counts the presets' compares that read the tags.
+	presetCompares atomic.Int64
 
 	// wmu: a write holds it shared, a swap of the set exclusively.
 	wmu sync.RWMutex
@@ -299,6 +306,11 @@ func (f *Facade) Run(ctx context.Context) {
 		done := make(chan struct{})
 		go func() { defer close(done); f.watchCode(ctx) }()
 		defer func() { <-done }()
+		if f.opts.CodeWatch.Presets != nil {
+			done := make(chan struct{})
+			go func() { defer close(done); f.watchPresets(ctx) }()
+			defer func() { <-done }()
+		}
 	}
 	for {
 		select {
@@ -428,6 +440,19 @@ func (f *Facade) statusOf(set *tagSet) []server.DriverStatus {
 	}
 	if c := f.codeState().Change; c != nil {
 		s.Extra = map[string]any{"codeChange": *c}
+	}
+	pc, agree := f.presetState()
+	if c := pc; c != nil {
+		if s.Extra == nil {
+			s.Extra = map[string]any{}
+		}
+		s.Extra["presetChange"] = *c
+	}
+	if p := f.opts.Program; p != nil && p.Controller != "" && agree {
+		if s.Extra == nil {
+			s.Extra = map[string]any{}
+		}
+		s.Extra["presetsAgree"] = p.Controller
 	}
 	return []server.DriverStatus{s}
 }

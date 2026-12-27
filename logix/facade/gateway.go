@@ -44,6 +44,9 @@ type gatewayInfo struct {
 	// CodeChange is the last one it saw.
 	CodeWatch  string      `json:"codeWatch,omitempty"`
 	CodeChange *CodeChange `json:"codeChange,omitempty"`
+	// PresetChange is the presets the controller holds at other values
+	// than the project's, changed there (presetwatch.go).
+	PresetChange *PresetChange `json:"presetChange,omitempty"`
 }
 
 func (f *Facade) gatewayInfo() gatewayInfo {
@@ -66,6 +69,7 @@ func (f *Facade) gatewayInfo() gatewayInfo {
 	}
 	code := f.codeState()
 	g.CodeWatch, g.CodeChange = code.Watch, code.Change
+	g.PresetChange = f.presetChange()
 	if p := f.opts.Program; p != nil {
 		g.Controller, g.CommPath = p.Controller, p.CommPath
 	}

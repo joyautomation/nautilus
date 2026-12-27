@@ -27,6 +27,10 @@ type CodeWatch struct {
 	// Sent, when set, lists the deploys of this project made by other
 	// processes (naut logix deploy in a terminal).
 	Sent func() []SentDeploy
+	// Presets, when set, are the presets the project's source states,
+	// compared with the controller's (presetwatch.go). An error leaves the
+	// last comparison standing.
+	Presets func() ([]Preset, error)
 }
 
 // SentDeploy is a deploy of this project by another process, noted right
@@ -236,6 +240,11 @@ func (w *codeWatcher) read(sig string, deploys int) {
 		}
 		return // the deploy has asked for the tags itself
 	}
+	// What the controller refused while it was being changed (a download
+	// refuses every tag until it is done) is asked for again, as after a
+	// deploy through serve (#1629): else a member written off then reads
+	// Bad zero until serve restarts.
+	w.f.current().drv.RetryRefused()
 	w.f.Refresh()
 	if d := w.sent(before, sig); d != nil {
 		w.used[d.ID], w.doubt[d.ID] = true, true

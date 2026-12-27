@@ -496,6 +496,7 @@ claims:
       - go ./logix/facade TestTheWatchIsQuietWhenTheCodeDidNotChange
       - go ./logix/facade TestATerminalsDeploy
       - go ./logix/facade TestAControllerWithoutChangeCounters
+      - go ./logix/facade TestACodeChangeElsewhereRetriesWhatTheControllerRefused
       - go ./logix/deploy TestOwnStep
       - go ./cmd/naut TestATerminalsDeployIsMarked
     partial: true
@@ -513,3 +514,42 @@ claims:
     tests:
       - go ./cmd/naut TestLogixPullRefusesAnOnlineEditNotAssembled
       - go ./lang/l5x TestOnlineEdits
+
+  - id: LGX-039
+    claim: >-
+      `naut logix serve --project` compares the ladder presets the source
+      states with the ones it polls, reads nothing more for it, and reports a
+      preset the controller holds at another value than the project's and
+      than logix-base.json records, once two compares agree; a source edit
+      not deployed yet is not reported, nothing is judged while a deploy of
+      the project runs (through serve or a terminal), and the report goes
+      once the two sides agree. A pull that takes a routine names each
+      preset it takes and the rungs it takes besides. VS Code shows it as a status-bar item only, asks on a
+      click, pulls only on Update, says when the pull takes logic too, and
+      keeps Not now until the values change or serve finds the two sides
+      agree. A pull of a one-routine project with no logix-base.json writes
+      one with the presets it took.
+    source: "#presets-changed-on-the-controller"
+    tests:
+      - go ./logix/facade TestPresetChangedOnTheController
+      - go ./logix/facade TestPresetEditedInTheProjectOnly
+      - go ./logix/facade TestPresetWithNoRecord
+      - go ./logix/facade TestPresetsThatDoNotRead
+      - go ./logix/facade TestPresetSettles
+      - go ./logix/facade TestPresetsWaitForATerminalsDeploy
+      - go ./logix/facade TestPresetsQuietOverServesOwnDownload
+      - go ./logix/facade TestPresetARefusedMemberIsNoReading
+      - go ./logix/facade TestPresetsAgreeIsSaid
+      - go ./logix/facade TestPresetsJudgeOnlyPollsAfterADeploy
+      - go ./logix/deploy TestSettingHeldIsSettingSince
+      - go ./cmd/naut TestServePresetsOfAProject
+      - go ./cmd/naut TestServePresetsOfASourceThatDoesNotBuild
+      - go ./cmd/naut TestServePresetsOfARecordedProject
+      - go ./cmd/naut TestLogixPullSaysThePresetsItTakes
+      - go ./cmd/naut TestLogixPullOfATuneRecordsThePreset
+      - go ./cmd/naut TestLogixPullOfTwoTasksWritesNoBase
+    partial: true
+    note: >-
+      Against the in-process emulator; the item and the question are in the
+      extension's own tests (presetChangeLogic.test.ts and the end-to-end
+      suite), which this inventory does not run.

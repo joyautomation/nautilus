@@ -358,6 +358,83 @@ async function codeChangedOnTheController(folder: vscode.Uri, uri: vscode.Uri): 
   }
 }
 
+/** `naut logix serve` reports presets changed on the controller: an item in
+ * the status bar and no question until it is clicked; Not now hides it until
+ * the values change; Update runs naut logix pull on the project of that
+ * controller. */
+async function presetsChangedOnTheController(folder: vscode.Uri, uri: vscode.Uri): Promise<void> {
+  let id: string | undefined = "p1";
+  let frames = 0;
+  let agent = 0;
+  const drivers = () => [
+    { kind: "logix", name: "Line8", state: "connected", extra: id ? { presetChange: { id, atMs: 1, controller: "Line8", presets: [{ name: "Fill.d.PRE", controller: "7000", project: "2000" }] } } : {} },
+  ];
+  const server = http.createServer((req, res) => {
+    if (req.url === "/api/stream") {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const timer = setInterval(() => (frames++, res.write(`data: ${JSON.stringify({ ts: Date.now(), tags: {}, drivers: drivers() })}\n\n`)), 100);
+      res.on("close", () => clearInterval(timer));
+      return;
+    }
+    if (req.url?.startsWith("/v1/")) agent++;
+    res.writeHead(req.url?.startsWith("/v1/") ? 500 : 404, { "content-type": "application/json" });
+    res.end("{}");
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const dir = vscode.Uri.joinPath(folder, "line8");
+  const manifest = `name: line8\ntasks:\n  - program: a.st\ntarget:\n  logix:\n    controller: Line8\n    comm-path: Line8\n    agent: ${url}\n`;
+  await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(dir, "nautilus.yaml"), Buffer.from(manifest));
+  const hooks = require("../testHooks") as Record<"notifyInfo" | "notifyError", (...a: string[]) => unknown>;
+  const { presetItemText, PRESET_CHANGE_COMMAND } = require("../presetChange") as typeof import("../presetChange");
+  const real = { ...hooks };
+  const asked: string[][] = [];
+  const failed: string[] = [];
+  let answer: (a?: string) => void = () => undefined;
+  const logixd = process.env.NAUTILUS_LOGIXD_URL;
+  process.env.NAUTILUS_LOGIXD_URL = url;
+  hooks.notifyInfo = (...a) => (asked.push(a), new Promise((r) => (answer = r as typeof answer)));
+  hooks.notifyError = (m) => void failed.push(m);
+  const settle = async () => {
+    const n = frames;
+    await waitFor("ten more frames", 30_000, () => frames > n + 10 || undefined);
+  };
+  try {
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri));
+    await vscode.workspace.getConfiguration("nautilus").update("runtimeUrl", url, vscode.ConfigurationTarget.Global);
+    await waitFor("the item", 30_000, () => presetItemText() || undefined);
+    await settle();
+    assert.equal(presetItemText(), "$(watch) A preset differs");
+    assert.deepEqual(asked, [], "never a question by itself");
+
+    void vscode.commands.executeCommand(PRESET_CHANGE_COMMAND);
+    await waitFor("the question", 30_000, () => asked.length || undefined);
+    assert.deepEqual(asked, [["Presets on the controller differ from the project: update the project?", "Update the project", "Not now"]]);
+    answer("Not now");
+    await settle();
+    assert.deepEqual([presetItemText(), asked.length, agent], [undefined, 1, 0], "put off: hidden, nothing pulled");
+
+    id = "p2";
+    await waitFor("the item for other values", 30_000, () => presetItemText() || undefined);
+    void vscode.commands.executeCommand(PRESET_CHANGE_COMMAND);
+    await waitFor("the second question", 30_000, () => asked.length === 2 || undefined);
+    answer("Update the project");
+    await waitFor("the pull's end", 60_000, () => failed.length || undefined);
+    assert.ok(agent > 0, "the pull went to the project's logixd");
+
+    id = undefined;
+    await waitFor("the item gone", 30_000, () => (presetItemText() === undefined ? true : undefined));
+  } finally {
+    Object.assign(hooks, real);
+    if (logixd === undefined) delete process.env.NAUTILUS_LOGIXD_URL;
+    else process.env.NAUTILUS_LOGIXD_URL = logixd;
+    await vscode.workspace.getConfiguration("nautilus").update("runtimeUrl", undefined, vscode.ConfigurationTarget.Global);
+    await vscode.workspace.fs.delete(dir, { recursive: true });
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
 export async function run(): Promise<void> {
   const expect = process.env.NAUTILUS_E2E_EXPECT;
   console.log(`[e2e] suite started: expect=${expect} home=${os.homedir()} platform=${process.platform}`);
@@ -404,6 +481,7 @@ export async function run(): Promise<void> {
       await diffOldSide();
       await liveStreamComesBack(uri);
       await codeChangedOnTheController(folder.uri, uri);
+      await presetsChangedOnTheController(folder.uri, uri);
     }
   } else if (expect === "missing") {
     assert.equal(cli.found, false, `nothing to find, but resolved ${cli.command}`);

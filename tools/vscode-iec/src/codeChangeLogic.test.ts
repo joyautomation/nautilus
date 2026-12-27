@@ -164,3 +164,35 @@ test("an answer given while a pull runs stands after it", async () => {
   await r.see("b");
   assert.equal(r.asks(), 1);
 });
+
+test("a change no pull took is untaken, whatever was answered: a pull now would take it", async () => {
+  const answered = new Map<string, string>();
+  const took = new Map<string, string>();
+  let answer: (a: string | undefined) => void = () => undefined;
+  const n: CodeChangeNotice = new CodeChangeNotice({
+    projects: async () => ["/p"],
+    ask: () => new Promise((r) => (answer = r)),
+    pull: async (): Promise<void> => n.pulling()("Line1"),
+    answered: (c) => answered.get(c),
+    remember: (c, id) => void answered.set(c, id),
+    took: (c) => took.get(c),
+    noteTook: (c, id) => void took.set(c, id),
+  });
+  const tick = () => new Promise((r) => setImmediate(r));
+  const a = { id: "a", controller: "Line1" };
+  assert.equal(n.untaken(undefined), false);
+  void n.seen(a);
+  await tick();
+  assert.equal(n.asking, true);
+  answer(NOT_NOW);
+  await tick();
+  assert.equal(n.asking, false);
+  assert.equal(n.untaken(a), true, "put off, still on the controller only");
+  const b = { id: "b", controller: "Line1" };
+  void n.seen(b);
+  await tick();
+  answer(PULL);
+  await tick();
+  await tick();
+  assert.equal(n.untaken(b), false, "taken by the pull");
+});
