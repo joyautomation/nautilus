@@ -476,7 +476,8 @@ func sameScalar(typ, packed string, d decMember) bool {
 		}
 		a, err1 := strconv.ParseFloat(packed, bits)
 		b, err2 := strconv.ParseFloat(strings.ReplaceAll(d.Value, "_", ""), bits)
-		if err1 != nil || err2 != nil || math.IsNaN(a) || math.IsNaN(b) {
+		// -0.0 == 0.0, but they are not the same value.
+		if err1 != nil || err2 != nil || math.IsNaN(a) || math.IsNaN(b) || math.Signbit(a) != math.Signbit(b) {
 			return false
 		}
 		if bits == 32 {

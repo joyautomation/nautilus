@@ -273,13 +273,22 @@ func typesOf(f *l5x.File) []*l5x.DataType {
 	return f.Controller.DataTypes
 }
 
+// aoisOf is a document's Add-On Instructions (nil without a controller).
+func aoisOf(f *l5x.File) []*l5x.AddOnInstruction {
+	if f == nil || f.Controller == nil {
+		return nil
+	}
+	return f.Controller.AOIs
+}
+
 // An Add-On Instruction instance's EnableIn and EnableOut are scan status,
 // as a TIMER's timing state is: the controller sets them as the instruction
 // scans (EnableIn follows the rung, EnableOut what the logic leaves), so no
 // project can say what they hold. They are set to 0 on both sides, in the
 // instance's Decorated data only; every other member of the instance, and
 // every other type's member of that name, is compared as it is. (The L5K
-// spelling of the two is not masked: its bit positions are not measured.)
+// spelling of the two is not masked; the one place that reads it past them,
+// an AOI local's packed default, leaves their bits out: packedSays.)
 
 var (
 	reDecoratedHolder = regexp.MustCompile(`(?s)<(Tag|LocalTag)\b([^>]*[^/])>(.*?)</(?:Tag|LocalTag)>`)

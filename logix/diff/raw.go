@@ -261,6 +261,89 @@ func boolBackingL5K(tag, l5k, dec *xnode) bool {
 	return strings.Join(strings.Fields(l5k.text), "") == fmt.Sprintf("[%d,%d,5.60519386e-045]", words[0], words[1])
 }
 
+// dropPackedDefaults: the L5K default of an Add-On Instruction's local that
+// is itself an instance, when it says exactly what the Decorated default
+// beside it says (the packed layout's own check, AOILayout.params), is the
+// same data in another spelling; the writer sends the Decorated form alone
+// (#2187). Kept, and so compared: a block with local tags of its own (the
+// Decorated form does not state their values), an array local, and anything
+// the check does not bear out.
+func dropPackedDefaults(ctrl *xnode, src []byte, more []*l5x.AddOnInstruction) error {
+	defs := ctrl.child("AddOnInstructionDefinitions")
+	if defs == nil {
+		return nil
+	}
+	f, err := l5x.Parse(src)
+	if err != nil {
+		return err
+	}
+	blocks := map[string]*l5x.AddOnInstruction{}
+	for _, a := range append(slices.Clone(more), f.Controller.AOIs...) {
+		blocks[fold(a.Name)] = a // its own last, so it wins
+	}
+	for _, a := range defs.kids {
+		locals := a.child("LocalTags")
+		if locals == nil {
+			continue
+		}
+		for _, t := range locals.kids {
+			b := blocks[fold(t.attr("DataType"))]
+			if b == nil || len(b.LocalTags) > 0 || t.attr("Dimensions") != "" {
+				continue
+			}
+			at, dec := -1, map[string]*xnode{}
+			for i, d := range t.kids {
+				if d.name == "DefaultData" {
+					dec[d.attr("Format")] = d
+					if d.attr("Format") == "L5K" {
+						at = i
+					}
+				}
+			}
+			if at >= 0 && dec["Decorated"] != nil && packedSays(b, dec["L5K"].text, dec["Decorated"]) {
+				t.kids = slices.Delete(t.kids, at, at+1)
+			}
+		}
+	}
+	return nil
+}
+
+// packedSays says text, the L5K form of an instance of b, holds what dec,
+// its Decorated form, states. EnableIn and EnableOut are scan status, masked
+// in the Decorated form (maskAOIEnable), so their bits are not compared.
+func packedSays(b *l5x.AddOnInstruction, text string, dec *xnode) bool {
+	l, err := PositionsOf(b)
+	if err != nil || len(dec.kids) != 1 || dec.kids[0].name != "Structure" {
+		return false
+	}
+	text = strings.TrimSpace(text)
+	root, ok := parseL5K(text)
+	if !ok || !root.list || len(root.kids) != l.count || root.kids[0].list {
+		return false
+	}
+	host, err := strconv.ParseInt(text[root.kids[0].start:root.kids[0].end], 10, 64)
+	if err != nil {
+		return false
+	}
+	members := map[string]decMember{}
+	for _, m := range dec.kids[0].kids {
+		k := strings.ToLower(m.attr("Name"))
+		if _, dup := members[k]; dup || m.name != "DataValueMember" || len(m.kids) > 0 {
+			return false
+		}
+		members[k] = decMember{Name: m.attr("Name"), DataType: m.attr("DataType"), Radix: m.attr("Radix"), Value: m.attr("Value")}
+	}
+	for _, s := range l.slots {
+		k := strings.ToLower(s.name)
+		if m, ok := members[k]; ok && s.bit >= 0 && (k == "enablein" || k == "enableout") {
+			m.Value = strconv.FormatInt(host>>s.bit&1, 10)
+			members[k] = m
+		}
+	}
+	_, err = l.params(text, root, members)
+	return err == nil
+}
+
 // keptL5K says whether a tag-like node keeps L5K data in its canonical form.
 func keptL5K(n *xnode) bool {
 	if n.name != "Tag" && n.name != "LocalTag" {
@@ -603,7 +686,9 @@ var reProjectSN = regexp.MustCompile(`(?i)(\sProjectSN=")[^"]*(")`)
 // module's is compared as it is, value and all.
 const ctrlIDKey = "controller-id -"
 
-func rawOf(xmlSrc []byte) (*rawItems, error) {
+// more are Add-On Instruction definitions for a document that names a block
+// without defining it (a render's piece): the upload's.
+func rawOf(xmlSrc []byte, more ...*l5x.AddOnInstruction) (*rawItems, error) {
 	// DataExchangeIds are not pinned: two of them differ when the GUIDs do.
 	src := reProjectSN.ReplaceAll(l5x.Normalize(xmlSrc, l5x.NormalizeOptions{}), []byte("${1}"+l5x.Pinned+"${2}"))
 	root, err := parseTree(src)
@@ -615,6 +700,9 @@ func rawOf(xmlSrc []byte) (*rawItems, error) {
 	ctrl := root.child("Controller")
 	if ctrl == nil {
 		return r, nil
+	}
+	if err := dropPackedDefaults(ctrl, src, more); err != nil {
+		return nil, err
 	}
 	put := func(kind, name string, n *xnode, skip ...string) {
 		sk := map[string]bool{}
