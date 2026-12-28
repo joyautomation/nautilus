@@ -521,10 +521,17 @@ func TestTagsStayBoundWhileATypeCannotBeRead(t *testing.T) {
 		t.Run(unread, func(t *testing.T) {
 			var broken atomic.Bool
 			r := startRig(t, spec(), projectPlane(), func(r *rig) {
+				// Should the test fall behind and serve miss the type
+				// maxMisses times, it must still look again.
+				r.f.slow = 100 * time.Millisecond
 				browse := r.f.browse
 				r.f.browse = func(ctx context.Context) (*logix.BrowseResult, error) {
+					// Asked before the read: a browse of the old project
+					// that ends after the type reads again would pass for
+					// whole, find no change and end the watch of it.
+					miss := broken.Load()
 					br, err := browse(ctx)
-					if err == nil && broken.Load() {
+					if err == nil && miss {
 						tmpl, ok := br.TemplateByName(unread)
 						if !ok {
 							t.Errorf("no template %s", unread)
