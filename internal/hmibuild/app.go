@@ -31,12 +31,12 @@ type vmod struct {
 type appSource struct {
 	// Options.Style, for the entry module
 	styleData json.RawMessage
-	dir      string // the app's root (src/ and static/ in it)
-	routes   []route
-	layouts  []layout
-	appHTML  string // src/app.html, or naut's own
-	virtual  map[string]vmod
-	noStatic bool
+	dir       string // the app's root (src/ and static/ in it)
+	routes    []route
+	layouts   []layout
+	appHTML   string // src/app.html, or naut's own
+	virtual   map[string]vmod
+	noStatic  bool
 }
 
 type route struct {

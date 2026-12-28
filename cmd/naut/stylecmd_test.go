@@ -13,9 +13,9 @@ import (
 
 func styleProject(style string, extra map[string]string) map[string]string {
 	files := map[string]string{
-		"nautilus.yaml": "name: s\nplant: plant.yaml\nstyle: style.yaml\ntasks:\n  - program: main.st\n    scan: 100ms\ntags:\n  - { name: P1, type: BOOL, role: state }\n",
-		"main.st":       "PROGRAM main\nVAR_EXTERNAL P1 : BOOL; END_VAR\nP1 := TRUE;\nEND_PROGRAM\n",
-		"plant.yaml":    "equipment:\n  - { id: P101, type: Pump, tag: P1 }\n  - { id: Lift1, type: Station, tag: P1 }\n",
+		"nautilus.yaml":                  "name: s\nplant: plant.yaml\nstyle: style.yaml\ntasks:\n  - program: main.st\n    scan: 100ms\ntags:\n  - { name: P1, type: BOOL, role: state }\n",
+		"main.st":                        "PROGRAM main\nVAR_EXTERNAL P1 : BOOL; END_VAR\nP1 := TRUE;\nEND_PROGRAM\n",
+		"plant.yaml":                     "equipment:\n  - { id: P101, type: Pump, tag: P1 }\n  - { id: Lift1, type: Station, tag: P1 }\n",
 		"asset-types/Pump.asset.yaml":    "type: Pump\ncomponent: Pump\nreadings:\n  - { tag: \"{tag}\", label: Running }\n",
 		"asset-types/Station.asset.yaml": "type: Station\nreadings:\n  - { tag: \"{tag}\", label: Running }\n",
 		// Lift1 has no component of its own: the drawing says which draws it
