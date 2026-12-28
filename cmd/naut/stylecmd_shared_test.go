@@ -14,14 +14,15 @@ func TestStyleReadsSharedSidecars(t *testing.T) {
 		t.Fatal(err)
 	}
 	proj, shared := filepath.Join(box, "proj"), filepath.Join(box, "shared")
-	simTree(t, shared, map[string]string{"Zed.component.json": `{"ports": []}`})
+	simTree(t, shared, map[string]string{"Zed.component.json": `{"options": [{"id": "gloss", "ui": "switch"}]}`})
 	simTree(t, proj, map[string]string{
-		"nautilus.yaml": simYAML, "p.st": simST,
+		"nautilus.yaml": simYAML + "style: style.yaml\n", "p.st": simST,
+		"style.yaml": "global: { gloss: true }\n",
 		"o.mimic.json":       `{"version": 1, "canvas": {"width": 200, "height": 150}, "equipment": [{"id": "a", "component": "Pump", "x": 0, "y": 0}], "pipes": []}`,
 		"Zed.component.json": "-> " + filepath.Join(shared, "Zed.component.json"),
 	})
 	env := []string{hmiSharedEnv + "=" + shared}
-	if r := nautIn(t, box, env, "check", "--json", proj); r.code != 0 || r.ids("error") != "" {
+	if r := nautIn(t, box, env, "check", "--json", proj); r.code != 0 || r.ids("error") != "" || r.ids("warning") != "" {
 		t.Errorf("shared: exit %d, errors %q\n%s%s", r.code, r.ids("error"), r.out, r.errOut)
 	}
 	if r := nautIn(t, box, []string{hmiSharedEnv + "="}, "check", "--json", proj); r.ids("error") != "hmi/outside-project" {
