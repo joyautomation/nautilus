@@ -447,6 +447,11 @@ func runCheckBody(args []string) int {
 		// .st already compiles clean; an empty .ld/.fbd is read as a
 		// library by the composition, which reports it.)
 		if strings.EqualFold(filepath.Ext(f), ".sfc") && strings.TrimSpace(source) == "" {
+			// Said before checkManifest reads check: disable:.
+			if checkDisables(stproject.ProjectRoot(f), *manifest, "diagram/empty-chart") {
+				chk.silence("diagram/empty-chart", filepath.ToSlash(f))
+				continue
+			}
 			blankWarns++
 			emit(Diag{File: f, Line: 1, Col: 1, Sev: sevWarning, ID: "diagram/empty-chart", Msg: "empty chart — no PROGRAM yet; open it as a diagram and click \"initialize\" (or delete it)"})
 			continue
@@ -1596,6 +1601,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		de(loc.file, "checkout/error", m)
 	}
 	for _, m := range cwarns {
+		warns++
 		dw(loc.file, "checkout/warning", m)
 	}
 	if sh := proj.CheckoutSheet(); sh != nil {

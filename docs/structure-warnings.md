@@ -112,6 +112,26 @@ A field left out keeps its default. An unknown rule ID or a negative
 threshold is a manifest error. `naut check` and the editor both read this
 section.
 
+`disable:` also takes a warning `naut check` says about the project as a
+whole, which no pragma reaches, by its ID. It switches off every warning of
+that ID, so one like `driver/warning` or `wiring/warning` silences all of its
+kind. It never switches off an error. The IDs:
+
+`agents/stale`, `alarms/ack-link`, `alarms/warning`, `auth/warning`,
+`cameras/warning`, `checkout/warning`, `comms/untyped-input`,
+`devices/command-tags-migrate`, `devices/no-alarms-section`,
+`devices/tags-mode-event`, `devices/twin-write`, `diagram/empty-chart`,
+`driver/peer-tls`, `driver/send-budget`, `driver/shared-host`,
+`driver/warning`, `hmi/render-warning`, `hmi/stale-build`, `hmi/warning`,
+`instances/no-alarms-section`, `manifest/first-task-name`, `mimics/warning`,
+`opcua/anonymous-writes`, `opcua/writable`, `plant/warning`,
+`redundancy/lease`, `scenes/warning`, `sim/screen-not-judged`,
+`sparkplug/writable`, `sparkplug/write-grant-missing`, `streams/warning`,
+`substitutes/ack-unread`, `tags/alias-undelivered`, `tags/declared-unbound`,
+`tags/output-untyped-maybe`, `tags/written-undeclared`,
+`tests/skip-expired`, `wiring/expr-shadows-tag`,
+`wiring/retained-memory-unkept`, `wiring/warning`.
+
 One POU opts out of a rule with an `@allow` pragma: a comment in its
 header, next to its description, naming the rule IDs and, after them, why.
 

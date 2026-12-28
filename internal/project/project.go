@@ -255,6 +255,7 @@ var ManifestWarnings = map[string]bool{
 	"driver/send-budget":            true,
 	"driver/shared-host":            true,
 	"driver/warning":                true,
+	"hmi/render-warning":            true,
 	"hmi/stale-build":               true,
 	"hmi/warning":                   true,
 	"instances/no-alarms-section":   true,
@@ -265,6 +266,7 @@ var ManifestWarnings = map[string]bool{
 	"plant/warning":                 true,
 	"redundancy/lease":              true,
 	"scenes/warning":                true,
+	"sim/screen-not-judged":         true,
 	"sparkplug/writable":            true,
 	"sparkplug/write-grant-missing": true,
 	"streams/warning":               true,
@@ -346,7 +348,7 @@ func (c *CheckConfig) Structure() (lint.Config, error) {
 			// A deploy target's rule: its writer reads it (TargetDisabled),
 			// and naut check says when it is not one of its warnings.
 			if !targetRuleRe.MatchString(id) {
-				return cfg, fmt.Errorf("check.disable: %q is not a rule ID (a structure rule such as LD005, or a target's such as logix/local-module or siemens/time-range)", id)
+				return cfg, fmt.Errorf("check.disable: %q is not a rule ID (a structure rule such as LD005, a target's such as logix/local-module or siemens/time-range, or a project warning such as tags/declared-unbound)", id)
 			}
 			continue
 		}

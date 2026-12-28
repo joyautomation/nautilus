@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -50,5 +52,74 @@ func TestManifestWarningsAreCheckIDs(t *testing.T) {
 	bad := project.CheckConfig{Disable: []string{"tags/no-such-rule"}}
 	if _, err := bad.Structure(); err == nil {
 		t.Error("check.disable took an ID that is no rule")
+	}
+}
+
+// A silenced warning comes off the count once, the checkout's and one said
+// before the manifest is checked among them (#2203).
+func TestCheckDisableCountsWhatItSilences(t *testing.T) {
+	check := func(disable string) string {
+		dir := t.TempDir()
+		for name, text := range map[string]string{
+			"nautilus.yaml": "tasks:\n  - program: program.st\n" + disable + "tags:\n  - { name: Out, role: output, type: REAL }\n  - { name: Spare, role: state, init: 0.0 }\ncheckout:\n  signoff: single\n",
+			"program.st":    "PROGRAM Main\nOut := 1.0;\nEND_PROGRAM\n",
+			"blank.sfc":     "",
+		} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var ob, eb bytes.Buffer
+		if code := checkoutMain([]string{"init", "--project", dir}, &ob, &eb); code != 0 {
+			t.Fatalf("checkout init %d: %s", code, eb.String())
+		}
+		var code int
+		out := captureStdout(t, func() int { code = runCheck([]string{"-render=false", dir}); return code })
+		if code != 0 {
+			t.Fatalf("exit %d:\n%s", code, out)
+		}
+		return out
+	}
+	if out := check(""); !strings.Contains(out, "3 warning(s)") {
+		t.Fatalf("with nothing disabled:\n%s", out)
+	}
+	out := check("check:\n  disable: [checkout/warning, diagram/empty-chart]\n")
+	if strings.Contains(out, "signoff") || strings.Contains(out, "empty chart") || !strings.Contains(out, "1 warning(s)") {
+		t.Errorf("disabled:\n%s", out)
+	}
+}
+
+// Every warning naut check says by a literal ID can be switched off: by
+// check: disable:, by @allow (st/), or by its deploy target's rules. A new
+// one that is none of these goes in project.ManifestWarnings (#2203).
+func TestEveryCheckWarningCanBeSilenced(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := regexp.MustCompile(`(?:\bdwf?\([^\n]*?, |sevWarning, |Sev: +sevWarning, +ID: +)"([a-z]+/[a-z0-9-]+)"`)
+	seen := 0
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range said.FindAllStringSubmatch(string(src), -1) {
+			id := m[1]
+			seen++
+			area, _, _ := strings.Cut(id, "/")
+			switch {
+			case project.ManifestWarnings[id], id == project.DocsIntroRule, id == project.RenderBlockedRule:
+			case area == "st", area == "logix", area == "siemens", area == "io", area == "req":
+			default:
+				t.Errorf("%s: nothing switches off the warning %s", f, id)
+			}
+		}
+	}
+	if seen < len(project.ManifestWarnings) {
+		t.Errorf("found %d warnings said, fewer than the %d listed: the pattern misses some", seen, len(project.ManifestWarnings))
 	}
 }
