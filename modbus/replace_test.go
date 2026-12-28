@@ -641,11 +641,20 @@ func TestReplaceSourceHeldOnAStandbyStillPushesAtTakeover(t *testing.T) {
 	if err := d.ReplaceSource(fastSource("B", ss.b2.Addr()), newBTags(), ReplaceOptions{HoldOutputs: true}); err != nil {
 		t.Fatal(err)
 	}
-	d.WriteOutputs(nio.Values{"B_Cmd": uint16(7)}) // standby: dropped
-	open.Store(true)                               // the takeover
-	d.WriteOutputs(nio.Values{"B_Cmd": uint16(7)}) // its push: the first snapshot with the gate open
+	d.WriteOutputs(nio.Values{"B_Cmd": int64(7)}) // standby: dropped
+	open.Store(true)                              // the takeover
+	d.WriteOutputs(nio.Values{"B_Cmd": int64(7)}) // its push: the first snapshot with the gate open
 	u := ss.b2.Unit(1)
-	waitFor(t, "the current command on the new device after the takeover", func() bool { return u.Holding(10) == 7 })
+	// Pushed again while it waits, as a runtime does every scan: a source's
+	// loop that read the gate before the takeover and acts on it after
+	// closes and reopens it once more, which drops the queued command for
+	// the next push. A push the hold swallowed is recorded as written, so
+	// the same value again sends nothing and this still times out (int64,
+	// as the runtime sends: the driver takes no uint16 for unchanged).
+	waitFor(t, "the current command on the new device after the takeover", func() bool {
+		d.WriteOutputs(nio.Values{"B_Cmd": int64(7)})
+		return u.Holding(10) == 7
+	})
 }
 
 // Observe reports a replaced source's first share from the driver's own
