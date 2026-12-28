@@ -298,6 +298,10 @@ func TestPairAPlainVouchAfterARefusedOneGoesAhead(t *testing.T) {
 	pairWait(t, "a to hear b's log", 10*time.Second, func() bool {
 		return slices.Contains(r.nodes["a"].m.log.Status().Reached, peerURL(r.peer["b"]))
 	})
+	// The re-commission returns with its floor on disk; a adopts the
+	// witness's incarnation by a handshake with b, which may end after a
+	// has heard b's log. A vouch before that is refused.
+	pairWait(t, "a to be commissioned", 10*time.Second, func() bool { return a.Status().Incarnation != 0 })
 	if _, _, out := r.vouch("a", "", ""); !strings.HasPrefix(out, "done") {
 		t.Fatalf("the plain vouch with b back: %s", out)
 	}
