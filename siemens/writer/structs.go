@@ -676,30 +676,55 @@ func (pw *progWriter) lower(src string) bool {
 	return true
 }
 
-// sclKeywords are names SCL reserves beyond IEC's (which nautilus refuses
-// as names anyway): a member, variable or tag so named is written quoted.
-// Measured on TIA V21 (#1299): a DB member named Name unquoted fails the
-// import ("The specified value "Name" is invalid"); quoted, it compiles.
-// The rest are the block header's words of the same kind, and STATIC,
-// which compiled unquoted too: quoting a name TIA does not reserve
-// compiles all the same.
+// sclKeywords are the names SCL reserves: a member, variable or tag so
+// named is written quoted, in its declaration and at each use (#"Timer"),
+// which TIA takes for any name. The first block is the manual's list, in its
+// order: SIMATIC S7-SCL V5.3 for S7-300/400, A5E00324650-01, section 5.3
+// "Reserved Words" and table 15.1.5 "Keywords and Predefined Identifiers".
+// Those nautilus already refuses as names are kept, so the list reads against
+// the manual. Two of the manual's are left out, OK and EN: testdata/b2 declares
+// a tag En and an array ok unquoted, and V21 compiled it. The second block
+// is what V21 refused or may.
 var sclKeywords = map[string]bool{
+	"AND": true, "ANY": true, "ARRAY": true, "AT": true, "BEGIN": true,
+	"BLOCK_DB": true, "BLOCK_FB": true, "BLOCK_FC": true, "BLOCK_SDB": true,
+	"BLOCK_SFB": true, "BLOCK_SFC": true, "BOOL": true, "BY": true, "BYTE": true,
+	"CASE": true, "CHAR": true, "CONST": true, "CONTINUE": true, "COUNTER": true,
+	"DATA_BLOCK": true, "DATE": true, "DATE_AND_TIME": true, "DINT": true,
+	"DIV": true, "DO": true, "DT": true, "DWORD": true, "ELSE": true, "ELSIF": true,
+	"ENO": true, "END_CASE": true, "END_CONST": true,
+	"END_DATA_BLOCK": true, "END_FOR": true, "END_FUNCTION": true,
+	"END_FUNCTION_BLOCK": true, "END_IF": true, "END_LABEL": true,
+	"END_TYPE": true, "END_ORGANIZATION_BLOCK": true, "END_REPEAT": true,
+	"END_STRUCT": true, "END_VAR": true, "END_WHILE": true, "EXIT": true,
+	"FALSE": true, "FOR": true, "FUNCTION": true, "FUNCTION_BLOCK": true,
+	"GOTO": true, "IF": true, "INT": true, "LABEL": true, "MOD": true, "NIL": true,
+	"NOT": true, "OF": true, "OR": true, "ORGANIZATION_BLOCK": true,
+	"POINTER": true, "PROGRAM": true, "REAL": true, "REPEAT": true,
+	"RET_VAL": true, "RETURN": true, "S5TIME": true, "STRING": true,
+	"STRUCT": true, "THEN": true, "TIME": true, "TIMER": true,
+	"TIME_OF_DAY": true, "TO": true, "TOD": true, "TRUE": true, "TYPE": true,
+	"VAR": true, "VAR_TEMP": true, "UNTIL": true, "VAR_INPUT": true,
+	"VAR_IN_OUT": true, "VAR_OUTPUT": true, "WHILE": true, "WORD": true,
+	"VOID": true, "XOR": true,
+
+	// Measured on TIA V21 (#1299): a DB member named Name unquoted fails the
+	// import ("The specified value "Name" is invalid"). The rest of this
+	// block are the block header's words of the same kind, and STATIC, which
+	// compiled unquoted too.
 	"VERSION": true, "TITLE": true, "AUTHOR": true, "FAMILY": true, "NAME": true,
-	"KNOW_HOW_PROTECT": true, "STATIC": true, "VAR_STAT": true, "BEGIN": true,
-	"DATA_BLOCK": true, "ORGANIZATION_BLOCK": true, "NON_RETAIN": true, "GOTO": true,
-	"REGION": true, "END_REGION": true, "LABEL": true, "CONST": true, "VARIANT": true,
-	"POINTER": true, "ANY": true, "REF": true, "DATA": true, "VOID": true, "NULL": true,
+	"KNOW_HOW_PROTECT": true, "STATIC": true, "VAR_STAT": true, "NON_RETAIN": true,
+	"REGION": true, "END_REGION": true, "VARIANT": true, "REF": true,
+	"DATA": true, "NULL": true,
 	// The block kinds (#1301: an FB instance named db failed the import of
 	// its block, "The specified value "db" is invalid", on TIA V21).
 	"DB": true, "DI": true, "FB": true, "FC": true, "OB": true, "UDT": true, "SFB": true, "SFC": true,
 	// Data type names nautilus takes as names (#1310: a tag named Dt
 	// failed the import of the tags DB, "The specified value "Dt" is
 	// invalid", as did a temp named dt).
-	"DT": true, "TOD": true, "DATE": true, "TIME": true, "LDT": true, "LTOD": true,
-	"LDATE": true, "LTIME": true, "DATE_AND_TIME": true, "TIME_OF_DAY": true,
-	"BYTE": true, "WORD": true, "DWORD": true, "LWORD": true, "SINT": true, "LINT": true,
-	"USINT": true, "UINT": true, "UDINT": true, "ULINT": true, "WSTRING": true,
-	"CHAR": true, "WCHAR": true, "S5TIME": true, "DTL": true,
+	"LDT": true, "LTOD": true, "LDATE": true, "LTIME": true, "LWORD": true,
+	"SINT": true, "LINT": true, "USINT": true, "UINT": true, "UDINT": true,
+	"ULINT": true, "WSTRING": true, "WCHAR": true, "DTL": true,
 }
 
 // sclName writes a name, quoted when SCL reserves it.
