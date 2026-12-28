@@ -113,7 +113,7 @@ threshold is a manifest error. `naut check` and the editor both read this
 section.
 
 `disable:` also takes a warning `naut check` says about the project as a
-whole, which no pragma reaches, by its ID. It switches off every warning of
+whole, by its ID (no pragma reaches one, except `tags/declared-unbound`, below). It switches off every warning of
 that ID, so one like `driver/warning` or `wiring/warning` silences all of its
 kind. It never switches off an error. The IDs:
 
