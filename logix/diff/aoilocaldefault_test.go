@@ -1,0 +1,53 @@
+package diff
+
+import (
+	"strings"
+	"testing"
+)
+
+// An upload holds a structured AOI local's default in both forms, the
+// writer's project in the Decorated one alone (#2187).
+func TestAOILocalPackedDefault(t *testing.T) {
+	param := func(name, typ, usage string) string {
+		return `<Parameter Name="` + name + `" TagType="Base" DataType="` + typ + `" Usage="` + usage + `"/>`
+	}
+	doc := func(locals, defaults string) []byte {
+		return []byte(`<RSLogix5000Content SchemaRevision="1.0"><Controller Name="X"><AddOnInstructionDefinitions>
+<AddOnInstructionDefinition Name="Inner"><Parameters>` + param("EnableIn", "BOOL", "Input") + param("EnableOut", "BOOL", "Output") +
+			param("Raw", "DINT", "Input") + param("Gain", "REAL", "Input") + param("On", "BOOL", "Output") +
+			`</Parameters>` + locals + `<Routines/></AddOnInstructionDefinition>
+<AddOnInstructionDefinition Name="Outer"><Parameters/><LocalTags><LocalTag Name="Limit" DataType="Inner" ExternalAccess="None">` + defaults +
+			`</LocalTag></LocalTags><Routines/></AddOnInstructionDefinition>
+</AddOnInstructionDefinitions></Controller></RSLogix5000Content>`)
+	}
+	l5k := func(v string) string { return `<DefaultData Format="L5K"><![CDATA[` + v + `]]></DefaultData>` }
+	dec := `<DefaultData Format="Decorated"><Structure DataType="Inner">
+<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/><DataValueMember Name="EnableOut" DataType="BOOL" Value="0"/>
+<DataValueMember Name="Raw" DataType="DINT" Radix="Decimal" Value="7"/><DataValueMember Name="Gain" DataType="REAL" Radix="Float" Value="1.5"/>
+<DataValueMember Name="On" DataType="BOOL" Value="1"/></Structure></DefaultData>`
+	own := `<LocalTags><LocalTag Name="Sum" DataType="DINT"/></LocalTags>`
+	for _, c := range []struct {
+		name, locals, packed string
+		want                 Verdict
+	}{
+		{"same values", "", "[5,7,1.50000000e+000]", Same},
+		{"another integer", "", "[5,8,1.50000000e+000]", Changed},
+		{"another REAL", "", "[5,7,2.50000000e+000]", Changed},
+		{"another BOOL", "", "[1,7,1.50000000e+000]", Changed},
+		{"a bit no BOOL holds", "", "[13,7,1.50000000e+000]", Changed},
+		{"an element more", "", "[5,7,1.50000000e+000,0]", Changed},
+		{"the block has locals", own, "[5,7,1.50000000e+000,0]", Changed},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, err := CompareXML(doc(c.locals, l5k(c.packed)+dec), doc(c.locals, dec), Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			it := verdictOf(t, r, "tag", "AOI:Outer.Limit")
+			want(t, it, c.want)
+			if c.want == Changed && !strings.Contains(strings.Join(it.Details, " "), `Format="L5K"`) {
+				t.Errorf("details = %q", it.Details)
+			}
+		})
+	}
+}
