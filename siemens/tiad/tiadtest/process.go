@@ -36,8 +36,10 @@ type Process struct {
 	stdin  io.WriteCloser
 	done   chan struct{}
 
-	mu     sync.Mutex
-	log    bytes.Buffer
+	mu sync.Mutex
+	// log is a file the agent's stderr is, not a pipe this process copies:
+	// what the agent wrote before a reply is in Log when the reply is here.
+	log    *os.File
 	script Script
 }
 
@@ -215,15 +217,6 @@ func AgentEnv(env ...string) []string {
 	return append(out, env...)
 }
 
-// syncBuffer is a bytes.Buffer behind a Process's lock.
-type logWriter struct{ p *Process }
-
-func (w logWriter) Write(b []byte) (int, error) {
-	w.p.mu.Lock()
-	defer w.p.mu.Unlock()
-	return w.p.log.Write(b)
-}
-
 // StartProcess starts bin with cfg and waits until it listens. env adds
 // to, or overrides, the agent's environment.
 func StartProcess(t testing.TB, bin string, cfg Config, env ...string) *Process {
@@ -249,7 +242,15 @@ func StartProcess(t testing.TB, bin string, cfg Config, env ...string) *Process 
 		// under a scheduled task stdin may be closed from the start.
 		"TIAD_EXIT_ON_STDIN=1",
 	}, env...)...)
-	p.cmd.Stderr = logWriter{p}
+	logPath := filepath.Join(t.TempDir(), "agent.log")
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Before p.Stop's cleanup, so it runs after the agent has ended.
+	t.Cleanup(func() { _ = f.Close() })
+	p.log = f
+	p.cmd.Stderr = f
 	stdout, err := p.cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -272,7 +273,7 @@ func StartProcess(t testing.TB, bin string, cfg Config, env ...string) *Process 
 				}
 				continue
 			}
-			fmt.Fprintln(logWriter{p}, line)
+			fmt.Fprintln(f, line)
 		}
 	}()
 	go func() {
@@ -326,9 +327,11 @@ func (p *Process) Exited(d time.Duration) bool {
 // Log is what the agent wrote to stderr (and to stdout apart from its
 // ready line) so far.
 func (p *Process) Log() string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.log.String()
+	b, err := os.ReadFile(p.log.Name())
+	if err != nil {
+		return "reading the agent's log: " + err.Error()
+	}
+	return string(b)
 }
 
 // Client talks to the agent with its token.
