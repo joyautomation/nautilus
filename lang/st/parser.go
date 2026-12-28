@@ -1336,7 +1336,10 @@ func (p *Parser) parsePrimary() (Expression, error) {
 		return &NumberLit{Value: noUnderscores(tok.Literal), Base: 10, Pos: pos}, nil
 	case TokenBasedNumber:
 		p.advance()
-		base, digits := splitBasedLiteral(tok.Literal)
+		base, digits, err := splitBasedLiteral(tok.Literal)
+		if err != nil {
+			return nil, fmt.Errorf("line %d:%d: %w", pos.Line, pos.Col, err)
+		}
 		return &NumberLit{Value: digits, Base: base, Pos: pos}, nil
 	case TokenString:
 		p.advance()
@@ -1355,7 +1358,11 @@ func (p *Parser) parsePrimary() (Expression, error) {
 		if err := calendarLitErr(tok); err != nil {
 			return nil, err
 		}
-		return buildTypedLit(tok.Literal, pos), nil
+		lit, err := buildTypedLit(tok.Literal, pos)
+		if err != nil {
+			return nil, fmt.Errorf("line %d:%d: %w", pos.Line, pos.Col, err)
+		}
+		return lit, nil
 	case TokenLParen:
 		p.advance()
 		expr, err := p.parseExpression()
@@ -1517,12 +1524,14 @@ func (p *Parser) parseCallArgs(name string, pos Pos) (*CallExpr, error) {
 
 // splitBasedLiteral splits a "16#FF" literal into (16, "FF").
 // Malformed input yields (10, raw).
-func splitBasedLiteral(lit string) (int, string) {
+// The prefix is the base and nothing else: a sign or another base is an
+// error, or -16#10 would read as the decimal 10.
+func splitBasedLiteral(lit string) (int, string, error) {
 	idx := strings.Index(lit, "#")
 	if idx <= 0 || idx == len(lit)-1 {
-		return 10, lit
+		return 10, lit, nil
 	}
-	base := 10
+	var base int
 	switch lit[:idx] {
 	case "2":
 		base = 2
@@ -1532,8 +1541,10 @@ func splitBasedLiteral(lit string) (int, string) {
 		base = 10
 	case "16":
 		base = 16
+	default:
+		return 0, "", fmt.Errorf("%s: a based literal is 2#, 8#, 10# or 16#, with no sign", lit)
 	}
-	return base, noUnderscores(lit[idx+1:])
+	return base, noUnderscores(lit[idx+1:]), nil
 }
 
 // noUnderscores drops the IEC digit separators (16#FFFF_FFFF, 1_000):
@@ -1543,49 +1554,53 @@ func noUnderscores(digits string) string { return strings.ReplaceAll(digits, "_"
 // buildTypedLit converts a captured typed literal like "INT#42" or "BOOL#TRUE"
 // into an Expression. The inner payload is re-parsed as the narrowest literal
 // that fits (number / bool / string / time).
-func buildTypedLit(raw string, pos Pos) Expression {
+func buildTypedLit(raw string, pos Pos) (Expression, error) {
 	idx := strings.Index(raw, "#")
 	if idx <= 0 || idx == len(raw)-1 {
-		return &NumberLit{Value: raw, Base: 10, Pos: pos}
+		return &NumberLit{Value: raw, Base: 10, Pos: pos}, nil
 	}
 	typeName := raw[:idx]
 	payload := raw[idx+1:]
 
-	// Nested based-number inside a typed prefix: INT#16#FF.
-	if inner := strings.Index(payload, "#"); inner > 0 {
-		base, digits := splitBasedLiteral(payload)
-		return &TypedLit{TypeName: typeName, Inner: &NumberLit{Value: digits, Base: base, Pos: pos}, Pos: pos}
+	// Nested based-number inside a typed prefix: INT#16#FF. A quoted
+	// payload is a string that happens to hold a '#'.
+	if inner := strings.Index(payload, "#"); inner > 0 && payload[0] != '\'' && payload[0] != '"' {
+		base, digits, err := splitBasedLiteral(payload)
+		if err != nil {
+			return nil, err
+		}
+		return &TypedLit{TypeName: typeName, Inner: &NumberLit{Value: digits, Base: base, Pos: pos}, Pos: pos}, nil
 	}
 
 	upperPayload := strings.ToUpper(payload)
 	switch upperPayload {
 	case "TRUE":
-		return &TypedLit{TypeName: typeName, Inner: &BoolLit{Value: true, Pos: pos}, Pos: pos}
+		return &TypedLit{TypeName: typeName, Inner: &BoolLit{Value: true, Pos: pos}, Pos: pos}, nil
 	case "FALSE":
-		return &TypedLit{TypeName: typeName, Inner: &BoolLit{Value: false, Pos: pos}, Pos: pos}
+		return &TypedLit{TypeName: typeName, Inner: &BoolLit{Value: false, Pos: pos}, Pos: pos}, nil
 	}
 
 	// STRING#'hello' / WSTRING#"hello" → strip the quotes, decode the $
 	// escapes, and return a StringLit.
 	if (typeName == "STRING" || typeName == "WSTRING") && len(payload) >= 2 {
 		if q := payload[0]; (q == '\'' || q == '"') && payload[len(payload)-1] == q {
-			return &TypedLit{TypeName: typeName, Inner: &StringLit{Value: UnquoteString(payload[1:len(payload)-1], q), Pos: pos}, Pos: pos}
+			return &TypedLit{TypeName: typeName, Inner: &StringLit{Value: UnquoteString(payload[1:len(payload)-1], q), Pos: pos}, Pos: pos}, nil
 		}
 	}
 
 	// TIME#5s / LTIME#1h30m → TimeLit.
 	if typeName == "TIME" || typeName == "LTIME" {
-		return &TypedLit{TypeName: typeName, Inner: &TimeLit{Raw: payload, Pos: pos}, Pos: pos}
+		return &TypedLit{TypeName: typeName, Inner: &TimeLit{Raw: payload, Pos: pos}, Pos: pos}, nil
 	}
 
 	// Mode#Run: a qualified enumeration value (#238). The type is a user
 	// TYPE, so it is not an elementary type name, and the payload is a name.
 	if !IsScalarTypeName(typeName) && isIdentText(payload) {
-		return &TypedLit{TypeName: typeName, Inner: &IdentExpr{Name: payload, Pos: pos}, Pos: pos}
+		return &TypedLit{TypeName: typeName, Inner: &IdentExpr{Name: payload, Pos: pos}, Pos: pos}, nil
 	}
 
 	// Default: numeric literal. Detect real by presence of '.' or exponent.
-	return &TypedLit{TypeName: typeName, Inner: &NumberLit{Value: noUnderscores(payload), Base: 10, Pos: pos}, Pos: pos}
+	return &TypedLit{TypeName: typeName, Inner: &NumberLit{Value: noUnderscores(payload), Base: 10, Pos: pos}, Pos: pos}, nil
 }
 
 // nodePos extracts the source position of an AST node, returning a zero

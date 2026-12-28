@@ -2789,6 +2789,12 @@ func (l *lowerer) lowerUserFuncCall(n *CallExpr, def *ir.FuncDef) (ir.Expr, erro
 	return &ir.UserCall{Def: def, Args: bound, T: def.ReturnType}, nil
 }
 
+// NumberError is why the compiler cannot read n, nil when it can.
+func NumberError(n *NumberLit) error {
+	_, err := lowerNumberLit(n)
+	return err
+}
+
 func lowerNumberLit(n *NumberLit) (ir.Expr, error) {
 	base := n.Base
 	if base == 0 {
