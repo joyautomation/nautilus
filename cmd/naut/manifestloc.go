@@ -22,6 +22,9 @@ type manifestLoc struct {
 	// manifest, or in the tag file (tag-files:) that declares it — so a
 	// diagnostic about one tag can carry its file and line.
 	tags map[string]tagPos
+	// comments is the YAML comment text on a tag's entry (above it, or at
+	// the end of one of its lines), where its @allow pragma goes.
+	comments map[string]string
 	// dir and label are file's two halves: the project directory, and the
 	// manifest's name relative to it as the loader's own errors spell it
 	// ("nautilus.yaml", or "sites/bad.yaml" under -m).
@@ -36,7 +39,7 @@ type tagPos struct {
 
 func newManifestLoc(dir, manifestName string) manifestLoc {
 	label := manifestLabel(manifestName)
-	l := manifestLoc{file: filepath.Join(dir, filepath.FromSlash(label)), tags: map[string]tagPos{}, dir: dir, label: label}
+	l := manifestLoc{file: filepath.Join(dir, filepath.FromSlash(label)), tags: map[string]tagPos{}, comments: map[string]string{}, dir: dir, label: label}
 	raw, err := os.ReadFile(l.file)
 	if err != nil {
 		return l
@@ -84,9 +87,31 @@ func (l manifestLoc) placeTags(seq *yaml.Node, file string) {
 			if entry.Content[j].Value == "name" {
 				v := entry.Content[j+1]
 				l.tags[ir.NameKey(v.Value)] = tagPos{file, v.Line, v.Column}
+				l.comments[ir.NameKey(v.Value)] = comments(entry)
 			}
 		}
 	}
+}
+
+// comments is the text of the comments above and beside a node and all
+// it holds, without the leading #, so a pragma may run over several lines.
+func comments(n *yaml.Node) string {
+	var b strings.Builder
+	var walk func(*yaml.Node)
+	walk = func(n *yaml.Node) {
+		for _, c := range []string{n.HeadComment, n.LineComment} {
+			for _, line := range strings.Split(c, "\n") {
+				if line = strings.TrimLeft(line, "# \t"); line != "" {
+					b.WriteString(line + "\n")
+				}
+			}
+		}
+		for _, child := range n.Content {
+			walk(child)
+		}
+	}
+	walk(n)
+	return b.String()
 }
 
 // tag is the location of one tag's entry: file:line:col in the manifest or
