@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net"
 	"net/http"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -368,6 +370,36 @@ func statusAgree(t *testing.T, r *rig) string {
 		t.Fatalf("/api/drivers: %v %d", err, len(ds))
 	}
 	return ds[0].Extra.PresetsAgree
+}
+
+// A primed driver is not yet a read: until the runtime has scanned the
+// values into the tags, a compare would find no preset and say the two
+// agree (CI's race run failed on exactly that).
+func TestPresetsNotJudgedBeforeTheRuntimeScans(t *testing.T) {
+	store, schema, name := surface(t, presetSpec())
+	store.UpdateValue("Program:MainProgram.Dwell.PRE", 7000.0)
+	srv := logixserver.NewServer(store, schema, name, "127.0.0.1:0", nil)
+	if err := srv.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	_, ps, _ := net.SplitHostPort(srv.Addr())
+	port, _ := strconv.Atoi(ps)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = srv.Run(ctx) }()
+	f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, Poll: 20 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The driver polls; the runtime, which Run would start, does not scan.
+	drv := f.current().drv
+	drv.Start(ctx)
+	defer drv.Stop()
+	waitFor(t, "the driver primed", func() bool { return drv.Health().Primed })
+	w := &presetWatcher{f: f, unwatched: map[string]bool{}}
+	if diffs, read := w.diffs([]Preset{dwell}); read {
+		t.Fatalf("judged before the first scan: %+v", diffs)
+	}
 }
 
 // After a deploy only a reading polled after it is judged: a poll cycle

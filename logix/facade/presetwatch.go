@@ -175,7 +175,7 @@ func (w *presetWatcher) pollsFrom() {
 // diffs are the presets of want the controller holds at another value than
 // the project's and than any it held, by the tags served now. read is false
 // when those are not the controller's yet (not connected, or not all read
-// since the connection was made).
+// since the connection was made, or not yet in the tag store).
 func (w *presetWatcher) diffs(want []Preset) (out []PresetDiff, read bool) {
 	set := w.f.current()
 	h := set.drv.Health()
@@ -195,6 +195,11 @@ func (w *presetWatcher) diffs(want []Preset) (out []PresetDiff, read bool) {
 		v, got := store.ReadPath(served)
 		_, bad := quality[served]
 		_, stale := quality[rootOf(served)]
+		if _, stored := store.ReadPath(rootOf(served)); ok && !stored && !stale {
+			// The driver has it, the runtime has not scanned it in yet
+			// (serve just started): leaving it out would say the two agree.
+			return nil, false
+		}
 		if ok && got && (bad || stale) {
 			continue // no reading: a refused member is a zero, a stale tag the last value
 		}
