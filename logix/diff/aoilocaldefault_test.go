@@ -50,7 +50,6 @@ func TestAOILocalPackedDefault(t *testing.T) {
 			}
 		})
 	}
-}
 
 	// A default that really differs: both of the upload's forms say Raw 8.
 	eight := strings.Replace(dec, `Value="7"`, `Value="8"`, 1)
