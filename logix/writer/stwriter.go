@@ -326,6 +326,17 @@ func exprText(e st.Expression) string {
 	return ""
 }
 
+// readableNumber is whether the compiler reads n (st.lowerNumberLit).
+func readableNumber(n *st.NumberLit) bool {
+	v := strings.ReplaceAll(n.Value, "_", "")
+	if n.Base == 10 || n.Base == 0 {
+		_, err := strconv.ParseFloat(v, 64)
+		return err == nil
+	}
+	_, err := strconv.ParseInt(v, n.Base, 64)
+	return err == nil
+}
+
 func numberText(n *st.NumberLit) string {
 	if n.Base == 10 || n.Base == 0 {
 		return n.Value
@@ -787,6 +798,11 @@ func (w *stWriter) expr(e st.Expression) string {
 	w.beside = false
 	switch v := e.(type) {
 	case *st.NumberLit:
+		if !readableNumber(v) {
+			// INT#-16#FF, or past 64 bits: the digits alone are not ST.
+			w.diag(ruleST, w.line, "%s: not a number literal nautilus reads (a based literal takes no sign and at most 63 bits); write it in decimal", v.Value)
+			return "0"
+		}
 		return numberText(v)
 	case *st.BoolLit:
 		if v.Value {

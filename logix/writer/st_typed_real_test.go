@@ -33,3 +33,18 @@ END_PROGRAM
 		}
 	}
 }
+
+// A signed based literal, or one past 64 bits, has no value: it is refused,
+// not written as its bare digits (#1568).
+func TestSTUnreadableBasedLiteralIsRefused(t *testing.T) {
+	for _, lit := range []string{"REAL#-16#FF", "INT#-16#FF", "REAL#16#FFFFFFFFFFFFFFFFF", "DINT#16#FFFFFFFFFFFFFFFFF", "16#FFFFFFFFFFFFFFFFF"} {
+		src := "PROGRAM Main\nVAR_EXTERNAL\n    r : REAL;\nEND_VAR\nr := " + lit + ";\nEND_PROGRAM\n"
+		_, diags, err := WriteST(src, Options{Controller: "C"})
+		if err != nil {
+			t.Fatalf("%s: %v", lit, err)
+		}
+		if len(diags) != 1 || diags[0].Rule != ruleST || !strings.Contains(diags[0].Message, "not a number literal") {
+			t.Errorf("%s: %v", lit, joinDiags(diags))
+		}
+	}
+}
