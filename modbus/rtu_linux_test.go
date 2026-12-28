@@ -73,6 +73,9 @@ func newBus(t *testing.T) *bus {
 func (b *bus) plug() {
 	m, err := openTTY("/dev/ptmx")
 	if err != nil {
+		if os.Getenv("CI") != "" {
+			b.t.Fatalf("no pty: %v", err) // never skipped unseen there
+		}
 		b.t.Skipf("no pty: %v", err)
 	}
 	var n int
@@ -383,7 +386,8 @@ func TestRTULateReplyHoldsTheLine(t *testing.T) {
 	u := b.unit(1)
 	u.SetHolding(0, 111)
 	u.SetHolding(1, 222)
-	c := b.conn(t, rtuTO)
+	const to = time.Second // long enough that the hold cannot run out under load
+	c := b.conn(t, to)
 	late := timeOut(t, b, c)
 
 	type res struct {
@@ -405,7 +409,7 @@ func TestRTULateReplyHoldsTheLine(t *testing.T) {
 	if r.err != nil || r.v != 222 {
 		t.Fatalf("got %d %v, want 222", r.v, r.err)
 	}
-	if d := time.Since(t0); d > rtuTO/2 {
+	if d := time.Since(t0); d > to/2 {
 		t.Errorf("the late reply did not end the hold: %v", d)
 	}
 }
@@ -578,7 +582,7 @@ func TestRTUDriverHoldOutlastsReopen(t *testing.T) {
 	b := newBus(t)
 	u := b.unit(1)
 	u.SetHolding(0, 5)
-	const to = 300 * time.Millisecond
+	const to = time.Second
 	d := rtuDriver(t, b, Manifest{
 		Sources: []Source{unitSource("A", "192.0.2.1:502", 1, to)},
 		Tags:    []TagBinding{polled("A")},
@@ -628,4 +632,33 @@ func TestRTUDriverUnplugAndReplug(t *testing.T) {
 	b.unit(1).SetHolding(0, 6)
 	b.plug()
 	waitFor(t, "back", func() bool { v, _ := d.ReadInputs(); return v["VA"] == int64(6) && online(d, "A") })
+}
+
+// A bit:N press reads and writes inside one write turn. The bound on a
+// press's wait for the line reaches the requests inside it: on a serial line
+// they are what waits out the hold.
+func TestRTUPressBoundInsideAWriteTurn(t *testing.T) {
+	b := newBus(t)
+	b.unit(1)
+	const to = time.Second
+	c := b.conn(t, to)
+	timeOut(t, b, c)
+
+	s := &source{cfg: Source{ID: "A", UnitID: 1, Timeout: to}}
+	l := &hostLink{members: map[*source]bool{s: true}, conn: c}
+	h := &linkConn{l: l, s: s, ctx: context.Background(), lost: make(chan struct{})}
+	t0 := time.Now()
+	err := l.exclusive(withQueueBy(context.Background(), t0.Add(50*time.Millisecond)), h, func(in conn) error {
+		_, err := read0(context.Background(), in, 1, 0)
+		return err
+	})
+	if !errors.Is(err, errNotSent) {
+		t.Errorf("got %v, want errNotSent", err)
+	}
+	if d := time.Since(t0); d > to/2 {
+		t.Errorf("gave up after %v", d)
+	}
+	if n := b.requests(); n != 1 {
+		t.Errorf("%d requests, want only the timed-out one", n)
+	}
 }

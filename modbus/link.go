@@ -703,7 +703,8 @@ func (l *hostLink) exclusive(ctx context.Context, h *linkConn, f func(conn) erro
 			return errGateWhileQueued
 		}
 	}
-	return f(turnConn{l: l, h: h, c: c})
+	by, _ := ctx.Value(queueByKey{}).(time.Time)
+	return f(turnConn{l: l, h: h, c: c, by: by})
 }
 
 // turnConn is a conn whose requests run inside a turn already held.
@@ -711,9 +712,15 @@ type turnConn struct {
 	l *hostLink
 	h *linkConn
 	c transport
+	// by is the turn's withQueueBy bound (zero: none), carried into its
+	// requests: a serial line's hold is waited out there, not in the turn.
+	by time.Time
 }
 
 func (t turnConn) Request(ctx context.Context, unit uint8, fc byte, pdu []byte) ([]byte, error) {
+	if !t.by.IsZero() {
+		ctx = withQueueBy(ctx, t.by)
+	}
 	data, err := t.l.do(ctx, t.h, t.c, unit, fc, pdu)
 	if errors.Is(err, errNotStarted) {
 		err = errNotSent // a read inside a write turn: the write was not sent either
