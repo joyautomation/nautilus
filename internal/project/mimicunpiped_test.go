@@ -35,3 +35,11 @@ func TestUnpipedWarnings(t *testing.T) {
 		}
 	}
 }
+
+// check.disable takes the rule's ID.
+func TestCheckDisableTakesMimicUnpiped(t *testing.T) {
+	c := CheckConfig{Disable: []string{MimicUnpipedRule}}
+	if _, err := c.Structure(); err != nil {
+		t.Error(err)
+	}
+}
