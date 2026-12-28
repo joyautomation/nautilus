@@ -1473,6 +1473,28 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	for name := range rt.Globals() {
 		bound[ir.NameKey(name)] = true
 	}
+	// A screen or 3D scene that binds or writes a tag uses it, and so does an
+	// alarm on it, whatever the programs do. All are reported on further down.
+	sreports, serrs, swarns, sceneErr := proj.CheckScenes(project.DirFS(dir), rt)
+	for _, r := range sreports {
+		for _, name := range r.Tags {
+			bound[ir.NameKey(name)] = true
+		}
+	}
+	mreports, merrs, mwarns := proj.CheckMimics(project.DirFS(dir), manifestName == project.ManifestName)
+	for _, r := range mreports {
+		for _, name := range r.Tags {
+			bound[ir.NameKey(name)] = true
+		}
+	}
+	defs, aerrs, awarns, alarmErr := proj.CheckAlarms(rt)
+	for _, d := range defs {
+		root := d.Tag
+		if i := strings.IndexAny(root, ".["); i >= 0 {
+			root = root[:i]
+		}
+		bound[ir.NameKey(root)] = true
+	}
 	for _, d := range proj.Runtime.Tags {
 		if bound[ir.NameKey(d.Name)] {
 			continue
@@ -1535,10 +1557,9 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// Alarms: the rules really expand, the templates really interpolate,
 	// and every condition path really names a BOOL. Offline — no engine is
 	// constructed, nothing is opened.
-	defs, aerrs, awarns, err := proj.CheckAlarms(rt)
-	if err != nil {
+	if alarmErr != nil {
 		errs++
-		de(loc.file, "alarms/invalid", "alarms: "+err.Error())
+		de(loc.file, "alarms/invalid", "alarms: "+alarmErr.Error())
 		return errs, warns
 	}
 	for _, m := range aerrs {
@@ -1633,10 +1654,9 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// Scenes: every *.scene.json at the root really binds struct tags the
 	// manifest declares, and every kind really finds its members on them.
 	// Same offline discipline as alarms; docs/design/spatial-hmi.md §3b.
-	reports, serrs, swarns, err := proj.CheckScenes(project.DirFS(dir), rt)
-	if err != nil {
+	if sceneErr != nil {
 		errs++
-		de(loc.file, "scenes/invalid", "scenes: "+err.Error())
+		de(loc.file, "scenes/invalid", "scenes: "+sceneErr.Error())
 		return errs, warns
 	}
 	for _, m := range serrs {
@@ -1647,7 +1667,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		warns++
 		dw(loc.file, "scenes/warning", m)
 	}
-	for _, r := range reports {
+	for _, r := range sreports {
 		say("%s: scene %s: %d nodes, %d pipes\n", loc.file, r.File, r.Nodes, r.Pipes)
 	}
 
@@ -1656,7 +1676,6 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// exist; then the screen is built, as naut run would serve it, so a
 	// component that won't compile (or would throw when it mounts) is an
 	// error here and not a blank box on the operator's screen.
-	mreports, merrs, mwarns := proj.CheckMimics(project.DirFS(dir), manifestName == project.ManifestName)
 	for _, m := range merrs {
 		errs++
 		de(loc.file, "mimics/error", m)

@@ -78,6 +78,8 @@ type SceneReport struct {
 	File  string
 	Nodes int
 	Pipes int
+	// Tags is the tags the scene binds, by the names it gives them.
+	Tags []string
 }
 
 // CheckScenes is `naut check`'s scene pass: every *.scene.json at the root
@@ -121,7 +123,34 @@ func (p *Project) CheckScenes(fsys fs.FS, rt *runtime.Runtime) (reports []SceneR
 		for _, m := range w {
 			warns = append(warns, fmt.Sprintf("scene %s %s", f, m))
 		}
-		reports = append(reports, SceneReport{File: f, Nodes: len(doc.Nodes), Pipes: len(doc.Pipes)})
+		reports = append(reports, SceneReport{File: f, Nodes: len(doc.Nodes), Pipes: len(doc.Pipes), Tags: sceneTags(doc)})
 	}
 	return reports, errs, warns, nil
+}
+
+// sceneTags is the root tag of each ref a scene's nodes and pipes bind. The
+// refs inside an assembly are members of its node's tag, so add none.
+func sceneTags(d *scene.Doc) []string {
+	var out []string
+	add := func(ref string) {
+		root := strings.TrimPrefix(ref, "!")
+		if i := strings.IndexAny(root, ".["); i >= 0 {
+			root = root[:i]
+		}
+		if root != "" {
+			out = append(out, root)
+		}
+	}
+	for _, n := range d.Nodes {
+		add(n.Tag)
+		for _, ref := range n.Bind {
+			add(ref)
+		}
+	}
+	for _, p := range d.Pipes {
+		for _, ref := range p.Bind {
+			add(ref)
+		}
+	}
+	return out
 }
