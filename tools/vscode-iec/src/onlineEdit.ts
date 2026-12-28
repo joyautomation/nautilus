@@ -775,8 +775,8 @@ export class OnlineEdit implements vscode.Disposable {
   }
 
   private async refreshStatusInner(): Promise<void> {
-    // Every state but "changed outside" opens the diff (set below).
-    this.status.command = "nautilus.program.diff";
+    // The item's command is set only where its text is: a click while a poll
+    // is in flight acts on what the item says.
     if (!iecSurfaceVisible()) {
       this.hideStatus();
       return;
@@ -795,6 +795,7 @@ export class OnlineEdit implements vscode.Disposable {
       // a naut without `compose`): there is nothing honest to compare.
       this.status.text = "$(warning) nautilus: can't compose the program";
       this.status.tooltip = this.composeError;
+      this.status.command = "nautilus.program.diff";
       this.showStatus();
       return;
     }
@@ -845,6 +846,7 @@ export class OnlineEdit implements vscode.Disposable {
         "then Download Program to Controller to push.";
       this.reportState("differs", program?.uri);
     }
+    this.status.command = "nautilus.program.diff";
     this.showStatus();
   }
 
