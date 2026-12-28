@@ -234,9 +234,24 @@ var (
 	// What follows these is a name whatever words it is made of: the host a
 	// lookup asked for, a certificate's subject values, a namespace, a
 	// client id.
-	reLookup    = regexp.MustCompile(`(?i)\b(lookup|resolve|resolving)\s+([^\s:]+)`)
-	reRDN       = regexp.MustCompile(`\b(CN|OU|O|L|ST|C|DC|UID|E|emailAddress)=([^,/+]+)`)
-	reKeyed     = regexp.MustCompile(`(?i)\b(namespace|client[ _-]?id)([ =:]+)(\S+)`)
+	reLookup = regexp.MustCompile(`(?i)\b(lookup|resolve|resolving)\s+([^\s:]+)`)
+	reRDN    = regexp.MustCompile(`\b(CN|OU|O|L|ST|C|DC|UID|E|emailAddress)=([^,/+]+)`)
+	reKeyed  = regexp.MustCompile(`(?i)\b(namespace|client[ _-]?id)([ =:]+)(\S+)`)
+	// Where the lookup rule's verb is ordinary prose: "cannot resolve type
+	// of …", "both resolve to the tag prefix". Never "lookup".
+	reNotLookup = regexp.MustCompile(`(?i)^(resolve|resolving)\s+(type of|to the)\b`)
+	// What may follow "namespace" or "client id" without being one: our own
+	// phrasings. Anything else is taken as the name.
+	reNotKeyed = regexp.MustCompile(`(?i)^[ =:]+(?:is (?:empty|required|missing)|not (?:found|on|in|one)|array|index)(?:\s|$)`)
+	// A namespace index. Never a client id: a number there is the site's.
+	reKeyedIndex = regexp.MustCompile(`^[ =:]+\d{1,4}(?:[:;,.)]?(?:\s|$))`)
+	// A line that may carry a certificate name: a key only one uses, a word
+	// for one or for the connection that shows it, or a second KEY= after a
+	// separator. There every RDN is scrubbed.
+	reRDNLine = regexp.MustCompile(`(?i)\b(?:CN|OU|DC|UID|emailAddress)=|\b(?:subject|issuer|cert\w*|tls|peer|DN)\b|x509|[,/+]\s*[a-z]+=`)
+	// Elsewhere "L=10" or "ST=running" is a value: a short number or a
+	// state, alone or before one of our own phrasings.
+	reRDNValue  = regexp.MustCompile(`^(?:\d{1,4}|running|stopped|true|false|on|off|ok|idle|open|closed)(?: (?:failed|rejected|timed out|is running))?[:;.)\]]?\s*$`)
 	reTimeOfDay = regexp.MustCompile(`^\d{1,2}:\d{2}:\d{2}(?:\.\d+)?$`)
 	// Shapes that are no one's name, though the rules below would take them:
 	// a duration (30s, 1h30m), a release's version (v0.23.1), a date written
@@ -254,7 +269,9 @@ var (
 )
 
 // The words a report keeps whatever the vocabulary says: nautilus's own.
-var keepWords = map[string]bool{"nautilus.yaml": true, "naut": true, "nautilus": true}
+var keepWords = map[string]bool{"nautilus.yaml": true, "naut": true, "nautilus": true,
+	// Our own config keys that read as host names.
+	"oidc.client-id": true, "auth.oidc.client-id": true}
 
 // Text is s scrubbed: its first line only; every declared name, address,
 // path, host, e-mail, URL, quoted text, identifier-looking word and long
@@ -309,17 +326,29 @@ func (s *Scrubber) Text(in string) string {
 		}
 	}
 	with := func(p string) func(string) string { return func(string) string { return put(p) } }
+	// Read before the rules below can take the cue away.
+	certName := reRDNLine.MatchString(t)
 	t = reStamp.ReplaceAllStringFunc(t, put)
-	t = reLookup.ReplaceAllStringFunc(t, func(m string) string {
+	t = replaceAt(reLookup, t, func(at int, m string) string {
 		sub := reLookup.FindStringSubmatch(m)
+		if reNotLookup.MatchString(t[at:]) {
+			return m
+		}
 		return sub[1] + " " + put("<host>")
 	})
 	t = reRDN.ReplaceAllStringFunc(t, func(m string) string {
 		sub := reRDN.FindStringSubmatch(m)
+		if !certName && reRDNValue.MatchString(sub[2]) {
+			return m
+		}
 		return sub[1] + "=" + put("<name>")
 	})
-	t = reKeyed.ReplaceAllStringFunc(t, func(m string) string {
+	t = replaceAt(reKeyed, t, func(at int, m string) string {
 		sub := reKeyed.FindStringSubmatch(m)
+		rest := t[at+len(sub[1]):]
+		if reNotKeyed.MatchString(rest) || (strings.EqualFold(sub[1], "namespace") && reKeyedIndex.MatchString(rest)) {
+			return m
+		}
 		return sub[1] + sub[2] + put("<name>")
 	})
 	t = reURL.ReplaceAllStringFunc(t, with("<url>"))
@@ -409,6 +438,20 @@ func keepShapes(t string, put func(string) string) string {
 			b.WriteString(put(m))
 			last = at[1]
 		}
+	}
+	b.WriteString(t[last:])
+	return b.String()
+}
+
+// replaceAt is ReplaceAllStringFunc with where each match starts, so repl
+// can read past the match's end.
+func replaceAt(re *regexp.Regexp, t string, repl func(at int, m string) string) string {
+	var b strings.Builder
+	last := 0
+	for _, loc := range re.FindAllStringIndex(t, -1) {
+		b.WriteString(t[last:loc[0]])
+		b.WriteString(repl(loc[0], t[loc[0]:loc[1]]))
+		last = loc[1]
 	}
 	b.WriteString(t[last:])
 	return b.String()
