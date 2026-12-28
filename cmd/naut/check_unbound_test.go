@@ -72,6 +72,12 @@ tags:
   # - name: Older
   #   role: output # (* @allow tags/declared-unbound: r *)
   - { name: AfterOlder, role: output, type: REAL }
+  # (* @allow tags/declared-unbound: r *)
+  # - { name: Gone, role: output, type: REAL }
+  - { name: AfterGone, role: output, type: REAL }
+  # - { name: Gone2, role: output, type: REAL }
+  # (* @allow tags/declared-unbound: its own, below a disabled entry *)
+  - { name: Kept, role: output, type: REAL }
 `,
 		"more.yaml":  "- { name: Filed, role: output, type: REAL } # (* @allow tags/declared-unbound: from the tag file *)\n- { name: Loose, role: output, type: REAL }\n",
 		"program.st": "PROGRAM Main\nEND_PROGRAM\n",
@@ -79,12 +85,12 @@ tags:
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
-	for _, n := range []string{"Above", "Beside", "Block", "Inside", "Bare", "Filed"} {
+	for _, n := range []string{"Above", "Beside", "Block", "Inside", "Bare", "Filed", "Kept"} {
 		if strings.Contains(out, `"`+n+`", which no program binds`) {
 			t.Errorf("%s still warns:\n%s", n, out)
 		}
 	}
-	for _, n := range []string{"Wrong", "Dead", "Loose", "AfterOld", "AfterOlder"} {
+	for _, n := range []string{"Wrong", "Dead", "Loose", "AfterOld", "AfterOlder", "AfterGone"} {
 		if !strings.Contains(out, `"`+n+`", which no program binds`) {
 			t.Errorf("%s does not warn:\n%s", n, out)
 		}

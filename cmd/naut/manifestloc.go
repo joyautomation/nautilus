@@ -96,20 +96,26 @@ func (l manifestLoc) placeTags(seq *yaml.Node, file string) {
 // comments is the text of the pragmas in the comments above and beside a
 // node and all it holds, without the leading #, so one may run over several
 // lines. A pragma starts its comment: a commented-out entry that had one
-// (# - { name: Old } # (* @allow … *)) says nothing about the next entry.
+// (# - { name: Old } # (* @allow … *)) says nothing about the next entry,
+// and nor does a pragma above one.
 func comments(n *yaml.Node) string {
 	var b strings.Builder
 	var walk func(*yaml.Node)
 	walk = func(n *yaml.Node) {
 		for _, c := range []string{n.HeadComment, n.LineComment} {
-			open := false
+			open, found := false, ""
 			for _, line := range strings.Split(c, "\n") {
 				line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "#"))
-				if open || strings.HasPrefix(line, "(*") {
-					b.WriteString(line + "\n")
+				switch {
+				case open || strings.HasPrefix(line, "(*"):
+					found += line + "\n"
 					open = !strings.Contains(line, "*)")
+				case strings.HasPrefix(line, "- ") && strings.Contains(line, ":"):
+					// A commented-out entry: what is above it was its own.
+					found = ""
 				}
 			}
+			b.WriteString(found)
 		}
 		for _, child := range n.Content {
 			walk(child)
