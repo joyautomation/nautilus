@@ -57,12 +57,12 @@
 	   anything that lays out; px survives only where it is a drawing
 	   dimension (stroke widths, symbol boxes, glyph geometry). */
 	--space-unit: 0.325rem;
-	--space-1: 0.325rem;
-	--space-2: 0.65rem;
-	--space-3: 0.975rem;
-	--space-4: 1.3rem;
-	--space-6: 1.95rem;
-	--space-8: 2.6rem;
+	--space-1: var(--space-unit);
+	--space-2: calc(var(--space-unit) * 2);
+	--space-3: calc(var(--space-unit) * 3);
+	--space-4: calc(var(--space-unit) * 4);
+	--space-6: calc(var(--space-unit) * 6);
+	--space-8: calc(var(--space-unit) * 8);
 
 	/* Minimum hit area under a coarse pointer (touch/pen) — WCAG's 44px
 	   target size. Desktop density (mouse/trackpad) is untouched; components

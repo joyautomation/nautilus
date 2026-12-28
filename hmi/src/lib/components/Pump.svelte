@@ -14,15 +14,26 @@
 		label = '',
 		width = 120,
 		height,
-		look = 'isa101'
-	}: { running?: boolean; speedPct?: number; label?: string; width?: number; height?: number; look?: MimicLook } = $props();
+		look = 'isa101',
+		options = {}
+	}: {
+		running?: boolean;
+		speedPct?: number;
+		label?: string;
+		width?: number;
+		height?: number;
+		look?: MimicLook;
+		/** The project's style values (Pump.component.json); unset keys draw
+		 *  the kit's own. */
+		options?: Record<string, unknown>;
+	} = $props();
 
 	const uid = `pmp${Math.random().toString(36).slice(2, 8)}`;
 
 	// active = running fast enough to show as live (drives the color);
 	// animate = actually spin/pulse (suppressed under reduced motion).
 	let active = $derived(running && speedPct > 2);
-	let animate = $derived(active && !motion.reduced);
+	let animate = $derived(active && !motion.reduced && options.spin !== false);
 	// 100% speed → 0.5s/rev; slower speed → proportionally slower. Speed is
 	// quantized to 5% steps so feedback noise doesn't restart the animation.
 	let speedQ = $derived(Math.max(5, Math.round(speedPct / 5) * 5));
@@ -35,7 +46,14 @@
 	let r = $derived(box.r);
 
 	let real = $derived(look === 'realistic');
-	let casing = $derived(real ? `url(#${uid}-steel)` : running ? 'var(--ink-2, #c3c2b7)' : 'var(--surface-2, #232321)');
+	let body = $derived((options.body as string | undefined) ?? 'var(--surface-2, #232321)');
+	let solid = $derived(
+		options['running-as'] === 'state colour' ? 'var(--eq-state-run, #0ca30c)' : 'var(--ink-2, #c3c2b7)'
+	);
+	let casing = $derived(real ? `url(#${uid}-steel)` : running ? solid : body);
+	// the casing's line, in canvas units at the natural size
+	let outline = $derived((options['outline-width'] as number | undefined) ?? 3);
+	let thin = $derived(Math.max(1, (k * outline) / 3));
 	let edge = $derived(real ? '#2e3134' : 'var(--edge, #7a7973)');
 	let blade = $derived(
 		real ? (active ? 'var(--s1, #3987e5)' : '#6b6f74') : active ? 'var(--ink-2, #c3c2b7)' : 'var(--muted, #898781)'
@@ -69,9 +87,9 @@
 		y={box.suction.y}
 		width={box.suction.w}
 		height={box.suction.h}
-		fill={real ? `url(#${uid}-pipe-h)` : 'var(--surface-2, #232321)'}
+		fill={real ? `url(#${uid}-pipe-h)` : body}
 		stroke={edge}
-		stroke-width={Math.max(1, k)}
+		stroke-width={thin}
 	/>
 	<rect
 		data-part="discharge"
@@ -79,14 +97,14 @@
 		y={box.discharge.y}
 		width={box.discharge.w}
 		height={box.discharge.h}
-		fill={real ? `url(#${uid}-pipe-v)` : 'var(--surface-2, #232321)'}
+		fill={real ? `url(#${uid}-pipe-v)` : body}
 		stroke={edge}
-		stroke-width={Math.max(1, k)}
+		stroke-width={thin}
 	/>
 
 	<!-- volute -->
-	<circle class="casing" {cx} {cy} {r} fill={casing} stroke={edge} stroke-width={Math.max(1.5, 3 * k)} />
-	<circle {cx} {cy} r={25 * k} fill={real ? '#15181b' : 'var(--bg, #0d0d0d)'} stroke={edge} stroke-width={Math.max(1, k)} />
+	<circle class="casing" {cx} {cy} {r} fill={casing} stroke={edge} stroke-width={Math.max(outline / 2, outline * k)} />
+	<circle {cx} {cy} r={25 * k} fill={real ? '#15181b' : 'var(--bg, #0d0d0d)'} stroke={edge} stroke-width={thin} />
 
 	<!-- impeller -->
 	<g class:spin={animate} style="--period: {period}s" transform-origin="{cx} {cy}">
