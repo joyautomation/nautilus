@@ -49,11 +49,13 @@ func readStyle(proj *project.Project, dir string) (*projectStyle, error) {
 		}
 	}
 	out.env.Components = hmistyle.KitComponents()
-	sidecars, err := hmibuild.Sidecars(dir)
+	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
 	}
-	for name, raw := range sidecars {
+	// a bad variable is the build's to report
+	shared, _ := hmiShared(runEnv(hmiSharedEnv))
+	for name, raw := range hmibuild.Sidecars(hmibuild.Options{Project: abs, Shared: shared, Confined: project.SimOnly()}) {
 		opts, ok, err := hmistyle.ParseList(raw)
 		switch {
 		case err != nil:
@@ -69,20 +71,38 @@ func readStyle(proj *project.Project, dir string) (*projectStyle, error) {
 	out.env.Equipment = map[string]hmistyle.Equipment{}
 	if pl := proj.Plant; pl != nil {
 		for key, t := range pl.Types {
-			out.env.Types[key] = hmistyle.Type{Name: t.Type, Component: t.Component}
+			var comps []string
+			if t.Component != "" {
+				comps = []string{t.Component}
+			}
+			out.env.Types[key] = hmistyle.Type{Name: t.Type, Components: comps}
 		}
 		drawn := drawnAs(dir)
 		for _, e := range pl.Equipment {
 			eq := hmistyle.Equipment{ID: e.ID, Components: drawn[strings.ToLower(e.ID)]}
-			if t := pl.Type(e.Type); t != nil && t.Component != "" && !slices.Contains(eq.Components, t.Component) {
-				eq.Components = append(eq.Components, t.Component)
+			if t := pl.Type(e.Type); t != nil {
+				if t.Component != "" && !slices.Contains(eq.Components, t.Component) {
+					eq.Components = append(eq.Components, t.Component)
+				}
+				// the kit applies a type's values to whatever draws its equipment
+				for key, typ := range out.env.Types {
+					if typ.Name != t.Type {
+						continue
+					}
+					for _, c := range eq.Components {
+						if !slices.Contains(typ.Components, c) {
+							typ.Components = append(typ.Components, c)
+						}
+					}
+					out.env.Types[key] = typ
+				}
 			}
 			out.env.Equipment[strings.ToLower(e.ID)] = eq
 		}
 	}
-	out.env.HasFont = func(p string) bool {
+	out.env.Font = func(p string) error {
 		_, err := readFont(dir, p)
-		return err == nil
+		return err
 	}
 	return out, nil
 }
@@ -115,8 +135,11 @@ func drawnAs(dir string) map[string][]string {
 }
 
 // readFont reads a font file inside the project: a link that leaves it is
-// refused.
+// refused, as is what sim-only does not read.
 func readFont(dir, name string) ([]byte, error) {
+	if err := project.SimPath(dir, name); err != nil {
+		return nil, err
+	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
@@ -127,7 +150,7 @@ func readFont(dir, name string) ([]byte, error) {
 		return nil, err
 	}
 	if info.Size() > maxFont {
-		return nil, fmt.Errorf("%s is over %d MB", name, maxFont>>20)
+		return nil, fmt.Errorf("it is over %d MB", maxFont>>20)
 	}
 	return root.ReadFile(filepath.FromSlash(name))
 }
@@ -141,6 +164,17 @@ func styleData(proj *project.Project, dir string) (json.RawMessage, error) {
 	}
 	if ps.style.Empty() && len(ps.own) == 0 {
 		return nil, nil
+	}
+	// a value JSON has no form for (.nan, a map with a number for a key) is
+	// set aside, as check says
+	for _, sec := range []map[string]map[string]any{{"": ps.style.Global}, ps.style.Types, ps.style.Equipment} {
+		for _, values := range sec {
+			for k, v := range values {
+				if _, err := json.Marshal(v); err != nil {
+					delete(values, k)
+				}
+			}
+		}
 	}
 	data := struct {
 		*hmistyle.Style

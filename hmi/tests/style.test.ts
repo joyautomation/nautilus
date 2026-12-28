@@ -61,6 +61,14 @@ describe('style: whole project', () => {
 		const light = css.indexOf('--accent: #222222');
 		expect(dark >= 0 && light > dark).toBe(true);
 		expect(css.includes('--primary-bg:')).toBe(true);
-		expect(css.includes('--warn: var(--s2);')).toBe(true);
+		expect(css.includes('--warn: #c98500;')).toBe(true);
+		expect(css.includes('--warn: #9c6a00;')).toBe(true);
+	});
+	it('roles that name each other still draw a colour', () => {
+		const css = globalCss({ global: { good: 'crit', critical: 'good', accent: 'edge', outline: 'accent' } });
+		for (const line of ['--good: #da6666;', '--crit: #0ca30c;', '--good: #c22f2f;', '--crit: #097709;', '--accent: #7a7973;', '--edge: #06b6d4;']) {
+			expect(css.includes(line)).toBe(true);
+		}
+		expect(/--(good|crit|accent|edge): var\(/.test(css)).toBe(false);
 	});
 });

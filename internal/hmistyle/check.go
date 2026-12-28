@@ -1,7 +1,9 @@
 package hmistyle
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"slices"
 	"sort"
@@ -24,12 +26,16 @@ type Env struct {
 	Types map[string]Type
 	// Equipment is each plant id, by lower-case id.
 	Equipment map[string]Equipment
-	// HasFont reports whether a font file is in the project.
-	HasFont func(path string) bool
+	// Font says why a font file can't be used, nil when it can.
+	Font func(path string) error
 }
 
-// Type is an asset type: its name and the component that draws it.
-type Type struct{ Name, Component string }
+// Type is an asset type: its name and every component that draws it or any
+// of its equipment.
+type Type struct {
+	Name       string
+	Components []string
+}
 
 // Equipment is one piece of the plant and every component that draws it.
 type Equipment struct {
@@ -81,7 +87,7 @@ func Check(s *Style, env Env) (errs, warns []Problem) {
 			c.warn("types: %s is not an asset type%s", name, suggest(name, names))
 			continue
 		}
-		c.section("types: "+name, s.Types[name], []string{t.Component})
+		c.section("types: "+name, s.Types[name], t.Components)
 	}
 	for _, id := range sorted(s.Equipment) {
 		eq, ok := env.Equipment[strings.ToLower(id)]
@@ -177,8 +183,14 @@ func (c *checker) value(where string, o Option, v any) {
 				c.fail("%s: a web address is refused; put the font file in the project", where)
 				return
 			case isFontFile(str):
-				if c.env.HasFont != nil && !c.env.HasFont(str) {
+				if c.env.Font == nil {
+					return
+				}
+				switch err := c.env.Font(str); {
+				case errors.Is(err, fs.ErrNotExist):
 					c.fail("%s: the font file %s is not in the project", where, str)
+				case err != nil:
+					c.fail("%s: the font file %s can't be used: %v", where, str, err)
 				}
 				return
 			}

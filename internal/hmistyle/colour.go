@@ -12,23 +12,8 @@ var themes = []string{"dark", "light"}
 
 // roles are the kit's colour roles and what they are in each theme
 // (hmi/src/lib/palette.css; TestRolesMatchPalette). Only the ones a style
-// value can name or a rule can judge.
-var roles = map[string]map[string]string{
-	"dark": {
-		"bg": "#0d0d0d", "surface": "#1a1a19", "surface-2": "#232321",
-		"ink": "#ffffff", "ink-2": "#c3c2b7", "muted": "#8d8b85", "edge": "#7a7973",
-		"s1": "#3987e5", "s2": "#c98500", "s3": "#199e70", "s5": "#9085e9",
-		"good": "#0ca30c", "warn": "#fab219", "serious": "#ec835a", "crit": "#da6666",
-		"accent": "#06b6d4",
-	},
-	"light": {
-		"bg": "#f3f2ee", "surface": "#ffffff", "surface-2": "#e9e7e0",
-		"ink": "#1b1a17", "ink-2": "#45443d", "muted": "#68665e", "edge": "#7e7c74",
-		"s1": "#2768c0", "s2": "#9c6a00", "s3": "#157a55", "s5": "#6357cf",
-		"good": "#097709", "warn": "#88600a", "serious": "#a54e2d", "crit": "#c22f2f",
-		"accent": "#0e7490",
-	},
-}
+// value can name or a rule can judge. The kit reads the same table.
+var roles = shippedRoles()
 
 var (
 	stateRoles = []string{"good", "warn", "serious", "crit"}

@@ -2,6 +2,8 @@ package hmistyle
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
 	"math"
 	"os"
 	"regexp"
@@ -17,6 +19,7 @@ func TestKitCopiesMatch(t *testing.T) {
 	for mine, theirs := range map[string]string{
 		"lists/Pump.component.json":  kit + "components/Pump.component.json",
 		"lists/project.options.json": kit + "project.options.json",
+		"lists/roles.json":           kit + "roles.json",
 	} {
 		a, err := os.ReadFile(mine)
 		if err != nil {
@@ -72,12 +75,20 @@ func TestDistance(t *testing.T) {
 func testEnv() Env {
 	return Env{
 		Components: KitComponents(),
-		Types:      map[string]Type{"pump": {"Pump", "Pump"}, "tank": {"Tank", "Tank"}},
+		Types:      map[string]Type{"pump": {"Pump", []string{"Pump"}}, "tank": {"Tank", []string{"Tank"}}},
 		Equipment: map[string]Equipment{
 			"p101": {"P101", []string{"Pump"}},
 			"t1":   {"T1", []string{"Tank"}},
 		},
-		HasFont: func(p string) bool { return p == "fonts/there.woff2" },
+		Font: func(p string) error {
+			switch p {
+			case "fonts/there.woff2":
+				return nil
+			case "fonts/big.woff2":
+				return errors.New("it is over 2 MB")
+			}
+			return fs.ErrNotExist
+		},
 	}
 }
 
@@ -148,13 +159,14 @@ func TestErrors(t *testing.T) {
 	for yml, want := range map[string]string{
 		"global: { font: \"https://fonts.example.com/a.woff2\" }": "web address is refused",
 		"global: { font: fonts/gone.woff2 }":                      "is not in the project",
+		"global: { font: fonts/big.woff2 }":                       "over 2 MB",
 	} {
 		errs, _ := check(t, yml)
 		if len(errs) != 1 || !strings.Contains(errs[0].Msg, want) {
 			t.Errorf("%s: %v", yml, errs)
 		}
 	}
-	for _, yml := range []string{"globl: {}", "types: [a]", "global: 3", "types: { Pump: 3 }", "{"} {
+	for _, yml := range []string{"globl: {}", "types: [a]", "global: 3", "types: { Pump: 3 }", "{", "global: {}\n---\nglobal: { fnot: 1 }\n"} {
 		if _, err := Parse([]byte(yml), "style.yaml"); err == nil {
 			t.Errorf("%q parsed", yml)
 		}

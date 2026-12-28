@@ -73,6 +73,18 @@ func shipped(name string) []Option {
 	return opts
 }
 
+func shippedRoles() map[string]map[string]string {
+	raw, err := lists.ReadFile("lists/roles.json")
+	var out map[string]map[string]string
+	if err == nil {
+		err = json.Unmarshal(raw, &out)
+	}
+	if err != nil {
+		panic("hmistyle: roles.json: " + err.Error())
+	}
+	return out
+}
+
 // ProjectOptions is the whole project's list: fonts, sizes and colours.
 func ProjectOptions() []Option { return shipped("project.options.json") }
 

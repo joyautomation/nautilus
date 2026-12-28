@@ -10,7 +10,9 @@ package hmistyle
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -31,8 +33,14 @@ func Parse(data []byte, src string) (*Style, error) {
 	var s Style
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
-	if err := dec.Decode(&s); err != nil && err.Error() != "EOF" {
+	if err := dec.Decode(&s); err != nil {
+		if errors.Is(err, io.EOF) {
+			return &s, nil
+		}
 		return nil, fmt.Errorf("%s: %w", src, err)
+	}
+	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%s: one YAML document only (remove the ---)", src)
 	}
 	return &s, nil
 }

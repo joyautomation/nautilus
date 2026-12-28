@@ -7,6 +7,7 @@
 
 import pumpFile from './components/Pump.component.json';
 import projectFile from './project.options.json';
+import roleFile from './roles.json';
 
 /** One thing a symbol, or the whole project, lets a project change. */
 export interface StyleOption {
@@ -40,11 +41,10 @@ export interface StyleData {
 /** The controls an option can ask for (internal/hmistyle Kinds). */
 export const STYLE_KINDS = ['slider', 'colour', 'switch', 'choice'] as const;
 
-/** The colour roles a value can name (internal/hmistyle's table). */
-export const STYLE_ROLES = [
-	'bg', 'surface', 'surface-2', 'ink', 'ink-2', 'muted', 'edge',
-	's1', 's2', 's3', 's5', 'good', 'warn', 'serious', 'crit', 'accent'
-];
+const ROLE_HEX: Record<'dark' | 'light', Record<string, string>> = roleFile;
+
+/** The colour roles a value can name (internal/hmistyle reads the same table). */
+export const STYLE_ROLES = Object.keys(ROLE_HEX.dark);
 
 export const KIT_OPTIONS: Record<string, StyleOption[]> = {
 	Pump: pumpFile.options as StyleOption[]
@@ -62,7 +62,8 @@ function find<T>(map: Record<string, T> | undefined, key: string): T | undefined
 
 /** A colour value as CSS: a role follows dark and light by itself. */
 function cssColour(v: unknown): string | undefined {
-	if (typeof v === 'string') return STYLE_ROLES.includes(v) ? `var(--${v})` : undefined;
+	if (typeof v === 'string') // the fallback is for a page without the kit's palette
+		return STYLE_ROLES.includes(v) ? `var(--${v}, ${ROLE_HEX.dark[v]})` : undefined;
 	const pair = v as { dark?: unknown; light?: unknown } | null;
 	const hex = /^#[0-9a-fA-F]{6}$/;
 	if (!pair || typeof pair !== 'object') return undefined;
@@ -169,7 +170,9 @@ export function globalCss(data: StyleData): string {
 		const v = set[id];
 		if (v === undefined) continue;
 		for (const theme of ['dark', 'light'] as const) {
-			const colour = typeof v === 'string' ? cssColour(v) : (v as Record<string, string>)[theme];
+			// A role name is that role as the kit ships it, never var(): two
+			// roles naming each other would be a cycle that blanks both.
+			const colour = typeof v === 'string' ? ROLE_HEX[theme][v] : (v as Record<string, string>)[theme];
 			themed[theme].push(`--${role}: ${colour};`);
 			if (id === 'accent') {
 				// the buttons follow the accent
