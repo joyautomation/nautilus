@@ -430,3 +430,33 @@ func TestFableRecheck(t *testing.T) {
 		t.Errorf("rule codes: %+v", got.Check.Diagnostics)
 	}
 }
+
+// The lookup, keyed and RDN rules leave our own prose alone (#1568) and
+// still take a name, including one made of vocabulary words.
+func TestLookupKeyedAndRDNRules(t *testing.T) {
+	for in, want := range map[string]string{
+		"cannot resolve type of expression":   "cannot resolve type of expression",
+		"nodes both resolve to the tag":       "nodes both resolve to the tag",
+		"lookup water: no such host":          "lookup <host>: no such host",
+		"cannot resolve water":                "cannot resolve <host>",
+		"namespace 3 not found":               "namespace 3 not found",
+		"namespace not on server":             "namespace not on server",
+		"auth.oidc.client-id is empty":        "auth.oidc.client-id is empty",
+		"namespace water failed":              "namespace <name> failed",
+		"namespace=production":                "namespace=<name>",
+		"client id water rejected":            "client id <name> rejected",
+		"client id: 3-water rejected":         "client id: <name> rejected",
+		"scan L=10 failed":                    "scan L=10 failed",
+		"pump ST=running":                     "pump ST=running",
+		"retry O=3":                           "retry O=3",
+		"O=water failed":                      "O=<name>",
+		"subject L=10":                        "subject L=<name>",
+		"O=3 Water":                           "O=<name>",
+		"bad O=3,L=10":                        "bad O=<name>,L=<name>",
+		"bad O=water,L=production is running": "bad O=<name>,L=<name>",
+	} {
+		if got := NewScrubber(nil).Text(in); got != want {
+			t.Errorf("%q\n  became %q\n  want   %q", in, got, want)
+		}
+	}
+}
