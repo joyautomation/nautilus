@@ -998,9 +998,9 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	if raw, err := project.ReadManifest(project.DirFS(dir), manifestName); err == nil {
 		chk.off = raw.Check.WarningsDisabled()
 		// The callers count what they emit; what was not said comes off.
-		before := chk.dropped
+		droppedAt := chk.dropped
 		defer func() {
-			warns -= chk.dropped - before
+			warns -= chk.dropped - droppedAt
 			chk.off = nil
 		}()
 	}
