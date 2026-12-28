@@ -102,7 +102,7 @@ var checkIDs = []struct{ ID, Fix string }{
 	{"substitutes/error", ""},
 	{"tag-meta/unknown-tag", "remove the tag-meta entry, or declare the tag"},
 	{"tags/alias-undelivered", "add an I/O driver that delivers the alias point"},
-	{"tags/declared-unbound", "remove the tag, or bind it in a program"},
+	{"tags/declared-unbound", "remove the tag, or use it (a program, a screen, an alarm); to keep it as it is, list this ID under check: disable:"},
 	{"tags/invalid", ""},
 	{"tags/output-untyped", "give the output an init: or a type:"},
 	{"tags/output-untyped-maybe", "give the output an init: or a type:"},

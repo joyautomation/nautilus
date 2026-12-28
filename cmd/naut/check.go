@@ -447,6 +447,11 @@ func runCheckBody(args []string) int {
 		// .st already compiles clean; an empty .ld/.fbd is read as a
 		// library by the composition, which reports it.)
 		if strings.EqualFold(filepath.Ext(f), ".sfc") && strings.TrimSpace(source) == "" {
+			// Said before checkManifest reads check: disable:.
+			if checkDisables(stproject.ProjectRoot(f), *manifest, "diagram/empty-chart") {
+				chk.silence("diagram/empty-chart", filepath.ToSlash(f))
+				continue
+			}
 			blankWarns++
 			emit(Diag{File: f, Line: 1, Col: 1, Sev: sevWarning, ID: "diagram/empty-chart", Msg: "empty chart — no PROGRAM yet; open it as a diagram and click \"initialize\" (or delete it)"})
 			continue
@@ -995,6 +1000,15 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		return 0, 0 // not a manifest project; compiling the files was the whole job
 	}
 	loc := newManifestLoc(dir, manifestName)
+	if raw, err := project.ReadManifest(project.DirFS(dir), manifestName); err == nil {
+		chk.off = raw.Check.WarningsDisabled()
+		// The callers count what they emit; what was not said comes off.
+		droppedAt := chk.dropped
+		defer func() {
+			warns -= chk.dropped - droppedAt
+			chk.off = nil
+		}()
+	}
 	var fsys fs.FS = project.DirFS(dir)
 	if target == "logix" {
 		// A rung kept as Logix text is analysed as its operands, read and
@@ -1446,16 +1460,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// alias is the I/O point itself, so it gets no start value and a read
 	// faults the scan ("undefined tag") until a driver delivers it.
 	if raw, rerr := project.ReadManifest(project.DirFS(dir), manifestName); rerr == nil {
-		var off bool // check: disable: [tags/alias-undelivered] switches it off
-		if raw.Check != nil {
-			for _, id := range raw.Check.Disable {
-				off = off || strings.EqualFold(id, "tags/alias-undelivered")
-			}
-		}
 		for _, name := range undeliveredAliasInputs(proj.Runtime.Tags, manifestAliases(raw), proj.Runtime.Driver, uses.Read) {
-			if off {
-				break
-			}
 			warns++
 			dwf(loc.tag(name), "tags/alias-undelivered", "input %q is an alias (%s) the programs read, and no driver delivers it, "+
 				"so it has no value and the first read faults the scan with \"undefined tag %s\": add an I/O driver "+
@@ -1596,6 +1601,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		de(loc.file, "checkout/error", m)
 	}
 	for _, m := range cwarns {
+		warns++
 		dw(loc.file, "checkout/warning", m)
 	}
 	if sh := proj.CheckoutSheet(); sh != nil {

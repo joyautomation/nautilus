@@ -219,6 +219,7 @@ type Manifest struct {
 //	  # logix/restart, logix/downloads-no-agent, logix/downloads-no-serial,
 //	  # logix/st-source, logix/string-unmeasured, logix/verbatim-rung (its writer refuses to switch
 //	  # off one of its errors)
+//	  # a warning about the project, by its ID: tags/declared-unbound
 //	  max-series: 6         # LD003: elements in series on one rung
 //	  max-branch-depth: 1   # LD002: how deep ladder branches nest
 //	  max-nesting: 2        # FBD001: how deep FBD calls nest
@@ -234,7 +235,69 @@ type CheckConfig struct {
 // (naut check reads it).
 const RenderBlockedRule = "hmi/render-blocked"
 
+// ManifestWarnings is the naut check warnings about a project as a whole,
+// which no @allow pragma reaches: check: disable: takes them. It never
+// switches off an error of the same ID.
+var ManifestWarnings = map[string]bool{
+	"agents/stale":                  true,
+	"alarms/ack-link":               true,
+	"alarms/warning":                true,
+	"auth/warning":                  true,
+	"cameras/warning":               true,
+	"checkout/warning":              true,
+	"comms/untyped-input":           true,
+	"devices/command-tags-migrate":  true,
+	"devices/no-alarms-section":     true,
+	"devices/tags-mode-event":       true,
+	"devices/twin-write":            true,
+	"diagram/empty-chart":           true,
+	"driver/peer-tls":               true,
+	"driver/send-budget":            true,
+	"driver/shared-host":            true,
+	"driver/warning":                true,
+	"hmi/render-warning":            true,
+	"hmi/stale-build":               true,
+	"hmi/warning":                   true,
+	"instances/no-alarms-section":   true,
+	"manifest/first-task-name":      true,
+	"mimics/warning":                true,
+	"opcua/anonymous-writes":        true,
+	"opcua/writable":                true,
+	"plant/warning":                 true,
+	"redundancy/lease":              true,
+	"scenes/warning":                true,
+	"sim/screen-not-judged":         true,
+	"sparkplug/writable":            true,
+	"sparkplug/write-grant-missing": true,
+	"streams/warning":               true,
+	"substitutes/ack-unread":        true,
+	"tag-meta/unknown-tag":          true,
+	"tags/alias-undelivered":        true,
+	"tags/declared-unbound":         true,
+	"tags/output-untyped-maybe":     true,
+	"tags/written-undeclared":       true,
+	"tests/skip-expired":            true,
+	"wiring/expr-shadows-tag":       true,
+	"wiring/retained-memory-unkept": true,
+	"wiring/warning":                true,
+}
+
 var targetRuleRe = regexp.MustCompile(`(?i)^(logix|siemens)/[a-z0-9-]+$`)
+
+// WarningsDisabled is the ManifestWarnings that check: disable: switches
+// off, by ID.
+func (c *CheckConfig) WarningsDisabled() map[string]bool {
+	out := map[string]bool{}
+	if c == nil {
+		return out
+	}
+	for _, id := range c.Disable {
+		if l := strings.ToLower(strings.TrimSpace(id)); ManifestWarnings[l] {
+			out[l] = true
+		}
+	}
+	return out
+}
 
 // TargetDisabled is the rules of one deploy target (logix, siemens) that
 // check: disable: switches off, by lower-case ID.
@@ -277,11 +340,15 @@ func (c *CheckConfig) Structure() (lint.Config, error) {
 			// A docs: introduction warning: naut check reads it (DocsIntroDisabled).
 			continue
 		}
+		if ManifestWarnings[strings.ToLower(strings.TrimSpace(id))] {
+			// A warning about the project: naut check reads it (WarningsDisabled).
+			continue
+		}
 		if strings.Contains(id, "/") {
 			// A deploy target's rule: its writer reads it (TargetDisabled),
 			// and naut check says when it is not one of its warnings.
 			if !targetRuleRe.MatchString(id) {
-				return cfg, fmt.Errorf("check.disable: %q is not a rule ID (a structure rule such as LD005, or a target's such as logix/local-module or siemens/time-range)", id)
+				return cfg, fmt.Errorf("check.disable: %q is not a rule ID (a structure rule such as LD005, a target's such as logix/local-module or siemens/time-range, or a project warning such as tags/declared-unbound)", id)
 			}
 			continue
 		}
