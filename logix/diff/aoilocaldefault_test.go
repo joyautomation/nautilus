@@ -52,6 +52,15 @@ func TestAOILocalPackedDefault(t *testing.T) {
 	}
 }
 
+	// A default that really differs: both of the upload's forms say Raw 8.
+	eight := strings.Replace(dec, `Value="7"`, `Value="8"`, 1)
+	r, err := CompareXML(doc("", l5k("[5,8,1.50000000e+000]")+eight), doc("", dec), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(t, verdictOf(t, r, "tag", "AOI:Outer.Limit"), Changed)
+}
+
 // A render's piece may hold the outer block without the inner one's
 // definition: the upload's proves it, so the two sides still agree.
 func TestAOILocalPackedDefaultInAPieceWithoutTheBlock(t *testing.T) {
