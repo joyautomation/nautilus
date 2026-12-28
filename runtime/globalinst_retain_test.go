@@ -92,6 +92,30 @@ func TestGlobalInstanceRetainedAcrossARestart(t *testing.T) {
 	}
 }
 
+// A variable the retained instance's block no longer has is listed as gone,
+// once, though both the preload and the takeover restore instances (#2190).
+func TestGlobalInstanceGoneMemberListedOnce(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "retain.json")
+	clk := &imgClock{t: time.Unix(1_700_000_000, 0)}
+	giPulses(t, giRestart(t, file, giLib, clk, nil), clk)
+
+	renamed := strings.NewReplacer(
+		"VAR prev : BOOL; END_VAR", "VAR last : BOOL; END_VAR",
+		"NOT prev", "NOT last", "prev := IN", "last := IN",
+	).Replace(giLib)
+	if strings.Contains(renamed, "prev") {
+		t.Fatal("the test's edit left the old name")
+	}
+	rt := giRestart(t, file, renamed, clk, nil)
+	rt.LoadRetained()
+	rt.Scan()
+	want := "gone tag=Mix1.prev task= var= member= type= saved=true keeps=\n" +
+		"count=1 unread=false\n"
+	if got := refusedRows(rt); got != want {
+		t.Errorf("rows:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 // A retained global instance whose block changed between the save and the
 // restart keeps what still fits (naut-lead's (5a)): a variable of the same
 // name and a type its value fits keeps the retained value, over the tag's

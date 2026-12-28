@@ -69,6 +69,7 @@ func (r *Runtime) applyMembers(members map[string]map[string]retain.Member) {
 		if in == nil {
 			for _, p := range sortedPaths(saved) {
 				r.noteDiscardedMember(name+addrSuffix(p), "the project has no instance "+name+" any more")
+				r.noteRefused(RetainRefused{Kind: RetainRefusedGone, Member: name + addrSuffix(p)}, saved[p].Value, nil)
 			}
 			continue
 		}
@@ -81,13 +82,20 @@ func (r *Runtime) applyMembers(members map[string]map[string]retain.Member) {
 		nv := r.tags.writeBase(key, cur)
 		changed := false
 		var discards [][2]string
+		var rows []RetainRefused
+		var values []any
+		drop := func(kind, typ, full, why string, saved any) {
+			discards = append(discards, [2]string{full, why})
+			rows = append(rows, RetainRefused{Kind: kind, Member: full, Type: typ})
+			values = append(values, saved)
+		}
 		for _, p := range sortedPaths(saved) {
 			sm := saved[p]
 			full := in.name + addrSuffix(p)
 			segs := ir.PathSegments(p)
 			n, found := in.nodeAt(segs)
 			if !found || !n.leaf {
-				discards = append(discards, [2]string{full, "type " + in.typName + " has no such member any more"})
+				drop(RetainRefusedGone, "", full, "type "+in.typName+" has no such member any more", sm.Value)
 				continue
 			}
 			if (n.kind != MemberMemory || n.initial) && !mutRuntime("retain_load_any_member") {
@@ -95,16 +103,16 @@ func (r *Runtime) applyMembers(members map[string]map[string]retain.Member) {
 				if n.kind == MemberMemory {
 					what = "is memory: initial now"
 				}
-				discards = append(discards, [2]string{full, "it " + what + ", not retained memory"})
+				drop(RetainRefusedGone, "", full, "it "+what+", not retained memory", sm.Value)
 				continue
 			}
 			mt, err := memberType(in.typ, segs)
 			if err != nil {
-				discards = append(discards, [2]string{full, err.Error()})
+				drop(RetainRefusedType, "", full, err.Error(), sm.Value)
 				continue
 			}
 			if sm.Type != "" && !strings.EqualFold(sm.Type, typeKey(mt)) && !mutRuntime("retain_member_type_converted") {
-				discards = append(discards, [2]string{full, "its type changed from " + sm.Type + " to " + typeKey(mt)})
+				drop(RetainRefusedType, typeKey(mt), full, "its type changed from "+sm.Type+" to "+typeKey(mt), sm.Value)
 				continue
 			}
 			set := ir.SetFieldTyped
@@ -113,7 +121,7 @@ func (r *Runtime) applyMembers(members map[string]map[string]retain.Member) {
 			}
 			v, err := set(nv, in.typ, segs, sm.Value, in.name)
 			if err != nil {
-				discards = append(discards, [2]string{full, strings.TrimPrefix(err.Error(), full+": ")})
+				drop(RetainRefusedType, typeKey(mt), full, strings.TrimPrefix(err.Error(), full+": "), sm.Value)
 				continue
 			}
 			nv, changed = v, true
@@ -124,6 +132,13 @@ func (r *Runtime) applyMembers(members map[string]map[string]retain.Member) {
 		r.tags.mu.Unlock()
 		for _, d := range discards {
 			r.noteDiscardedMember(d[0], d[1])
+		}
+		for i, row := range rows {
+			var keeps any
+			if row.Kind == RetainRefusedType {
+				keeps, _ = r.tags.ReadPath(row.Member)
+			}
+			r.noteRefused(row, values[i], keeps)
 		}
 	}
 }

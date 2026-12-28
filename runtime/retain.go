@@ -552,6 +552,7 @@ func (r *Runtime) loadRetainedFailed(err error) error {
 	// What the store holds is not known now (#1801): a later takeover
 	// loads it rather than go on from memory.
 	r.ownSavedFailed()
+	r.resetRetainReport(true)
 	// Unreadable, not merely a value that no longer fits: this
 	// leadership runs on initial values (RetainLoadFailed).
 	r.strm.loadFailed.Store(!mutRuntime("stream_failed_load_streams"))
@@ -577,6 +578,10 @@ func (r *Runtime) applyRetainedCarried(st retain.State) error {
 }
 
 func (r *Runtime) applyRetainedFrom(st retain.State, full bool) error {
+	// Unread when a read failed: this load is a carried image's over an
+	// unreadable store, or the store already failed this takeover (a corrupt
+	// file moved aside earlier reads empty here).
+	r.resetRetainReport(!full || r.strm.loadFailed.Load())
 	allowed := make(map[string]bool, len(r.retainTags))
 	for _, n := range r.retainTags {
 		allowed[n] = true
@@ -602,6 +607,7 @@ func (r *Runtime) applyRetainedFrom(st retain.State, full bool) error {
 	r.pendingInsts = nil
 	for name, v := range st.Tags {
 		if !allowed[name] {
+			r.noteGoneTag(name, v)
 			continue
 		}
 		// A global block instance: held for takeover, which restores it
@@ -711,6 +717,7 @@ func (r *Runtime) restoreLocals() error {
 	var errs []error
 	for task, vals := range locals {
 		p := r.TaskProgram(task)
+		r.noteGoneLocals(task, p, vals)
 		if p == nil {
 			continue // the task is gone; its locals went with it
 		}

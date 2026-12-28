@@ -112,8 +112,9 @@ retain:
   recovery. A build that already contains the edit just clears it from the
   store.
 
-Store failures surface in `GET /api/state` under `scan` (`retainErrors`,
-`lastRetainError`) — a save that keeps failing is invisible exactly until
+What a load did not restore is listed in
+[`/api/state`](/guides/http-api/#what-a-load-did-not-restore). Store failures
+surface there under `scan` (`retainErrors`, `lastRetainError`) — a save that keeps failing is invisible exactly until
 the restart that needed it, so it must be visible while it is fixable.
 
 ## Redundancy
