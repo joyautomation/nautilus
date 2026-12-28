@@ -387,7 +387,7 @@ export interface MimicLabel {
 	max?: number;
 	/** Words for the values a bound tag takes: a step's name, a state code
 	 * (`{"PostRun": "Post-run delay", "0": "Out of service"}`). A value not
-	 * listed shows as it is. */
+	 * listed shows as it is. A BOOL's keys are "true" and "false". */
 	values?: Record<string, string>;
 	/** The point on the drawing the label reads, [x, y] in canvas units: a
 	 * thin sense line joins the label to it, ending in a dot, for a reading
@@ -436,6 +436,18 @@ export function labelState(l: MimicLabel, tags: Record<string, unknown>): MimicL
 		if (resolveBindings({ v: s.when }, tags).v === true) return s;
 	}
 	return null;
+}
+
+/** A bound label's value as text: the label's word for it, else a string as
+ * it is, a BOOL as TRUE or FALSE, a number to `decimals` places. '—' for an
+ * empty string, a number that isn't finite and a tag not there. */
+export function formatLabelValue(v: unknown, l: Pick<MimicLabel, 'values' | 'decimals'>): string {
+	const plain = typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
+	const word = l.values && plain ? l.values[String(v)] : undefined;
+	if (word !== undefined) return word;
+	if (typeof v === 'string') return v || '—';
+	if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+	return typeof v === 'number' && isFinite(v) ? v.toFixed(l.decimals ?? 1) : '—';
 }
 
 /** Polyline points -> SVG path ("M x y L x y …"). */

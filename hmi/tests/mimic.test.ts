@@ -16,6 +16,7 @@ import {
 	resolveRuntimePorts,
 	PORT_STUB,
 	labelState,
+	formatLabelValue,
 	labelRefs,
 	equipmentRefs,
 	resolveBindings,
@@ -474,5 +475,18 @@ describe('labelRefs / equipmentRefs — what a chip reads (#1056)', () => {
 			equipmentRefs({ id: 'P1', component: 'Pump', x: 0, y: 0, bind: { running: 'P1_Run', fault: '!P1_Ok' } })
 		).toEqual(['P1_Run', '!P1_Ok']);
 		expect(equipmentRefs({ id: 'T', component: 'Tank', x: 0, y: 0 })).toEqual([]);
+	});
+});
+
+describe('formatLabelValue', () => {
+	it('draws a BOOL, with the label\'s words for it when it has them', () => {
+		expect(formatLabelValue(true, {})).toBe('TRUE');
+		expect(formatLabelValue(false, {})).toBe('FALSE');
+		const values = { true: 'Online', false: 'Offline' };
+		expect(formatLabelValue(true, { values })).toBe('Online');
+		expect(formatLabelValue(false, { values })).toBe('Offline');
+		expect(formatLabelValue(2, { decimals: 0 })).toBe('2');
+		expect(formatLabelValue(undefined, {})).toBe('—');
+		expect(formatLabelValue('', {})).toBe('—');
 	});
 });

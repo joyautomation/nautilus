@@ -20,7 +20,7 @@
 	import Pipe from './Pipe.svelte';
 	import StatusPill from './StatusPill.svelte';
 	import { sampleTag, tagHistory } from '../taghistory.svelte.js';
-	import { equipmentRefs, labelRefs, BUILTIN_PORTS, autoRoutes, brokenPipes, expandUnits, labelState, orthogonalPoints, makeGetPort, partRect, pipeCrossings, pipeTees, CROSSED_MANY, type PipeCrossing, pointsToPath, resolveBindings, resolveRuntimePorts, routedPoints, unresolvedBindings, unresolvedMessage } from '../mimic.js';
+	import { equipmentRefs, labelRefs, BUILTIN_PORTS, autoRoutes, brokenPipes, expandUnits, labelState, orthogonalPoints, makeGetPort, partRect, pipeCrossings, pipeTees, CROSSED_MANY, type PipeCrossing, pointsToPath, resolveBindings, formatLabelValue, resolveRuntimePorts, routedPoints, unresolvedBindings, unresolvedMessage } from '../mimic.js';
 	import { STATUS_META, worstStatus, type ValueStatus } from '../quality.js';
 	import type { Quality } from '../types.js';
 	import type { EquipmentBox, MimicDoc, MimicEquipment, MimicLabel, MimicLook } from '../mimic.js';
@@ -153,16 +153,8 @@
 
 	// A bound label's live value (MimicLabel.bind), resolved through the same
 	// resolveBindings() path equipment bindings use — one mechanism, "!"
-	// negation and all — and formatted for the readout. '—' until the tag
-	// resolves to a finite number, same as Trend/ScanDiagnostics. A STRING
-	// tag (a sequence's step) shows as it is.
-	const labelValue = (l: MimicLabel): string => {
-		const v = resolveBindings({ value: l.bind! }, tags).value;
-		const word = l.values && (typeof v === 'string' || typeof v === 'number') ? l.values[String(v)] : undefined;
-		if (word !== undefined) return word;
-		if (typeof v === 'string') return v || '—';
-		return typeof v === 'number' && isFinite(v) ? v.toFixed(l.decimals ?? 1) : '—';
-	};
+	// negation and all — and formatted for the readout (formatLabelValue).
+	const labelValue = (l: MimicLabel): string => formatLabelValue(resolveBindings({ value: l.bind! }, tags).value, l);
 	const labelRaw = (l: MimicLabel): unknown => resolveBindings({ value: l.bind! }, tags).value;
 	/** The bound labels that draw a sparkline: each keeps the last few
 	 * minutes of its tag (taghistory), sampled once a second. */
