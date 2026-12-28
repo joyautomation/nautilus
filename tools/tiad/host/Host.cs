@@ -16,6 +16,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Threading;
@@ -210,6 +211,60 @@ namespace Tiad.Host
         }
     }
 
+    // Console watches the headless console the scheduled task runs the agent
+    // in (install-tiad.ps1: conhost.exe --headless cmd.exe /c run-tiad.bat).
+    // Stopping the task ends only that conhost.exe: cmd.exe and the agent
+    // would be left running, holding the port and the logs, so the agent
+    // ends itself with it.
+    static class TaskConsole
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        struct BasicInfo
+        {
+            public IntPtr ExitStatus, Peb, Affinity, BasePriority, Pid, ParentPid;
+        }
+
+        [DllImport("ntdll.dll")]
+        static extern int NtQueryInformationProcess(IntPtr process, int infoClass, ref BasicInfo info, int length, out int returned);
+
+        static Process Parent(Process p)
+        {
+            var info = new BasicInfo();
+            int n;
+            int status = NtQueryInformationProcess(p.Handle, 0, ref info, Marshal.SizeOf(typeof(BasicInfo)), out n);
+            if (status != 0) throw new InvalidOperationException("status " + status);
+            var parent = Process.GetProcessById(info.ParentPid.ToInt32());
+            // A pid can be reused: a parent is never younger than its child.
+            if (parent.StartTime > p.StartTime) throw new InvalidOperationException("the parent has exited");
+            return parent;
+        }
+
+        public static void Watch()
+        {
+            Process console;
+            try
+            {
+                console = Parent(Parent(Process.GetCurrentProcess()));
+                if (!string.Equals(console.ProcessName, "conhost", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException("it is " + console.ProcessName + ", not conhost");
+                }
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine("tiad: TIAD_EXIT_WITH_CONSOLE: the console's process was not found (" + e.Message + "): stopping the task will leave this agent running");
+                return;
+            }
+            var t = new Thread(delegate()
+            {
+                console.WaitForExit();
+                Environment.Exit(0);
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+    }
+
     static class Program
     {
         static int Main(string[] args)
@@ -246,6 +301,8 @@ namespace Tiad.Host
             agent.Register(router);
             var server = new Server(cfg, router);
             server.Start();
+
+            if (cfg.ExitWithConsole) TaskConsole.Watch();
 
             if (cfg.ExitOnStdin)
             {

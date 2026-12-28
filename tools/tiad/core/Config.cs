@@ -82,6 +82,11 @@ namespace Tiad
         // start.
         public bool ExitOnStdin;
 
+        // ExitWithConsole (TIAD_EXIT_WITH_CONSOLE=1) ends tiad.exe when the
+        // headless console install-tiad.ps1's task runs it in goes, which
+        // is all that stopping the task ends.
+        public bool ExitWithConsole;
+
         // Ui (TIAD_UI=1) starts TIA Portal with its user interface, for
         // viewing only: a block can then be shown in TIA's editor (POST
         // /v1/sessions/{id}/show), and every download is refused, since a
@@ -247,6 +252,7 @@ namespace Tiad
 
             c.NoTia = Flag("TIAD_NO_TIA");
             c.ExitOnStdin = Flag("TIAD_EXIT_ON_STDIN");
+            c.ExitWithConsole = Flag("TIAD_EXIT_WITH_CONSOLE");
             c.Ui = Flag("TIAD_UI");
 
             foreach (string t in Env("TIAD_TARGETS").Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries))
