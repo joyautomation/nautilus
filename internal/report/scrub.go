@@ -241,14 +241,17 @@ var (
 	// of …", "both resolve to the tag prefix". Never "lookup".
 	reNotLookup = regexp.MustCompile(`(?i)^(resolve|resolving)\s+(type of|to the)\b`)
 	// What may follow "namespace" or "client id" without being one: our own
-	// phrasings, and a namespace index. Anything else is taken as the name.
-	reNotKeyed = regexp.MustCompile(`(?i)^[ =:]+(?:is (?:empty|required|missing)\b|not (?:found|on|in|one)\b|(?:array|index)\b|\d{1,4}(?:[:;,.)]?(?:\s|$)))`)
-	// A line that carries a certificate name: a key only one uses, the word
-	// for one, or two keys joined by a comma. There every RDN is scrubbed.
-	reRDNLine = regexp.MustCompile(`(?i:\b(?:CN|OU|DC|UID|emailAddress)=|\bsubject\b|\bissuer\b|x509)|\b(?:O|L|ST|C|E)=[^,/+=]*[,/+]\s*(?:O|L|ST|C|E)=`)
+	// phrasings. Anything else is taken as the name.
+	reNotKeyed = regexp.MustCompile(`(?i)^[ =:]+(?:is (?:empty|required|missing)|not (?:found|on|in|one)|array|index)(?:\s|$)`)
+	// A namespace index. Never a client id: a number there is the site's.
+	reKeyedIndex = regexp.MustCompile(`^[ =:]+\d{1,4}(?:[:;,.)]?(?:\s|$))`)
+	// A line that may carry a certificate name: a key only one uses, a word
+	// for one or for the connection that shows it, or a second KEY= after a
+	// separator. There every RDN is scrubbed.
+	reRDNLine = regexp.MustCompile(`(?i)\b(?:CN|OU|DC|UID|emailAddress)=|\b(?:subject|issuer|cert\w*|tls|peer|DN)\b|x509|[,/+]\s*[a-z]+=`)
 	// Elsewhere "L=10" or "ST=running" is a value: a short number or a
-	// state, and nothing after it that could be the rest of a name.
-	reRDNValue  = regexp.MustCompile(`^(?:\d{1,4}|running|stopped|true|false|on|off|ok|idle|open|closed)(?:[\s:;.)\]][^\p{Lu}=]*)?$`)
+	// state, alone or before one of our own phrasings.
+	reRDNValue  = regexp.MustCompile(`^(?:\d{1,4}|running|stopped|true|false|on|off|ok|idle|open|closed)(?: (?:failed|rejected|timed out|is running))?[:;.)\]]?\s*$`)
 	reTimeOfDay = regexp.MustCompile(`^\d{1,2}:\d{2}:\d{2}(?:\.\d+)?$`)
 	// Shapes that are no one's name, though the rules below would take them:
 	// a duration (30s, 1h30m), a release's version (v0.23.1), a date written
@@ -323,6 +326,8 @@ func (s *Scrubber) Text(in string) string {
 		}
 	}
 	with := func(p string) func(string) string { return func(string) string { return put(p) } }
+	// Read before the rules below can take the cue away.
+	certName := reRDNLine.MatchString(t)
 	t = reStamp.ReplaceAllStringFunc(t, put)
 	t = replaceAt(reLookup, t, func(at int, m string) string {
 		sub := reLookup.FindStringSubmatch(m)
@@ -331,7 +336,6 @@ func (s *Scrubber) Text(in string) string {
 		}
 		return sub[1] + " " + put("<host>")
 	})
-	certName := reRDNLine.MatchString(t)
 	t = reRDN.ReplaceAllStringFunc(t, func(m string) string {
 		sub := reRDN.FindStringSubmatch(m)
 		if !certName && reRDNValue.MatchString(sub[2]) {
@@ -341,7 +345,8 @@ func (s *Scrubber) Text(in string) string {
 	})
 	t = replaceAt(reKeyed, t, func(at int, m string) string {
 		sub := reKeyed.FindStringSubmatch(m)
-		if reNotKeyed.MatchString(t[at+len(sub[1]):]) {
+		rest := t[at+len(sub[1]):]
+		if reNotKeyed.MatchString(rest) || (strings.EqualFold(sub[1], "namespace") && reKeyedIndex.MatchString(rest)) {
 			return m
 		}
 		return sub[1] + sub[2] + put("<name>")

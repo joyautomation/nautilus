@@ -454,6 +454,20 @@ func TestLookupKeyedAndRDNRules(t *testing.T) {
 		"O=3 Water":                           "O=<name>",
 		"bad O=3,L=10":                        "bad O=<name>,L=<name>",
 		"bad O=water,L=production is running": "bad O=<name>,L=<name>",
+
+		"certificate O=open water rejected":               "certificate O=<name>",
+		"certificate O=1010 data systems is not trusted":  "certificate O=<name>",
+		"peer certificate O=2020 water district: expired": "peer certificate O=<name>",
+		"ST=running water works":                          "ST=<name>",
+		"cannot resolve subject O=open water":             "cannot resolve <host> O=<name>",
+		"certificate O=3":                                 "certificate O=<name>",
+		"O=3,STREET=main":                                 "O=<name>,STREET=main",
+		"namespace index-water":                           "namespace <name>",
+		"namespace: index:plant":                          "namespace: <name>",
+		"namespace=array-oak-street":                      "namespace=<name>",
+		"client id 4471 rejected":                         "client id <name> rejected",
+		"auth.oidc.client-id:8443 refused":                "auth.oidc.client-id:<name> refused",
+		"open /O=open water":                              "open <path>",
 	} {
 		if got := NewScrubber(nil).Text(in); got != want {
 			t.Errorf("%q\n  became %q\n  want   %q", in, got, want)
