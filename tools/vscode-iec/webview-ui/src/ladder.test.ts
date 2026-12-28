@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { operandRefs, operandValues, argIdents, annotate, liveLine, liveMembers, useTypes, offerType, diffLd, type LdModel, type LdRung, type LdElement } from './ladder.ts';
+import { operandRefs, operandValues, argIdents, annotate, liveLine, liveMembers, useTypes, offerType, diffLd, onlyPlaceholders, fitValues, type LdModel, type LdRung, type LdElement } from './ladder.ts';
 import { resolveScoped } from './liveResolve.ts';
 
 test('argIdents: the right side of := and =>, never the pin names', () => {
@@ -244,4 +244,17 @@ test('diffLd: a model without keys on both sides is matched by name', () => {
 	// trig differs only in case here; the elements are the same rung's.
 	head.rungs[0].elements = base.rungs[0].elements;
 	assert.deepEqual(marks(diffLd(base, head)), [['first', '']]);
+});
+
+test('onlyPlaceholders: Logix placeholder arguments, not real ones', () => {
+	for (const a of ['?', '?, ?', ' ?,? ']) assert.equal(onlyPlaceholders(a), true, a);
+	for (const a of ['', 'PT := T#5s', '?, 5', 'x']) assert.equal(onlyPlaceholders(a), false, a);
+});
+
+test('fitValues keeps "no access" readable when the line is cut', () => {
+	const hidden = { ref: 'Line_Speed_Setpoint', text: 'no access' };
+	assert.equal(fitValues([{ ref: 'a', text: '1' }, { ref: 'b', text: '2' }], 20), 'a = 1 · b = 2');
+	assert.equal(fitValues([hidden], 18), 'no access: Line_S…');
+	assert.equal(fitValues([{ ref: 'Dest', text: '3' }, hidden], 8), 'no access…');
+	assert.equal(fitValues([{ ref: 'LongOperand', text: '12345' }], 10), 'LongOpera…');
 });

@@ -11,7 +11,7 @@
 	// SVG), resolved at pointerup via elementFromPoint with a
 	// nearest-hotspot snap fallback.
 	import { isToggleKey, ldElementTag, tagContext } from './liveTag';
-	import { annotate, liveLine, argIdents, operandValues, isNoAccess, NO_ACCESS, NO_ACCESS_FULL, offerType, useTypes, type Ann, type LdElement, type LdFbType, type LdModel, type LdRung, type RungStatus } from './ladder';
+	import { annotate, liveLine, argIdents, operandValues, isNoAccess, NO_ACCESS, NO_ACCESS_FULL, onlyPlaceholders, fitValues, offerType, useTypes, type Ann, type LdElement, type LdFbType, type LdModel, type LdRung, type RungStatus } from './ladder';
 	import LdBlockPicker from './LdBlockPicker.svelte';
 	import { FB_TYPES } from './suggest';
 	import { layoutRung, hasLiveLine, rungMinWidth, fitArgs, assignLines, assignLineDy, L, OPERAND_LABEL_MAX, type LSpot, type LNode, type LBranch, type RungLayout } from './ladderLayout';
@@ -193,12 +193,15 @@
 	};
 	/** The live values of a Logix box's operands, one line under the box:
 	 * `Dest = 3 · Src = 7`. Blank off-line and for an operand with no value. */
-	const boxVals = (r: { scope?: string; pou?: string; noAccess?: string[] }, args: string | undefined, full = false) =>
+	const boxList = (r: { scope?: string; pou?: string; noAccess?: string[] }, args: string | undefined) =>
 		showVal && args
 			? operandValues(args, (ref) => lv(r, ref), (v, ref) => formatLive(v, addrOf(r, ref)), (ref) => isNoAccess(r.noAccess, ref))
-					.map((o) => `${o.ref} = ${full && o.text === NO_ACCESS ? NO_ACCESS_FULL : o.text}`)
-					.join(' · ')
-			: '';
+			: [];
+	/** The same in full, for the tooltip. */
+	const boxVals = (r: { scope?: string; pou?: string; noAccess?: string[] }, args: string | undefined) =>
+		boxList(r, args)
+			.map((o) => `${o.ref} = ${o.text === NO_ACCESS ? NO_ACCESS_FULL : o.text}`)
+			.join(' · ');
 	/** Cut at the end to `max` characters, so the line never runs past its box. */
 	const endCut = (s: string, max: number) => (s.length <= max ? s : s.slice(0, max - 1) + '…');
 	const trunc = (s: string | undefined, n = OPERAND_LABEL_MAX) => {
@@ -1070,9 +1073,9 @@
 			<title>{n.ann.el.fn}({n.ann.el.args}){diffNote(n.ann.el)}{editable ? ' — dblclick: edit the call (any function) · Del · drag to move' : ''}</title>
 			<rect x="0" y="0" width={n.w} height={n.h} rx="4" class="box" />
 			<text x={n.w / 2} y={n.h / 2 + 3.5} text-anchor="middle" class="fntext">{n.ann.el.fn}({n.ann.el.args})</text>
-			{@const bv = boxVals(r, n.ann.el.args)}
-			{#if bv}
-				<text x={n.w / 2} y={n.h + 12} text-anchor="middle" class="liveval fnvals"><title>{boxVals(r, n.ann.el.args, true)}</title>{endCut(bv, Math.max(8, Math.floor(n.w / 6)))}</text>
+			{@const bv = boxList(r, n.ann.el.args)}
+			{#if bv.length}
+				<text x={n.w / 2} y={n.h + 12} text-anchor="middle" class="liveval fnvals"><title>{boxVals(r, n.ann.el.args)}</title>{fitValues(bv, Math.max(8, Math.floor(n.w / 6)))}</text>
 			{/if}
 		{:else if n.kind === 'assign'}
 			<title>{'{ ' + (n.ann.el.text ?? '') + ' }'}{diffNote(n.ann.el)}{editable ? ' — dblclick: edit the assignment(s) · Del · drag to move' : ''}</title>
@@ -1087,7 +1090,7 @@
 			<rect x="0" y={-L.LABEL_TOP - 8} width={n.w} height={L.LABEL_TOP + 28} class="fbhead" />
 			<text x={n.w / 2} y="-4" text-anchor="middle" class="operand inst">{n.ann.el.inst}</text>
 			<text x={n.w / 2} y="15" text-anchor="middle" class="fbtype">{n.ann.el.type}</text>
-			{#if n.ann.el.args}
+			{#if n.ann.el.args && !(showVal && onlyPlaceholders(n.ann.el.args) && liveLine(n.ann, (v) => formatLive(v)))}
 				<text x={n.w / 2} y={n.h - 5 - (hasLiveLine(n.ann) ? L.FB_LIVE_H : 0)} text-anchor="middle" class="fbargs">{fitArgs(n.ann.el.args)}</text>
 			{/if}
 			{#if hasLiveLine(n.ann)}

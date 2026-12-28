@@ -147,6 +147,26 @@ export function liveLine(a: Ann, fmt: (v: unknown) => string): string {
 	return `${one(a.acc)} / ${one(a.pre)}${m.ms ? ' ms' : ''}${a.val === true ? ' · ' + m.done : ''}`;
 }
 
+/** A call's arguments that are all Logix's `?` placeholders (TON(t,?,?)).
+ * A live block draws the preset and accumulator there, so these are hidden. */
+export function onlyPlaceholders(args: string): boolean {
+	return /^\s*\?(\s*,\s*\?)*\s*$/.test(args);
+}
+
+/** The values line under a function box, fitted to `max` characters. One that
+ * does not fit and names an operand at External Access None leads with the
+ * words, so the cut takes the name and not them. */
+export function fitValues(vals: { ref: string; text: string }[], max: number): string {
+	const cut = (s: string) => (s.length <= max ? s : s.slice(0, max - 1) + '…');
+	const all = vals.map((v) => `${v.ref} = ${v.text}`).join(' · ');
+	if (all.length <= max) return all;
+	const hidden = vals.filter((v) => v.text === NO_ACCESS).map((v) => v.ref);
+	if (hidden.length === 0) return cut(all);
+	// The words are never cut, whatever the box's width.
+	const words = `${NO_ACCESS}: ${hidden.join(', ')}`;
+	return words.length <= max ? words : words.slice(0, Math.max(max, NO_ACCESS.length + 1) - 1) + '…';
+}
+
 type Resolve = (label: string) => unknown;
 
 function truthy(v: unknown): boolean | undefined {
