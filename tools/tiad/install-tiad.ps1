@@ -24,7 +24,9 @@
     With -Ui (TIAD_UI=1) TIA Portal starts with its user interface on the
     logged-on console desktop, for viewing only: a block can be shown in
     TIA's editor (POST /v1/sessions/{id}/show), and every download is
-    refused. Re-run without -Ui to download again.
+    refused. Re-run without -Ui to download again: the re-run stops the
+    TIA Portal window the old agent started, which would otherwise hold
+    the agent's log files open and keep the new agent from starting.
 
 .NOTES
     - tiad.exe never references Siemens.Engineering. The TIA side,
@@ -207,15 +209,43 @@ function Assert-Admin {
     }
 }
 
-# Stop a running agent of this install and wait for its port.
+# Get-AgentTia lists the TIA Portal processes the agents $agents started,
+# their own children included. A TIA started with its window (-Ui) outlives
+# its agent, and it holds the agent's log files open (it inherits
+# run-tiad.bat's redirections), so the next agent of this task could not
+# start. Only processes named Siemens.Automation.Portal are listed.
+function Get-AgentTia([int[]] $agents) {
+    $all = @(Get-CimInstance Win32_Process -EA SilentlyContinue)
+    $found = @()
+    $parents = @($agents)
+    while ($parents.Count -gt 0) {
+        $kids = @($all | Where-Object { $parents -contains [int]$_.ParentProcessId -and $found.ProcessId -notcontains $_.ProcessId })
+        $found += $kids
+        $parents = @($kids | ForEach-Object { [int]$_.ProcessId })
+    }
+    @($found | Where-Object { $_.Name -like 'Siemens.Automation.Portal*' })
+}
+
+# Stop a running agent of this install, and the TIA Portal it started, and
+# wait for its port.
 function Stop-Tiad {
+    $exe = Join-Path $InstallDir $ExeName
+    $agents = @(Get-CimInstance Win32_Process -Filter "Name='$ExeName'" -EA SilentlyContinue |
+        Where-Object { $_.ExecutablePath -and $_.ExecutablePath -ieq $exe })
+    # Listed before the agent stops: afterwards nothing ties them to it.
+    $tia = @(Get-AgentTia @($agents | ForEach-Object { [int]$_.ProcessId }))
     if (Get-ScheduledTask -TaskName $TaskName -EA SilentlyContinue) {
         Stop-ScheduledTask -TaskName $TaskName -EA SilentlyContinue
     }
-    $exe = Join-Path $InstallDir $ExeName
-    Get-CimInstance Win32_Process -Filter "Name='$ExeName'" -EA SilentlyContinue |
-        Where-Object { $_.ExecutablePath -and $_.ExecutablePath -ieq $exe } |
-        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -EA SilentlyContinue }
+    $agents | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -EA SilentlyContinue }
+    foreach ($t in $tia) {
+        # The same process still (a pid can be reused): name and start time.
+        $now = Get-CimInstance Win32_Process -Filter "ProcessId=$($t.ProcessId)" -EA SilentlyContinue
+        if ($now -and $now.Name -eq $t.Name -and $now.CreationDate -eq $t.CreationDate) {
+            Stop-Process -Id $t.ProcessId -Force -EA SilentlyContinue
+            Say "stopped TIA Portal (pid $($t.ProcessId)), which the old agent started"
+        }
+    }
     foreach ($c in @(Get-NetTCPConnection -State Listen -LocalPort $Port -EA SilentlyContinue)) {
         $owner = Get-Process -Id $c.OwningProcess -EA SilentlyContinue
         if ($owner -and $owner.ProcessName -eq 'tiad') {
@@ -496,6 +526,18 @@ foreach ($i in 1..20) {
 if (-not $up) {
     Warn "tiad did not answer on $agent. Is someone logged in at the console? An interactive task starts only then."
     Say  "logs: $CfgDir\$TaskName.out.log and $CfgDir\$TaskName.err.log"
+    # A log another process holds open makes run-tiad.bat fail before
+    # tiad starts: most likely a TIA Portal an earlier agent started.
+    foreach ($l in @("$CfgDir\$TaskName.out.log", "$CfgDir\$TaskName.err.log")) {
+        try {
+            $f = [IO.File]::Open($l, 'Append', 'Write', 'Read')
+            $f.Close()
+        } catch [IO.IOException] {
+            $held = @(Get-CimInstance Win32_Process -EA SilentlyContinue | Where-Object { $_.Name -like 'Siemens.Automation.Portal*' } | ForEach-Object { $_.ProcessId })
+            Warn "$l is held open by another process, so the agent cannot start; TIA Portal runs as pid(s) $($held -join ', '): close the one an earlier agent started, then Start-ScheduledTask $TaskName"
+            break
+        } catch { }
+    }
     exit 1
 }
 Ok "tiad $($h.data.version) answering on $agent (TIA $($h.data.tia), Openness $($h.data.openness))"
