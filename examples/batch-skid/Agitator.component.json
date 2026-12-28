@@ -1,0 +1,17 @@
+{
+	"preview": {
+		"props": {
+			"label": "AG-201"
+		}
+	},
+	"examples": {
+		"stopped": {
+			"label": "AG-201",
+			"running": false
+		},
+		"running": {
+			"label": "AG-201",
+			"running": true
+		}
+	}
+}

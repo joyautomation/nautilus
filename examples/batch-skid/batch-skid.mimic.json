@@ -31,7 +31,7 @@
 		},
 		{
 			"id": "AG201",
-			"component": "Pump",
+			"component": "Agitator",
 			"x": 260,
 			"y": 320,
 			"width": 70,

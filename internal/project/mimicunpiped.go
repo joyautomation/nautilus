@@ -127,7 +127,7 @@ func unpipedWarnings(file string, raw []byte) []string {
 		if runsMeet(runs, e.X-unpipedSlack, e.Y-unpipedSlack, e.X+w+unpipedSlack, e.Y+h+unpipedSlack) {
 			continue
 		}
-		out = append(out, fmt.Sprintf("%s: %s is a %s no pipe meets, so it stands beside the line: anchor a pipe to its ports (\"from\" or \"to\": {\"equip\": %q, \"port\": \"in\"}) or draw one through it (check: disable: [%s] switches this off)", file, e.ID, e.Component, e.ID, MimicUnpipedRule))
+		out = append(out, fmt.Sprintf("%s: %s is a %s at x %g, y %g that no pipe meets, so it stands beside the line: anchor a pipe to its ports (\"from\" or \"to\": {\"equip\": %q, \"port\": \"in\"}) or draw one through it (check: disable: [%s] switches this off)", file, e.ID, e.Component, e.X, e.Y, e.ID, MimicUnpipedRule))
 	}
 	return out
 }

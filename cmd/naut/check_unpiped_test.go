@@ -29,7 +29,7 @@ func TestCheckWarnsOfAPumpNoPipeMeets(t *testing.T) {
 		}
 		return out
 	}
-	if out := check(""); !strings.Contains(out, "P1 is a Pump no pipe meets") || !strings.Contains(out, "1 warning(s)") {
+	if out := check(""); !strings.Contains(out, "P1 is a Pump at x ") || !strings.Contains(out, "1 warning(s)") {
 		t.Errorf("not warned:\n%s", out)
 	}
 	if out := check("check:\n  disable: [mimics/unpiped]\n"); strings.Contains(out, "warning") {

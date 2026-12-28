@@ -44,9 +44,9 @@ that release — build the CLI from source until 0.13.0 ships.
   bench-only plant model, in Structured Text.
 - `batch-skid.mimic.json` — the P&ID: MT-201, both dosing valves, the
   agitator, the transfer pump and valve, and labels for the recipe name,
-  phase, and batch count, built entirely from the HMI kit's built-in
-  components (no `hmi/` app here — see lift-station for that shape
-  instead). Right-click → *Open With → Mimic Editor*; run `naut run .`
+  phase, and batch count, built from the HMI kit's built-in components
+  and one of the project's own, `Agitator.svelte` (no `hmi/` app here —
+  see lift-station for that shape instead). Right-click → *Open With → Mimic Editor*; run `naut run .`
   alongside it and the bindings go live. Kit labels only format a
   *numeric* bind (`Mimic.svelte`'s own `toFixed`), so the `Active.Name`
   and `Batch.Phase` labels — both `STRING` tags — render as the kit's
