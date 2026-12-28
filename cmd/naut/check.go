@@ -23,6 +23,7 @@ import (
 	"github.com/joyautomation/nautilus/internal/hmibuild"
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/internal/stproject"
+	"github.com/joyautomation/nautilus/internal/writable"
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/lang/fbd"
 	"github.com/joyautomation/nautilus/lang/ir"
@@ -1495,8 +1496,19 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		}
 		bound[ir.NameKey(root)] = true
 	}
+	// A writable list names an outside writer: what it opens is used.
+	var opcuaOpen writable.Patterns
+	if proj.OPCUA != nil {
+		opcuaOpen = proj.OPCUA.Writable
+	}
+	sparkplugOpen := writable.Patterns(proj.SparkplugWritable())
 	for _, d := range proj.Runtime.Tags {
-		if bound[ir.NameKey(d.Name)] {
+		allowUnbound, notes := entryAllows(loc.comments[ir.NameKey(d.Name)])
+		for _, n := range notes {
+			warns++
+			emit(Diag{File: loc.tag(d.Name), Sev: sevWarning, ID: n.Rule, Msg: n.Message, ShowID: true})
+		}
+		if allowUnbound || bound[ir.NameKey(d.Name)] {
 			continue
 		}
 		// An INPUT no program binds is not a defect: the driver fills it and
@@ -1528,6 +1540,9 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		// A device's struct tag is an input in tags mode (skipped above) and
 		// holds its commands in members mode: a project may read none of it.
 		if proj.Devices().Members() && proj.Devices().IsDevice(d.Name) {
+			continue
+		}
+		if t := rt.Tags().TypeOf(d.Name); writerOpens(opcuaOpen, d.Name, t, true) || writerOpens(sparkplugOpen, d.Name, t, false) {
 			continue
 		}
 		warns++

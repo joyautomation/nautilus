@@ -113,7 +113,7 @@ threshold is a manifest error. `naut check` and the editor both read this
 section.
 
 `disable:` also takes a warning `naut check` says about the project as a
-whole, which no pragma reaches, by its ID. It switches off every warning of
+whole, by its ID (no pragma reaches one, except `tags/declared-unbound`, below). It switches off every warning of
 that ID, so one like `driver/warning` or `wiring/warning` silences all of its
 kind. It never switches off an error. The IDs:
 
@@ -131,6 +131,19 @@ kind. It never switches off an error. The IDs:
 `tags/output-untyped-maybe`, `tags/written-undeclared`,
 `tests/skip-expired`, `wiring/expr-shadows-tag`,
 `wiring/retained-memory-unkept`, `wiring/warning`.
+
+`tags/declared-unbound` can also be switched off for one tag. A tag is used,
+and not warned of, when a program, a screen or an alarm names it, or
+`opcua.writable` or `sparkplug.writable` opens it to an outside writer. For a
+tag used some other way, such as an output an operator writes over the HTTP
+API, put the pragma in a YAML comment on the tag's entry (in `nautilus.yaml`
+or a tag file), directly above it (no blank line between) or at the end of its
+line; the comment starts with the pragma, and says why:
+
+```yaml
+tags:
+  - { name: Horn, role: output, type: BOOL } # (* @allow tags/declared-unbound: an operator sounds it over the API *)
+```
 
 One POU opts out of a rule with an `@allow` pragma: a comment in its
 header, next to its description, naming the rule IDs and, after them, why.
