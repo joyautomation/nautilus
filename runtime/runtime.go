@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -465,6 +466,10 @@ type Runtime struct {
 	instSeeds    map[string]ir.Value
 	instInits    map[string]any
 	pendingInsts map[string]any
+	// declaredTags are the declared tags, by ir.NameKey. refusedSeen is
+	// the rows of stats.RetainRefused, those past its cap too, under mu.
+	declaredTags map[string]bool
+	refusedSeen  map[string]bool
 	// swapMu orders every change of a program (swap, rollback, group
 	// swap): Program.swapMu is this one.
 	swapMu *sync.Mutex
@@ -516,6 +521,30 @@ const (
 	histBuckets  = 15  // scan-time distribution buckets
 	histBucketMs = 2.0 // 0–2, 2–4, … 28+ ms
 )
+
+// The kinds of a RetainRefused.
+const (
+	RetainRefusedType       = "type"       // the saved value does not fit what is declared now
+	RetainRefusedGone       = "gone"       // what it was saved for is no longer declared, or no longer retained memory
+	RetainRefusedSubstitute = "substitute" // the project no longer allows the substitute
+)
+
+const retainRefusedMax = 100
+
+// RetainRefused is one saved value a retain load did not restore. It names
+// a Tag, a Task and Variable, or an instance Member.
+type RetainRefused struct {
+	Kind     string `json:"kind"`
+	Tag      string `json:"tag,omitempty"`
+	Task     string `json:"task,omitempty"`
+	Variable string `json:"variable,omitempty"`
+	Member   string `json:"member,omitempty"`
+	// Type is what is declared now; empty when nothing is.
+	Type string `json:"type,omitempty"`
+	// Saved is the value in the store and Keeps the value in place of it.
+	Saved json.RawMessage `json:"saved,omitempty"`
+	Keeps json.RawMessage `json:"keeps,omitempty"`
+}
 
 // ScanStats are the loop's live health metrics for an HMI/diagnostics view —
 // the numbers behind a PLC-style "runtime diagnostics" page. Cyclic scan:
@@ -569,6 +598,14 @@ type ScanStats struct {
 	// it is no longer retained memory. Each starts at its initial value
 	// (#1458 slice 6, one-struct-model §7).
 	RetainDiscardedMembers []string `json:"retainDiscardedMembers,omitempty"`
+
+	// RetainRefused lists what the last retain load did not restore, the
+	// first 100 by name; RetainRefusedCount counts all of it. The live
+	// stream carries the count and not the list. RetainUnread is set when
+	// that load could not read the store.
+	RetainRefused      []RetainRefused `json:"retainRefused,omitempty"`
+	RetainRefusedCount int             `json:"retainRefusedCount,omitempty"`
+	RetainUnread       bool            `json:"retainUnread,omitempty"`
 
 	// Fault counters: input reads that failed (the scan ran on last-known
 	// values) and program scans that errored.
@@ -824,7 +861,7 @@ func New(o Options) (*Runtime, error) {
 		prog: prog, tags: tags, driver: o.Driver, scan: o.Scan,
 		inputs: o.Inputs, outputs: o.Outputs, instances: instances, dtTag: o.DtTag, meta: o.Meta,
 		clock: o.Clock, loopSleep: o.LoopSleep, types: types, tasks: tasks,
-		retainStore: o.Retain, retainTags: retainTags, coord: o.Coordinator,
+		retainStore: o.Retain, retainTags: retainTags, declaredTags: declaredTagSet(o.Tags), coord: o.Coordinator,
 		alwaysWrite: o.AlwaysWriteOutputs, holdOnSwap: o.HoldOutputsOnSwap, untypedComms: untyped,
 	}
 	prog.pushed = true
@@ -2171,6 +2208,7 @@ func (r *Runtime) Stats() ScanStats {
 	if len(r.stats.RetainDiscardedMembers) > 0 {
 		s.RetainDiscardedMembers = append([]string(nil), r.stats.RetainDiscardedMembers...)
 	}
+	s.RetainRefused = slices.Clone(r.stats.RetainRefused)
 	s.Lateness = r.late.snapshot()
 	r.mu.Unlock()
 	if ns := r.waitSince.Load(); ns != 0 {
@@ -2275,4 +2313,12 @@ func seedInstanceOnline(defs []TagDef) ([]TagDef, error) {
 		}
 	}
 	return out, nil
+}
+
+func declaredTagSet(defs []TagDef) map[string]bool {
+	out := make(map[string]bool, len(defs))
+	for _, d := range defs {
+		out[ir.NameKey(d.Name)] = true
+	}
+	return out
 }

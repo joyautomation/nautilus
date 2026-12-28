@@ -278,6 +278,9 @@ func (s *Server) broadcast() {
 	// dashboard watches to see the loop turning — rides every frame; the
 	// diagnostics BLOCK behind it does not (see below).
 	stats := s.rt.Stats()
+	// The list is /api/state's: its values are uncut, too much to repeat
+	// on a stream. The count rides here.
+	stats.RetainRefused = nil
 	base := Frame{
 		TS:    now.UnixMilli(),
 		Scans: stats.Count,
@@ -764,6 +767,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	gen := tags.Generation()
 	keyGen := tags.NameGeneration()
 	f := s.frame(pats)
+	f.Scan.RetainRefused = nil
 	if delta {
 		f.Full, f.Seq = true, 1
 	}

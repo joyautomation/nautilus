@@ -145,6 +145,16 @@ func (r *Runtime) restoreInstances() error {
 // the takeover, which resets and restores again.
 func (r *Runtime) restoreInstancesFrom(pending map[string]any) []error {
 	var errs []error
+	type goneMember struct {
+		path  string
+		saved any
+	}
+	var gone []goneMember
+	defer func() {
+		for _, g := range gone {
+			r.noteRefused(RetainRefused{Kind: RetainRefusedGone, Tag: g.path}, g.saved, nil)
+		}
+	}()
 	for name, raw := range pending {
 		// Over the seed as it is now, in the hold that writes it (see
 		// resetInstancesExcept).
@@ -156,6 +166,9 @@ func (r *Runtime) restoreInstancesFrom(pending map[string]any) []error {
 		}
 		nv, err := restoreLocal(ir.CloneValue(seed), nil, raw, "tag "+name)
 		errs = append(errs, err...)
+		goneMembers(seed, raw, name, func(path string, saved any) {
+			gone = append(gone, goneMember{path, saved})
+		})
 		if _, key, ok := r.tags.lookupLocked(name); ok {
 			r.tags.writeLocked(key, nv)
 		}

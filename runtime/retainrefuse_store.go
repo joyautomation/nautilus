@@ -191,6 +191,7 @@ func (r *Runtime) warnRefused(what, task string, errs []error) {
 		if e.typ != nil {
 			typ = e.typ.String()
 		}
+		r.noteRefusedValue(what, task, e)
 		log.Warn("runtime: a retained value does not fit its declared type and was not restored: it keeps the value it has, its initial value at a start; the values that fit were restored",
 			append(args, "type", typ, "saved", clip(e.saved), "keeps", clip(plain(e.keeps)), "refused", len(errs), "error", e.err)...)
 	}

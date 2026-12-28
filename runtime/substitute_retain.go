@@ -150,6 +150,7 @@ func (r *Runtime) loadSubstitutes(st *retain.SubstituteState) {
 		t.syncSubLocked()
 		t.mu.Unlock()
 		r.subPendingN.Store(int32(len(r.subPending)))
+		r.noteRefusedSubstitutes(evs)
 		r.publishSub(evs)
 		return
 	}
@@ -184,6 +185,7 @@ func (r *Runtime) loadSubstitutes(st *retain.SubstituteState) {
 	t.syncSubLocked()
 	t.mu.Unlock()
 	r.subPendingN.Store(int32(len(r.subPending)))
+	r.noteRefusedSubstitutes(evs)
 	logSubEvents(evs)
 	r.subEvents.push(evs)
 }
@@ -264,6 +266,7 @@ func (r *Runtime) applyPendingSubstitutes() []SubstituteEvent {
 	t.syncSubLocked()
 	t.mu.Unlock()
 	r.subPendingN.Store(int32(len(r.subPending)))
+	r.noteRefusedSubstitutes(evs)
 	return evs
 }
 
