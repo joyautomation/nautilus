@@ -2326,8 +2326,10 @@ namespace Tiad.Openness
                 try
                 {
                     c.Export(new FileInfo(f));
-                    var x = new System.Security.Cryptography.X509Certificates.X509Certificate2(File.ReadAllBytes(f));
-                    return TiaNames.Fingerprint(x.RawData).ToLowerInvariant();
+                    using (var x = new System.Security.Cryptography.X509Certificates.X509Certificate2(File.ReadAllBytes(f)))
+                    {
+                        return TiaNames.Fingerprint(x.RawData).ToLowerInvariant();
+                    }
                 }
                 finally
                 {

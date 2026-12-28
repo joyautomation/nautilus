@@ -272,9 +272,10 @@ namespace Tiad
                 }
                 finally
                 {
-                    // The compare after it is done: the CPU may have the
-                    // project's certificate now, not the one trusted.
-                    if (req.Hardware && run.IntentWritten) pinnedTrusts.HardwareLoaded(req.Address);
+                    // The compare after it is done: unless nothing was
+                    // loaded, the CPU may have the project's certificate
+                    // now, not the one trusted.
+                    if (req.Hardware && run.IntentWritten && DeployStatus.Of(run.Kind) != DeployStatus.NotLoaded) pinnedTrusts.HardwareLoaded(req.Address);
                     // The outcome line, on every end once the intent line
                     // was written: a record with no outcome means the agent
                     // died during the download.
@@ -773,6 +774,7 @@ namespace Tiad
                 throw PinGate.Refused(pinMiss + "; nothing was loaded");
             }
             string pinCheck = pinGate == null ? "" : pinGate.How(use);
+            AuditCheck("download", req.Address, pinCheck);
             var o = new Obj();
             if (pinCheck != "") o["certificateCheck"] = pinCheck;
             if (req.DryRun)
@@ -839,7 +841,8 @@ namespace Tiad
             var diffs = new List<Difference>();
             bool equal = false;
             OnlineCompare cmp;
-            string comparePin = "";
+            // Not used: the reply says what this download held the pin against.
+            string comparePin;
             try
             {
                 cmp = OnSession(s, delegate(ITia t) { return CompareOnline(t, s, req.Address, req.Secrets.FullAccessPassword, blindTrust, "download compare", req.Decisions.TrustCertificate, diffs, out equal, out comparePin); });

@@ -75,7 +75,8 @@ func (f *Fake) heldPin(address, pin string) (how, unheld string) {
 	if pin == "" {
 		return "", ""
 	}
-	if had := f.certTrusts[address]; had.fingerprint == pin && !had.stale {
+	had := f.certTrusts[address]
+	if f.blindTrust == nil && had.fingerprint == pin && !had.stale {
 		return tiad.CertificateComparedEarlier, ""
 	}
 	project := f.certificate.Project
@@ -89,6 +90,8 @@ func (f *Fake) heldPin(address, pin string) (how, unheld string) {
 	switch {
 	case f.blindTrust != nil:
 		return "", why + " or trusted one blindly in this TIA instance. Close every session (the agent then retires the instance) or restart the agent, then try again"
+	case project != "" && had.stale:
+		return "", why + ". The TIA project holds the certificate SHA-256 " + project + " for this CPU, not the pinned one. If that is the CPU's certificate, restart the agent and pin it instead (this TIA instance still trusts the one from before the hardware load, and refuses another pin), or pin none"
 	case project != "":
 		return "", why + ". The TIA project holds the certificate SHA-256 " + project + " for this CPU, not the pinned one. If that is the CPU's certificate, pin it instead, or pin none"
 	}

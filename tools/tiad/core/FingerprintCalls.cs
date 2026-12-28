@@ -286,6 +286,7 @@ namespace Tiad
                 throw PinGate.Refused(call + ": " + unheld);
             }
             pinCheck = gate.How(use);
+            AuditCheck(call, address, pinCheck);
             // The data types of the session's import group are required by
             // name (TiaNames.CompareEqual); a session with no import group
             // (a fingerprint read, a bare compare, an older deploy's
@@ -321,13 +322,23 @@ namespace Tiad
                 {
                     project = t.ProjectCertificate(s.Handle);
                 }
-                catch (TiaException e)
+                catch (Exception e)
                 {
+                    // Any failure to read it (a file error too) leaves the
+                    // pin nothing to hold against here: the gate refuses.
+                    if (e is TiadException) throw;
                     why = e.Message;
                 }
                 Log.Line("audit project-certificate session={0} address={1} fingerprint={2}{3}", s.Id, Json.Quote(address), project == "" ? "none" : Json.Quote(project), why == "" ? "" : " unreadable=" + Json.Quote(why));
             }
-            return new PinGate(pin, address, earlier, blindTrust != null, project, why);
+            return new PinGate(pin, address, earlier, pinnedTrusts.IsStale(t, address), blindTrust != null, project, why);
+        }
+
+        // AuditCheck says what a pin that held was compared with. A pin
+        // refused is in the operation's error.
+        static void AuditCheck(string call, string address, string check)
+        {
+            if (check != "") Log.Line("audit certificate-check call={0} address={1} check={2}", call, Json.Quote(address), check);
         }
 
         static string OnlinePassword(Reader r)

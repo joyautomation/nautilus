@@ -67,6 +67,17 @@ namespace Tiad
             }
         }
 
+        // IsStale is whether instance trusts a certificate for address that
+        // a hardware load may have replaced since.
+        public bool IsStale(object instance, string address)
+        {
+            Entry e;
+            lock (mu)
+            {
+                return byAddress.TryGetValue(address ?? "", out e) && ReferenceEquals(e.Instance, instance) && e.Stale;
+            }
+        }
+
         // Earlier is whether an operation in instance already compared pin
         // with what the CPU at address presented, with no hardware load
         // since.
@@ -126,19 +137,22 @@ namespace Tiad
         public const string Compared = "compared", Earlier = "compared-earlier", Project = "compared-project";
 
         readonly string pin, address, project, unreadable;
-        readonly bool earlier, blind;
+        readonly bool earlier, stale, blind;
 
-        // earlier is PinnedTrusts.Earlier. project is the SHA-256 of the
+        // earlier is PinnedTrusts.Earlier, stale its IsStale: pinning another
+        // certificate then takes a new instance (PinnedTrusts.Refusal), so
+        // the refusal says to restart the agent. project is the SHA-256 of the
         // certificate the TIA project holds for the CPU's communication, ""
         // when it holds none or tiad could not read it (unreadable: why).
         // blind is whether the instance trusted any certificate blindly:
         // TIA may then ask nothing because of that, so the project's
         // certificate says nothing about the CPU's.
-        public PinGate(string pin, string address, bool earlier, bool blind, string project, string unreadable)
+        public PinGate(string pin, string address, bool earlier, bool stale, bool blind, string project, string unreadable)
         {
             this.pin = pin ?? "";
             this.address = address ?? "";
             this.earlier = earlier;
+            this.stale = stale;
             this.blind = blind;
             this.project = project ?? "";
             this.unreadable = unreadable ?? "";
@@ -159,8 +173,10 @@ namespace Tiad
             if (pin == "") return "";
             if (use != null && use.Pinned == pin) return Compared;
             if (use != null && use.AskedTls) return "";
+            // A blind trust given since may be what TIA rides on now.
+            if (blind) return "";
             if (earlier) return Earlier;
-            if (!blind && project == pin) return Project;
+            if (project == pin) return Project;
             return "";
         }
 
@@ -172,7 +188,8 @@ namespace Tiad
             string s = "the pinned certificate SHA-256 " + pin + " was compared with nothing: TIA asked no certificate question going online to " + address +
                 ", because it trusts the CPU's certificate already";
             if (blind) return s + " or trusted one blindly in this TIA instance. Close every session (the agent then retires the instance) or restart the agent, then try again";
-            if (project != "") return s + ". The TIA project holds the certificate SHA-256 " + project + " for this CPU, not the pinned one. If that is the CPU's certificate, pin it instead, or pin none";
+            if (project != "") return s + ". The TIA project holds the certificate SHA-256 " + project + " for this CPU, not the pinned one. If that is the CPU's certificate, " +
+                (stale ? "restart the agent and pin it instead (this TIA instance still trusts the one from before the hardware load, and refuses another pin)" : "pin it instead") + ", or pin none";
             return s + ", and tiad could not read the certificate the TIA project holds for this CPU (" + (unreadable == "" ? "the project holds none" : unreadable) + "). Check the CPU's certificate, then pin none to go on with the one TIA trusts";
         }
     }

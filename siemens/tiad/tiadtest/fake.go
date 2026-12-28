@@ -1916,8 +1916,10 @@ func (f *Fake) download(r *http.Request) (any, *failure) {
 	if run == nil {
 		return res, fl
 	}
-	// A hardware load may have given the CPU the project's certificate.
-	if had, ok := f.certTrusts[req.Address]; ok && req.Hardware {
+	// Unless nothing was loaded, a hardware load may have given the CPU the
+	// project's certificate.
+	mayLoad := fl == nil || tiad.DeployStatusOf(fl.kind) != tiad.DeployNotLoaded
+	if had, ok := f.certTrusts[req.Address]; ok && req.Hardware && mayLoad {
 		had.stale = true
 		f.certTrusts[req.Address] = had
 	}

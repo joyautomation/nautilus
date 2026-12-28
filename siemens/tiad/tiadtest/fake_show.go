@@ -168,7 +168,7 @@ func (f *Fake) goOnline(r *http.Request) (any, *failure) {
 	f.onlinePins = append(f.onlinePins, pin)
 	if unheld != "" {
 		if _, fl := f.releaseOnline(s); fl != nil {
-			return nil, fl
+			return nil, notCompared("online: " + unheld + "; taking the project offline again failed (" + f.ReleaseOnlineFails + "), so it is STILL ONLINE: take it offline or close the session")
 		}
 		return nil, notCompared("online: " + unheld + "; the project was taken offline again")
 	}

@@ -1893,10 +1893,17 @@ behaviour. So, until then:
     the project's own certificate, the CPU's `PlcCommunicationCertificate`
     exported without its key, is exactly it). It is absent without a pin.
     Anything else is `409 certificate_not_compared`, naming the project's
-    certificate if it can be read. In an instance with a blind trust the
-    project's certificate vouches for nothing. A download refuses at TIA's
+    certificate if it can be read. After a hardware load that may have
+    loaded, the certificate trusted before it vouches for no pin, and
+    pinning the new one takes an agent restart, since TIA's silence could
+    rest on the old trust. In an instance with a blind trust, neither an
+    earlier compare nor the project's certificate vouches for a pin. A
+    download refuses at TIA's
     first check (TIA is online by then), before anything is answered or
-    loaded, so its record says not loaded; if TIA asks no check at all,
+    loaded, so its record says not loaded. On the bench (1510SP, TIA V21)
+    TIA asks about the certificate going online and has never asked it as
+    a pre-download check; one that came after another check would be
+    refused at that one, with nothing loaded. If TIA asks no check at all,
     the compare after it refuses and the outcome is unknown. A verify and
     an online refuse after going online: the logon may have reached the
     CPU by then, over the TLS connection TIA itself trusted.

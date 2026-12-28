@@ -2101,7 +2101,7 @@ func certificateHint(err error) string {
 	if tiad.Kind(err) != tiad.KindCertificateNotCompared {
 		return ""
 	}
-	return "run it again with the CPU's certificate in --trust-certificate, or without --trust-certificate to go on with the certificate TIA trusts already"
+	return "run it again with the CPU's certificate in --trust-certificate (after restarting the agent, if the message says to), or without --trust-certificate to go on with the certificate TIA trusts already"
 }
 
 // tiadMessage is an agent error's own message.

@@ -96,6 +96,7 @@ namespace Tiad
                         unheld = gate.Refusal(null);
                         if (unheld != null) throw PinGate.Refused("online: " + unheld + "; the project is still online, as it was before this call");
                         pinCheck = gate.How(null);
+                        AuditCheck("online", address, pinCheck);
                         return "Online";
                     }
                     if (s.HeldOnline != "") throw new TiadException(409, Kinds.Busy, "the session is held online to " + s.HeldOnline + ", not " + address + ": take it offline first");
@@ -117,11 +118,19 @@ namespace Tiad
                     if (unheld != null)
                     {
                         // Held until the release returned, as above.
-                        t.ReleaseOnline(s.Handle);
+                        try
+                        {
+                            t.ReleaseOnline(s.Handle);
+                        }
+                        catch (TiaException e)
+                        {
+                            throw PinGate.Refused("online: " + unheld + "; taking the project offline again failed (" + e.Message + "), so it is STILL ONLINE: take it offline or close the session");
+                        }
                         s.HeldOnline = "";
                         throw PinGate.Refused("online: " + unheld + "; the project was taken offline again");
                     }
                     pinCheck = gate.How(use);
+                    AuditCheck("online", address, pinCheck);
                     return st;
                 });
                 Log.Line("audit online session={0} project={1} address={2} online state={3}", s.Id, Json.Quote(s.Project), Json.Quote(address), state);

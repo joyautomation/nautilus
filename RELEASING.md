@@ -171,11 +171,16 @@ compared with nothing. The release notes' "Upgrading" section says:
   the output listed it as trusted. Now the agent compares it with the
   certificate the TIA project holds for the CPU. A script that always
   passes the CPU's own certificate keeps working. One that passes an old
-  value stops before anything is loaded, with the project's certificate in
-  the message: check that it is the CPU's and pass it, or leave the flag
-  out. A hardware load can give the CPU a new certificate.
+  value is refused at TIA's first check, before the load, with the
+  project's certificate in the message: check that it is the CPU's and pass
+  it, or leave the flag out. (If TIA asks no check at all, the load runs
+  and the deploy ends as outcome unknown.) A hardware load can give the CPU
+  a new certificate. If the agent trusted the old one since it started,
+  restart the agent before pinning the new one; the message says so.
 - **Reinstall tiad with this release's `naut`.** `naut` refuses to send
-  `--trust-certificate` to an older agent, which would not check it.
+  `--trust-certificate` to an older agent, which would not check it. An
+  older `naut` with a new tiad reports such a refusal as an unknown
+  outcome.
 
 Remove this paragraph after that release.
 

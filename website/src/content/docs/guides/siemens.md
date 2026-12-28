@@ -178,7 +178,9 @@ same TIA instance, or the project's certificate. A pin compared with none
 of them is refused (`certificate_not_compared`), and the message names the
 certificate the project holds. Check that it is the CPU's, then pass that
 one, or leave the flag out. A hardware load can give the CPU a new
-certificate, so a pin from before it can stop matching.
+certificate, so a pin from before it can stop matching. If the agent
+trusted the old certificate since it started, restart the agent before you
+pin the new one; the message says when that is needed.
 
 **First deploy to a CPU that already runs a program.** A new project built
 from the station spec cannot load software only onto such a CPU, because

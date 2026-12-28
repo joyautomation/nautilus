@@ -184,12 +184,21 @@ func contractPinOnline(t *testing.T, start Starter) {
 	if got := a.OnlineEvents(t); !slices.Equal(got, events) {
 		t.Fatalf("online events %v, want %v", got, events)
 	}
+	// Going offline again fails: the refusal says the project is online.
+	a.SetReleaseOnlineFails(t, "TIA is busy")
+	_, err := online(certStale)
+	wantNotCompared(t, "a release that fails", err, "STILL ONLINE", "TIA is busy")
+	a.SetReleaseOnlineFails(t, "")
+	if _, err := s.Online(ctx, tiad.OnlineRequest{Online: false}); err != nil {
+		t.Fatal(err)
+	}
+	events = append(events, "online "+benchCPU, "offline "+benchCPU)
 	a.SetCertificate(t, CertificateScript{Project: certCPU})
 	if r, err := online(certCPU); err != nil || r.CertificateCheck != tiad.CertificateComparedProject {
 		t.Fatalf("online: %+v %v", r, err)
 	}
 	events = append(events, "online "+benchCPU)
-	_, err := online(certStale)
+	_, err = online(certStale)
 	wantNotCompared(t, "a stale pin while held", err, "still online")
 	if r, err := online(certCPU); err != nil || r.CertificateCheck != tiad.CertificateComparedProject {
 		t.Fatalf("the right pin while held: %+v %v", r, err)
@@ -208,11 +217,27 @@ func contractPinHardwareLoad(t *testing.T, start Starter) {
 	a.SetCertificate(t, CertificateScript{Presented: certStale, Project: certCPU})
 	hw := AcceptHardware(pinnedSoftware(certStale))
 	hw.Hardware = true
-	if r, err := s.Download(ctx, hw); err != nil || r.CertificateCheck != tiad.CertificateCompared {
+	// One that loads nothing leaves the CPU's certificate as it was.
+	declined := hw
+	declined.Decisions.StopCPU = tiad.No()
+	if _, err := s.Download(ctx, declined); tiad.Kind(err) != tiad.KindDeclined {
+		t.Fatalf("a hardware download with the stop declined: %v", err)
+	}
+	dry := pinnedSoftware(certStale)
+	dry.DryRun = true
+	if r, err := s.Download(ctx, dry); err != nil || r.CertificateCheck != tiad.CertificateComparedEarlier {
+		t.Fatalf("the pin after a hardware download that loaded nothing: %q %v", r.CertificateCheck, err)
+	}
+	if r, err := s.Download(ctx, hw); err != nil || r.CertificateCheck != tiad.CertificateComparedEarlier {
 		t.Fatalf("the hardware load: %q %v", r.CertificateCheck, err)
 	}
 	_, err := s.Download(ctx, pinnedSoftware(certStale))
-	wantNotCompared(t, "the old pin after a hardware load", err, "The TIA project holds the certificate SHA-256 "+certCPU)
+	wantNotCompared(t, "the old pin after a hardware load", err, "The TIA project holds the certificate SHA-256 "+certCPU, "restart the agent and pin it instead")
+	// Which it takes: TIA still trusts the old one, so its silence would
+	// say nothing about the new pin.
+	if _, err := s.Download(ctx, pinnedSoftware(certCPU)); tiad.Kind(err) != tiad.KindBadRequest || !strings.Contains(err.Error(), "restart the agent") {
+		t.Fatalf("the new pin in the old instance: %v", err)
+	}
 	if n := len(a.Loaded(t)); n != 1 {
 		t.Fatalf("%d loads, want the hardware load only", n)
 	}

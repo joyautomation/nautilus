@@ -1047,6 +1047,9 @@ func TestAgentAuditsEveryDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := waitLog(t, p, "outcome=loaded state=STOP (tia-message)")
+	if want := `audit certificate-check call=download address="192.0.2.10" check=compared-project`; !strings.Contains(log, want) {
+		t.Errorf("the log lacks %q", want)
+	}
 	line := ""
 	for _, l := range strings.Split(log, "\n") {
 		if strings.Contains(l, "audit download") && strings.Contains(l, "outcome=loaded") {
