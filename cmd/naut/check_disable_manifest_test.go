@@ -97,7 +97,9 @@ func TestEveryCheckWarningCanBeSilenced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	said := regexp.MustCompile(`(?:\bdwf?\([^\n]*?, |sevWarning, |Sev: +sevWarning, +ID: +)"([a-z]+/[a-z0-9-]+)"`)
+	// dw and dwf; dposf; a Diag literal; hmiDiag, the ID before the severity.
+	const id = `"([a-z]+/[a-z0-9-]+)"`
+	said := regexp.MustCompile(`(?:\bdwf?\([^\n]*?, |sevWarning, |Sev: +sevWarning, +ID: +)` + id + `|` + id + `, sevWarning`)
 	seen := 0
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
@@ -108,7 +110,7 @@ func TestEveryCheckWarningCanBeSilenced(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, m := range said.FindAllStringSubmatch(string(src), -1) {
-			id := m[1]
+			id := m[1] + m[2]
 			seen++
 			area, _, _ := strings.Cut(id, "/")
 			switch {
