@@ -1468,8 +1468,14 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	for name := range rt.Globals() {
 		bound[ir.NameKey(name)] = true
 	}
-	// A screen that binds or writes a tag uses it, and so does an alarm on
-	// it, whatever the programs do. Both are reported on further down.
+	// A screen or 3D scene that binds or writes a tag uses it, and so does an
+	// alarm on it, whatever the programs do. All are reported on further down.
+	sreports, serrs, swarns, sceneErr := proj.CheckScenes(project.DirFS(dir), rt)
+	for _, r := range sreports {
+		for _, name := range r.Tags {
+			bound[ir.NameKey(name)] = true
+		}
+	}
 	mreports, merrs, mwarns := proj.CheckMimics(project.DirFS(dir), manifestName == project.ManifestName)
 	for _, r := range mreports {
 		for _, name := range r.Tags {
@@ -1478,7 +1484,10 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	}
 	defs, aerrs, awarns, alarmErr := proj.CheckAlarms(rt)
 	for _, d := range defs {
-		root, _, _ := strings.Cut(d.Tag, ".")
+		root := d.Tag
+		if i := strings.IndexAny(root, ".["); i >= 0 {
+			root = root[:i]
+		}
 		bound[ir.NameKey(root)] = true
 	}
 	for _, d := range proj.Runtime.Tags {
@@ -1639,10 +1648,9 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// Scenes: every *.scene.json at the root really binds struct tags the
 	// manifest declares, and every kind really finds its members on them.
 	// Same offline discipline as alarms; docs/design/spatial-hmi.md §3b.
-	reports, serrs, swarns, err := proj.CheckScenes(project.DirFS(dir), rt)
-	if err != nil {
+	if sceneErr != nil {
 		errs++
-		de(loc.file, "scenes/invalid", "scenes: "+err.Error())
+		de(loc.file, "scenes/invalid", "scenes: "+sceneErr.Error())
 		return errs, warns
 	}
 	for _, m := range serrs {
@@ -1653,7 +1661,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		warns++
 		dw(loc.file, "scenes/warning", m)
 	}
-	for _, r := range reports {
+	for _, r := range sreports {
 		say("%s: scene %s: %d nodes, %d pipes\n", loc.file, r.File, r.Nodes, r.Pipes)
 	}
 
