@@ -46,7 +46,7 @@ func CompareXML(upload, project []byte, o Options) (*Report, error) {
 		if pf, project, err = parseAOIMasked(project, nil); err != nil {
 			return nil, fmt.Errorf("project: %w", err)
 		}
-		if pr, err = rawOf(maskTimers(project, typesOf(pf))); err != nil {
+		if pr, err = rawOf(maskTimers(project, typesOf(pf)), aoisOf(uf)...); err != nil {
 			return nil, fmt.Errorf("project: %w", err)
 		}
 	}
@@ -102,7 +102,7 @@ func CompareRenders(upload []byte, renders []Piece, o Options) (*Report, error) 
 	}
 	for i, r := range renders {
 		f := files[i]
-		ri, err := rawOf(maskTimers(r.XML, types))
+		ri, err := rawOf(maskTimers(r.XML, types), aoisOf(uf)...)
 		if err != nil {
 			return nil, fmt.Errorf("render %d: %w", i+1, err)
 		}

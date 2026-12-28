@@ -51,3 +51,20 @@ func TestAOILocalPackedDefault(t *testing.T) {
 		})
 	}
 }
+
+// A render's piece may hold the outer block without the inner one's
+// definition: the upload's proves it, so the two sides still agree.
+func TestAOILocalPackedDefaultInAPieceWithoutTheBlock(t *testing.T) {
+	block := `<AddOnInstructionDefinition Name="Inner"><Parameters><Parameter Name="EnableIn" TagType="Base" DataType="BOOL" Usage="Input"/></Parameters><LocalTags/><Routines/></AddOnInstructionDefinition>`
+	doc := func(blocks string) []byte {
+		return []byte(`<RSLogix5000Content SchemaRevision="1.0"><Controller Name="X"><AddOnInstructionDefinitions>` + blocks +
+			`<AddOnInstructionDefinition Name="Outer"><Parameters/><LocalTags><LocalTag Name="Limit" DataType="Inner"><DefaultData Format="L5K"><![CDATA[[1]]]></DefaultData>` +
+			`<DefaultData Format="Decorated"><Structure DataType="Inner"><DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/></Structure></DefaultData>` +
+			`</LocalTag></LocalTags><Routines/></AddOnInstructionDefinition></AddOnInstructionDefinitions></Controller></RSLogix5000Content>`)
+	}
+	r, err := CompareRenders(doc(block), []Piece{{XML: doc(""), Part: PartAll}}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(t, verdictOf(t, r, "tag", "AOI:Outer.Limit"), Same)
+}

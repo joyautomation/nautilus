@@ -268,7 +268,7 @@ func boolBackingL5K(tag, l5k, dec *xnode) bool {
 // (#2187). Kept, and so compared: a block with local tags of its own (the
 // Decorated form does not state their values), an array local, and anything
 // the check does not bear out.
-func dropPackedDefaults(ctrl *xnode, src []byte) error {
+func dropPackedDefaults(ctrl *xnode, src []byte, more []*l5x.AddOnInstruction) error {
 	defs := ctrl.child("AddOnInstructionDefinitions")
 	if defs == nil {
 		return nil
@@ -278,8 +278,8 @@ func dropPackedDefaults(ctrl *xnode, src []byte) error {
 		return err
 	}
 	blocks := map[string]*l5x.AddOnInstruction{}
-	for _, a := range f.Controller.AOIs {
-		blocks[fold(a.Name)] = a
+	for _, a := range append(slices.Clone(more), f.Controller.AOIs...) {
+		blocks[fold(a.Name)] = a // its own last, so it wins
 	}
 	for _, a := range defs.kids {
 		locals := a.child("LocalTags")
@@ -686,7 +686,9 @@ var reProjectSN = regexp.MustCompile(`(?i)(\sProjectSN=")[^"]*(")`)
 // module's is compared as it is, value and all.
 const ctrlIDKey = "controller-id -"
 
-func rawOf(xmlSrc []byte) (*rawItems, error) {
+// more are Add-On Instruction definitions for a document that names a block
+// without defining it (a render's piece): the upload's.
+func rawOf(xmlSrc []byte, more ...*l5x.AddOnInstruction) (*rawItems, error) {
 	// DataExchangeIds are not pinned: two of them differ when the GUIDs do.
 	src := reProjectSN.ReplaceAll(l5x.Normalize(xmlSrc, l5x.NormalizeOptions{}), []byte("${1}"+l5x.Pinned+"${2}"))
 	root, err := parseTree(src)
@@ -699,7 +701,7 @@ func rawOf(xmlSrc []byte) (*rawItems, error) {
 	if ctrl == nil {
 		return r, nil
 	}
-	if err := dropPackedDefaults(ctrl, src); err != nil {
+	if err := dropPackedDefaults(ctrl, src, more); err != nil {
 		return nil, err
 	}
 	put := func(kind, name string, n *xnode, skip ...string) {

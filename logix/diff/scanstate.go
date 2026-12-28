@@ -273,6 +273,14 @@ func typesOf(f *l5x.File) []*l5x.DataType {
 	return f.Controller.DataTypes
 }
 
+// aoisOf is a document's Add-On Instructions (nil without a controller).
+func aoisOf(f *l5x.File) []*l5x.AddOnInstruction {
+	if f == nil || f.Controller == nil {
+		return nil
+	}
+	return f.Controller.AOIs
+}
+
 // An Add-On Instruction instance's EnableIn and EnableOut are scan status,
 // as a TIMER's timing state is: the controller sets them as the instruction
 // scans (EnableIn follows the rung, EnableOut what the logic leaves), so no
