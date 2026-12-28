@@ -190,6 +190,16 @@ func rules(u universe) []rule {
 			why:  "the I/O list format is a published language like the plant model: the manifest, iobind and the CLI read it, and it reads none of them (a row's equipment, tag and driver are resolved by the manifest)",
 		},
 		{
+			from: []string{"internal/hmistyle"},
+			to:   u.allBut(),
+			why:  "the style file and option lists are a published language like the plant model: the CLI reads them and hands in the plant ids, asset types and components",
+		},
+		{
+			from: u.allBut("cmd"),
+			to:   []string{"internal/hmistyle", "internal/eqtemplate"},
+			why:  "only the CLI reads a style file or ships equipment templates: the manifest holds only the path, the HMI build is handed JSON, and the playground links neither",
+		},
+		{
 			from: []string{"internal/reqs"},
 			to:   u.allBut(),
 			why:  "the requirements file is a published language like the plant model: the manifest, the CLI and the eval read it, and it reads none of them (the plant ids, tags, alarms and tests are resolved by the CLI and handed in)",
@@ -446,6 +456,7 @@ var (
 		module + "/internal/report",  // naut report (#1600): the CLI's, never the playground's
 		module + "/siemens/live",     // the siemens field driver (#1500); the playground simulates it (project_js.go)
 		module + "/siemens/webapi",   // ... and its Web API client
+		module + "/internal/hmistyle", // the style file's rules (naut check, naut hmi build): the CLI's
 		"html/template",
 		"github.com/lib/pq", // the Postgres driver
 		"database/sql",
