@@ -926,9 +926,11 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	// (a new pair waiting to be commissioned, a peer and witness both
 	// away): it is ready after firstDecisionTimeout either way, or systemd
 	// would restart it in a loop, each restart a new restart wait.
-	go systemdNotify(ctx, sd, watch, func() bool {
+	// One statement starts it and waits for it on the way out, so the wait
+	// cannot be dropped while READY=1 still goes out.
+	defer startSystemdNotify(ctx, sd, watch, func() bool {
 		return replicaReady(rt.Stats().Count > 0, el, pair != nil, time.Since(started))
-	})
+	})()
 	var restart <-chan struct{}
 	if pair != nil {
 		restart = pair.RestartRequested()
