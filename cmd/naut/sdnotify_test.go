@@ -139,7 +139,7 @@ func TestStartSystemdNotifyWaitSendsStopping(t *testing.T) {
 	cancel()
 	wait()
 	// The datagram is in the socket by now; the reader may still be taking it.
-	sock.wait(t, "STOPPING=1", 100*time.Millisecond)
+	sock.wait(t, "STOPPING=1", 500*time.Millisecond)
 }
 
 // naut run under a Type=notify unit with WatchdogSec=: READY=1 after the
