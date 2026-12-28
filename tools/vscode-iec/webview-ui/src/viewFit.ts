@@ -83,3 +83,9 @@ export function framingIds(nodes: { id: string; band: boolean; y: number; h: num
 	if (!first) return nodes.map((n) => n.id);
 	return nodes.filter((n) => !n.band || n.y >= first.y).map((n) => n.id);
 }
+
+/** Whether every node of a frame has its DOM size. A node not yet measured
+ * counts as a point in the bounds, so a frame chosen then is too small. */
+export function allMeasured(sizes: ({ width?: number; height?: number } | undefined)[]): boolean {
+	return sizes.length > 0 && sizes.every((s) => !!s?.width && !!s.height);
+}
