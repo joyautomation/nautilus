@@ -325,7 +325,8 @@ curl -s 'localhost:8080/api/state?tags=P101,Level'
 #### What a load did not restore
 
 With a [retain store](/guides/redundancy/#retained-state), `scan` says what
-its last load, at a start or a takeover, did not put back:
+its last load, at a start or a takeover, did not put back. The list is
+complete once the controller has scanned.
 
 ```json
 "retainRefused": [
@@ -337,14 +338,14 @@ its last load, at a start or a takeover, did not put back:
 
 | Field | Meaning |
 | --- | --- |
-| `retainRefused` | One entry per saved value not restored, the first 100 by name. Each load replaces the list |
-| `kind` | `type`: the value does not fit what is declared now. `gone`: what it was saved for is no longer declared, or is a member that is no longer retained memory. `substitute`: the project no longer allows the substitute |
+| `retainRefused` | One entry per saved value not restored, at most 100: those of locals and members before tags, each by name. Each load replaces the list |
+| `kind` | `type`: the value does not fit what is declared now; a struct member that is gone refuses its whole tag this way. `gone`: what it was saved for is no longer declared, or is a member that is no longer retained memory. `substitute`: the project no longer allows the substitute |
 | `tag`, or `task` and `variable`, or `member` | What it was saved for. `member` is a wired instance's retained memory |
 | `type` | The type declared now. Absent when nothing is declared |
 | `saved` | The value in the store, uncut. The next save no longer holds it |
 | `keeps` | The value in its place when the load ran. Absent for `gone`, when there is no value yet, and when JSON cannot carry it |
 | `retainRefusedCount` | All of them, past 100 too |
-| `retainUnread` | `true` when the last load could not read the store |
+| `retainUnread` | `true` when a read of the store failed at the last load |
 
 A `gone` entry is information only: it adds nothing to `retainErrors` and
 raises no fault. The list holds tag values, so like the tags themselves it

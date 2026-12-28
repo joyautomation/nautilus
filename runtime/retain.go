@@ -578,8 +578,10 @@ func (r *Runtime) applyRetainedCarried(st retain.State) error {
 }
 
 func (r *Runtime) applyRetainedFrom(st retain.State, full bool) error {
-	// A carried image's values over an unreadable store leave it unread.
-	r.resetRetainReport(!full)
+	// Unread when a read failed: this load is a carried image's over an
+	// unreadable store, or the store already failed this takeover (a corrupt
+	// file moved aside earlier reads empty here).
+	r.resetRetainReport(!full || r.strm.loadFailed.Load())
 	allowed := make(map[string]bool, len(r.retainTags))
 	for _, n := range r.retainTags {
 		allowed[n] = true

@@ -71,6 +71,9 @@ func TestATakeoverAfterTheStoreFailedHandsAnUnknownFailbackState(t *testing.T) {
 	if !rt.RetainLoadFailed() {
 		t.Fatal("the takeover did not count the store as failed")
 	}
+	if !rt.Stats().RetainUnread { // #2190: not a clean load of nothing
+		t.Fatal("the takeover's scan diagnostics do not say the store was unread")
+	}
 	if k.loads == 0 || k.known {
 		t.Fatalf("keeper after a takeover on a failed store: loads %d known %v, want an unknown state", k.loads, k.known)
 	}
