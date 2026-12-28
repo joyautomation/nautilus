@@ -260,6 +260,7 @@ var ManifestWarnings = map[string]bool{
 	"hmi/warning":                   true,
 	"instances/no-alarms-section":   true,
 	"manifest/first-task-name":      true,
+	"mimics/unpiped":                true,
 	"mimics/warning":                true,
 	"opcua/anonymous-writes":        true,
 	"opcua/writable":                true,

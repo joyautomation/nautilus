@@ -1686,6 +1686,10 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	}
 	for _, r := range mreports {
 		say("%s: screen %s: %d equipment, %d pipes\n", loc.file, r.File, r.Equipment, r.Pipes)
+		for _, m := range r.Unpiped {
+			warns++
+			dw(loc.file, "mimics/unpiped", m)
+		}
 	}
 
 	// The plant model (plant:): its own rules, its tags and devices, the

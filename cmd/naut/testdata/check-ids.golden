@@ -137,6 +137,7 @@ manifest/first-task-name
 manifest/load
 manifest/missing-file
 mimics/error
+mimics/unpiped
 mimics/warning
 opcua/anonymous-writes
 opcua/writable
