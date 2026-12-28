@@ -25,6 +25,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/joyautomation/nautilus/internal/fence"
 )
 
 // serialLine is an open serial port as the RTU transport needs it.
@@ -239,6 +241,19 @@ func (c *rtuConn) request(ctx context.Context, unit uint8, fc byte, pdu []byte, 
 	if err := c.line.SetReadDeadline(deadline); err != nil {
 		return nil, fmt.Errorf("modbus: set deadline: %w", err)
 	}
+	// Looked at here, after the gap and the flush: a send's budget is for
+	// the send, not for when the port became ready.
+	fence.BeforeSend()
+	if ctx.Err() != nil || ctxDeadlinePassed(ctx) {
+		if isWriteFC(fc) {
+			return nil, errNotSent
+		}
+		cause := ctx.Err()
+		if cause == nil {
+			cause = context.DeadlineExceeded
+		}
+		return nil, fmt.Errorf("%w: %w", errNotStarted, cause)
+	}
 	c.last = time.Now()
 	c.lastByte = c.last
 	if _, err := c.line.Write(appendRTUFrame(nil, unit, fc, pdu)); err != nil {
@@ -246,13 +261,15 @@ func (c *rtuConn) request(ctx context.Context, unit uint8, fc byte, pdu []byte, 
 	}
 	for {
 		if err := c.read(); err != nil {
-			if !errors.Is(err, os.ErrDeadlineExceeded) {
-				return nil, fmt.Errorf("modbus: read reply: %w", shortRead(err))
-			}
 			if timeout <= 0 {
 				timeout = deadline.Sub(c.last)
 			}
-			c.held.set(want, deadline.Add(timeout))
+			// The request went out, so its reply may still come: held,
+			// whether it timed out or the port failed.
+			c.held.set(want, time.Now().Add(timeout))
+			if !errors.Is(err, os.ErrDeadlineExceeded) {
+				return nil, fmt.Errorf("modbus: read reply: %w", shortRead(err))
+			}
 			return nil, &timeoutError{where: "reply", err: err}
 		}
 		body, ok := want.find(c.buf)

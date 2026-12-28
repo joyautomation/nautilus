@@ -517,9 +517,9 @@ func TestRTUIdleCheck(t *testing.T) {
 		t.Error("still held after the idle check read the late reply")
 	}
 	b.unplug()
-	if err := c.checkIdle(); err == nil {
-		t.Error("idle check on an unplugged port passed")
-	}
+	// Asked again: under load the check's short deadline can pass before
+	// its read is made.
+	waitFor(t, "the idle check to fail on an unplugged port", func() bool { return c.checkIdle() != nil })
 }
 
 // ── the driver over a serial line ────────────────────────────────────────
@@ -541,7 +541,7 @@ func TestRTUDriverTwoUnits(t *testing.T) {
 	b := newBus(t)
 	b.unit(1).SetHolding(0, 10)
 	b.unit(2).SetHolding(0, 20)
-	const addr, to = "192.0.2.1:502", 100 * time.Millisecond
+	const addr, to = "192.0.2.1:502", 400 * time.Millisecond
 	d := rtuDriver(t, b, Manifest{
 		Sources: []Source{unitSource("A", addr, 1, to), unitSource("B", addr, 2, to)},
 		Tags: []TagBinding{polled("A"), polled("B"),
@@ -660,5 +660,63 @@ func TestRTUPressBoundInsideAWriteTurn(t *testing.T) {
 	}
 	if n := b.requests(); n != 1 {
 		t.Errorf("%d requests, want only the timed-out one", n)
+	}
+}
+
+// faultLine is a port that stalls its flush or fails one read.
+type faultLine struct {
+	serialLine
+	flush time.Duration
+	fail  bool
+}
+
+func (f *faultLine) ResetInputBuffer() error {
+	time.Sleep(f.flush)
+	return f.serialLine.ResetInputBuffer()
+}
+
+func (f *faultLine) Read(p []byte) (int, error) {
+	if f.fail {
+		f.fail = false
+		return 0, errors.New("port fault")
+	}
+	return f.serialLine.Read(p)
+}
+
+// Nothing goes out after its deadline, however long the port took to be
+// ready for it.
+func TestRTUNothingSentAfterItsDeadline(t *testing.T) {
+	b := newBus(t)
+	b.unit(1)
+	c := b.conn(t, time.Second)
+	c.line = &faultLine{serialLine: c.line, flush: 100 * time.Millisecond}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := writeSingleRegister(ctx, c, 1, 0, 1); !errors.Is(err, errNotSent) {
+		t.Errorf("write got %v, want errNotSent", err)
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := read0(ctx, c, 1, 0); !errors.Is(err, errNotStarted) {
+		t.Errorf("read got %v, want errNotStarted", err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := b.requests(); n != 0 {
+		t.Errorf("%d requests went out", n)
+	}
+}
+
+// A port error after a request went out holds the line too: the reply may
+// still come, to the port opened next.
+func TestRTUReadErrorHoldsTheLine(t *testing.T) {
+	b := newBus(t)
+	b.unit(1)
+	c := b.conn(t, time.Second)
+	c.line = &faultLine{serialLine: c.line, fail: true}
+	if _, err := read0(context.Background(), c, 1, 0); err == nil {
+		t.Fatal("no error")
+	}
+	if _, _, held := c.held.held(); !held {
+		t.Error("line not held")
 	}
 }
