@@ -1,6 +1,7 @@
 package writer
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -324,6 +325,20 @@ func exprText(e st.Expression) string {
 		return "(" + strings.Join(parts, ", ") + ")"
 	}
 	return ""
+}
+
+// numberRefusal is why n has no value the compiler reads, "" when it has.
+func numberRefusal(n *st.NumberLit) string {
+	err := st.NumberError(n)
+	switch {
+	case err == nil:
+		return ""
+	case !errors.Is(err, strconv.ErrRange):
+		return "not a number literal nautilus reads"
+	case (n.Base == 0 || n.Base == 10) && strings.ContainsAny(n.Value, ".eE"):
+		return "past what a REAL holds"
+	}
+	return "past the 63 bits nautilus holds (9223372036854775807)"
 }
 
 func numberText(n *st.NumberLit) string {
@@ -787,6 +802,11 @@ func (w *stWriter) expr(e st.Expression) string {
 	w.beside = false
 	switch v := e.(type) {
 	case *st.NumberLit:
+		if why := numberRefusal(v); why != "" {
+			// The digits alone are not the value.
+			w.diag(ruleST, w.line, "%s: %s", v.Value, why)
+			return "0"
+		}
 		return numberText(v)
 	case *st.BoolLit:
 		if v.Value {
