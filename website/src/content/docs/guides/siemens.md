@@ -303,7 +303,7 @@ one project at a time, so close any open session first.
 ### naut siemens show
 
 ```
-naut siemens show [--online] <block> [dir]
+naut siemens show [--online [--trust-certificate SHA256]] <block> [dir]
 naut siemens show --close [dir]
 ```
 
@@ -315,7 +315,11 @@ refused before anything opens.
 
 `--online` also takes the project online to the CPU in TIA's window. TIA
 then shows its own online/offline compare and the CPU's state. It loads
-and writes nothing. The project stays open, so another `show` reuses it.
+and writes nothing. A CPU whose certificate TIA does not know asks TLS
+trust going online. `--trust-certificate` answers it the same way it
+does for `naut siemens deploy`: TIA trusts only the certificate with
+exactly that SHA-256, and without the flag it trusts none. The project
+stays open, so another `show` reuses it.
 `--close` takes it offline and closes it. Close it before `verify` or
 `deploy`.
 

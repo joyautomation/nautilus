@@ -43,6 +43,12 @@ namespace Tiad
                 bool online = r.Bool("online");
                 string password = OnlinePassword(r);
                 DeviceAttestation att = ReadDeviceAttestation(r);
+                // trustCertificate pins the CPU's certificate for TIA's
+                // go-online TLS question (#2177), as a verify's does: only
+                // that one is trusted, and no pin trusts none.
+                string pinWhy;
+                string pin = CertificatePin.Normalize(r.Str("trustCertificate"), out pinWhy);
+                if (pinWhy != null) throw TiadException.BadRequest("online: trustCertificate {0}", pinWhy);
                 r.Done();
                 var o = new Obj();
                 if (!online)
@@ -73,13 +79,32 @@ namespace Tiad
                 CheckDevicePin(s, address, "online", att);
                 string state = OnSession(s, delegate(ITia t)
                 {
-                    if (s.HeldOnline == address) return "Online";
+                    // A pin other than the certificate this instance already
+                    // trusts for the CPU could not be compared (#2177),
+                    // held already or not.
+                    string kept = pinnedTrusts.Refusal(t, address, pin);
+                    if (kept != null) throw TiadException.BadRequest("online: {0}", kept);
+                    if (s.HeldOnline == address)
+                    {
+                        // Already online: TIA asks nothing now, so a pin
+                        // given is not compared, and the audit says so.
+                        if (pin != "") Log.Line("{0}", CertificatePin.NotCompared("online", address, pin, pinnedTrusts.Recorded(t, address)));
+                        return "Online";
+                    }
                     if (s.HeldOnline != "") throw new TiadException(409, Kinds.Busy, "the session is held online to " + s.HeldOnline + ", not " + address + ": take it offline first");
                     // No blind trust rides along: tiad never sends a
                     // password over one, and holds no trusted connection.
                     if (blindTrust != null) throw TiadException.BadRequest("{0}", OnlineLogin.BlockedBy(blindTrust) + "; nothing went online");
-                    var use = new LoginUse(LoginFor(t, password, null, address, "online"), "online", address);
-                    string st = t.HoldOnline(s.Handle, address, use);
+                    var use = new LoginUse(LoginFor(t, password, null, address, "online"), "online", address, pin);
+                    string st;
+                    try
+                    {
+                        st = t.HoldOnline(s.Handle, address, use);
+                    }
+                    finally
+                    {
+                        pinnedTrusts.After(t, address, use);
+                    }
                     s.HeldOnline = address;
                     return st;
                 });

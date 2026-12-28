@@ -38,7 +38,9 @@ With --online, TIA also goes online to the CPU (target.siemens.station.cpu
 online/offline compare (a green mark on each block that is identical on
 the CPU) and the CPU's state. Going online loads and writes nothing; the
 agent refuses every download meanwhile. The CPU's password, when it asks
-one, comes from NAUTILUS_SIEMENS_FULL_ACCESS_PASSWORD.
+one, comes from NAUTILUS_SIEMENS_FULL_ACCESS_PASSWORD. A CPU whose
+certificate TIA does not know asks TLS trust going online: only the one
+--trust-certificate pins is trusted, as for naut siemens deploy.
 
 The project stays open in TIA, so another show reuses it. tiad holds one
 project at a time, so close it (--close) before naut siemens verify or
@@ -46,6 +48,9 @@ deploy.
 
 Flags:
   --online      go online to the CPU in TIA's window too
+  --trust-certificate SHA256
+                the CPU certificate TIA may trust going online (with
+                --online; exactly that SHA-256, ':' and spaces allowed)
   --close       take the project offline and close it in TIA
   --agent URL   tiad URL (default: $NAUTILUS_TIAD_URL, then
                 target.siemens.agent, then ` + tiad.DefaultURL + `)
@@ -58,6 +63,9 @@ never a flag.
 type siemensShowOptions struct {
 	dir, block, agentFlag string
 	close, online         bool
+	// trustCertificate is the pinned CPU certificate (#2177), in the
+	// one form tiad compares it in; "" for none.
+	trustCertificate string
 	// attest is the operator's device attestation (#1325), nil without.
 	attest         *tiad.DeviceAttestation
 	getenv         func(string) string
@@ -83,6 +91,7 @@ func parseSiemensShowFlags(o *siemensShowOptions, args []string, stderr io.Write
 	fs.BoolVar(&o.close, "close", false, "take the project offline and close it in TIA")
 	fs.BoolVar(&o.online, "online", false, "go online to the CPU in TIA's window too")
 	fs.StringVar(&o.agentFlag, "agent", "", "tiad URL")
+	fs.StringVar(&o.trustCertificate, "trust-certificate", "", "the CPU certificate's SHA-256 TIA may trust going online")
 	var dev deviceAttestFlags
 	dev.register(fs)
 	if err := fs.Parse(args); err != nil {
@@ -91,6 +100,15 @@ func parseSiemensShowFlags(o *siemensShowOptions, args []string, stderr io.Write
 	a, err := dev.attestation(operatorName())
 	if err == nil && a != nil && !o.online {
 		err = errors.New("--attest-order and --attest-firmware go with --online: only going online checks the CPU's device pin")
+	}
+	if err == nil && o.trustCertificate != "" {
+		if !o.online || o.close {
+			err = errors.New("--trust-certificate goes with --online, not --close: only going online asks TLS trust")
+		} else if pin, perr := tiad.NormalizeCertificatePin(o.trustCertificate); perr != nil {
+			err = fmt.Errorf("--trust-certificate %q %v", o.trustCertificate, perr)
+		} else {
+			o.trustCertificate = pin
+		}
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "naut siemens show: %v\n", err)
@@ -206,7 +224,7 @@ func siemensShow(ctx context.Context, o siemensShowOptions) int {
 		if pw != "" {
 			sec = &tiad.OnlineSecrets{FullAccessPassword: pw}
 		}
-		on, err := open.Online(ctx, tiad.OnlineRequest{Online: true, Secrets: sec, DeviceAttestation: o.attest})
+		on, err := open.Online(ctx, tiad.OnlineRequest{Online: true, Secrets: sec, DeviceAttestation: o.attest, TrustCertificate: o.trustCertificate})
 		if err != nil {
 			fail("going online: %s", tiadMessage(err))
 			if opened {

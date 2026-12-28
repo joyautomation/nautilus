@@ -181,10 +181,11 @@ type Fake struct {
 	next      int
 	downloads []Download
 	// verifies are the verify requests, secrets left out, in order.
-	verifies []tiad.VerifyRequest
-	shown    []string
-	online   []string          // "online <address>" / "offline <address>", in order
-	loaded   map[string]string // CPU address → session that last downloaded
+	verifies   []tiad.VerifyRequest
+	shown      []string
+	online     []string          // "online <address>" / "offline <address>", in order
+	onlinePins []string          // each go-online's trustCertificate, normalized (OnlinePins)
+	loaded     map[string]string // CPU address → session that last downloaded
 	// saved is what a saved project holds besides its file: its CPU, the
 	// devices besides it and its protection, restored when it is opened.
 	saved  map[string]savedProject

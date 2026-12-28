@@ -90,6 +90,15 @@ func (f *Fake) OnlineEvents() []string {
 	return append([]string(nil), f.online...)
 }
 
+// OnlinePins is the trustCertificate of every go-online call that went
+// online, normalized ("" for none), in order: the fake models no
+// certificate, so it keeps what it was sent.
+func (f *Fake) OnlinePins() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.onlinePins...)
+}
+
 // goOnline is POST /v1/sessions/{id}/online: the agent's Online. The fake
 // does not model credentials or certificates going online.
 func (f *Fake) goOnline(r *http.Request) (any, *failure) {
@@ -106,6 +115,12 @@ func (f *Fake) goOnline(r *http.Request) (any, *failure) {
 	}
 	if fl := checkDeviceAttestation(req.DeviceAttestation); fl != nil {
 		return nil, fl
+	}
+	// The pin's form, as tiad checks it (#2177); this fake's CPU presents
+	// no certificate, so a well-formed pin is not compared.
+	pin, err := tiad.NormalizeCertificatePin(req.TrustCertificate)
+	if err != nil {
+		return nil, fail(http.StatusBadRequest, tiad.KindBadRequest, "online: trustCertificate %v", err)
 	}
 	if !req.Online {
 		was, fl := f.releaseOnline(s)
@@ -141,5 +156,6 @@ func (f *Fake) goOnline(r *http.Request) (any, *failure) {
 	}
 	s.heldOnline = addr
 	f.online = append(f.online, "online "+addr)
+	f.onlinePins = append(f.onlinePins, pin)
 	return tiad.OnlineResult{Online: true, Address: addr, State: "Online"}, nil
 }
