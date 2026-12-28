@@ -36,6 +36,7 @@ export function codeChangeNotice(state: vscode.Memento, read: LogixRead): CodeCh
       const dir = projects.length === 1 ? projects[0] : await vscode.window.showQuickPick(projects, { placeHolder: "Which project takes the controller's logic?" });
       if (dir) await read.read(vscode.Uri.file(dir));
     },
+    idle: () => read.idle(),
     answered: (controller) => state.get<string>(ANSWERED + controller),
     remember: (controller, id) => void state.update(ANSWERED + controller, id),
     took: (controller) => state.get<string>(TOOK + controller),

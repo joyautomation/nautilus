@@ -34,6 +34,9 @@ export type Deps = {
   projects(controller: string): Promise<string[]>;
   ask(): Promise<string | undefined>;
   pull(projects: string[]): Promise<unknown>;
+  /** Resolves once no pull is running: one started while another runs is
+   * refused, and the change would be counted as answered with none taking it. */
+  idle?(): Promise<void>;
   /** The last change answered, by controller; kept over a reload. */
   answered(controller: string): string | undefined;
   remember(controller: string, id: string): void;
@@ -79,7 +82,10 @@ export class CodeChangeNotice {
       // What came while the question stood is answered with it.
       const id = this.latest.get(who);
       if (id) this.deps.remember(who, id);
-      if (pick === PULL) await this.deps.pull(projects);
+      if (pick === PULL) {
+        await this.deps.idle?.();
+        await this.deps.pull(projects);
+      }
     } finally {
       this.busy = false;
     }

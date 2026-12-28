@@ -39,6 +39,8 @@ finds the two sides agree again (then the same values set later show again). It 
   (#2122).
 - The old side of a git diff (and of a pull request or timeline compare) no longer shows a false
   error on a ladder, FBD or SFC file. The language server is no longer sent those read-only copies.
+- With a pull already running, *Pull* on the Studio-change notice now waits for it and then pulls,
+  instead of being refused and never offering that change again.
 
 ## [0.21.5] - 2026-12-21
 
