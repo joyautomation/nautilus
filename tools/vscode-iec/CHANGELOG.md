@@ -31,6 +31,9 @@ finds the two sides agree again (then the same values set later show again). It 
   "program differs": `naut logix serve` now takes the pulled file as what the controller runs (also
   after a deploy from a terminal). Between such a change and its pull the status bar says
   "changed outside, not pulled", and a click pulls it. Needs a naut newer than 0.24.1.
+- A live Logix TON or CTU block no longer shows `?, ?` above its values, and a function box line
+  too long for it leads with "no access" (then the tags at External Access: None), so the cut does
+  not remove the words; the whole line is in the tooltip.
 - The diagram viewer takes what a host sends it from `naut diagram model`: ladder and SFC diffs
   match rungs and transitions by `key`, and a read-only SFC shows no edit toolbar. The extension's
   own diffs use `naut ld graph` and `naut sfc graph`, which carry no keys, and match as before

@@ -97,9 +97,9 @@ test('External Access None: the label replaces a blank, not a value; live only; 
 		const t = (await pillTitles(b)).join('|');
 		assert.match(t, /Hidden.*External Access: None/);
 		assert.doesNotMatch(t, /Served.*External Access: None/);
-		// The box line shows the short words (cut at the box's end like any line).
+		// A line too long for the box leads with the words; the tooltip has it all.
 		const line = await b.eval(`[...document.querySelectorAll('text.fnvals')].map((el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(''))`);
-		assert.ok(line[0].startsWith('P1.Secret = no access'), line[0]);
+		assert.equal(line[0], 'no access: P1.Secret');
 		// Offline (not fresh): what is shown today, no label.
 		await deliver(b, { type: 'liveValues', enabled: true, fresh: false, values: {}, forced: {} });
 		assert.deepEqual(await pills(b), []);
