@@ -21,6 +21,9 @@
     installing costs no trial time. With -NoTia the agent refuses every call
     that needs TIA (the tia gate fails): use it until TIA may start.
 
+    The task runs the agent in a headless console, so no console window
+    opens on the desktop; what the agent prints is in the two log files.
+
     With -Ui (TIAD_UI=1) TIA Portal starts with its user interface on the
     logged-on console desktop, for viewing only: a block can be shown in
     TIA's editor (POST /v1/sessions/{id}/show), and every download is
@@ -480,6 +483,7 @@ $noTiaLine
 $uiLine
 set "TIAD_PC_INTERFACE=$PcInterface"
 set TIAD_EXIT_ON_STDIN=
+set TIAD_EXIT_WITH_CONSOLE=1
 cd /d "$InstallDir"
 "$exe" >> "$CfgDir\$TaskName.out.log" 2>> "$CfgDir\$TaskName.err.log"
 "@ | Set-Content -Path $bat -Encoding ascii
@@ -488,7 +492,12 @@ if (Get-ScheduledTask -TaskName $TaskName -EA SilentlyContinue) {
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
 }
 # Highest: HttpListener binds without a urlacl for an administrator.
-$action    = New-ScheduledTaskAction  -Execute "$env:WINDIR\System32\cmd.exe" -Argument "/c `"$bat`""
+# A headless console: an interactive task's cmd.exe otherwise opens a
+# window on the desktop, on top of TIA's with -Ui. No window is ever made
+# (nothing flashes, and no hidden show state reaches TIA), the runner's
+# redirections still fill the logs, and the task lasts as long as the agent. Stopping the task ends only
+# conhost.exe, so the agent watches it and ends too (TIAD_EXIT_WITH_CONSOLE).
+$action    = New-ScheduledTaskAction  -Execute "$env:WINDIR\System32\conhost.exe" -Argument "--headless `"$env:WINDIR\System32\cmd.exe`" /c `"$bat`""
 $trigger   = New-ScheduledTaskTrigger -AtLogOn -User $user
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
 $settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)

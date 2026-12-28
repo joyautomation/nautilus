@@ -141,6 +141,7 @@ From the environment only; nothing in a request changes it.
 | `TIAD_NO_TIA` | unset | `1` fails the `tia` gate, so no call can start TIA (or a trial clock) |
 | `TIAD_PC_INTERFACE` | none | The PC interface TIA reaches CPUs through, when it lists more than one in PN/IE mode (`install-tiad.ps1 -PcInterface`) |
 | `TIAD_EXIT_ON_STDIN` | unset | `1` ends the agent when its stdin closes (the test harness sets it). Off by default: a scheduled task's stdin may be closed from the start |
+| `TIAD_EXIT_WITH_CONSOLE` | unset | `1` ends the agent when the `conhost.exe` above its runner exits (`install-tiad.ps1` sets it). The task runs the agent in a headless console, so that no window opens on the desktop, and stopping such a task ends only `conhost.exe` |
 
 ## Gates
 
@@ -175,8 +176,9 @@ writes the allowlist entry for that build, and writes the token to
 `%ProgramData%\tiad\tiad.token` (the agent reads it through
 `TIAD_TOKEN_FILE`). It then registers an interactive scheduled task at
 logon (someone must be logged in at the console) and checks the agent, on
-the address it listens on, with health and probe; neither starts TIA. Logs
-go to `%ProgramData%\tiad`.
+the address it listens on, with health and probe; neither starts TIA. The
+task runs the agent in a headless console (`conhost.exe --headless`), so no
+console window opens on the desktop. Logs go to `%ProgramData%\tiad`.
 
 **The agent runs elevated**, so nothing under it may be writable by another
 local account:

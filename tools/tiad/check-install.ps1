@@ -19,7 +19,10 @@
       6. a reinstall on loopback, or an uninstall given another port,
          leaves no tiad firewall rule;
       7. -NoTia builds no tiad.Openness.dll and removes one left behind,
-         so nothing installed can start TIA.
+         so nothing installed can start TIA;
+      8. starting the agent's task opens no console window on the desktop,
+         its log still fills, and stopping the task stops the agent. Needs
+         someone logged in at the console.
 
     Then it reinstalls on loopback with -NoTia. Run it in an elevated Windows
     PowerShell, from a copy of tools/tiad, only where tiad may be reinstalled.
@@ -196,6 +199,75 @@ Stop-ScheduledTask -TaskName $TaskName -EA SilentlyContinue
 [IO.File]::WriteAllText($opn, 'left behind')
 Check "a reinstall with a tiad.Openness.dll left behind succeeds" ((Install) -eq 0) "exit code"
 Check "-NoTia removes a tiad.Openness.dll left behind" (-not (Test-Path -LiteralPath $opn)) "it is still there"
+# 8. The task's console. Windows are per desktop, so they are counted by a
+#    task of the logged-on user (this session may see none of them), which
+#    itself runs in a headless console.
+function ConsoleWindows {
+    $out = Join-Path $CfgDir 'check-windows.txt'
+    Remove-Item -LiteralPath $out -Force -EA SilentlyContinue
+    $probe = @'
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class Consoles {
+    delegate bool Proc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Proc p, IntPtr l);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    public static int Count() {
+        int n = 0;
+        EnumWindows(delegate(IntPtr h, IntPtr l) {
+            var s = new StringBuilder(256);
+            GetClassName(h, s, s.Capacity);
+            var c = s.ToString();
+            // conhost's window, and Windows Terminal's.
+            if (IsWindowVisible(h) && (c == "ConsoleWindowClass" || c == "CASCADIA_HOSTING_WINDOW_CLASS")) n++;
+            return true;
+        }, IntPtr.Zero);
+        return n;
+    }
+}
+"@
+[IO.File]::WriteAllText('OUT', [string][Consoles]::Count())
+'@.Replace('OUT', $out.Replace("'", "''"))
+    $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($probe))
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $action = New-ScheduledTaskAction -Execute "$env:WINDIR\System32\conhost.exe" -Argument "--headless powershell.exe -NoProfile -EncodedCommand $enc"
+    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
+    Register-ScheduledTask -TaskName "$TaskName-check" -Action $action -Principal $principal -Force | Out-Null
+    try {
+        Start-ScheduledTask -TaskName "$TaskName-check"
+        foreach ($i in 1..60) {
+            Start-Sleep -Milliseconds 500
+            $n = Get-Content -LiteralPath $out -Raw -EA SilentlyContinue
+            if ($n) { return [int]$n }
+        }
+        return $null
+    } finally {
+        Unregister-ScheduledTask -TaskName "$TaskName-check" -Confirm:$false
+        Remove-Item -LiteralPath $out -Force -EA SilentlyContinue
+    }
+}
+function Agents {
+    $exe = Join-Path $InstallDir 'tiad.exe'
+    @(Get-CimInstance Win32_Process -Filter "Name='tiad.exe'" | Where-Object { $_.ExecutablePath -ieq $exe })
+}
+
+Stop-ScheduledTask -TaskName $TaskName
+Start-Sleep -Seconds 3
+Check "stopping the task stops the agent" (@(Agents).Count -eq 0) "tiad.exe still runs"
+Agents | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+$log = Join-Path $CfgDir "$TaskName.out.log"
+$size = (Get-Item -LiteralPath $log).Length
+$before = ConsoleWindows
+Start-ScheduledTask -TaskName $TaskName
+Start-Sleep -Seconds 5
+$after = ConsoleWindows
+Check "the task starts the agent" (@(Agents).Count -eq 1) "$(@(Agents).Count) tiad.exe running"
+Check "its log still fills" ((Get-Item -LiteralPath $log).Length -gt $size) "$log did not grow"
+Check "it opens no console window" ($null -ne $before -and $null -ne $after -and $after -le $before) "$before visible console window(s) before the start, $after after (empty: is someone logged in at the console?)"
+
 if (Get-Process Siemens.Automation.Portal -EA SilentlyContinue) { Check "TIA never started" $false "TIA Portal is running" }
 
 Write-Host ""
