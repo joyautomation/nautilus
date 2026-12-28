@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { READABLE_ZOOM, framingIds, fitViewport, openViewport, revealViewport } from './viewFit.ts';
+import { READABLE_ZOOM, allMeasured, framingIds, fitViewport, openViewport, revealViewport } from './viewFit.ts';
 
 const pane = { width: 1000, height: 700 };
 
@@ -57,4 +57,13 @@ test('framingIds: leading empty network bands are not framed; all-empty keeps th
 	assert.deepEqual(framingIds(nodes).sort(), ['a', 'b', 'n:2', 'n:3']);
 	assert.deepEqual(framingIds([band('n:1', 0, 60), band('n:2', 80, 60)]).sort(), ['n:1', 'n:2']);
 	assert.deepEqual(framingIds([band('n:1', 0, 200), el('a', 20)]).sort(), ['a', 'n:1']);
+});
+
+test('allMeasured: one unsized node holds the frame back', () => {
+	const sized = { width: 80, height: 40 };
+	assert.equal(allMeasured([sized, sized]), true);
+	assert.equal(allMeasured([sized, undefined]), false);
+	assert.equal(allMeasured([sized, {}]), false);
+	assert.equal(allMeasured([sized, { width: 80 }]), false);
+	assert.equal(allMeasured([]), false);
 });

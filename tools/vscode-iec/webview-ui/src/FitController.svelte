@@ -11,7 +11,7 @@
 	//   landed off-screen.
 	// - Ctrl+0 and the corner fit button still fit everything.
 	import { useSvelteFlow, getViewportForBounds } from '@xyflow/svelte';
-	import { framingIds, openViewport, revealViewport } from './viewFit';
+	import { allMeasured, framingIds, openViewport, revealViewport } from './viewFit';
 
 	let {
 		structureKey,
@@ -27,7 +27,7 @@
 		/** Screen (client) point → canvas point. */
 		toFlow?: (p: { x: number; y: number }) => { x: number; y: number };
 	} = $props();
-	const { fitView, zoomIn, zoomOut, screenToFlowPosition, getNodesBounds, getNodes, getViewport, setViewport } = useSvelteFlow();
+	const { fitView, zoomIn, zoomOut, screenToFlowPosition, getNodesBounds, getNodes, getInternalNode, getViewport, setViewport } = useSvelteFlow();
 	const pane = () => document.querySelector('.svelte-flow')?.getBoundingClientRect() ?? null;
 	// The canvas point at the middle of the visible pane (where a new
 	// palette chip should land).
@@ -44,14 +44,16 @@
 	// get one even though the frame key did not change.
 	let framed = false;
 
-	// Node sizes arrive a frame or two after the nodes do: wait for them
-	// (a bounds with no size), but never forever.
+	// Node sizes arrive a frame or two after the nodes do: wait for every
+	// one (positions alone already give the bounds a size), but never
+	// forever — out of tries, frame what there is.
 	function whenMeasured(ids: string[] | null, fn: () => void, tries = 12) {
 		requestAnimationFrame(() => {
 			const ns = ids ?? getNodes().map((n) => n.id);
+			if (allMeasured(ns.map((id) => getInternalNode(id)?.measured))) return fn();
+			if (tries > 0) return whenMeasured(ids, fn, tries - 1);
 			const b = ns.length ? getNodesBounds(ns) : null;
 			if (b && b.width > 0 && b.height > 0) fn();
-			else if (tries > 0) whenMeasured(ids, fn, tries - 1);
 		});
 	}
 

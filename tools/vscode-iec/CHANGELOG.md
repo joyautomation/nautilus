@@ -29,6 +29,8 @@ finds the two sides agree again (then the same values set later show again). It 
 
 - A click on the sync status while it is being refreshed does what the item says (for one reading
   "changed outside, not pulled", it pulls rather than opening the diff).
+- The FBD viewer no longer opens with the end of a diagram cut off: it waits for every block's size
+  before it frames the view.
 - After a change made in Studio 5000 is pulled into the project, the status bar no longer says
   "program differs": `naut logix serve` now takes the pulled file as what the controller runs (also
   after a deploy from a terminal). Between such a change and its pull the status bar says
