@@ -62,7 +62,7 @@ func TestAOILocalPackedDefaultInAPieceWithoutTheBlock(t *testing.T) {
 			`<DefaultData Format="Decorated"><Structure DataType="Inner"><DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/></Structure></DefaultData>` +
 			`</LocalTag></LocalTags><Routines/></AddOnInstructionDefinition></AddOnInstructionDefinitions></Controller></RSLogix5000Content>`)
 	}
-	r, err := CompareRenders(doc(block), []Piece{{XML: doc(""), Part: PartAll}}, Options{})
+	r, err := CompareRenders(doc(block), []Piece{{XML: doc(""), Part: PartAll}, {XML: doc(block), Part: PartAll}}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
