@@ -191,6 +191,7 @@ func TestPIDAntiWindupStaysClamped(t *testing.T) {
 	host.vals["dt"] = ir.RealVal(1.0)
 	host.vals["sp"] = ir.RealVal(1000.0) // unreachable setpoint -> permanent saturation
 	host.vals["pv"] = ir.RealVal(0.0)
+	host.vals["cvMan"] = ir.RealVal(1000.0) // the first scan's P: on the rail from the start
 
 	nowMs := int64(0)
 	var lastITerm float64
@@ -321,7 +322,8 @@ func TestPIDDTZeroUsesScanDt(t *testing.T) {
 	host.vals["cvMin"] = ir.RealVal(-1e6)
 	host.vals["cvMax"] = ir.RealVal(1e6)
 	host.vals["sp"] = ir.RealVal(10.0)
-	host.vals["pv"] = ir.RealVal(0.0) // constant PV -> error = 10 every scan
+	host.vals["pv"] = ir.RealVal(0.0)     // constant PV -> error = 10 every scan
+	host.vals["cvMan"] = ir.RealVal(10.0) // the first scan's P: the integral starts at 0
 
 	nowMs := int64(0)
 	const scans = 6
@@ -351,7 +353,7 @@ VAR
     pid1 : PID;
 END_VAR
 IF go THEN
-    pid1(AUTO := TRUE, PV := 0.0, SP := 10.0, KP := 1.0, KI := 1.0, CV_MIN := -1000000.0, CV_MAX := 1000000.0);
+    pid1(AUTO := TRUE, PV := 0.0, SP := 10.0, KP := 1.0, KI := 1.0, CV_MAN := 10.0, CV_MIN := -1000000.0, CV_MAX := 1000000.0);
 END_IF;
 iTermOut := pid1.I_TERM;
 END_PROGRAM`
