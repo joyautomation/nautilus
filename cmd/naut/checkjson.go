@@ -138,6 +138,10 @@ type checkSilenced struct {
 // printed as a line; in JSON mode they are collected and printed as one
 // object at the end.
 type checkSink struct {
+	// off is the warnings the manifest switches off (check: disable:);
+	// dropped counts those that would have been said.
+	off     map[string]bool
+	dropped int
 	out     io.Writer
 	json    bool
 	diags   []checkDiag
@@ -215,6 +219,11 @@ func (s *checkSink) silence(id, page string) {
 
 // emit reports d. It returns d's severity so a caller can count.
 func emit(d Diag) {
+	if d.Sev == sevWarning && chk.off[d.ID] {
+		chk.silence(d.ID, filepath.ToSlash(d.File))
+		chk.dropped++
+		return
+	}
 	if d.Fix == "" {
 		d.Fix = checkFixes[d.ID]
 	}

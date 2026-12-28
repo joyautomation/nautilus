@@ -995,6 +995,15 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		return 0, 0 // not a manifest project; compiling the files was the whole job
 	}
 	loc := newManifestLoc(dir, manifestName)
+	if raw, err := project.ReadManifest(project.DirFS(dir), manifestName); err == nil {
+		chk.off = raw.Check.WarningsDisabled()
+		// The callers count what they emit; what was not said comes off.
+		before := chk.dropped
+		defer func() {
+			warns -= chk.dropped - before
+			chk.off = nil
+		}()
+	}
 	var fsys fs.FS = project.DirFS(dir)
 	if target == "logix" {
 		// A rung kept as Logix text is analysed as its operands, read and
@@ -1446,16 +1455,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// alias is the I/O point itself, so it gets no start value and a read
 	// faults the scan ("undefined tag") until a driver delivers it.
 	if raw, rerr := project.ReadManifest(project.DirFS(dir), manifestName); rerr == nil {
-		var off bool // check: disable: [tags/alias-undelivered] switches it off
-		if raw.Check != nil {
-			for _, id := range raw.Check.Disable {
-				off = off || strings.EqualFold(id, "tags/alias-undelivered")
-			}
-		}
 		for _, name := range undeliveredAliasInputs(proj.Runtime.Tags, manifestAliases(raw), proj.Runtime.Driver, uses.Read) {
-			if off {
-				break
-			}
 			warns++
 			dwf(loc.tag(name), "tags/alias-undelivered", "input %q is an alias (%s) the programs read, and no driver delivers it, "+
 				"so it has no value and the first read faults the scan with \"undefined tag %s\": add an I/O driver "+
