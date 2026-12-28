@@ -322,6 +322,35 @@ curl -s 'localhost:8080/api/state?tags=P101,Level'
 | `400` | A `tags=` pattern does not compile (`bad tag pattern "[abc": syntax error in pattern`), or more than 40 patterns |
 | `500` | A value could not be encoded as JSON |
 
+#### What a load did not restore
+
+With a [retain store](/guides/redundancy/#retained-state), `scan` says what
+its last load, at a start or a takeover, did not put back:
+
+```json
+"retainRefused": [
+  { "kind": "type", "tag": "SpeedSP", "type": "REAL", "saved": "fast", "keeps": 40 },
+  { "kind": "gone", "task": "main", "variable": "runHours", "saved": 1204 }
+],
+"retainRefusedCount": 2
+```
+
+| Field | Meaning |
+| --- | --- |
+| `retainRefused` | One entry per saved value not restored, the first 100 by name. Each load replaces the list |
+| `kind` | `type`: the value does not fit what is declared now. `gone`: what it was saved for is no longer declared, or is a member that is no longer retained memory. `substitute`: the project no longer allows the substitute |
+| `tag`, or `task` and `variable`, or `member` | What it was saved for. `member` is a wired instance's retained memory |
+| `type` | The type declared now. Absent when nothing is declared |
+| `saved` | The value in the store, uncut. The next save no longer holds it |
+| `keeps` | The value in its place when the load ran. Absent for `gone`, when there is no value yet, and when JSON cannot carry it |
+| `retainRefusedCount` | All of them, past 100 too |
+| `retainUnread` | `true` when the last load could not read the store |
+
+A `gone` entry is information only: it adds nothing to `retainErrors` and
+raises no fault. The list holds tag values, so like the tags themselves it
+needs `read`, which covers the whole controller. The live stream carries
+`retainRefusedCount` and `retainUnread`, not the list.
+
 ### `GET /api/stream`
 
 [Server-Sent Events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events).

@@ -27,7 +27,7 @@ func refusedRows(r *Runtime) string {
 func TestRetainRefusedListsTagsAndLocals(t *testing.T) {
 	long := strings.Repeat("x", 200)
 	store := &fakeStore{state: retain.State{
-		Tags: map[string]any{"S": long, "Old": 3.0, "Plain": 2.0, "NaNs": "no"},
+		Tags: map[string]any{"S": long, "Old": 3.0, "Plain": 2.0, "NaNs": "no", "Later": 1.0},
 		Locals: map[string]map[string]any{
 			MainTaskName: {"K": "no", "Was": 4.0, "C": map[string]any{"CV": 2.0, "Extra": 1.0}},
 			"nowhere":    {"Z": 1.0},
@@ -36,7 +36,7 @@ func TestRetainRefusedListsTagsAndLocals(t *testing.T) {
 	rt, err := New(Options{
 		Program: "PROGRAM P\nVAR_EXTERNAL S : REAL; Plain : REAL; NaNs : REAL; END_VAR\n" +
 			"VAR RETAIN K : DINT := 5; C : CTU; END_VAR\nEND_PROGRAM\n",
-		Tags:   []TagDef{Setpoint("S", 1.5), State("Plain", 1.0), Setpoint("NaNs", math.NaN())},
+		Tags:   []TagDef{Setpoint("S", 1.5), State("Plain", 1.0), Setpoint("NaNs", math.NaN()), {Name: "Later", Role: RoleInput}},
 		Retain: store,
 	})
 	if err != nil {
@@ -44,7 +44,8 @@ func TestRetainRefusedListsTagsAndLocals(t *testing.T) {
 	}
 	rt.Scan()
 
-	// A declared tag that is not retained (Plain) is not gone.
+	// A declared tag that is not retained is not gone: Plain, which has a
+	// value, nor Later, which has none until a driver delivers it.
 	want := "gone tag= task=Main var=C.Extra member= type= saved=1 keeps=\n" +
 		"type tag= task=Main var=K member= type=DINT saved=\"no\" keeps=5\n" +
 		"gone tag= task=Main var=Was member= type= saved=4 keeps=\n" +
