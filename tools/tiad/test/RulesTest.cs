@@ -1771,7 +1771,7 @@ namespace Tiad.Test
             Contains(new PinGate(PinA, at, false, false, false, "", "").Refusal(silent), "the project holds none", "none in the project");
             Contains(new PinGate(PinA, at, false, false, false, "", "no attribute").Refusal(silent), "(no attribute)", "unreadable: why");
             Contains(new PinGate(PinA, at, false, true, false, PinB, "").Refusal(silent), "restart the agent and pin it instead", "after a hardware load");
-            Contains(new PinGate(PinA, at, true, false, true, "", "").Refusal(silent), "blindly", "a blind trust beside an earlier compare");
+            Eq(new PinGate(PinA, at, true, false, true, "", "").How(silent), PinGate.Earlier, "compared since the blind trust");
             var asked = new LoginUse(OnlineLogin.For("pw", null), "verify", at, PinA);
             asked.TlsAsked();
             True(new PinGate(PinA, at, true, false, false, PinA, "").Refusal(asked) != null, "a question answered no holds against nothing else");
@@ -1794,6 +1794,10 @@ namespace Tiad.Test
             True(p.Refusal(inst, at, PinB) != null, "TIA keeps the trust all the same");
             p.Record(inst, at, PinA, "verify");
             True(p.Earlier(inst, at, PinA), "compared again");
+            p.BlindlyTrusted();
+            True(!p.Earlier(inst, at, PinA) && p.IsStale(inst, at), "not after a blind trust");
+            p.Record(inst, at, PinA, "download");
+            True(p.Earlier(inst, at, PinA), "compared after the blind trust");
         }
 
         // PinRun answers one go-online TLS question the way tiad.Openness

@@ -209,6 +209,7 @@ namespace Tiad
             if (trusted == null || trusted.Count == 0) return;
             // A blind trust may reach a CPU tiad cannot verify: no earlier
             // logon in this instance shows anything about a CPU from now.
+            pinnedTrusts.BlindlyTrusted();
             instanceLogons.ForgetAll(call + " trusted a CPU certificate blindly in this TIA instance");
             var q = new List<string>();
             foreach (string x in trusted) q.Add(Json.Quote(x));

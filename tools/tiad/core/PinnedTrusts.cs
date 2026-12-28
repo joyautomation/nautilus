@@ -23,7 +23,7 @@ namespace Tiad
             public object Instance;
             public string Fingerprint, Call, Since;
             // Stale: a hardware load ran since, which may have given the
-            // CPU another certificate (#2218).
+            // CPU another certificate, or TIA trusted one blindly (#2218).
             public bool Stale;
         }
 
@@ -67,6 +67,17 @@ namespace Tiad
             }
         }
 
+        // BlindlyTrusted notes that TIA trusted a certificate blindly: it may
+        // ride on that from now, for any CPU, so what was compared before
+        // vouches for no later pin. A pin compared after it does.
+        public void BlindlyTrusted()
+        {
+            lock (mu)
+            {
+                foreach (Entry e in byAddress.Values) e.Stale = true;
+            }
+        }
+
         // IsStale is whether instance trusts a certificate for address that
         // a hardware load may have replaced since.
         public bool IsStale(object instance, string address)
@@ -79,8 +90,8 @@ namespace Tiad
         }
 
         // Earlier is whether an operation in instance already compared pin
-        // with what the CPU at address presented, with no hardware load
-        // since.
+        // with what the CPU at address presented, with no hardware load and
+        // no blind trust since.
         public bool Earlier(object instance, string address, string pin)
         {
             Entry e;
@@ -127,7 +138,7 @@ namespace Tiad
     // compared with nothing, a stale one too. A pin holds only when
     //   - TIA presented exactly it in this operation (Compared);
     //   - TIA presented exactly it to an earlier operation in this TIA
-    //     instance, with no hardware load since (Earlier); or
+    //     instance, with no hardware load or blind trust since (Earlier); or
     //   - TIA asked nothing because the project holds the certificate, and
     //     the project's is exactly it (Project).
     // Anything else refuses the operation (Refusal).
@@ -173,10 +184,8 @@ namespace Tiad
             if (pin == "") return "";
             if (use != null && use.Pinned == pin) return Compared;
             if (use != null && use.AskedTls) return "";
-            // A blind trust given since may be what TIA rides on now.
-            if (blind) return "";
             if (earlier) return Earlier;
-            if (project == pin) return Project;
+            if (!blind && project == pin) return Project;
             return "";
         }
 

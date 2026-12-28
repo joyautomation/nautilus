@@ -2141,9 +2141,10 @@ func (f *Fake) downloadTIA(s *session, req tiad.DownloadRequest, attested *tiad.
 	if why != "" {
 		return nil, outcomeUnknown("TIA reported the download loaded, but the compare right after it failed (TIA: "+why+")", acting)
 	}
-	// TIA asked no check, so the pin was compared with nothing before it
-	// loaded: the compare refuses it, and the load is in doubt.
-	if unheld != "" {
+	// The compare is a go-online of its own, and TIA asks nothing now. A pin
+	// still compared with nothing (TIA asked no check to cancel at) refuses
+	// it, and the load is in doubt.
+	if _, unheld := f.heldPin(req.Address, pin); unheld != "" {
 		return nil, outcomeUnknown("TIA reported the download loaded, but the compare right after it failed (download compare: "+unheld+")", acting)
 	}
 	f.noteCompare(req.Address, pw, cmpLoggedOn, f.CompareResult == nil || f.CompareResult.Equal)
@@ -2497,6 +2498,10 @@ func (f *Fake) recordBlindTrust(call, session, address string, trusted []string)
 		return
 	}
 	clear(f.instanceLogons)
+	for a, had := range f.certTrusts {
+		had.stale = true
+		f.certTrusts[a] = had
+	}
 	if f.blindTrust != nil {
 		return
 	}

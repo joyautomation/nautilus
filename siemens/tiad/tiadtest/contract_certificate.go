@@ -261,4 +261,29 @@ func contractPinBlindTrust(t *testing.T, start Starter) {
 	if n := len(a.Loaded(t)); n != 0 {
 		t.Fatalf("%d loads", n)
 	}
+	// A pin TIA compares after the blind trust holds, for the compare after
+	// the load too.
+	shown := pinnedSoftware(strings.Repeat("ab12cd34", 8))
+	shown.Decisions.AcceptBlindTrust = tiad.Yes()
+	a.SetQuestions(t, []tiad.Question{qCert, qStop})
+	if r, err := s.Download(ctx, shown); err != nil || r.CertificateCheck != tiad.CertificateCompared {
+		t.Fatalf("a pin compared after a blind trust: %q %v", r.CertificateCheck, err)
+	}
+	a.SetQuestions(t, []tiad.Question{qStop})
+	if r, err := s.Download(ctx, shown); err != nil || r.CertificateCheck != tiad.CertificateComparedEarlier {
+		t.Fatalf("the same pin again: %q %v", r.CertificateCheck, err)
+	}
+	// One compared before a blind trust does not.
+	b, s2 := compiledBench(t, start)
+	b.SetQuestions(t, []tiad.Question{qCert, qStop})
+	if r, err := s2.Download(ctx, shown); err != nil || r.CertificateCheck != tiad.CertificateCompared {
+		t.Fatalf("a pin compared: %q %v", r.CertificateCheck, err)
+	}
+	b.SetQuestions(t, []tiad.Question{qStop})
+	b.SetFingerprint(t, FingerprintScript{AsksTLS: true})
+	if _, err := s2.Fingerprint(ctx, tiad.FingerprintRequest{TrustUnverifiedCertificate: true}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s2.Download(ctx, shown)
+	wantNotCompared(t, "a pin compared before a blind trust", err, "blindly")
 }

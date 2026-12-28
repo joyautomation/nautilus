@@ -1889,15 +1889,16 @@ behaviour. So, until then:
     verify and an online say what the pin was compared with, in
     `certificateCheck`: `compared` (TIA presented exactly it now),
     `compared-earlier` (to an earlier operation in this TIA instance, with
-    no hardware load since) or `compared-project` (TIA asked nothing, and
+    no hardware load or blind trust since) or `compared-project` (TIA asked nothing, and
     the project's own certificate, the CPU's `PlcCommunicationCertificate`
     exported without its key, is exactly it). It is absent without a pin.
     Anything else is `409 certificate_not_compared`, naming the project's
     certificate if it can be read. After a hardware load that may have
     loaded, the certificate trusted before it vouches for no pin, and
     pinning the new one takes an agent restart, since TIA's silence could
-    rest on the old trust. In an instance with a blind trust, neither an
-    earlier compare nor the project's certificate vouches for a pin. A
+    rest on the old trust. In an instance with a blind trust, neither the
+    project's certificate nor a compare from before that trust vouches for
+    a pin; a compare after it does. A
     download refuses at TIA's
     first check (TIA is online by then), before anything is answered or
     loaded, so its record says not loaded. On the bench (1510SP, TIA V21)

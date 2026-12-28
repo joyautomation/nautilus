@@ -21,7 +21,8 @@ type CertificateScript struct {
 }
 
 // certTrust is the certificate the fake's TIA instance trusted as pinned
-// for one address (the agent's PinnedTrusts); stale after a hardware load.
+// for one address (the agent's PinnedTrusts); stale after a hardware load or
+// a blind trust.
 type certTrust struct {
 	fingerprint string
 	stale       bool
@@ -76,7 +77,7 @@ func (f *Fake) heldPin(address, pin string) (how, unheld string) {
 		return "", ""
 	}
 	had := f.certTrusts[address]
-	if f.blindTrust == nil && had.fingerprint == pin && !had.stale {
+	if had.fingerprint == pin && !had.stale {
 		return tiad.CertificateComparedEarlier, ""
 	}
 	project := f.certificate.Project
