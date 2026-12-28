@@ -47,7 +47,7 @@ func TestRunningTimerIsScopedToItsProgram(t *testing.T) {
 			t.Errorf("%s: refused = %v, want %v: %v", c.name, got, c.refused, p.Notes)
 		}
 	}
-	p := mustImport(t, twoPrograms(true, true, write, run, write))
+	p := mustImport(t, twoPrograms(true, true, write, run, "XIC(a)MOVE(0,t.ACC);"))
 	if s := fmt.Sprint(p.Notes); !strings.Contains(s, "written while a TON/TOF runs t") {
 		t.Errorf("a program writing its own timer that it runs: %s", s)
 	}
