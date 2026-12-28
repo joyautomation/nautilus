@@ -203,3 +203,23 @@ test("changedOutsideStatus speaks only when serve says changedOutside", () => {
     assert.equal(changedOutsideStatus(none), undefined);
   }
 });
+
+test("Pull clicked while another pull runs waits for it, not refused", async () => {
+  const log: string[] = [];
+  let free: () => void = () => undefined;
+  const running = new Promise<void>((r) => (free = r));
+  const n = new CodeChangeNotice({
+    projects: async () => ["/p"],
+    ask: async () => PULL,
+    idle: () => running,
+    pull: async () => log.push("pull"),
+    answered: () => undefined,
+    remember: () => undefined,
+  });
+  const asked = n.seen(codeChangeIn(drivers("a")));
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(log, []);
+  free();
+  await asked;
+  assert.deepEqual(log, ["pull"]);
+});

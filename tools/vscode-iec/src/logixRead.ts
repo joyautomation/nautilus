@@ -46,6 +46,13 @@ export class LogixRead implements vscode.Disposable {
    * controller's name if the pull brings the project up to it. */
   onPull: () => (controller: string) => void = () => () => undefined;
 
+  private done: Promise<unknown> = Promise.resolve();
+
+  /** Resolves once the read that is running, if any, has ended. */
+  async idle(): Promise<void> {
+    while (this.running) await this.done.catch(() => undefined);
+  }
+
   /** Reads into the project in `project`, or the one of the file in front. */
   async read(project?: vscode.Uri): Promise<HookResult<PullReport>> {
     const fail = (msg: string): HookResult<PullReport> => {
@@ -73,6 +80,8 @@ export class LogixRead implements vscode.Disposable {
     }
     this.problems.clear();
     this.running = true;
+    let ended = () => undefined as void;
+    this.done = new Promise<void>((r) => (ended = r));
     try {
       return await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "nautilus: reading the Logix controller into the project…" }, async () => {
         this.out.appendLine(`$ naut ${pullArgs(dir.fsPath).join(" ")}`);
@@ -104,6 +113,7 @@ export class LogixRead implements vscode.Disposable {
       });
     } finally {
       this.running = false;
+      ended();
     }
   }
 
