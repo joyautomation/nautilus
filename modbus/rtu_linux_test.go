@@ -339,10 +339,11 @@ func TestRTUSkipsWhatIsNotTheReply(t *testing.T) {
 	other := appendRTUFrame(nil, 2, FCReadHoldingRegisters, []byte{2, 0, 9})
 	input := appendRTUFrame(nil, 1, FCReadInputRegisters, []byte{2, 0, 9})
 	long := appendRTUFrame(nil, 1, FCReadHoldingRegisters, []byte{4, 0, 9, 0, 9})
+	count := appendRTUFrame(nil, 1, FCReadHoldingRegisters, []byte{4, 0, 9})
 	bad := appendRTUFrame(nil, 1, FCReadHoldingRegisters, []byte{2, 0, 9})
 	bad[len(bad)-1] ^= 1
 	for name, junk := range map[string][]byte{"noise": {0x00, 0x01, 0x03}, "another unit": other,
-		"another function": input, "another length": long, "bad CRC": bad} {
+		"another function": input, "another length": long, "another byte count": count, "bad CRC": bad} {
 		b.hook(func(_, normal []byte) []byte { return append(append([]byte(nil), junk...), normal...) })
 		if v, err := read0(context.Background(), c, 1, 0); err != nil || v != 42 {
 			t.Errorf("%s ahead of the reply: got %d %v, want 42", name, v, err)
@@ -584,17 +585,27 @@ func TestRTUDriverHoldOutlastsReopen(t *testing.T) {
 	})
 	waitFor(t, "read", func() bool { v, _ := d.ReadInputs(); return v["VA"] == int64(5) && online(d, "A") })
 
+	// The device is busy with one request until release: like a real one, it
+	// takes up nothing else before it has answered.
+	busy, release := make(chan struct{}), make(chan struct{})
+	var taken atomic.Bool
 	u.SetHolding(0, 111)
-	held := b.holdNext()
-	late := <-held
-	u.SetHolding(0, 222)
+	b.hook(func(_, normal []byte) []byte {
+		if taken.CompareAndSwap(false, true) {
+			close(busy)
+			<-release
+		}
+		return normal
+	})
+	<-busy
+	u.SetHolding(0, 222) // the delayed reply already carries 111
 	waitFor(t, "the port reopened", func() bool {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		return b.opens >= 2
 	})
 	time.Sleep(50 * time.Millisecond) // past RetryMin: a request not held would be out
-	b.send(late)
+	close(release)
 	waitFor(t, "the new value", func() bool {
 		v, _ := d.ReadInputs()
 		if v["VA"] == int64(111) {
