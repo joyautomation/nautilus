@@ -137,7 +137,8 @@ and not warned of, when a program, a screen or an alarm names it, or
 `opcua.writable` or `sparkplug.writable` opens it to an outside writer. For a
 tag used some other way, such as an output an operator writes over the HTTP
 API, put the pragma in a YAML comment on the tag's entry (in `nautilus.yaml`
-or a tag file), above it or at the end of its line, and say why:
+or a tag file), directly above it (no blank line between) or at the end of its
+line; the comment starts with the pragma, and says why:
 
 ```yaml
 tags:

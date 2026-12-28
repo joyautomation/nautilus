@@ -66,6 +66,12 @@ tags:
   - { name: Bare, role: output, type: REAL } # (* @allow tags/declared-unbound *)
   - { name: Wrong, role: output, type: REAL } # (* @allow tags/alias-undelivered: not this one *)
   - { name: Dead, role: output, type: REAL }
+  # - { name: Old, role: output, type: REAL } # (* @allow tags/declared-unbound: r *)
+  - { name: AfterOld, role: output, type: REAL }
+  # # (* @allow tags/declared-unbound: r *)
+  # - name: Older
+  #   role: output # (* @allow tags/declared-unbound: r *)
+  - { name: AfterOlder, role: output, type: REAL }
 `,
 		"more.yaml":  "- { name: Filed, role: output, type: REAL } # (* @allow tags/declared-unbound: from the tag file *)\n- { name: Loose, role: output, type: REAL }\n",
 		"program.st": "PROGRAM Main\nEND_PROGRAM\n",
@@ -78,7 +84,7 @@ tags:
 			t.Errorf("%s still warns:\n%s", n, out)
 		}
 	}
-	for _, n := range []string{"Wrong", "Dead", "Loose"} {
+	for _, n := range []string{"Wrong", "Dead", "Loose", "AfterOld", "AfterOlder"} {
 		if !strings.Contains(out, `"`+n+`", which no program binds`) {
 			t.Errorf("%s does not warn:\n%s", n, out)
 		}

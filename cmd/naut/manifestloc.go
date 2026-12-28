@@ -93,16 +93,21 @@ func (l manifestLoc) placeTags(seq *yaml.Node, file string) {
 	}
 }
 
-// comments is the text of the comments above and beside a node and all
-// it holds, without the leading #, so a pragma may run over several lines.
+// comments is the text of the pragmas in the comments above and beside a
+// node and all it holds, without the leading #, so one may run over several
+// lines. A pragma starts its comment: a commented-out entry that had one
+// (# - { name: Old } # (* @allow … *)) says nothing about the next entry.
 func comments(n *yaml.Node) string {
 	var b strings.Builder
 	var walk func(*yaml.Node)
 	walk = func(n *yaml.Node) {
 		for _, c := range []string{n.HeadComment, n.LineComment} {
+			open := false
 			for _, line := range strings.Split(c, "\n") {
-				if line = strings.TrimLeft(line, "# \t"); line != "" {
+				line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "#"))
+				if open || strings.HasPrefix(line, "(*") {
 					b.WriteString(line + "\n")
+					open = !strings.Contains(line, "*)")
 				}
 			}
 		}
