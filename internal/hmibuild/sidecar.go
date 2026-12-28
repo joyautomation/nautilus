@@ -69,6 +69,25 @@ func sidecarFiles(project string, inside func(string) bool) (map[string]json.Raw
 	return out, refused
 }
 
+// Sidecars is every project component's {Name}.component.json by name, the
+// one the screen build and the editor read. A file outside the project is
+// not read.
+func Sidecars(project string) (map[string]json.RawMessage, error) {
+	root, err := os.OpenRoot(project)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return sidecarFiles(project, func(p string) bool {
+		rel, err := filepath.Rel(project, p)
+		if err != nil {
+			return false
+		}
+		_, err = root.Stat(rel)
+		return err == nil
+	})
+}
+
 // sidecarPorts maps a component's name to the `ports` its
 // {Name}.component.json declares (sidecarFiles), when it declares any.
 func sidecarPorts(project string, inside func(string) bool) (map[string]json.RawMessage, error) {

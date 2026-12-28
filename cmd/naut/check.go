@@ -1724,6 +1724,12 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		}
 		say("%s: plant: %s, %d %s, %s, %s\n", loc.file, plural(prep.Areas, "area"), prep.Equipment, map[bool]string{true: "piece of equipment", false: "pieces of equipment"}[prep.Equipment == 1], plural(prep.Flows, "flow"), plural(prep.Types, "asset type"))
 	}
+	// The style file (style:) and the symbols' option lists.
+	{
+		e, w := checkStyle(loc, dir, proj)
+		errs += e
+		warns += w
+	}
 	// The I/O list (io-list:): its own rules ran at load (IO001..IO009), so
 	// a project that got here passed them. The rules that need the programs,
 	// the alarms and the screens run here (IO010, IO012, IO020, IO021).

@@ -121,6 +121,10 @@ type Manifest struct {
 	// what is in the plant, what feeds what. Mimics and scenes reference its
 	// ids with `plant:`. Absent, nothing changes.
 	PlantFile string `yaml:"plant"`
+	// Style names the style file (style.yaml, internal/hmistyle): what the
+	// project set for the things its symbols and screens let it change.
+	// naut check and naut hmi build read it; the runtime never does.
+	Style string `yaml:"style"`
 	// IOList names the I/O list (io.yaml, docs/design/io-list.md): one row
 	// per field signal and the modules they land on. Its rows declare their
 	// tags and, unless bind: false, bind them to their modules' drivers.
@@ -271,6 +275,9 @@ var ManifestWarnings = map[string]bool{
 	"sparkplug/writable":            true,
 	"sparkplug/write-grant-missing": true,
 	"streams/warning":               true,
+	"style/contrast":                true,
+	"style/look-alike":              true,
+	"style/warning":                 true,
 	"substitutes/ack-unread":        true,
 	"tag-meta/unknown-tag":          true,
 	"tags/alias-undelivered":        true,
@@ -1790,6 +1797,8 @@ type Project struct {
 	// Requirements is the requirements file's path in the project
 	// (requirements:), "" when none. naut check reads it; nothing else does.
 	Requirements string
+	// Style is the style file's path in the project (style:), "" when none.
+	Style string
 	// Docs is the manifest's docs: key (nil when absent).
 	Docs *DocsConfig
 	// DocsIntroDisabled: check.disable switches the introduction warnings off.
@@ -2094,6 +2103,13 @@ func readManifest(fsys fs.FS, name string, noSheet bool) (*Manifest, error) {
 			return nil, fmt.Errorf("%s: plant: %w", name, err)
 		}
 		m.plant = pl
+	}
+	if m.Style != "" {
+		sf, err := projectPath(m.Style)
+		if err != nil {
+			return nil, fmt.Errorf("%s: style: %w", name, err)
+		}
+		m.Style = sf
 	}
 	if m.Requirements != "" {
 		rf, err := projectPath(m.Requirements)
@@ -2673,6 +2689,7 @@ func Load(fsys fs.FS, name string) (*Project, error) {
 		wiredAlarms:       m.wiredAlarms,
 		Plant:             m.plant,
 		Requirements:      m.Requirements,
+		Style:             m.Style,
 		Docs:              m.Docs,
 		DocsIntroDisabled: m.Check.DocsIntroDisabled(),
 		ReqDisabled:       m.Check.ReqDisabled(),
