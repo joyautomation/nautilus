@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -116,6 +117,29 @@ func (s *notifySocket) count(want string, after time.Time) int {
 		}
 	}
 	return n
+}
+
+// The wait startSystemdNotify returns lasts until STOPPING=1 has gone, also
+// when the stop finds the notifier busy (#1569).
+func TestStartSystemdNotifyWaitSendsStopping(t *testing.T) {
+	if goruntime.GOOS != "linux" {
+		t.Skip("systemd")
+	}
+	sock := newNotifySocket(t)
+	n := &notifier{addr: &net.UnixAddr{Name: sock.path, Net: "unixgram"}}
+	ctx, cancel := context.WithCancel(context.Background())
+	asked := make(chan struct{})
+	var once sync.Once
+	wait := startSystemdNotify(ctx, n, nil, func() bool {
+		once.Do(func() { close(asked) })
+		time.Sleep(200 * time.Millisecond)
+		return false
+	})
+	<-asked
+	cancel()
+	wait()
+	// The datagram is in the socket by now; the reader may still be taking it.
+	sock.wait(t, "STOPPING=1", 100*time.Millisecond)
 }
 
 // naut run under a Type=notify unit with WatchdogSec=: READY=1 after the

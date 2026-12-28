@@ -124,6 +124,23 @@ func (w *liveWatch) live(now time.Time) (bool, string) {
 // overruns but finishes does not get a healthy controller killed.
 const minWatchdog = 2 * localGateLease
 
+// startSystemdNotify runs systemdNotify and returns the wait for it to
+// end, after ctx: without it the process could exit before STOPPING=1 was
+// sent. The wait is bounded, so a full notify socket cannot hold the stop.
+func startSystemdNotify(ctx context.Context, n *notifier, w *liveWatch, ready func() bool) (wait func()) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		systemdNotify(ctx, n, w, ready)
+	}()
+	return func() {
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+		}
+	}
+}
+
 // systemdNotify runs the notification protocol for one controller until
 // ctx is done, then sends STOPPING=1. ready reports whether the controller
 // is up (READY=1); it is polled until it first answers true. Without
