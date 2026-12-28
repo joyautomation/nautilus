@@ -107,7 +107,8 @@ Answers are never implied: each acting one has its own flag.
                       it needs --hardware and --cpu-access-control
                       disabled; without, it only builds (nothing saved)
   --trust-certificate SHA256   the CPU certificate TIA may trust (exactly that
-                      one, going online too, for the verify first)
+                      one, going online too, for the verify first).
+                      Refused when the agent can compare it with nothing
   --accept-outside-changes     download although the CPU was changed
                       outside nautilus since its last deploy (or the
                       record cannot say)
@@ -695,6 +696,9 @@ func (d *siemensDeployer) checkLastDeploy(ctx context.Context, address string, o
 		return ld, fmt.Errorf("verify of the last deploy %s: %w", latest.ID, err)
 	}
 	ld.verdict = r.Verdict
+	if d.o.trustCertificate != "" && r.Verdict != tiad.VerifyBroken {
+		d.say("  %s", certificateLine(r.CertificateCheck, d.o.trustCertificate))
+	}
 	if r.CloseError != "" {
 		return ld, fmt.Errorf("the verify of the last deploy %s left its session open (%s): close it (DELETE /v1/sessions/%s) before deploying", latest.ID, r.CloseError, r.Session)
 	}
@@ -1031,7 +1035,7 @@ func (d *siemensDeployer) decisions(st tiad.Station, kept []tiad.KeptDevice) (ti
 	}
 	if o.trustCertificate != "" {
 		dec.TrustCertificate = o.trustCertificate
-		plan = append(plan, "trust the CPU certificate "+o.trustCertificate)
+		plan = append(plan, "CPU certificate: only "+o.trustCertificate+" (--trust-certificate). Any other, or one the agent can compare with nothing, cancels the download before it loads")
 	}
 	switch {
 	case o.hardware:
@@ -1324,10 +1328,23 @@ func siemensDeploy(ctx context.Context, o siemensDeployOptions) int {
 	// 3. Before the session: what the CPU's deploy record says. tiad's
 	// verify opens a session of its own, so it goes first.
 	var last lastDeploy
+	if o.trustCertificate != "" {
+		h, err := d.client.Health(ctx)
+		if err != nil {
+			return d.tiadErr("the agent", err)
+		}
+		if !h.CertificateCheck {
+			d.fail("%s; nothing was sent to the CPU", oldCertificateMessage)
+			return 1
+		}
+	}
 	if o.download {
 		d.say("checking the CPU at %s against its last deploy...", address)
 		if last, err = d.checkLastDeploy(ctx, address, online); err != nil {
 			d.fail("%v", err)
+			if h := certificateHint(err); h != "" {
+				d.fail("  %s", h)
+			}
 			return 1
 		}
 		d.say("  %s", last.why)
@@ -1642,7 +1659,7 @@ var notLoadedKinds = map[string]bool{
 	tiad.KindBadRequest: true, tiad.KindUnauthorized: true, tiad.KindNotFound: true, tiad.KindBusy: true,
 	tiad.KindGate: true, tiad.KindTargetRefused: true, tiad.KindDecisionRequired: true, tiad.KindDeclined: true,
 	tiad.KindNotCompiled: true, tiad.KindDeviceChanged: true, tiad.KindDeviceUnverified: true,
-	tiad.KindCPUMismatch: true, tiad.KindUncleanSession: true,
+	tiad.KindCPUMismatch: true, tiad.KindUncleanSession: true, tiad.KindCertificateNotCompared: true,
 }
 
 // loadedNothing is whether a failed download (or dry run) certainly left
@@ -1769,6 +1786,9 @@ func (d *siemensDeployer) download(ctx context.Context, s *tiad.Session, st tiad
 
 	// 10. What landed, and the record.
 	d.say("downloaded; the online compare right after is equal")
+	if o.trustCertificate != "" {
+		d.say("%s", certificateLine(r.CertificateCheck, o.trustCertificate))
+	}
 	if r.State != "" {
 		d.say("CPU %s (from %s)", r.State, r.StateSource)
 	}
@@ -2057,6 +2077,33 @@ func (d *siemensDeployer) closeSession(s *tiad.Session) {
 	}
 }
 
+// oldCertificateMessage is what naut says to an agent older than #2218,
+// which takes a pinned certificate it compared with nothing.
+const oldCertificateMessage = "the agent is older than this naut (it does not say what it compared --trust-certificate with, and takes a pin it compared with nothing, #2218): reinstall tiad from this nautilus version"
+
+// certificateLine says what the agent compared the pinned CPU certificate
+// with (#2218), from its reply's certificateCheck.
+func certificateLine(check, pin string) string {
+	switch check {
+	case tiad.CertificateCompared:
+		return "CPU certificate: compared, the CPU showed exactly the pinned " + pin
+	case tiad.CertificateComparedEarlier:
+		return "CPU certificate: TIA did not ask again; the CPU showed exactly the pinned " + pin + " earlier in the agent's TIA instance"
+	case tiad.CertificateComparedProject:
+		return "CPU certificate: TIA did not ask, as it trusts the TIA project's own certificate for this CPU, which is exactly the pinned " + pin
+	}
+	return "WARNING: CPU certificate: the agent does not say what it compared the pinned " + pin + " with (" + fmt.Sprintf("%q", check) + ")"
+}
+
+// certificateHint is what to do with --trust-certificate after the agent
+// refused a pin it compared with nothing, "" for any other error.
+func certificateHint(err error) string {
+	if tiad.Kind(err) != tiad.KindCertificateNotCompared {
+		return ""
+	}
+	return "run it again with the CPU's certificate in --trust-certificate, or without --trust-certificate to go on with the certificate TIA trusts already"
+}
+
 // tiadMessage is an agent error's own message.
 func tiadMessage(err error) string {
 	var e *tiad.Error
@@ -2068,6 +2115,9 @@ func tiadMessage(err error) string {
 
 func (d *siemensDeployer) tiadErr(what string, err error) int {
 	d.fail("%s: %v", what, err)
+	if h := certificateHint(err); h != "" {
+		d.fail("  %s", h)
+	}
 	if q := tiad.Questions(err); len(q) > 0 {
 		for _, x := range q {
 			d.fail("  %s: %s %s", x.ID, x.Message, strings.Join(x.Objects, ", "))

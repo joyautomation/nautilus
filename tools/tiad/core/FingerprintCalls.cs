@@ -256,11 +256,14 @@ namespace Tiad
         // password, with no blind trust, and came back equal records it; one
         // that asked credentials and did not log on, or failed after TIA
         // asked any, forgets it. pin is the operation's pinned CPU
-        // certificate (#2177, CertificatePin), "" for none.
-        OnlineCompare CompareOnline(ITia t, Session s, string address, string password, BlindTrust bt, string call, string pin, List<Difference> diffs, out bool equal)
+        // certificate (#2177, CertificatePin), "" for none; pinCheck is
+        // what it was compared with (PinGate), and one compared with
+        // nothing fails the call before any evidence is kept (#2218).
+        OnlineCompare CompareOnline(ITia t, Session s, string address, string password, BlindTrust bt, string call, string pin, List<Difference> diffs, out bool equal, out string pinCheck)
         {
             string pinWhy = pinnedTrusts.Refusal(t, address, pin);
             if (pinWhy != null) throw TiadException.BadRequest("{0}: {1}", call, pinWhy);
+            PinGate gate = PinGateFor(t, s, address, pin);
             var use = new LoginUse(LoginFor(t, password, bt, address, call), call, address, pin);
             OnlineCompare cmp;
             try
@@ -276,6 +279,13 @@ namespace Tiad
             {
                 pinnedTrusts.After(t, address, use);
             }
+            string unheld = gate.Refusal(use);
+            if (unheld != null)
+            {
+                if (use.MayHaveAskedCredentials && !use.LoggedOn) instanceLogons.Forget(address, call + ": TIA asked credentials and tiad did not log on");
+                throw PinGate.Refused(call + ": " + unheld);
+            }
+            pinCheck = gate.How(use);
             // The data types of the session's import group are required by
             // name (TiaNames.CompareEqual); a session with no import group
             // (a fingerprint read, a bare compare, an older deploy's
@@ -296,6 +306,28 @@ namespace Tiad
                 instanceLogons.Record(t, address, password, call, s.Id);
             }
             return cmp;
+        }
+
+        // PinGateFor reads what pin can be held against besides the
+        // question TIA asks (PinGate): on the TIA thread, before the
+        // operation goes online. No pin reads nothing.
+        PinGate PinGateFor(ITia t, Session s, string address, string pin)
+        {
+            bool earlier = pinnedTrusts.Earlier(t, address, pin);
+            string project = "", why = "";
+            if (pin != "" && !earlier)
+            {
+                try
+                {
+                    project = t.ProjectCertificate(s.Handle);
+                }
+                catch (TiaException e)
+                {
+                    why = e.Message;
+                }
+                Log.Line("audit project-certificate session={0} address={1} fingerprint={2}{3}", s.Id, Json.Quote(address), project == "" ? "none" : Json.Quote(project), why == "" ? "" : " unreadable=" + Json.Quote(why));
+            }
+            return new PinGate(pin, address, earlier, blindTrust != null, project, why);
         }
 
         static string OnlinePassword(Reader r)

@@ -412,6 +412,9 @@ type DownloadResult struct {
 	// rode on (Decisions.AcceptBlindTrust), or nil: keep it in the deploy
 	// record.
 	BlindTrust *BlindTrust `json:"blindTrust"`
+	// CertificateCheck is what Decisions.TrustCertificate was compared
+	// with (CertificateCompared, ...), "" when the request pinned none.
+	CertificateCheck string `json:"certificateCheck,omitempty"`
 	// Deploy is a successful download's deploy record: the archive of
 	// what was loaded, the source the caller claimed, and the CPU's
 	// fingerprint after the load. A failure after the agent archived the

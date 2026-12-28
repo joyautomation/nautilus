@@ -782,6 +782,7 @@ closes forgotten sessions. `fatal: true` means the session is gone.
 | `operation_failed` | 500 | Openness threw (the message carries its text), or a device pin file is unreadable (§3.8) |
 | `device_changed` | 409 | The CPU's identity differs from its device pin (§3.8). The message names both; nothing was loaded and the pin stands |
 | `device_unverified` | 409 | The CPU has a device pin, but its identity could not be read, so the pin could not be checked, and the request carries no device attestation that can stand in for it (§3.8). The message names the attestation |
+| `certificate_not_compared` | 409 | The request pinned a CPU certificate (`trustCertificate`) that was compared with nothing: TIA asked no certificate question, no earlier operation compared it, and the TIA project does not hold it (§3.5, #2218). A download refused with it loaded nothing. The message names the certificate the project holds |
 | `cpu_mismatch` | 409 | An apply's spec does not name the project's CPU (name, order, firmware), or a device of the spec's shares a name or an address with one the project keeps (§3.3). `data.cpu` is the project's CPU; nothing was changed. A deploy verify whose archived project's CPU is not at the record's address (§3.5, "Verifying a deploy"): `data.recordAddress`, `data.projectAddress`; nothing went online |
 | `unclean_session` | 409 | An apply or an upload failed part-way on this session, so its project matches no spec: a later apply or save refuses. Close the session without saving (§3.3). Also every save, deploy archive (so every download) and import after a software import changed blocks outside its group (§3.4) |
 | `foreign_block` | 409 | A software import's sources declare a program block that exists outside the import's group, which TIA would replace (§3.4). The message names each block, its number and its group. Nothing was imported |
@@ -1237,7 +1238,7 @@ state across the first start, to find a read that works before it.
 
 | Call | Body → data |
 |---|---|
-| `GET /v1/health` | → `{version, tia, openness, sessions, targets, ui}`. `ui`: the agent runs TIA with its user interface (`TIAD_UI=1`) |
+| `GET /v1/health` | → `{version, tia, openness, sessions, targets, ui, certificateCheck}`. `ui`: the agent runs TIA with its user interface (`TIAD_UI=1`). `certificateCheck`: the agent refuses a pin it compared with nothing (#2218); naut sends a pin to no other agent |
 | `GET /v1/probe` | → `{usable, gates: [{name, ok, state, detail, remedy}]}`. Gates: `tia`, `openness-group`, `openness-allowlist`, `licence`, `workdir`. `usable`: no gate blocks. Always 200 |
 | `PUT /v1/files/{path}` | raw bytes → `{path, size}` |
 | `GET /v1/files/{path}` | → raw bytes. `GET /v1/files` lists the work dir: `{files: [{path, size}]}` |
@@ -1268,7 +1269,7 @@ The client checks each path and the agent checks again.
 | `POST /v1/sessions/{id}/export` | `{dir, blocks: "scl" or "xml" or "", tagTables, hardware, gsdml}` → `{files: [path]}` (P6 for `gsdml`) |
 | `POST /v1/sessions/{id}/upload` | `{trustUnverifiedCertificate?, secrets?: {fullAccessPassword}}` → `{trustedBlindly, blindTrust, device, pin, cpu: {name, order, firmware}, removedAccess?: [string]}`. CPU into the session's project, for bringing a legacy CPU's program into nautilus (S2a: works). Pins the CPU's identity on first use, or checks it (§3.8). `cpu` is what a spec must name to keep the uploaded CPU. `removedAccess` names the user and role this session had made, removed first (§3.3, `cpu.accessControl`) |
 | `POST /v1/sessions/{id}/save` | `{archive?}` → `{path}`. Refused (`unclean_session`) after an apply or upload failed part-way |
-| `POST /v1/sessions/{id}/online` | `{online, secrets?: {fullAccessPassword}, deviceAttestation?, trustCertificate?}` → `{online, address, state?}`. Holds the session's project online to its CPU (`OnlineProvider.GoOnline`) and keeps it online, so TIA's window shows the CPU's state and its own online/offline compare; `{online: false}` takes it offline (`address` is then the CPU it was held to, `""` if none). Refused (`bad_request`) unless the agent runs with `TIAD_UI=1`. The CPU is the spec's (or, for a project opened as found, the project's own), a target, pin checked; TIA's questions are answered as a compare's (§3.9), with no blind trust; `trustCertificate` pins the CPU's certificate for the go-online TLS question as a verify's does (#2177): exactly that SHA-256 is trusted, another kept trust in the TIA instance refuses before going online (also on a session held online already, where a pin is otherwise audited as not compared, since TIA asks nothing then), a trust TIA gave is recorded even when going online then fails, and no pin trusts none. It loads, compares and writes nothing. While held online, compare, fingerprint and upload on the session are `busy`; a close goes offline first, and an offline step that fails keeps the project held (the close fails and keeps the session, to be closed again), so no close drops a live connection unasked. tiad's question handler stays attached while held, so a question TIA asks then (say, from something a person starts in the window) gets tiad's answer, never a dialog. A second `{online: true}` to the same CPU changes nothing |
+| `POST /v1/sessions/{id}/online` | `{online, secrets?: {fullAccessPassword}, deviceAttestation?, trustCertificate?}` → `{online, address, state?, certificateCheck?}`. Holds the session's project online to its CPU (`OnlineProvider.GoOnline`) and keeps it online, so TIA's window shows the CPU's state and its own online/offline compare; `{online: false}` takes it offline (`address` is then the CPU it was held to, `""` if none). Refused (`bad_request`) unless the agent runs with `TIAD_UI=1`. The CPU is the spec's (or, for a project opened as found, the project's own), a target, pin checked; TIA's questions are answered as a compare's (§3.9), with no blind trust; `trustCertificate` pins the CPU's certificate for the go-online TLS question as a verify's does (#2177): exactly that SHA-256 is trusted, another kept trust in the TIA instance refuses before going online (also on a session held online already, where TIA asks nothing); a pin compared with nothing is `certificate_not_compared` (§3.5, #2218), after which a new go-online is taken offline again and one held already stays online, a trust TIA gave is recorded even when going online then fails, and no pin trusts none. It loads, compares and writes nothing. While held online, compare, fingerprint and upload on the session are `busy`; a close goes offline first, and an offline step that fails keeps the project held (the close fails and keeps the session, to be closed again), so no close drops a live connection unasked. tiad's question handler stays attached while held, so a question TIA asks then (say, from something a person starts in the window) gets tiad's answer, never a dialog. A second `{online: true}` to the same CPU changes nothing |
 | `POST /v1/sessions/{id}/show` | `{block}` → `{block, type, number, group}`. Opens the program block named `block` (compared without case) in TIA Portal's editor, with Openness's `ShowInEditor`. Refused (`bad_request`) unless the agent runs with `TIAD_UI=1`, before TIA is asked anything; a block the project lacks is `not_found`. It changes nothing in the project. `group` is the block's group path (`""` for the root) |
 | `GET /v1/pins`, `POST /v1/pins/{address}` | The device pins (§3.8). An upload pins the CPU on first use and must match after; every other online call (verify, compare, download, online, fingerprint) checks the pin first, on the operator's `deviceAttestation` while tiad cannot read a CPU's identity online |
 | `GET /v1/deploys[?address=]` | → `{deploys: [{id, at, session, project, address, hardware, software, source, outsideChanges?, tia, archive, attestation, deviceAttestation, keptDevices, blindTrust, outcome, status}], unreadableLines}`. The deploy record, newest first (§3.5, "The deploy record"). Never starts TIA |
@@ -1882,6 +1883,23 @@ behaviour. So, until then:
     certificate is refused before going online, naming the trusted one,
     and a pin TIA asked no question for is audited `answer=not-compared`
     ("pin not compared: TIA asked no certificate question").
+  - **A pin must have been compared with something (#2218, `PinGate`).**
+    TIA also asks nothing when the project holds the CPU's certificate, so
+    silence alone proves no pin. The replies of a download, a dry run, a
+    verify and an online say what the pin was compared with, in
+    `certificateCheck`: `compared` (TIA presented exactly it now),
+    `compared-earlier` (to an earlier operation in this TIA instance, with
+    no hardware load since) or `compared-project` (TIA asked nothing, and
+    the project's own certificate, the CPU's `PlcCommunicationCertificate`
+    exported without its key, is exactly it). It is absent without a pin.
+    Anything else is `409 certificate_not_compared`, naming the project's
+    certificate if it can be read. In an instance with a blind trust the
+    project's certificate vouches for nothing. A download refuses at TIA's
+    first check (TIA is online by then), before anything is answered or
+    loaded, so its record says not loaded; if TIA asks no check at all,
+    the compare after it refuses and the outcome is unknown. A verify and
+    an online refuse after going online: the logon may have reached the
+    CPU by then, over the TLS connection TIA itself trusted.
   - `other` (the check's own text).
 - **A real download** answers each question only from `decisions`.
   - The first check the request does not answer fails the call with

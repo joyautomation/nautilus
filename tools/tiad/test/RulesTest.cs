@@ -219,6 +219,7 @@ namespace Tiad.Test
                 T("PinnedTlsAnswer", PinnedTlsAnswer),
                 T("CertificatePinNormalize", CertificatePinNormalize),
                 T("PinnedTrustsRecord", PinnedTrustsRecord),
+                T("PinGateRules", PinGateRules),
                 T("LoginFor", LoginFor),
                 T("LoginDecides", LoginDecides),
                 T("LoginOncePerOperation", LoginOncePerOperation),
@@ -1750,6 +1751,45 @@ namespace Tiad.Test
             p.After(inst, "192.0.2.11", quiet);
             Eq(p.Recorded(inst, "192.0.2.11"), "", "not compared: nothing recorded");
             Contains(CertificatePin.NotCompared("verify", "192.0.2.11", PinB, ""), "answer=not-compared why=\"pin not compared: TIA asked no certificate question", "the not-compared audit line");
+        }
+
+        // #2218: a pin holds only against what TIA presented now, or earlier
+        // in this instance with no hardware load since, or the project's own
+        // certificate when no blind trust can be what TIA rides on.
+        static void PinGateRules()
+        {
+            const string at = "192.0.2.10";
+            var silent = new LoginUse(OnlineLogin.For("pw", null), "verify", at, PinA);
+            Eq(new PinGate("", at, false, false, PinB, "").Refusal(silent), null, "no pin refuses nothing");
+            Eq(new PinGate("", at, false, false, "", "").How(silent), "", "no pin claims nothing");
+            Eq(new PinGate(PinA, at, false, false, PinA, "").How(silent), PinGate.Project, "the project's own");
+            Eq(new PinGate(PinA, at, false, false, PinA, "").Refusal(silent), null, "the project's own goes on");
+            Eq(new PinGate(PinA, at, false, false, PinA, "").How(null), PinGate.Project, "held online already");
+            Eq(new PinGate(PinA, at, true, false, PinB, "").How(silent), PinGate.Earlier, "compared earlier");
+            Contains(new PinGate(PinA, at, false, true, PinA, "").Refusal(silent), "blindly", "a blind trust: the project's says nothing");
+            Contains(new PinGate(PinA, at, false, false, PinB, "").Refusal(silent), "holds the certificate SHA-256 " + PinB, "another in the project is named");
+            Contains(new PinGate(PinA, at, false, false, "", "").Refusal(silent), "the project holds none", "none in the project");
+            Contains(new PinGate(PinA, at, false, false, "", "no attribute").Refusal(silent), "(no attribute)", "unreadable: why");
+            var asked = new LoginUse(OnlineLogin.For("pw", null), "verify", at, PinA);
+            asked.TlsAsked();
+            True(new PinGate(PinA, at, true, false, PinA, "").Refusal(asked) != null, "a question answered no holds against nothing else");
+            asked.TrustedPinned(PinA);
+            Eq(new PinGate(PinA, at, false, true, "", "").How(asked), PinGate.Compared, "shown now, whatever else");
+            Eq(PinGate.Refused("x").Kind, Kinds.CertificateNotCompared, "its kind");
+            Eq(DeployStatus.Of(Kinds.CertificateNotCompared), DeployStatus.NotLoaded, "loaded nothing");
+
+            var p = new PinnedTrusts();
+            object inst = new object();
+            p.Record(inst, at, PinA, "download");
+            True(p.Earlier(inst, at, PinA), "compared earlier in this instance");
+            True(!p.Earlier(inst, at, PinB) && !p.Earlier(inst, "192.0.2.11", PinA) && !p.Earlier(new object(), at, PinA) && !p.Earlier(inst, at, ""), "another pin, address or instance, or none");
+            p.HardwareLoaded("192.0.2.11");
+            True(p.Earlier(inst, at, PinA), "a hardware load of another CPU");
+            p.HardwareLoaded(at);
+            True(!p.Earlier(inst, at, PinA), "not after a hardware load");
+            True(p.Refusal(inst, at, PinB) != null, "TIA keeps the trust all the same");
+            p.Record(inst, at, PinA, "verify");
+            True(p.Earlier(inst, at, PinA), "compared again");
         }
 
         // PinRun answers one go-online TLS question the way tiad.Openness

@@ -140,6 +140,11 @@ type Script struct {
 	// the fake's TIA trusted the certificate once (the compare right after
 	// a download too).
 	OnlineCertificateAsksAlways bool `json:"onlineCertificateAsksAlways,omitempty"`
+	// ProjectCertificate is the SHA-256 of the certificate the TIA project
+	// holds for its CPU ("" = none), ProjectCertificateFails why reading it
+	// fails (CertificateScript).
+	ProjectCertificate      string `json:"projectCertificate,omitempty"`
+	ProjectCertificateFails string `json:"projectCertificateFails,omitempty"`
 	// FingerprintAsksPasswordOnly makes TIA's fingerprint service ask its
 	// password-only logon even when the project's connection asked no
 	// credentials (FingerprintScript.AsksPasswordOnly).
@@ -463,6 +468,22 @@ func (p *Process) SetFingerprint(t testing.TB, fs FingerprintScript) {
 		failures = append(failures, ScriptedCall{Call: "ReadFingerprint", Message: fs.Fails})
 	}
 	p.script.Failures = failures
+	s := p.script
+	p.mu.Unlock()
+	p.SetScript(t, s)
+}
+
+// SetCertificate scripts the CPU's and the project's certificate
+// (Target.SetCertificate).
+func (p *Process) SetCertificate(t testing.TB, cs CertificateScript) {
+	t.Helper()
+	p.mu.Lock()
+	p.script.OnlineCertificate = nil
+	if cs.Presented != "" {
+		p.script.OnlineCertificate = []string{cs.Presented}
+	}
+	p.script.ProjectCertificate = cs.Project
+	p.script.ProjectCertificateFails = cs.ProjectFails
 	s := p.script
 	p.mu.Unlock()
 	p.SetScript(t, s)

@@ -167,7 +167,18 @@ Answers are never implied. Each acting answer has its own flag:
 | `--start` or `--no-start` | one of them is required: whether TIA starts the CPU after the load |
 | `--hardware` | load the hardware configuration too. Needs `--attest-hardware "<statement>"`; `--cpu-access-control disabled\|enabled` is your observation of the CPU's access control now |
 | `--turn-on-access-control` | turn on the access control of a CPU whose project has it off (below). With `--download`, needs `--hardware` and `--cpu-access-control disabled` |
-| `--trust-certificate SHA256` | the CPU certificate TIA may trust, by its SHA-256. It answers TIA's question going online, for the verify that runs first, the download and the compare after it, but only when the CPU presents exactly that certificate. Any other certificate is not trusted. Give 64 hex characters; colons and spaces, as openssl prints them, are fine, and anything else is refused before anything runs. TIA keeps a trust until the agent restarts and asks nothing again for that CPU, so the agent remembers the certificate it trusted: a later deploy pinning another one is refused, and one TIA asks nothing for is logged as not compared |
+| `--trust-certificate SHA256` | the CPU certificate TIA may trust, by its SHA-256. It answers TIA's question going online, for the verify that runs first, the download and the compare after it, but only when the CPU presents exactly that certificate. Any other certificate is not trusted. Give 64 hex characters; colons and spaces, as openssl prints them, are fine, and anything else is refused before anything runs. TIA keeps a trust until the agent restarts and asks nothing again for that CPU, so the agent remembers the certificate it trusted: a later deploy pinning another one is refused. When TIA asks nothing, the agent holds the pin against the certificate the TIA project has for the CPU, and refuses one that matches nothing before anything is loaded (below) |
+
+**When TIA asks nothing about the certificate.** TIA trusts the CPU's
+certificate without a question when the TIA project holds it, which is the
+case after nautilus loaded the hardware. The agent then compares
+`--trust-certificate` with the project's own. `naut` prints what the pin
+was compared with: what the CPU showed now, what it showed earlier to the
+same TIA instance, or the project's certificate. A pin compared with none
+of them is refused (`certificate_not_compared`), and the message names the
+certificate the project holds. Check that it is the CPU's, then pass that
+one, or leave the flag out. A hardware load can give the CPU a new
+certificate, so a pin from before it can stop matching.
 
 **First deploy to a CPU that already runs a program.** A new project built
 from the station spec cannot load software only onto such a CPU, because
@@ -318,7 +329,9 @@ then shows its own online/offline compare and the CPU's state. It loads
 and writes nothing. A CPU whose certificate TIA does not know asks TLS
 trust going online. `--trust-certificate` answers it the same way it
 does for `naut siemens deploy`: TIA trusts only the certificate with
-exactly that SHA-256, and without the flag it trusts none. The project
+exactly that SHA-256, and without the flag it trusts none. A pin the
+agent can compare with nothing is refused, and the project goes offline
+again. The project
 stays open, so another `show` reuses it.
 `--close` takes it offline and closes it. Close it before `verify` or
 `deploy`.

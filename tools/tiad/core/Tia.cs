@@ -415,6 +415,13 @@ namespace Tiad
         // online (#789 D1b).
         string ProjectCpuAddress(object project);
 
+        // ProjectCertificate is the SHA-256 (as CertificatePin.Normalize
+        // writes one) of the certificate the project's CPU uses for PG/PC
+        // communication, "" when the project holds none. TIA trusts that
+        // certificate without asking (#2218). It only reads the project,
+        // and may fail.
+        string ProjectCertificate(object project);
+
         // Identify reads the identity of the CPU at address online, or
         // returns null when this TIA side cannot: tiad.Openness, until an
         // online read is proven (section 3.8). The agent then refuses an

@@ -2305,6 +2305,37 @@ namespace Tiad.Openness
             });
         }
 
+        // ProjectCertificate exports the certificate the CPU's PG/PC
+        // communication uses (its PlcCommunicationCertificate attribute;
+        // seen on a 1510SP, TIA V21, 2026-12-28) to a temporary file, which
+        // holds no private key, and reads its SHA-256.
+        public string ProjectCertificate(object project)
+        {
+            return Tia(delegate
+            {
+                HwDevice d = StationOf(Of(project).Project);
+                if (d == null) throw new TiaException("the project has no CPU");
+                DeviceItem cpu = CpuOf(d);
+                const string name = "PlcCommunicationCertificate";
+                TiaNames.CheckAttribute("CPU", Attributes("CPU", cpu), name);
+                object v = cpu.GetAttribute(name);
+                if (v == null) return "";
+                var c = v as Siemens.Engineering.Security.Certificate;
+                if (c == null) throw new TiaException(name + " is a " + v.GetType().Name + ", not a certificate");
+                string f = Path.Combine(Path.GetTempPath(), "tiad-" + Guid.NewGuid().ToString("N") + ".cer");
+                try
+                {
+                    c.Export(new FileInfo(f));
+                    var x = new System.Security.Cryptography.X509Certificates.X509Certificate2(File.ReadAllBytes(f));
+                    return TiaNames.Fingerprint(x.RawData).ToLowerInvariant();
+                }
+                finally
+                {
+                    File.Delete(f);
+                }
+            });
+        }
+
         // ProjectCpuAddress reads the CPU node's address as ReadFingerprint
         // checks it: one read, so the two never drift.
         public string ProjectCpuAddress(object project)

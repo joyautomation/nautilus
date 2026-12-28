@@ -217,14 +217,19 @@ func TestPinnedTrustIsRecordedPerAddress(t *testing.T) {
 	}
 }
 
-// TestPinNotComparedWhenTIAAsksNothing (#2177 review B2): a pin given
-// when TIA asks no certificate question, and tiad trusted none for the
-// address, goes on (a repeat deploy must work) and the audit says it was
-// not compared.
+// TestPinNotComparedWhenTIAAsksNothing (#2218): a pin given when TIA asks
+// no certificate question, tiad trusted none for the address and the
+// project holds no such certificate is refused, and the audit says it was
+// not compared and what the project holds. (It went on before #2218.)
 func TestPinNotComparedWhenTIAAsksNothing(t *testing.T) {
 	p, s := loggedOnBench(t)
-	if _, err := s.Download(ctx, pinnedDownload(pinnedCert)); err != nil {
-		t.Fatalf("a pinned download TIA asks no certificate for: %v", err)
+	p.SetScript(t, tiadtest.Script{Questions: []tiad.Question{{ID: tiad.QuestionConsistentDownload}}, ProjectCertificate: otherCert})
+	before := len(p.Loaded(t))
+	if _, err := s.Download(ctx, pinnedDownload(pinnedCert)); tiad.Kind(err) != tiad.KindCertificateNotCompared || len(p.Loaded(t)) != before {
+		t.Fatalf("a pinned download TIA asks no certificate for: %v, %d loads, want %d", err, len(p.Loaded(t)), before)
+	}
+	if held := `audit project-certificate session=` + s.ID + ` address="192.0.2.10" fingerprint="` + otherCert + `"`; !strings.Contains(p.Log(), held) {
+		t.Errorf("the log lacks %q", held)
 	}
 	want := `audit online-tls call=download address="192.0.2.10" pin="` + pinnedCert + `" answer=not-compared why="pin not compared: TIA asked no certificate question; tiad trusted no pinned certificate for this address in this TIA instance`
 	if log := p.Log(); !strings.Contains(log, want) || strings.Contains(log, "audit pinned-trust recorded") {
@@ -325,8 +330,8 @@ func TestOnlineInTIAsWindowKeepsThePinnedTrust(t *testing.T) {
 // TestOnlineInTIAsWindowPinWhileHeld (#2185 review B1): naut siemens
 // show reuses a session held online, so a pin can come while the project
 // is online already. TIA asks nothing then: a pin other than the kept
-// trust is refused, still one connection; a pin with no kept trust goes
-// on, audited as not compared.
+// trust is refused, still one connection; so is a pin nothing vouches for
+// (#2218), audited as not compared, and the project stays online.
 func TestOnlineInTIAsWindowPinWhileHeld(t *testing.T) {
 	p, s := onlineReady(t)
 	p.SetScript(t, tiadtest.Script{OnlineCertificate: []string{pinnedCert}})
@@ -345,8 +350,11 @@ func TestOnlineInTIAsWindowPinWhileHeld(t *testing.T) {
 	if _, err := s2.Online(ctx, tiad.OnlineRequest{Online: true, Secrets: tiadtest.BenchLogin}); err != nil {
 		t.Fatalf("online with no pin, no question: %v", err)
 	}
-	if r, err := s2.Online(ctx, tiad.OnlineRequest{Online: true, Secrets: tiadtest.BenchLogin, TrustCertificate: pinnedCert}); err != nil || r.State != "Online" {
+	if r, err := s2.Online(ctx, tiad.OnlineRequest{Online: true, Secrets: tiadtest.BenchLogin, TrustCertificate: pinnedCert}); tiad.Kind(err) != tiad.KindCertificateNotCompared {
 		t.Fatalf("a pin while held: %+v %v", r, err)
+	}
+	if got := p2.OnlineEvents(t); len(got) != 1 {
+		t.Fatalf("online events: %v, want the first go-online only", got)
 	}
 	want := `audit online-tls call=online address="192.0.2.10" pin="` + pinnedCert + `" answer=not-compared why="pin not compared: TIA asked no certificate question; tiad trusted no pinned certificate for this address in this TIA instance`
 	if log := p2.Log(); !strings.Contains(log, want) {

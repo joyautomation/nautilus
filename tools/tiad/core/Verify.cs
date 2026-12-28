@@ -273,6 +273,7 @@ namespace Tiad
             var diffs = new List<Difference>();
             BlindTrust rode = null;
             bool eq = false;
+            string pinCheck = "";
             OnlineCompare cmp = OnSession(s, delegate(ITia t)
             {
                 BlindTrust bt = blindTrust;
@@ -281,7 +282,7 @@ namespace Tiad
                 {
                     Log.Line("audit compare session={0} project={1} address={2} blindTrust={3}", s.Id, Json.Quote(s.Project), Json.Quote(address), BlindTrust.Audit(bt));
                 }
-                return CompareOnline(t, s, address, password, bt, "verify", pin, diffs, out eq);
+                return CompareOnline(t, s, address, password, bt, "verify", pin, diffs, out eq, out pinCheck);
             });
             bool equal = eq;
             var list = new List<object>();
@@ -297,6 +298,8 @@ namespace Tiad
             o["differences"] = list;
             o["blocks"] = new List<object>(TiaNames.Labels(cmp == null ? null : cmp.Blocks).ToArray());
             o["blindTrust"] = rode == null ? null : rode.ToJson();
+            // What the pin was compared with (PinGate, #2218).
+            if (pinCheck != "") o["certificateCheck"] = pinCheck;
             // Only a loaded record says what the CPU ran: changed outside
             // is a different CPU under the newest such record for it.
             object changed = null;

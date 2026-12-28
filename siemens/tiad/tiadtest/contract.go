@@ -41,6 +41,9 @@ type Target interface {
 	// SetReleaseOnlineFails makes taking a project offline fail inside
 	// TIA's side with msg ("" releases again).
 	SetReleaseOnlineFails(t testing.TB, msg string)
+	// SetCertificate scripts the certificate the CPU presents and the one
+	// the TIA project holds for it (#2218).
+	SetCertificate(t testing.TB, cs CertificateScript)
 	// SetDevice scripts the CPU's identity, as an upload and an online
 	// read report it, and with noIdentify a TIA side that cannot read it
 	// online (tiad.Openness today).
@@ -154,6 +157,9 @@ func (g goFake) OnlineEvents(testing.TB) []string { return g.f.OnlineEvents() }
 func (g goFake) SetReleaseOnlineFails(_ testing.TB, msg string) {
 	g.f.SetReleaseOnlineFails(msg)
 }
+func (g goFake) SetCertificate(_ testing.TB, cs CertificateScript) {
+	g.f.SetCertificate(cs)
+}
 func (g goFake) SetArchiveFails(_ testing.TB, msg string) { g.f.SetArchiveFails(msg) }
 func (g goFake) SetLogon(_ testing.TB, l LogonScript)     { g.f.SetLogon(l) }
 func (g goFake) SetImportReplacesForeign(_ testing.TB, on bool) {
@@ -203,6 +209,7 @@ func Contract(t *testing.T, start Starter) {
 	t.Run("AdoptBaseline", func(t *testing.T) { contractAdoptBaseline(t, start) })
 	t.Run("Show", func(t *testing.T) { contractShow(t, start) })
 	t.Run("Online", func(t *testing.T) { contractOnline(t, start) })
+	t.Run("PinCompared", func(t *testing.T) { contractPinCompared(t, start) })
 	t.Run("Credentials", func(t *testing.T) { contractCredentials(t, start) })
 	t.Run("WebServer", func(t *testing.T) { contractWebServer(t, start) })
 	t.Run("WebUsers", func(t *testing.T) { contractWebUsers(t, start) })

@@ -198,7 +198,7 @@ func DeployStatusOf(kind string) string {
 	switch kind {
 	case DeployLoaded:
 		return DeployLoaded
-	case KindDecisionRequired, KindDeclined, KindOperationFailed:
+	case KindDecisionRequired, KindDeclined, KindCertificateNotCompared, KindOperationFailed:
 		return DeployNotLoaded
 	}
 	return DeployInDoubt
@@ -381,6 +381,10 @@ type VerifyResult struct {
 	Differences []Difference `json:"differences,omitempty"`
 	Blocks      []string     `json:"blocks,omitempty"`
 	BlindTrust  *BlindTrust  `json:"blindTrust"`
+	// CertificateCheck is what the request's TrustCertificate was compared
+	// with (CertificateCompared, ...), "" when it pinned none or the
+	// archive is broken (nothing went online).
+	CertificateCheck string `json:"certificateCheck,omitempty"`
 	// ChangedOutside is set only for a loaded record that compared, with
 	// every journal line read: true when it is Latest and compared
 	// different (the CPU changed without a deploy of this agent), false
