@@ -287,7 +287,8 @@ func aoisOf(f *l5x.File) []*l5x.AddOnInstruction {
 // project can say what they hold. They are set to 0 on both sides, in the
 // instance's Decorated data only; every other member of the instance, and
 // every other type's member of that name, is compared as it is. (The L5K
-// spelling of the two is not masked: its bit positions are not measured.)
+// spelling of the two is not masked; the one place that reads it past them,
+// an AOI local's packed default, leaves their bits out: packedSays.)
 
 var (
 	reDecoratedHolder = regexp.MustCompile(`(?s)<(Tag|LocalTag)\b([^>]*[^/])>(.*?)</(?:Tag|LocalTag)>`)
