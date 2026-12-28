@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -604,9 +605,14 @@ func (im *importer) finish() (*Project, error) {
 
 // timersRun is the set of timers a TON, TOF or RTO runs anywhere in the
 // export, in a program's ladder or an Add-On Instruction's, lower-cased.
+// A run on a program's or an instruction's own tag is keyed "scope/name"
+// (timerScope), so it says nothing of a tag of that name elsewhere. A run
+// on an instruction's parameter is keyed "*/name": the parameter is some
+// caller's tag, and which is not looked up. Any other run is a controller
+// tag's, keyed by name.
 func timersRun(f *l5x.File) map[string]bool {
 	run := map[string]bool{}
-	visit := func(r *l5x.Routine) {
+	visit := func(scope string, own map[string]bool, params []l5x.Parameter, r *l5x.Routine) {
 		if r.Type != "RLL" {
 			return
 		}
@@ -618,27 +624,66 @@ func timersRun(f *l5x.File) map[string]bool {
 			walkTerms(terms, func(in *l5x.Instr) {
 				switch strings.ToUpper(in.Mnemonic) {
 				case "TON", "TOF", "RTO":
-					if len(in.Args) > 0 {
-						run[strings.ToLower(baseOf(strings.TrimSpace(in.Args[0])))] = true
+					if len(in.Args) == 0 {
+						return
+					}
+					name := strings.ToLower(baseOf(strings.TrimSpace(in.Args[0])))
+					switch {
+					case slices.ContainsFunc(params, func(p l5x.Parameter) bool { return strings.EqualFold(p.Name, name) }):
+						run["*/"+name] = true
+					case own[name]:
+						run[scope+"/"+name] = true
+					default:
+						run[name] = true
 					}
 				}
 			})
 		}
+	}
+	// own is the tags that are a scope's alone; an alias is another tag.
+	own := func(tags []*l5x.Tag) map[string]bool {
+		m := map[string]bool{}
+		for _, t := range tags {
+			if t.AliasFor == "" {
+				m[strings.ToLower(t.Name)] = true
+			}
+		}
+		return m
 	}
 	if f.Controller == nil {
 		return run
 	}
 	for _, p := range f.Controller.Programs {
 		for _, r := range p.Routines {
-			visit(r)
+			visit(strings.ToLower(p.Name), own(p.Tags), nil, r)
 		}
 	}
 	for _, a := range f.Controller.AOIs {
 		for _, r := range a.Routines {
-			visit(r)
+			visit(strings.ToLower("AOI:"+a.Name), own(a.LocalTags), a.Parameters, r)
 		}
 	}
 	return run
+}
+
+// timerScope is the part of a scope's owner that its own tags are of: the
+// program, or the Add-On Instruction.
+func timerScope(sc *scope) string {
+	s, _, _ := strings.Cut(sc.owner, "/")
+	return strings.ToLower(s)
+}
+
+// timerRuns reports whether a TON, TOF or RTO runs the timer base names in
+// this routine's scope.
+func (rt *routine) timerRuns(base string) bool {
+	k := strings.ToLower(base)
+	if rt.im.timerRun["*/"+k] {
+		return true
+	}
+	if t, ok := rt.sc.local[k]; ok && t.AliasFor == "" {
+		return rt.im.timerRun[timerScope(rt.sc)+"/"+k]
+	}
+	return rt.im.timerRun[k]
 }
 
 // tagType is the type: a controller tag's tag-file entry needs so that a
