@@ -56,7 +56,9 @@ The same document renders in a SvelteKit HMI through the
   `"min"` and `"max"` fix its scale. A STRING tag (a sequence's step)
   shows as it is; `values` gives words for the values it takes
   (`{"PostRun": "Post-run delay", "0": "Out of service"}`), a step's name
-  or a state code. A reading sits by what it measures: on its line
+  or a state code. A BOOL shows TRUE or FALSE; its words take the
+  lowercase keys `"true"` and `"false"`
+  (`{"true": "Online", "false": "Offline"}`). A reading sits by what it measures: on its line
   or vessel, or just under the equipment's name. `"at": [x, y]` is the
   point the reading belongs to: a dashed sense line joins the label to
   it, for a reading that can't sit by what it measures. With `state` instead of `bind`, the label

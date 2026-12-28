@@ -387,7 +387,7 @@ export interface MimicLabel {
 	max?: number;
 	/** Words for the values a bound tag takes: a step's name, a state code
 	 * (`{"PostRun": "Post-run delay", "0": "Out of service"}`). A value not
-	 * listed shows as it is. */
+	 * listed shows as it is. A BOOL's keys are "true" and "false". */
 	values?: Record<string, string>;
 	/** The point on the drawing the label reads, [x, y] in canvas units: a
 	 * thin sense line joins the label to it, ending in a dot, for a reading
