@@ -14,12 +14,15 @@ for (const [name, props] of Object.entries(CASES)) {
 	assert.equal(normalize(pump({ ...props, options: defaults })), golden[name], `${name} with default options`);
 }
 
+// the fallback a page without the kit's palette draws with (normalize drops it)
+assert.match(pump({ options: defaults }), /class="casing[^"]*"[^>]*fill="var\(--surface-2, #232321\)"/, 'body fallback');
+
 const styled = pump.resolveOptions(
 	{ global: { 'outline-width': 6, body: 's1', 'running-as': 'state colour', spin: false } },
 	'Pump'
 );
 const stopped = pump({ options: styled });
-assert.match(stopped, /class="casing[^"]*"[^>]*fill="var\(--s1\)"/, 'body colour');
+assert.match(stopped, /class="casing[^"]*"[^>]*fill="var\(--s1, #3987e5\)"/, 'body colour');
 assert.match(stopped, /class="casing[^"]*"[^>]*stroke-width="6"/, 'outline');
 const running = pump({ running: true, speedPct: 100, options: styled });
 assert.match(running, /class="casing[^"]*"[^>]*fill="var\(--eq-state-run/, 'state colour when running');

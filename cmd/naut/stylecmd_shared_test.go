@@ -17,7 +17,7 @@ func TestStyleReadsSharedSidecars(t *testing.T) {
 	simTree(t, shared, map[string]string{"Zed.component.json": `{"ports": []}`})
 	simTree(t, proj, map[string]string{
 		"nautilus.yaml": simYAML, "p.st": simST,
-		"o.mimic.json":       `{"version": 1, "width": 200, "height": 100, "equipment": [], "pipes": []}`,
+		"o.mimic.json":       `{"version": 1, "canvas": {"width": 200, "height": 150}, "equipment": [{"id": "a", "component": "Pump", "x": 0, "y": 0}], "pipes": []}`,
 		"Zed.component.json": "-> " + filepath.Join(shared, "Zed.component.json"),
 	})
 	env := []string{hmiSharedEnv + "=" + shared}
@@ -42,7 +42,7 @@ func TestStyleValuesThatMustNotGetThrough(t *testing.T) {
 	}
 	simTree(t, proj, map[string]string{
 		"style.yaml":   "global: { text-size: .nan, spacing: .inf, body: { 1: \"#000000\" } }\n",
-		"o.mimic.json": `{"version": 1, "width": 200, "height": 100, "equipment": [], "pipes": []}`,
+		"o.mimic.json": `{"version": 1, "canvas": {"width": 200, "height": 150}, "equipment": [{"id": "a", "component": "Pump", "x": 0, "y": 0}], "pipes": []}`,
 	})
 	if r := nautIn(t, proj, nil, "check", "--json", proj); r.code != 0 || r.ids("error") != "" {
 		t.Errorf("values with no JSON: exit %d, errors %q\n%s%s", r.code, r.ids("error"), r.out, r.errOut)

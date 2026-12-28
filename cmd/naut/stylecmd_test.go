@@ -121,3 +121,12 @@ func TestStyleData(t *testing.T) {
 		t.Error("read a font outside the project")
 	}
 }
+
+// The kit applies a type's values to whatever draws its equipment, so check
+// does too: Station names no component, and the mimic draws Lift1 as a Pump.
+func TestCheckStyleTypeDrawnByAMimic(t *testing.T) {
+	out, code := checkStyleIn(t, styleProject("types: { Station: { spin: false } }\n", nil))
+	if code != 0 || strings.Contains(out, "warning: style.yaml") {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+}
