@@ -16,6 +16,8 @@ type MimicReport struct {
 	File      string
 	Equipment int
 	Pipes     int
+	// Tags is the tags the screen binds or writes, by their declared names.
+	Tags []string
 }
 
 // The kit's equipment and the ports each has (hmi mimic.ts BUILTIN_PORTS):
@@ -156,6 +158,15 @@ func (p *Project) CheckMimics(fsys fs.FS, strict bool) ([]MimicReport, []string,
 			continue
 		}
 		say := func(format string, a ...any) { errs = append(errs, f+": "+fmt.Sprintf(format, a...)) }
+		var used []string
+		// declared looks a tag up and counts it as the screen's.
+		declared := func(t string) (runtime.TagDef, bool) {
+			d, ok := tags[t]
+			if ok {
+				used = append(used, t)
+			}
+			return d, ok
+		}
 		tag := func(where, name string) {
 			root := strings.TrimPrefix(strings.TrimSpace(name), "!")
 			if i := strings.IndexAny(root, ".["); i > 0 {
@@ -164,7 +175,7 @@ func (p *Project) CheckMimics(fsys fs.FS, strict bool) ([]MimicReport, []string,
 			if root == "" {
 				return
 			}
-			if _, ok := tags[root]; !ok {
+			if _, ok := declared(root); !ok {
 				if strict {
 					say("%s binds %s, which the project doesn't declare%s", where, name, nearest(root, tags))
 				} else {
@@ -279,7 +290,7 @@ func (p *Project) CheckMimics(fsys fs.FS, strict bool) ([]MimicReport, []string,
 					t, _ := m["tag"].(string)
 					if t == "" {
 						say("%s's item %d has no tag", where, i+1)
-					} else if d, ok := tags[t]; !ok {
+					} else if d, ok := declared(t); !ok {
 						say("%s's item %d writes %s, which the project doesn't declare%s", where, i+1, t, nearest(t, tags))
 					} else if d.Role == runtime.RoleInput {
 						warns = append(warns, fmt.Sprintf("%s: %s's item %d writes %s, an input: the tag API refuses a write to an input a driver owns", f, where, i+1, t))
@@ -331,7 +342,7 @@ func (p *Project) CheckMimics(fsys fs.FS, strict bool) ([]MimicReport, []string,
 				t, _ := eq.Props["tag"].(string)
 				if t == "" {
 					say("%s is a %s with no tag to write (props.tag)", where, eq.Component)
-				} else if d, ok := tags[t]; !ok {
+				} else if d, ok := declared(t); !ok {
 					say("%s writes %s, which the project doesn't declare%s", where, t, nearest(t, tags))
 				} else if d.Role == runtime.RoleInput {
 					warns = append(warns, fmt.Sprintf("%s: %s writes %s, an input: the tag API refuses a write to an input a driver owns", f, where, t))
@@ -467,7 +478,7 @@ func (p *Project) CheckMimics(fsys fs.FS, strict bool) ([]MimicReport, []string,
 			writes := func(kind string, i int, t string) {
 				if t == "" {
 					say("%s's %s %d has no tag", where, kind, i+1)
-				} else if d, ok := tags[t]; !ok {
+				} else if d, ok := declared(t); !ok {
 					say("%s's %s %d writes %s, which the project doesn't declare%s", where, kind, i+1, t, nearest(t, tags))
 				} else if d.Role == runtime.RoleInput {
 					warns = append(warns, fmt.Sprintf("%s: %s's %s %d writes %s, an input: the tag API refuses a write to an input a driver owns", f, where, kind, i+1, t))
@@ -501,7 +512,7 @@ func (p *Project) CheckMimics(fsys fs.FS, strict bool) ([]MimicReport, []string,
 				}
 			}
 		}
-		reports = append(reports, MimicReport{File: f, Equipment: len(m.Equipment), Pipes: len(m.Pipes)})
+		reports = append(reports, MimicReport{File: f, Equipment: len(m.Equipment), Pipes: len(m.Pipes), Tags: used})
 	}
 	return reports, errs, warns
 }
