@@ -131,15 +131,17 @@ func TestStartSystemdNotifyWaitSendsStopping(t *testing.T) {
 	asked := make(chan struct{})
 	var once sync.Once
 	wait := startSystemdNotify(ctx, n, nil, func() bool {
-		once.Do(func() { close(asked) })
-		time.Sleep(200 * time.Millisecond)
+		once.Do(func() { // busy once, well inside the wait's cap
+			close(asked)
+			time.Sleep(700 * time.Millisecond)
+		})
 		return false
 	})
 	<-asked
 	cancel()
 	wait()
-	// The datagram is in the socket by now; the reader may still be taking it.
-	sock.wait(t, "STOPPING=1", 500*time.Millisecond)
+	// Sent by now; the margin, well under the 700 ms, is for the reader.
+	sock.wait(t, "STOPPING=1", 200*time.Millisecond)
 }
 
 // naut run under a Type=notify unit with WatchdogSec=: READY=1 after the
