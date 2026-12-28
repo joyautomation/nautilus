@@ -184,7 +184,14 @@ func checkStyle(loc manifestLoc, dir string, proj *project.Project) (errs, warns
 	}
 	for _, p := range ws {
 		warns++
-		dw(loc.file, p.Rule, proj.Style+": "+p.Msg)
+		switch m := proj.Style + ": " + p.Msg; p.Rule {
+		case hmistyle.RuleContrast:
+			dw(loc.file, "style/contrast", m)
+		case hmistyle.RuleAlike:
+			dw(loc.file, "style/look-alike", m)
+		default:
+			dw(loc.file, "style/warning", m)
+		}
 	}
 	if proj.Style != "" {
 		say("%s: style: %s\n", loc.file, proj.Style)
