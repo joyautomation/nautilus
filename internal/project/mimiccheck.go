@@ -18,6 +18,8 @@ type MimicReport struct {
 	Pipes     int
 	// Tags is the tags the screen binds or writes, by their declared names.
 	Tags []string
+	// Unpiped are the MimicUnpipedRule warnings.
+	Unpiped []string
 }
 
 // The kit's equipment and the ports each has (hmi mimic.ts BUILTIN_PORTS):
@@ -512,7 +514,7 @@ func (p *Project) CheckMimics(fsys fs.FS, strict bool) ([]MimicReport, []string,
 				}
 			}
 		}
-		reports = append(reports, MimicReport{File: f, Equipment: len(m.Equipment), Pipes: len(m.Pipes), Tags: used})
+		reports = append(reports, MimicReport{File: f, Equipment: len(m.Equipment), Pipes: len(m.Pipes), Tags: used, Unpiped: unpipedWarnings(f, raw)})
 	}
 	return reports, errs, warns
 }

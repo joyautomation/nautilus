@@ -14,8 +14,8 @@
 		{
 			"id": "WELL1_PUMP1",
 			"component": "Pump",
-			"x": 70,
-			"y": 230,
+			"x": 230,
+			"y": 130,
 			"width": 90,
 			"label": "P-1",
 			"bind": { "running": "Well1_Pump1.Run", "speedPct": "Well1_Pump1.SpeedHz" }
@@ -32,8 +32,8 @@
 		{
 			"id": "WELL2_PUMP1",
 			"component": "Pump",
-			"x": 70,
-			"y": 470,
+			"x": 230,
+			"y": 430,
 			"width": 90,
 			"label": "P-1",
 			"bind": { "running": "Well2_Pump1.Run", "speedPct": "Well2_Pump1.SpeedHz" }
@@ -86,18 +86,34 @@
 	],
 	"pipes": [
 		{
-			"id": "well1-dist",
+			"id": "well1-suction",
 			"points": [],
 			"routing": "orthogonal",
 			"from": { "equip": "WELL1_TANK", "port": "right" },
+			"to": { "equip": "WELL1_PUMP1", "port": "in" },
+			"bind": { "flowing": "Well1__Online" }
+		},
+		{
+			"id": "well1-dist",
+			"points": [[340, 100]],
+			"routing": "orthogonal",
+			"from": { "equip": "WELL1_PUMP1", "port": "out" },
 			"to": { "equip": "DISTTANK", "port": "left" },
 			"bind": { "flowing": "Well1__Online" }
 		},
 		{
-			"id": "well2-dist",
+			"id": "well2-suction",
 			"points": [],
 			"routing": "orthogonal",
 			"from": { "equip": "WELL2_TANK", "port": "right" },
+			"to": { "equip": "WELL2_PUMP1", "port": "in" },
+			"bind": { "flowing": "Well2__Online" }
+		},
+		{
+			"id": "well2-dist",
+			"points": [[340, 400]],
+			"routing": "orthogonal",
+			"from": { "equip": "WELL2_PUMP1", "port": "out" },
 			"to": { "equip": "DISTTANK", "port": "left" },
 			"bind": { "flowing": "Well2__Online" }
 		},

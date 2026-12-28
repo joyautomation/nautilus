@@ -25,6 +25,10 @@ server:
 retain:
   file: retain.json   # recipe select + tuning survive a restart
 
+check:
+  # AG-201 is MT-201's agitator, drawn with the Pump symbol: no line meets it.
+  disable: [mimics/unpiped]
+
 # tags/skid.yaml holds every operator setpoint and computed-state tag
 # that's byte-identical between this manifest and line.yaml — the tags:
 # list below keeps only what's bench-specific: the skid's own field

@@ -461,7 +461,11 @@ with links that lead out of the project.
 `naut check` checks every mimic against the project (each tag a binding,
 a label or a control names is declared, each pipe ends on a port its
 equipment has) and builds the screens; `naut hmi build` builds them alone,
-the same way, without running them. Both list what is wrong, each with its
+the same way, without running them. On a screen that has pipes it also warns
+(`mimics/unpiped`) of a pump or valve that no pipe is anchored to or drawn
+through; `check: disable: [mimics/unpiped]` switches that off, for a screen
+that uses the Pump symbol for something with no line, such as an agitator.
+Both list what is wrong, each with its
 file and line: a component that names
 a prop `state` and also uses `$state(...)` (Svelte then reads `$state` as
 a store, and the component throws when it mounts), an import `naut`
