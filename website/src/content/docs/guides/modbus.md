@@ -187,6 +187,52 @@ garbage whose magnitude still looks plausible, flip `wordorder` first —
 `naut modbus browse` settles it in seconds by printing every candidate
 format side by side.
 
+## Serial devices: Modbus RTU
+
+*New after v0.24: v0.24 and earlier releases speak Modbus TCP only.*
+
+A source with `serial:` in place of `host:` and `port:` is polled as Modbus
+RTU on that port:
+
+```yaml
+sources:
+  - id: METER
+    serial: /dev/ttyUSB0   # or COM3
+    baud: 9600             # 19200 when unset
+    parity: none           # even (default), odd or none
+    unitid: 1              # the device's address on the line, 1..247
+  - id: DRIVE
+    serial: /dev/ttyUSB0
+    baud: 9600
+    parity: none
+    unitid: 2
+```
+
+`stopbits:` is 1, or 2 with no parity, and `framegap:` is the silence left
+before a request (3.5 character times, 1.75 ms above 19200 baud). Data bits
+are always 8. The same source in a wiring or an I/O list takes `serial`,
+`baud`, `parity`, `stop-bits` and `unit-id` in place of `endpoint`.
+
+- **One port is one line.** Its sources share it and take turns, so they must
+  agree on the line settings. One port belongs to one `drivers:` entry. Name
+  a port one way: a `/dev/serial/by-id/` link and the `ttyUSB0` behind it are
+  not seen as the same port.
+- **A silent device holds the bus.** RTU has no transaction id, so after a
+  request gets no reply the line waits for the late one for up to one more
+  `timeout`, for every unit on it. A device later than that can still be
+  taken to answer a later request of the same shape.
+- **RS-485 direction** is the adapter's job (auto-direction adapters); the
+  driver does not switch RTS. An adapter that echoes what it sends must have
+  the echo turned off, or a write looks answered by its own request.
+- **No redundancy.** A serial source in a project with `redundancy:` is a
+  load error: a bus has one master, and a serial port cannot be fenced at a
+  takeover.
+- A live I/O apply does not probe a serial device, since the running driver
+  holds the port, and changing `serial:` or a line setting needs a restart.
+
+Tests run on virtual serial ports, which carry no baud rate, parity or bus
+direction: run a new adapter and device on a bench before the field.
+
 ## Several sources on one host: one connection
 
 *New in v0.24: v0.23 releases open one connection per source.*
@@ -675,9 +721,10 @@ and that a slow response drives the reconnect path with values held.
 
 ## Not supported
 
-- **Modbus RTU and ASCII over serial.** TCP only. A serial device reaches
-  nautilus through a TCP gateway, which is the deployed shape anyway — and
-  the gateway's drops are one source each.
+- **Modbus ASCII, and RTU framing over TCP.** A device that speaks either
+  reaches nautilus through a gateway that speaks Modbus TCP.
+- **A serial Modbus server, and `browse` on a serial port.** `naut modbus
+  serve` and `browse` speak TCP.
 - **BCD, `int64`, and string formats.** The set is `int16`, `uint16`,
   `int32`, `uint32`, `float32`, `float64`, `bool`, `bit:N`.
 - **One-based addressing.** There is no `--one-based` or `base: 40001`

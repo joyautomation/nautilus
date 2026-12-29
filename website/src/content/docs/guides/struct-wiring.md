@@ -58,7 +58,9 @@ END_PROGRAM
 `P101` and `P102` are tags of type `Pump`. A member's address keys are the
 Modbus manifest's own (`table`, `address`, `format`, `scale`, `offset`,
 `scan-class`, and `rewrite` on a command), and a source takes `endpoint`,
-`unit-id`, `word-order`, `byte-order`, `timeout` and `max-block`. The
+`unit-id`, `word-order`, `byte-order`, `timeout` and `max-block` (a
+[serial device](/guides/modbus/#serial-devices-modbus-rtu) takes `serial`,
+`baud`, `parity` and `stop-bits` in place of `endpoint`). The
 project's Modbus driver carries the bindings; one is added when the project
 has none.
 
