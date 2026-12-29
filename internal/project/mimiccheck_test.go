@@ -21,7 +21,7 @@ tags:
 		"main.st":                           file("PROGRAM main\nEND_PROGRAM\n"),
 		"screens/FilterCell.svelte":         file("<p></p>"),
 		"screens/FilterCell.component.json": file(`{"ports":[{"name":"influent","x":0.5,"y":0}],"examples":{"washing":{"level":5.2}}}`),
-		"screens/gallery.mimic.json": file(`{"equipment":[
+		"screens/gallery.mimic.json": file(`{"canvas":{"width":2000,"height":1200},"equipment":[
 			{"id":"F1","component":"FilterCell","x":0,"y":0,"bind":{"level":"F1_Level","busy":"!F1_Busy"}},
 			{"id":"T1","component":"Tank","x":0,"y":0,"bind":{"levelPct":"f1_level"}},
 			{"id":"B1","component":"CommandButton","x":0,"y":0,"props":{"tag":"F1_Req"}},
@@ -36,7 +36,7 @@ tags:
 			{"id":"p5","points":[[0,0]]}],
 		  "labels":[{"text":"LT-101","bind":"LT101"}]}`),
 		"scratch/nautilus.yaml": file("name: other\n"),
-		"scratch/x.mimic.json":  file(`{"equipment":[{"id":"A","component":"Nothing"}]}`),
+		"scratch/x.mimic.json":  file(`{"canvas":{"width":2000,"height":1200},"equipment":[{"id":"A","component":"Nothing"}]}`),
 	}
 	p, err := Load(fsys, ManifestName)
 	if err != nil {
@@ -76,7 +76,7 @@ func TestCheckMimicsAgainstAnotherManifest(t *testing.T) {
 	fsys := fstest.MapFS{
 		"line.yaml":       file("name: p\ntasks:\n  - program: main.st\n    scan: 100ms\n"),
 		"main.st":         file("PROGRAM main\nEND_PROGRAM\n"),
-		"skid.mimic.json": file(`{"equipment":[{"id":"V","component":"Valve","x":0,"y":0,"bind":{"openPct":"XV1_Open"}}]}`),
+		"skid.mimic.json": file(`{"canvas":{"width":2000,"height":1200},"equipment":[{"id":"V","component":"Valve","x":0,"y":0,"bind":{"openPct":"XV1_Open"}}]}`),
 	}
 	p, err := Load(fsys, "line.yaml")
 	if err != nil {
@@ -149,7 +149,7 @@ tags:
   - { name: LT101, type: REAL, role: input }
 `),
 		"main.st": file("PROGRAM main\nEND_PROGRAM\n"),
-		"screen.mimic.json": file(`{"equipment":[
+		"screen.mimic.json": file(`{"canvas":{"width":2000,"height":1200},"equipment":[
 			{"id":"S1","component":"SetpointGroup","x":0,"y":0,"props":{"title":"Tuning","items":[
 				{"tag":"Kp","label":"Gain"},{"tag":"kd","label":"Derivative"},{"label":"No tag"},{"tag":"LT101"}]}},
 			{"id":"S2","component":"SetpointGroup","x":0,"y":0},
@@ -194,7 +194,7 @@ tags:
   - { name: P101_Run, type: BOOL, role: input }
 `),
 		"main.st": file("PROGRAM main\nEND_PROGRAM\n"),
-		"screen.mimic.json": file(`{"equipment":[
+		"screen.mimic.json": file(`{"canvas":{"width":2000,"height":1200},"equipment":[
 			{"id":"V1","component":"Valve","x":0,"y":0,"openPct":50,"bind":{"open":"XV101_ZSO"}},
 			{"id":"V2","component":"Valve","x":0,"y":0,"props":{"openPct":50}},
 			{"id":"P1","component":"Pump","x":0,"y":0,"label":"Pump","bind":{"running":"P101_Run"},"props":{"fault":false}}]}`),
@@ -237,7 +237,7 @@ tags:
   - { name: Flow, type: REAL, role: input }
 `),
 		"main.st": file("PROGRAM main\nEND_PROGRAM\n"),
-		"screen.mimic.json": file(`{"equipment":[
+		"screen.mimic.json": file(`{"canvas":{"width":2000,"height":1200},"equipment":[
 			{"id":"P1","component":"Pump","x":0,"y":0,"panel":{
 				"readings":[{"tag":"Running"},{"tag":"Flw"}],
 				"setpoints":[{"tag":"FlowSP"},{"tag":"Flow"}],
@@ -287,7 +287,7 @@ tags:
   - { name: LeadOnSP, type: REAL, role: setpoint }
 `),
 		"main.st": file("PROGRAM main\nEND_PROGRAM\n"),
-		"screen.mimic.json": file(`{"equipment":[
+		"screen.mimic.json": file(`{"canvas":{"width":2000,"height":1200},"equipment":[
 			{"id":"T1","component":"Tank","x":0,"y":0,"props":{"marks":[
 				{"label":"Lead on","tag":"LeadOnSP"},{"label":"High","value":90,"alarm":true},
 				{"label":"Lag on","tag":"LagOnSp"},{"label":"Off"},{"value":10}],
@@ -378,7 +378,7 @@ func TestCheckMimicsRoutedPipes(t *testing.T) {
 	fsys := fstest.MapFS{
 		"nautilus.yaml": file("name: p\ntasks:\n  - program: main.st\n    scan: 100ms\n"),
 		"main.st":       file("PROGRAM main\nEND_PROGRAM\n"),
-		"screen.mimic.json": file(`{"equipment":[
+		"screen.mimic.json": file(`{"canvas":{"width":2000,"height":1200},"equipment":[
 			{"id":"V1","component":"Valve","x":0,"y":0},{"id":"V2","component":"Valve","x":0,"y":0}],
 		  "pipes":[
 			{"id":"HDR","routing":"auto","from":{"equip":"V1","port":"out"},"to":{"equip":"V2","port":"in"}},
@@ -415,7 +415,7 @@ func TestMimicEquipmentMayNameItsPlant(t *testing.T) {
 	fsys := fstest.MapFS{
 		"nautilus.yaml": file("name: p\ntasks:\n  - program: main.st\n    scan: 100ms\n"),
 		"main.st":       file("PROGRAM main\nEND_PROGRAM\n"),
-		"a.mimic.json":  file(`{"equipment":[{"id":"P1","component":"Pump","x":0,"y":0,"plant":"Pump1"}]}`),
+		"a.mimic.json":  file(`{"canvas":{"width":2000,"height":1200},"equipment":[{"id":"P1","component":"Pump","x":0,"y":0,"plant":"Pump1"}]}`),
 	}
 	p, err := Load(fsys, ManifestName)
 	if err != nil {

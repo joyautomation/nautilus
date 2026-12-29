@@ -268,6 +268,7 @@ var ManifestWarnings = map[string]bool{
 	"redundancy/lease":              true,
 	"scenes/warning":                true,
 	"sim/screen-not-judged":         true,
+	"retain/unkept":                 true,
 	"sparkplug/writable":            true,
 	"sparkplug/write-grant-missing": true,
 	"streams/warning":               true,

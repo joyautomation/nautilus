@@ -87,6 +87,8 @@ var checkIDs = []struct{ ID, Fix string }{
 	{"sim/screen-not-judged", "check the project without --sim-only to see whether the screen builds, if you trust it"},
 	{"sim/undecided-driver", ""},
 	{"sim/undecided-key", ""},
+	{"retain/no-store", ""},
+	{"retain/unkept", ""},
 	{"sparkplug/writable", ""},
 	{"sparkplug/write-grant-missing", "set `sparkplug: operator` under auth:"},
 	{"logix/pragma", "fix the key or value, or put the pragma on the declaration's line or the line directly above it"},

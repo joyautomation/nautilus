@@ -621,6 +621,7 @@ func (r *Runtime) applyRetainedFrom(st retain.State, full bool) error {
 		}
 		refused = append(refused, r.restoreTag(name, v)...)
 	}
+	r.warnOutOfRange(st)
 	// Operator alarm state — acknowledgement and shelf — goes back to the
 	// engine before the first Evaluate of this leadership term. Doing it
 	// here rather than at construction is what makes a standby takeover
