@@ -1484,7 +1484,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 			bound[ir.NameKey(name)] = true
 		}
 	}
-	mreports, merrs, mwarns := proj.CheckMimics(project.DirFS(dir), manifestName == project.ManifestName)
+	mreports, merrs, mwarns := proj.CheckMimics(project.DirFS(dir), rt, manifestName == project.ManifestName)
 	for _, r := range mreports {
 		for _, name := range r.Tags {
 			bound[ir.NameKey(name)] = true
