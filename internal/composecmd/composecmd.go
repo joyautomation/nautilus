@@ -27,6 +27,11 @@ the program file as written. A graphical program (.ld/.fbd/.sfc) stays in
 its own language: the controller transpiles it on the way in and reports
 the original, which is what diff and pull compare against.
 
+On a project with a Logix target (target: logix: in nautilus.yaml) a ladder
+library that keeps a rung as Logix text (@logix verbatim) joins the prelude
+as its ladder text, as written: the Logix writer sends that rung back
+unchanged. A nautilus controller refuses that source, naming the rung.
+
 A library that fails to transpile, or a PROGRAM under lib/, is an error
 (exit 1), reported as naut check reports it.
 
@@ -137,7 +142,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	override = relOverrides(root, override)
-	libs, err := stproject.Libraries(os.DirFS(root), override)
+	libs, err := stproject.ComposeLibraries(os.DirFS(root), override)
 	if err != nil {
 		fmt.Fprintln(stderr, "naut compose:", err)
 		return 1
@@ -146,6 +151,11 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, "naut compose:", err)
 		return 2
+	}
+
+	if err := stproject.KeptHidden(libs, progs); err != nil {
+		fmt.Fprintln(stderr, "naut compose:", err)
+		return 1
 	}
 
 	res := Result{Root: root, Libraries: []string{}, Programs: []Program{}}

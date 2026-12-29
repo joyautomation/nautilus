@@ -242,6 +242,9 @@ func Programs(dir string, override map[string]string) ([]ProgramFile, error) {
 type Library struct {
 	Path string // project-relative slash path (lib/motor.ld)
 	ST   string // what it contributes: .st verbatim, .ld/.fbd transpiled
+	// Kept: ST is the file as written, ladder text holding a rung kept as
+	// Logix text (naut compose on a Logix target only: composelogix.go).
+	Kept bool
 }
 
 // Libraries is the runtime's library set for a project, strictly: every
@@ -257,6 +260,12 @@ type Library struct {
 // override maps a project-relative slash path to in-editor content; nil
 // reads fsys only.
 func Libraries(fsys fs.FS, override map[string]string) ([]Library, error) {
+	return libraries(fsys, override, LibraryST)
+}
+
+// libraries is Libraries with the way a graphical library becomes prelude
+// text.
+func libraries(fsys fs.FS, override map[string]string, graphical func(name, src string, libs ...string) (string, error)) ([]Library, error) {
 	stNames, gNames, err := LibraryPaths(fsys)
 	if err != nil {
 		return nil, err
@@ -313,14 +322,14 @@ func Libraries(fsys fs.FS, override map[string]string) ([]Library, error) {
 	}
 	var libs []Library
 	for _, l := range stLibs {
-		libs = append(libs, Library{l.name, l.src})
+		libs = append(libs, Library{Path: l.name, ST: l.src})
 	}
 	for _, l := range gLibs {
-		stSrc, err := LibraryST(l.name, l.src, sources...)
+		stSrc, err := graphical(l.name, l.src, sources...)
 		if err != nil {
 			return nil, err
 		}
-		libs = append(libs, Library{l.name, stSrc})
+		libs = append(libs, Library{Path: l.name, ST: stSrc})
 	}
 	return libs, nil
 }

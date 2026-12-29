@@ -34,6 +34,10 @@ finds the two sides agree again (then the same values set later show again). It 
 
 ### Fixed
 
+- A Logix project with a block that keeps a rung as Logix text (`@logix verbatim`, from an import
+  that could not carry it) can be pushed, downloaded and compared from the editor again. It failed
+  with "nautilus cannot run it, or write it for any target but Logix" though the target was Logix.
+  Needs a naut newer than 0.24.1.
 - A comment before `RUNG` on its line is an error that says where to write it; it crashed the ladder
   compiler. A comment before `FUNCTION_BLOCK` no longer crashes the diagram of a ladder block. Needs
   a naut newer than 0.24.1.

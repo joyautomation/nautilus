@@ -3,7 +3,8 @@ package main
 // `naut compose` is what the VS Code extension downloads for an online
 // edit, so it must be byte-identical to what the runtime composes itself —
 // .ld/.fbd libraries transpiled into the prelude, lib/ included — and must
-// refuse what `naut check` refuses.
+// refuse what `naut check` refuses. (A Logix target with a rung kept as Logix
+// text is the one exception: compose_verbatim_test.go.)
 
 import (
 	"bytes"
