@@ -33,6 +33,7 @@ func TestComposeVerbatimRungInALibrary(t *testing.T) {
 		{"no target", manifest, blk, refused},
 		{"siemens target", manifest + "target:\n  siemens: {}\n", blk, refused},
 		{"logix: with nothing under it", manifest + "target:\n  logix:\n", blk, refused},
+		{"a manifest that does not decode", manifest + "target:\n  logix: yes\n", blk, refused},
 		{"logix target, another error after the kept rung", logix, strings.Replace(blk, "Go ( Done )", "Go ( Done", 1), "lib/blk.ld: ld:"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -77,6 +78,55 @@ func TestComposeVerbatimRungInALibrary(t *testing.T) {
 			if _, err := runtime.Compile(src); err == nil || !strings.Contains(err.Error(), refused) {
 				t.Errorf("runtime.Compile = %v, want %q", err, refused)
 			}
+			// The download's dry run and the download itself.
+			running := head + "Out := Run;\nEND_PROGRAM\n"
+			rt, err := runtime.New(runtime.Options{Program: running, Tags: []runtime.TagDef{runtime.State("Run", false), runtime.State("Out", false)}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := rt.Program().PreviewWarm(src); err == nil || !strings.Contains(err.Error(), refused) {
+				t.Errorf("PreviewWarm = %v, want %q", err, refused)
+			}
+			if _, err := rt.Program().SwapWarm(src); err == nil || !strings.Contains(err.Error(), refused) {
+				t.Errorf("SwapWarm = %v, want %q", err, refused)
+			}
 		})
+	}
+}
+
+// A comment left open in another file can swallow the kept library, and a
+// controller would then run whatever is left: compose refuses it.
+func TestComposeVerbatimRungHiddenByAComment(t *testing.T) {
+	blk := "FUNCTION_BLOCK Blk\nVAR_INPUT Go : BOOL; END_VAR\nVAR_OUTPUT Done : BOOL; END_VAR\nLD\n" +
+		"  RUNG keep (* @logix verbatim text: 'OTE(Done);', operands: 'Done', reason: 'kept' *)\nEND_LD\nEND_FUNCTION_BLOCK\n"
+	open := "FUNCTION_BLOCK Blk\nVAR_INPUT Go : BOOL; END_VAR\nVAR_OUTPUT Done : BOOL; END_VAR\nDone := Go;\nEND_FUNCTION_BLOCK\n(*\n"
+	main := "PROGRAM Main\nVAR_EXTERNAL Run : BOOL; Out : BOOL; END_VAR\nVAR b : Blk; END_VAR\nb(Go := Run);\nOut := b.Done;\nEND_PROGRAM\n"
+	manifest := "name: p\ntasks:\n  - program: Main.st\n    scan: 100ms\ntarget:\n  logix:\n    controller: Mini\n"
+	for name, files := range map[string]map[string]string{
+		"closed by the library": {"lib/blk.ld": blk + "// *)\n", "Main.st": main},
+		"closed by the program": {"lib/blk.ld": blk, "Main.st": "*)\n" + main},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files["nautilus.yaml"], files["lib/a.st"] = manifest, open
+			out, stderr, code := compose(t, "", "--json", writeTree(t, files))
+			if code != 1 || out != "" || !strings.Contains(stderr, "lib/blk.ld keeps a rung as Logix text") {
+				t.Errorf("compose = %d %q, want 1 naming lib/blk.ld:\n%s", code, stderr, out)
+			}
+		})
+	}
+}
+
+// A kept rung in an unsaved editor buffer is one like any other.
+func TestComposeVerbatimRungInABuffer(t *testing.T) {
+	blk := "FUNCTION_BLOCK Blk\nVAR_INPUT Go : BOOL; END_VAR\nVAR_OUTPUT Done : BOOL; END_VAR\nLD\n  RUNG r\n    Go ( Done )\nEND_LD\nEND_FUNCTION_BLOCK\n"
+	kept := strings.Replace(blk, "END_LD", "  RUNG keep (* @logix verbatim text: 'OTE(Done);', operands: 'Done', reason: 'kept' *)\nEND_LD", 1)
+	main := "PROGRAM Main\nVAR_EXTERNAL Run : BOOL; Out : BOOL; END_VAR\nOut := Run;\nEND_PROGRAM\n"
+	buffers, _ := json.Marshal(map[string]string{"lib/blk.ld": kept})
+	for target, want := range map[string]int{"target:\n  logix:\n    controller: Mini\n": 0, "": 1} {
+		dir := writeTree(t, map[string]string{"nautilus.yaml": "name: p\ntasks:\n  - program: Main.st\n    scan: 100ms\n" + target, "Main.st": main, "lib/blk.ld": blk})
+		out, stderr, code := compose(t, string(buffers), "--overrides", "-", filepath.Join(dir, "Main.st"))
+		if code != want || (code == 0) != strings.HasPrefix(out, kept) {
+			t.Errorf("target %q: compose = %d %q, want %d", target, code, stderr, want)
+		}
 	}
 }

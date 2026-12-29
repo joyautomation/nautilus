@@ -155,9 +155,21 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	res := Result{Root: root, Libraries: []string{}, Programs: []Program{}}
 	var sts []string
+	kept := "" // the first library that joins as ladder text
 	for _, l := range libs {
 		res.Libraries = append(res.Libraries, l.Path)
 		sts = append(sts, l.ST)
+		if l.Kept && kept == "" {
+			kept = l.Path
+		}
+	}
+	if kept != "" {
+		for _, p := range progs {
+			if !stproject.KeptRefused(stproject.Join(sts, p.Body)) {
+				fmt.Fprintf(stderr, "naut compose: %s keeps a rung as Logix text, and composed with %s the file is lost inside a comment another file leaves open: close it (naut check says where)\n", kept, p.File)
+				return 1
+			}
+		}
 	}
 	res.Prelude = stproject.Join(sts, "")
 	var program *Program

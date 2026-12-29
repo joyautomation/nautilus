@@ -243,6 +243,9 @@ func Programs(dir string, override map[string]string) ([]ProgramFile, error) {
 type Library struct {
 	Path string // project-relative slash path (lib/motor.ld)
 	ST   string // what it contributes: .st verbatim, .ld/.fbd transpiled
+	// Kept: ST is the file as written, ladder text holding a rung kept as
+	// Logix text (ComposeLibraries only).
+	Kept bool
 }
 
 // Libraries is the runtime's library set for a project, strictly: every
@@ -267,13 +270,15 @@ func Libraries(fsys fs.FS, override map[string]string) ([]Library, error) {
 // refused: the Logix writer sends that rung back unchanged, so the project
 // composes. A nautilus controller refuses the composed source, naming the
 // rung (runtime.Compile finds the ladder text), so what this returns is
-// never run. The library's other errors are still errors, and with any
+// never run (naut compose checks that of the joined source: KeptRefused).
+// The library's other errors are still errors, and with any
 // other target, or none, it is Libraries.
 func ComposeLibraries(fsys fs.FS, override map[string]string) ([]Library, error) {
 	if !logixTarget(fsys) {
 		return Libraries(fsys, override)
 	}
-	return libraries(fsys, override, func(name, src string, libs ...string) (string, error) {
+	asWritten := map[string]bool{}
+	out, err := libraries(fsys, override, func(name, src string, libs ...string) (string, error) {
 		stSrc, err := LibraryST(name, src, libs...)
 		var kept *ld.VerbatimError
 		if !errors.As(err, &kept) || kept.Vendor != "logix" {
@@ -289,12 +294,30 @@ func ComposeLibraries(fsys fs.FS, override map[string]string) ([]Library, error)
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", name, err)
 		}
+		asWritten[name] = true
 		return src, nil
 	})
+	for i := range out {
+		out[i].Kept = asWritten[out[i].Path]
+	}
+	return out, err
+}
+
+// KeptRefused reports whether a nautilus controller refuses source, a
+// composition with a Kept library in it: it must read it as ladder and fail
+// to transpile it. A comment left open in another library can swallow the
+// kept one, and the controller would then run a program without it.
+func KeptRefused(source string) bool {
+	if !ld.HasBlock(source) {
+		return false
+	}
+	_, err := ld.Transpile(source)
+	return err != nil
 }
 
 // logixTarget reports whether the project's manifest declares a Logix deploy
-// target (target: logix:), as `naut check` reads it.
+// target (target: logix:). It reads that key alone: a manifest with an
+// error elsewhere is `naut check`'s, and the Logix write's, to refuse.
 func logixTarget(fsys fs.FS) bool {
 	raw, err := fs.ReadFile(fsys, "nautilus.yaml")
 	if err != nil {
@@ -367,14 +390,14 @@ func libraries(fsys fs.FS, override map[string]string, graphical func(name, src 
 	}
 	var libs []Library
 	for _, l := range stLibs {
-		libs = append(libs, Library{l.name, l.src})
+		libs = append(libs, Library{Path: l.name, ST: l.src})
 	}
 	for _, l := range gLibs {
 		stSrc, err := graphical(l.name, l.src, sources...)
 		if err != nil {
 			return nil, err
 		}
-		libs = append(libs, Library{l.name, stSrc})
+		libs = append(libs, Library{Path: l.name, ST: stSrc})
 	}
 	return libs, nil
 }
