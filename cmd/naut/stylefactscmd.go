@@ -20,7 +20,8 @@ const hmiStyleUsage = `Usage: naut hmi style [--json] [dir]
 
 Print what an editor needs to draw with the project's style, as JSON: the
 style file's name, each plant id's asset type, the project's own option
-lists and the fonts the style file names. The values are not in it.
+lists, the fonts the style file names and what naut check says about the
+file. The values are not in it.
 `
 
 type styleFacts struct {
@@ -29,6 +30,8 @@ type styleFacts struct {
 	Plant      map[string]string            `json:"plant"`
 	Components map[string][]hmistyle.Option `json:"components"`
 	Fonts      map[string]string            `json:"fonts"`
+	// Check is what naut check says about the values in the saved file.
+	Check []string `json:"check,omitempty"`
 	// Problems are what was left out, and why.
 	Problems []string `json:"problems,omitempty"`
 }
@@ -79,6 +82,10 @@ func readStyleFacts(proj *project.Project, dir string) styleFacts {
 		}
 	}
 	facts.Components = ps.own
+	errs, warns := hmistyle.Check(ps.style, ps.env)
+	for _, p := range append(errs, warns...) {
+		facts.Check = append(facts.Check, p.Msg)
+	}
 	facts.Problems = append(facts.Problems, ps.bad...)
 	for _, f := range ps.style.FontFiles() {
 		url, err := fontURL(dir, f)

@@ -1,4 +1,4 @@
-// Feeds a mimic editor what it draws the project's style with: the facts from
+// Feeds a mimic editor, and the style page, what it draws the project's style with: the facts from
 // `naut hmi style --json` and the style file's text as it is now, saved or
 // not. The webview reads the values out of the text itself.
 
@@ -18,7 +18,7 @@ export interface StyleMessage {
 const DEBOUNCE_MS = 300;
 
 /** The nearest directory at or above the file with a nautilus.yaml. */
-async function manifestRoot(file: vscode.Uri): Promise<vscode.Uri | undefined> {
+export async function manifestRoot(file: vscode.Uri): Promise<vscode.Uri | undefined> {
   let dir = vscode.Uri.joinPath(file, "..");
   for (let i = 0; i < 32; i++) {
     try {

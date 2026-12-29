@@ -464,6 +464,12 @@ async function undoStyleEdit(folder: vscode.Uri): Promise<void> {
     await waitFor("one undo to take it back", 30_000, () => (doc.getText() === before ? true : undefined));
     await vscode.commands.executeCommand("workbench.action.files.revert");
     await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+
+    await step("open the style page", 30_000, () => vscode.commands.executeCommand("nautilus.style.open", vscode.Uri.joinPath(dir, "style.yaml")));
+    const page = await waitFor("the style page's tab", 30_000, () =>
+      vscode.window.tabGroups.all.flatMap((g) => g.tabs).find((t) => t.label === "Style: styled")
+    );
+    await vscode.window.tabGroups.close(page);
   } finally {
     feed.dispose();
     await vscode.workspace.fs.delete(dir, { recursive: true });

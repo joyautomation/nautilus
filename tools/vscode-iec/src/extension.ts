@@ -43,6 +43,7 @@ import { MimicEditorProvider } from "./mimicEditor";
 import { SceneEditorProvider } from "./sceneEditor";
 import { KindEditorProvider } from "./kindEditor";
 import { UserComponentManager } from "./userComponents";
+import { registerStylePage } from "./stylePage";
 import { registerEditComponentPortsCommand } from "./editComponentPorts";
 import { registerComponentPreview } from "./componentPreview";
 import { registerPagePreview } from "./pagePreview";
@@ -399,6 +400,8 @@ function registerHmiAndProjectTools(context: vscode.ExtensionContext): void {
   // doc is spatial-first; the JSON is an "Open With → Text Editor" away).
   const mimic = new MimicEditorProvider(context, userComponents);
   context.subscriptions.push(mimic.register());
+  // "Open Style Page": style.yaml as a page.
+  context.subscriptions.push(registerStylePage(context, userComponents));
   // "Open Component Preview": a `{Name}.svelte` rendered live beside its
   // text editor, compiled from the buffer as you type; also the editor for
   // a `{Name}.component.json` — opens as JSON, its preview button lands here

@@ -52,7 +52,7 @@ export class Editor {
 		const runDir = mkdtempSync(join(tmpdir(), 'mimic-run-'));
 		let html = readFileSync(join(HERE, 'host.html'), 'utf8');
 		if (state !== undefined) html = html.replace('window.__POSTED__ = [];', `window.__POSTED__ = []; window.__STATE__ = ${JSON.stringify(state)};`);
-		if (mode === 'preview') html = html.replace('data-mimic-mode="mimic"', 'data-mimic-mode="preview"');
+		if (mode !== 'mimic') html = html.replace('data-mimic-mode="mimic"', `data-mimic-mode="${mode}"`);
 		writeFileSync(join(runDir, 'host.html'), html);
 		copyFileSync(join(bundleDir, 'mimic-editor.js'), join(runDir, 'mimic-editor.js'));
 		copyFileSync(join(bundleDir, 'mimic-editor.css'), join(runDir, 'mimic-editor.css'));
@@ -72,6 +72,10 @@ export class Editor {
 			await waitUntil(() => b.eval(`!!document.querySelector('svg.ports')`), Boolean, { what: 'the ports overlay (svg.ports)' });
 			await sleep(100);
 			await settled(b);
+			return ed;
+		}
+		if (mode === 'style') {
+			await waitUntil(() => b.eval(`window.__posted().some((m) => m && m.type === 'styleReady')`), Boolean, { what: 'styleReady' });
 			return ed;
 		}
 		// Wait for the bundle to say it is listening. NOT __ready(): that also

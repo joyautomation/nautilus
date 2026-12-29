@@ -12,6 +12,7 @@
 
 import * as vscode from "vscode";
 import { feedStyle } from "./styleFeed";
+import { STYLE_PAGE_COMMAND } from "./stylePage";
 import { errorAwareChannel } from "./errorPopup";
 import { controllerCompiling, controllerStarting, onDidChangeControllerStarting } from "./controllerStatus";
 import { webviewOptions } from "./fbdPreview";
@@ -298,6 +299,10 @@ export class MimicEditorProvider implements vscode.CustomTextEditorProvider {
         if (msg?.type === "styleEdit") {
           const m = msg as { base?: unknown; text?: unknown };
           if (typeof m.base === "string" && typeof m.text === "string") style.edit(m.base, m.text);
+          return;
+        }
+        if (msg?.type === "openStylePage") {
+          void vscode.commands.executeCommand(STYLE_PAGE_COMMAND, document.uri);
           return;
         }
         if (msg?.type === "openStyle") {

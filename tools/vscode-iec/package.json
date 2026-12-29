@@ -396,6 +396,10 @@
         "title": "nautilus: Add or Update AGENTS.md"
       },
       {
+        "command": "nautilus.style.open",
+        "title": "nautilus: Open Style Page"
+      },
+      {
         "command": "nautilus.getStarted",
         "title": "nautilus: Get Started"
       },
@@ -850,6 +854,10 @@
         },
         {
           "command": "nautilus.agentsMd.update",
+          "when": "!isWeb && nautilus.hasProject"
+        },
+        {
+          "command": "nautilus.style.open",
           "when": "!isWeb && nautilus.hasProject"
         },
         {

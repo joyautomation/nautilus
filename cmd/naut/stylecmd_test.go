@@ -236,3 +236,17 @@ func TestHMIStyleFactsRefusedPath(t *testing.T) {
 		t.Errorf("facts: %s", out)
 	}
 }
+
+// The style page lists what naut check says about the values.
+func TestHMIStyleFactsCheck(t *testing.T) {
+	dir := t.TempDir()
+	simTree(t, dir, styleProject("global: { cornres: 4 }\n", nil))
+	out, code := capture(t, func() int { return runHMI([]string{"style", "--json", dir}) })
+	var got styleFacts
+	if err := json.Unmarshal([]byte(out), &got); code != 0 || err != nil {
+		t.Fatalf("exit %d, %v\n%s", code, err, out)
+	}
+	if !strings.Contains(strings.Join(got.Check, "\n"), "cornres") {
+		t.Errorf("facts: %s", out)
+	}
+}

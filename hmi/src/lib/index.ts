@@ -13,7 +13,7 @@ export { default as TrendChart } from './components/TrendChart.svelte';
 export { default as Pump } from './components/Pump.svelte';
 export { default as Valve } from './components/Valve.svelte';
 export { default as Pipe } from './components/Pipe.svelte';
-export { setStyle, resolveOptions, optionSources, globalCss, STYLE_KINDS, STYLE_ROLES, STATE_ROLES, KIT_OPTIONS } from './style.js';
+export { setStyle, resolveOptions, optionSources, globalCss, STYLE_KINDS, STYLE_ROLES, STATE_ROLES, KIT_OPTIONS, PROJECT_OPTIONS } from './style.js';
 export type { StyleData, StyleOption, OptionSource } from './style.js';
 export { default as StatusPill } from './components/StatusPill.svelte';
 export { default as ReadoutRow } from './components/ReadoutRow.svelte';

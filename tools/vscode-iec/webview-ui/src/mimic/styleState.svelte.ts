@@ -10,6 +10,8 @@ export const style = $state({
 	/** The style file's text and the manifest's name for it. */
 	text: '',
 	file: '',
+	/** What naut check says about the saved file. */
+	check: [] as string[],
 	/** Why nothing, or not everything, is drawn. */
 	problems: [] as string[]
 });
@@ -18,12 +20,13 @@ export const style = $state({
 let values: StyleValues = {};
 
 export function setStyleMessage(m: {
-	facts?: Omit<StyleData, keyof StyleValues> & { style: string; problems?: string[] };
+	facts?: Omit<StyleData, keyof StyleValues> & { style: string; check?: string[]; problems?: string[] };
 	text?: string;
 	problem?: string;
 }): void {
 	style.text = m.text ?? '';
 	style.file = m.facts?.style ?? '';
+	style.check = m.facts?.check ?? [];
 	style.problems = m.problem ? [m.problem] : (m.facts?.problems ?? []);
 	values = parseStyle(style.text) ?? values;
 	style.data = m.facts
@@ -58,6 +61,7 @@ export function editStyleValue(at: StyleAt, value: unknown): void {
 }
 
 export const openStyleFile = () => postToHost({ type: 'openStyle' });
+export const openStylePage = () => postToHost({ type: 'openStylePage' });
 
 /** The `options` prop one piece of equipment draws with. */
 export function styledProps(component: string, plant: string | undefined): { options?: Record<string, unknown> } {
