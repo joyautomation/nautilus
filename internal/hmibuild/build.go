@@ -386,8 +386,35 @@ func (b *builder) plugins() []api.Plugin {
 	return []api.Plugin{b.plugin()}
 }
 
+// packResolveHook sees each resolve a build asks esbuild for. A test sets it
+// to count them.
+var packResolveHook func(path string, kind api.ResolveKind)
+
+// packResolver resolves a bare import from naut's packages, once for each
+// name and kind in one build. esbuild runs a plugin's Resolve with no
+// directory cache, so each call reads every directory from the packs up to
+// the root again: asked for every import, a screen's build took minutes of
+// every core.
+func (b *builder) packResolver(resolve func(string, api.ResolveOptions) api.ResolveResult) func(string, api.ResolveKind) api.ResolveResult {
+	type key struct {
+		path string
+		kind api.ResolveKind
+	}
+	var seen sync.Map // key -> func() api.ResolveResult
+	return func(path string, kind api.ResolveKind) api.ResolveResult {
+		once, _ := seen.LoadOrStore(key{path, kind}, sync.OnceValue(func() api.ResolveResult {
+			if packResolveHook != nil {
+				packResolveHook(path, kind)
+			}
+			return resolve(path, api.ResolveOptions{ResolveDir: b.packs, Kind: kind, PluginData: "pack"})
+		}))
+		return once.(func() api.ResolveResult)()
+	}
+}
+
 func (b *builder) plugin() api.Plugin {
 	return api.Plugin{Name: "nautilus-hmi", Setup: func(pb api.PluginBuild) {
+		fromPacks := b.packResolver(pb.Resolve)
 		// the generated modules: entry, root, router, $app/*
 		pb.OnResolve(api.OnResolveOptions{Filter: `^(nx:|\$app/)`}, func(a api.OnResolveArgs) (api.OnResolveResult, error) {
 			if _, ok := b.app.virtual[a.Path]; !ok {
@@ -422,7 +449,7 @@ func (b *builder) plugin() api.Plugin {
 			if !strings.HasPrefix(a.Importer, b.packs) && !allowed(a.Path) {
 				return api.OnResolveResult{}, fmt.Errorf("%q is not one of the packages naut builds with (%s); an HMI imports only those, its own files and $lib", a.Path, strings.Join(Packages, ", "))
 			}
-			r := pb.Resolve(a.Path, api.ResolveOptions{ResolveDir: b.packs, Kind: a.Kind, PluginData: "pack"})
+			r := fromPacks(a.Path, a.Kind)
 			return api.OnResolveResult{Path: r.Path, Errors: r.Errors, SideEffects: api.SideEffectsTrue}, nil
 		})
 		// The rest take only files.
