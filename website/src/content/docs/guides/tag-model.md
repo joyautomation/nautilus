@@ -409,6 +409,11 @@ clock (TON, TOF, TP, PID) is not kept and starts over. A
 [redundant pair](/guides/redundancy/) carries it in the state
 image, so a hot takeover goes on with its timer and its count.
 
+A block's own `VAR RETAIN` does not retain a global instance. With neither
+`retain: true` on its tag nor `VAR_GLOBAL RETAIN`, all of it starts over, and
+`naut check` warns (`retain/global-instance-unkept`; switch it off with
+`(* @allow retain/global-instance-unkept: why *)` at that `VAR RETAIN`).
+
 An online edit may change the block a global instance holds, or move its
 call from one program to another, when every program that binds the
 instance changes in the same step: an

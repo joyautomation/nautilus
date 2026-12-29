@@ -273,6 +273,7 @@ var ManifestWarnings = map[string]bool{
 	"redundancy/lease":              true,
 	"scenes/warning":                true,
 	"sim/screen-not-judged":         true,
+	"retain/global-instance-unkept": true,
 	"retain/unkept":                 true,
 	"sparkplug/writable":            true,
 	"sparkplug/write-grant-missing": true,

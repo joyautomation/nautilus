@@ -76,7 +76,7 @@ func TestCheckIDsAreRegistered(t *testing.T) {
 	}
 	// A project.SimError brings its ID along.
 	used := map[string]bool{project.SimOutsideProject: true, project.SimUndecidedKey: true, project.SimUndecidedDriver: true}
-	for _, f := range []string{"check.go", "hmi.go", "checkjson.go", "check_manifestfiles.go", "stylecmd.go", "retaincheck.go"} {
+	for _, f := range []string{"check.go", "hmi.go", "checkjson.go", "check_manifestfiles.go", "stylecmd.go", "retaincheck.go", "retaininstance.go"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
