@@ -47,8 +47,9 @@ Usage:
         Live: read a register range from one device and print every address
         raw and decoded in every format — the commissioning poke.
   naut modbus serve --manifest modbus_manifest.yaml [flags]
-        Serve every source in a manifest as one in-process Modbus TCP slave
-        (multi-unit on one listener) — a bench stand-in for the devices.
+        Serve every source in a manifest as one in-process slave, over TCP
+        (multi-unit on one listener) or, with --serial, as RTU devices on a
+        serial line — a bench stand-in for the devices.
   naut modbus tags <modbus_manifest.yaml> [flags]
         Re-derive the tag file from an already-committed manifest — no map
         needed (--map recovers unit/desc/init, -o path).
@@ -85,6 +86,9 @@ Browse flags:
 Serve flags:
   --manifest   The manifest whose sources to serve (required)
   --listen     Listen address (default 127.0.0.1:5020)
+  --serial     Serve RTU on this serial port instead of --listen
+  --baud, --parity, --stopbits
+               The serial line's settings (default 19200 even 1)
   --values     JSON file of {tag: value} seeding the registers through the
                manifest's bindings (encoded with each source's word order)
   --ramp       Drift the numeric input tags slowly, for a live-looking bench
@@ -496,6 +500,10 @@ func runModbusServe(args []string) int {
 	fs := flag.NewFlagSet("modbus serve", flag.ContinueOnError)
 	manifest := fs.String("manifest", "", "the manifest whose sources to serve")
 	listen := fs.String("listen", "127.0.0.1:5020", "listen address")
+	serialPort := fs.String("serial", "", "serve Modbus RTU on this serial port, instead of --listen")
+	baud := fs.Int("baud", 0, "serial baud rate (default 19200)")
+	parity := fs.String("parity", "", "serial parity: even (default) | odd | none")
+	stopBits := fs.Int("stopbits", 0, "serial stop bits: 1 | 2 (default 1, 2 with no parity)")
 	valuesPath := fs.String("values", "", "JSON file of {tag: value} seeds")
 	ramp := fs.Bool("ramp", false, "drift numeric input tags slowly")
 	if err := fs.Parse(args); err != nil {
@@ -503,6 +511,16 @@ func runModbusServe(args []string) int {
 	}
 	if *manifest == "" {
 		fmt.Fprintln(os.Stderr, "naut modbus serve: --manifest is required")
+		return 2
+	}
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	switch {
+	case *serialPort != "" && set["listen"]:
+		fmt.Fprintln(os.Stderr, "naut modbus serve: --serial is instead of --listen, not beside it")
+		return 2
+	case *serialPort == "" && (set["baud"] || set["parity"] || set["stopbits"]):
+		fmt.Fprintln(os.Stderr, "naut modbus serve: --baud, --parity and --stopbits are a serial line's: set --serial, or remove them")
 		return 2
 	}
 	raw, err := os.ReadFile(*manifest)
@@ -527,17 +545,45 @@ func runModbusServe(args []string) int {
 			return 1
 		}
 	}
+	if *serialPort != "" {
+		for _, s := range m.Sources {
+			if s.UnitID < 1 || s.UnitID > 247 {
+				fmt.Fprintf(os.Stderr, "naut modbus serve: source %s has unit %d: a unit on a serial line must be 1..247 (0 is broadcast, 248..255 are reserved)\n", s.ID, s.UnitID)
+				return 1
+			}
+		}
+		*listen = "" // no TCP listener
+	}
 	srv, stop, err := startModbusServe(m, *listen, values, *ramp, os.Stdout)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "naut modbus serve:", err)
 		return 1
 	}
 	defer stop()
-	fmt.Printf("listening on %s — ctrl-c to stop\n", srv.Addr())
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
-	<-ch
-	return 0
+	if *serialPort == "" {
+		fmt.Printf("listening on %s — ctrl-c to stop\n", srv.Addr())
+		<-ch
+		return 0
+	}
+	port, gap, err := modbus.OpenPort(context.Background(), modbus.Source{ID: *serialPort, Serial: *serialPort,
+		Baud: *baud, Parity: *parity, StopBits: *stopBits, UnitID: 1})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "naut modbus serve:", err)
+		return 1
+	}
+	lost := make(chan error, 1)
+	go func() { lost <- srv.ServeLine(port, gap) }()
+	defer port.Close()
+	fmt.Printf("listening on %s — ctrl-c to stop\n", *serialPort)
+	select {
+	case <-ch:
+		return 0
+	case err := <-lost:
+		fmt.Fprintf(os.Stderr, "naut modbus serve: serial port %s: %v\n", *serialPort, err)
+		return 1
+	}
 }
 
 // startModbusServe stands the slave up: validate the manifest, refuse unit
@@ -573,8 +619,10 @@ func startModbusServe(m modbus.Manifest, listen string, values map[string]any, r
 	}
 
 	srv := slave.NewServer(listen, nil)
-	if err := srv.Start(); err != nil {
-		return nil, nil, err
+	if listen != "" { // "" is a serial line's: the caller serves it
+		if err := srv.Start(); err != nil {
+			return nil, nil, err
+		}
 	}
 	for _, s := range m.Sources {
 		srv.Unit(s.UnitID) // create the store, so the unit answers zeros rather than exception 0x0B

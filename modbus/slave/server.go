@@ -1,4 +1,5 @@
-// Package slave is an in-process Modbus TCP server: the eip/logixserver
+// Package slave is an in-process Modbus server, TCP (this file) and RTU on a
+// serial line (line.go): the eip/logixserver
 // precedent for the modbus driver. It serves FC 1–6, 15 and 16 from a
 // register/coil store per unit-id — several units on one listener, the way
 // an Anybus gateway fronts several Omrons — with configurable exception
@@ -35,6 +36,8 @@ type Server struct {
 	// refused counts the ones closed for want of a slot.
 	maxConns int
 	refused  int
+	// lineSilence is SetLineSilence; 0 is the default.
+	lineSilence time.Duration
 
 	wg sync.WaitGroup
 }
