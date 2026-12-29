@@ -17,7 +17,7 @@ func TestStyleReadsSharedSidecars(t *testing.T) {
 	simTree(t, shared, map[string]string{"Zed.component.json": `{"options": [{"id": "gloss", "ui": "switch"}]}`})
 	simTree(t, proj, map[string]string{
 		"nautilus.yaml": simYAML + "style: style.yaml\n", "p.st": simST,
-		"style.yaml": "global: { gloss: true }\n",
+		"style.yaml":         "global: { gloss: true }\n",
 		"o.mimic.json":       `{"version": 1, "canvas": {"width": 200, "height": 150}, "equipment": [{"id": "a", "component": "Pump", "x": 0, "y": 0}], "pipes": []}`,
 		"Zed.component.json": "-> " + filepath.Join(shared, "Zed.component.json"),
 	})
