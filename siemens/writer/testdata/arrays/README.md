@@ -15,4 +15,4 @@ condition inside the branch and the loop); the fault propagated after a
 call of a block that can fault, before its outputs are stored; the
 faults DB and the OB's bookkeeping.
 
-golden/ compiled 0 errors / 0 warnings on TIA V21 (tia1, 2026-11-26).
+golden/ compiled 0 errors / 0 warnings on TIA V21 (tia1, 2026-12-29).

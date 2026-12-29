@@ -200,6 +200,7 @@ env cmd/naut/siemens.go command
 env cmd/naut/siemens_deploy.go command
 env cmd/naut/siemens_diag.go command
 env cmd/naut/siemens_import.go command
+env cmd/naut/siemens_pull.go command
 env cmd/naut/siemens_show.go command
 env cmd/naut/siemens_verify.go command
 env cmd/naut/simrun.go kept ?

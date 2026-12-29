@@ -27,9 +27,7 @@ var mangled = map[string]bool{"b2/naut_ATAN2.scl": true, "partial/naut_ATAN2.scl
 
 // notCaptured are writer goldens that are not the source TIA was given for
 // the archive. testdata/README.md says how to add an export.
-var notCaptured = map[string]string{
-	"arrays/naut_Main.scl": "does not compile since #1440: TIA sees that i is 5 when it indexes b[-2..2]. Captured with i := 1",
-}
+var notCaptured = map[string]string{}
 
 // archive returns the files of testdata/tia-v21.tar.gz by name.
 func archive(t testing.TB) map[string][]byte {

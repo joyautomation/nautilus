@@ -16,7 +16,7 @@ VAR
   outs : ARRAY[0..2] OF REAL;
 END_VAR
 FOR i := 1 TO N DO a[i] := i; sum := sum + a[i]; END_FOR;
-a[2] := 7;
+a[2] := 7; i := sel;
 b[i, j + 1] := b[-2, 0];
 act := r[sel];
 r[1].hist[j] := i;

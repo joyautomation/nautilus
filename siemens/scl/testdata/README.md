@@ -11,9 +11,6 @@ project, compiled (software only, no CPU contact) and exported with
   `naut_HandForms` holds the forms people type and the writer does not, and
   `naut_HandOdd` holds forms the reader refuses (a region, a multilingual
   comment, direct addresses, a jump).
-- `arrays/naut_Main.scl` is the golden with `#i := 1;` for `#i := 5;`. The
-  golden itself does not compile since #1440: TIA follows the constant 5 into
-  the index of `b[-2..2]`, past the check that returns before it.
 - `times` compiled here for the first time (0 errors, 0 warnings; #1802).
 
 What the exports showed, beyond the elements in `xml.go`:

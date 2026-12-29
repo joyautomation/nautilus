@@ -50,6 +50,7 @@ BEGIN
 	END_FOR;
 	#i := 5;
 	#a[2] := 7;
+	#i := "naut_Tags".sel;
 	#naut_ix1 := #i;
 	IF #naut_ix1 < -2 OR #naut_ix1 > 2 THEN
 		#naut_fault.faulted := TRUE;

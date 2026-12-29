@@ -659,7 +659,8 @@ type AdoptRequest struct {
 	Deploy  string `json:"deploy,omitempty"`
 	// Replace replaces a project already at projects/<Name>/, as a create
 	// does, once the new source is staged and hashed. naut sets it only
-	// for an adoption it made and never downloaded.
+	// for an adoption it made and never downloaded, and for pull --check's
+	// scratch copy.
 	Replace bool `json:"replace,omitempty"`
 	// Address is where the deploy's CPU is: an archive whose project has
 	// its CPU elsewhere (another CPU's, or one from before the address

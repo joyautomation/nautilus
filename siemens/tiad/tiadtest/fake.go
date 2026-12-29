@@ -62,6 +62,9 @@ type Fake struct {
 	// UI is TIAD_UI=1: TIA Portal runs with its user interface, so a show
 	// opens a block in its editor (Shown), and every download is refused.
 	UI bool
+	// projectXML and uploadXML: SetExportXML.
+	projectXML, uploadXML map[string][]byte
+
 	// UploadCPUError makes an upload succeed without its CPU: the agent's
 	// upload whose read of the project's CPU failed (cpuError).
 	UploadCPUError string
@@ -2335,6 +2338,12 @@ func (f *Fake) export(r *http.Request) (any, *failure) {
 	switch req.Blocks {
 	case "":
 	case "scl", "xml":
+		if scripted := f.scriptedXML(s); req.Blocks == "xml" && scripted != nil {
+			for _, name := range slices.Sorted(maps.Keys(scripted)) {
+				put(name, scripted[name])
+			}
+			break
+		}
 		for _, b := range s.blocks {
 			put(b.Name+"."+req.Blocks, []byte(fmt.Sprintf("// fake export of %s %q\n", b.Kind, b.Name)))
 		}
@@ -2360,6 +2369,22 @@ func (f *Fake) export(r *http.Request) (any, *failure) {
 		out = []string{}
 	}
 	return tiad.ExportResult{Files: out}, nil
+}
+
+// SetExportXML scripts an export of blocks as XML, by path below its
+// directory (blocks/naut_Wash.xml): project is what a project exports,
+// upload what one exports after an upload. nil keeps the fake's own.
+func (f *Fake) SetExportXML(project, upload map[string][]byte) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.projectXML, f.uploadXML = project, upload
+}
+
+func (f *Fake) scriptedXML(s *session) map[string][]byte {
+	if s.uploaded {
+		return f.uploadXML
+	}
+	return f.projectXML
 }
 
 func (f *Fake) upload(r *http.Request) (any, *failure) {
