@@ -348,6 +348,17 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 	if rec != nil {
 		next.Presets = rec.Presets
 	}
+	// The sources the project's files say they are from (headedAs).
+	var sources []string
+	for _, name := range pullSortedKeys(p.Files) {
+		if !filepath.IsLocal(filepath.FromSlash(name)) {
+			continue
+		}
+		b, _ := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+		if words := sourceWords(b); words != "" && !slices.Contains(sources, words) {
+			sources = append(sources, words)
+		}
+	}
 	var take []string
 	for _, name := range pullSortedKeys(p.Files) {
 		if name == project.ManifestName {
@@ -364,6 +375,9 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 			was = rec.Files[name]
 		}
 		next.Files[name] = sumOf(ctl)
+		// ctl is compared under the date the project's file has; a file
+		// taken gets the upload's own.
+		dated := datedAs(ctl, cur)
 		if rec.deployed(name) {
 			// The project's own file, as a deploy left the two.
 			curSum := noProjectFile
@@ -371,7 +385,7 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 				curSum = sumOf(cur)
 			}
 			mine := curSum != rec.Project[name]
-			same := controllerSame(rec, name, ctl)
+			same := controllerSame(rec, name, dated)
 			// An import's own file is taken as any; a hand-written one
 			// only when it is asked for by name.
 			ours := rerr == nil && handWritten(rec, name, cur)
@@ -422,6 +436,9 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 			}
 			continue
 		}
+		// The controller's text as the project has it, and recorded so where
+		// its file stays.
+		as := headedAs(dated, cur, was, sources)
 		switch {
 		case rerr != nil && was == "" && kind == "tags" && !namesTagFile(local, name):
 			// Written beside the manifest's own tags, it would declare each
@@ -435,13 +452,16 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 		case rerr != nil && was == "":
 			rep.add(kind, name, "ADDED", "the controller has it, the project does not")
 			take = append(take, name)
-		case rerr != nil && sumOf(ctl) == was:
+		case rerr != nil && sumOf(as) == was:
+			next.Files[name] = was
 			rep.add(kind, name, "KEPT", "deleted in the project only; the controller's is as at the last import or pull")
 		case rerr != nil:
 			rep.add(kind, name, "STOPPED", "deleted in the project, and changed on the controller since the last import or pull")
-		case bytes.Equal(cur, ctl):
+		case bytes.Equal(cur, as):
+			next.Files[name] = sumOf(as)
 			rep.add(kind, name, "SAME")
-		case was != "" && sumOf(ctl) == was:
+		case was != "" && sumOf(as) == was:
+			next.Files[name] = was
 			rep.add(kind, name, "KEPT", "changed in the project only; the controller's is as at the last import or pull")
 		case sumOf(cur) == was:
 			rep.add(kind, name, "TAKEN", "changed on the controller only")
