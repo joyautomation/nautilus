@@ -6,10 +6,10 @@
 		"plant": { "p101": "Pump", "P102": "pump", "p103": "Pump", "t1": "Tank" }
 	},
 	"cases": [
-		{ "name": "no plant takes global only", "component": "Pump", "want": { "outline-width": 4, "spin": false, "body": "var(--s1, #3987e5)", "running-as": "solid" } },
-		{ "name": "equipment beats type beats global", "component": "Pump", "plant": "P101", "want": { "outline-width": 6, "spin": false, "body": "var(--s2, #c98500)", "running-as": "state colour" } },
-		{ "name": "ids and types fold case", "component": "Pump", "plant": "p102", "want": { "outline-width": 5, "spin": false, "body": "var(--s2, #c98500)", "running-as": "state colour" } },
-		{ "name": "a pair follows the theme", "component": "Pump", "plant": "p103", "want": { "outline-width": 5, "spin": false, "body": "light-dark(#445566, #112233)", "running-as": "state colour" } },
-		{ "name": "a row with no type is styled alone", "component": "Pump", "plant": "LIFT1", "want": { "outline-width": 4, "spin": false, "body": "var(--s3, #199e70)", "running-as": "solid" } }
+		{ "name": "no plant takes global only", "component": "Pump", "want": { "outline-width": 4, "spin": false, "body": "var(--s1, #3987e5)", "running-as": "solid" }, "from": { "outline-width": "global", "spin": "global", "body": "global", "running-as": "default" } },
+		{ "name": "equipment beats type beats global", "component": "Pump", "plant": "P101", "want": { "outline-width": 6, "spin": false, "body": "var(--s2, #c98500)", "running-as": "state colour" }, "from": { "outline-width": "equipment", "spin": "global", "body": "type", "running-as": "type" } },
+		{ "name": "ids and types fold case", "component": "Pump", "plant": "p102", "want": { "outline-width": 5, "spin": false, "body": "var(--s2, #c98500)", "running-as": "state colour" }, "from": { "outline-width": "type", "spin": "global", "body": "type", "running-as": "type" } },
+		{ "name": "a pair follows the theme", "component": "Pump", "plant": "p103", "want": { "outline-width": 5, "spin": false, "body": "light-dark(#445566, #112233)", "running-as": "state colour" }, "from": { "outline-width": "type", "spin": "global", "body": "equipment", "running-as": "type" } },
+		{ "name": "a row with no type is styled alone", "component": "Pump", "plant": "LIFT1", "want": { "outline-width": 4, "spin": false, "body": "var(--s3, #199e70)", "running-as": "solid" }, "from": { "outline-width": "global", "spin": "global", "body": "equipment", "running-as": "default" } }
 	]
 }

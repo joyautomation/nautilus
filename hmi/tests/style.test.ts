@@ -1,5 +1,5 @@
 import { describe, it, expect } from './harness.js';
-import { KIT_OPTIONS, STYLE_KINDS, globalCss, resolveOptions, type StyleData } from '../src/lib/style.js';
+import { KIT_OPTIONS, STYLE_KINDS, globalCss, optionSources, resolveOptions, type StyleData } from '../src/lib/style.js';
 import shared from './style-cases.json';
 
 /** Option ids a released kit has had. Dropping one orphans values in
@@ -10,6 +10,11 @@ describe('style: precedence', () => {
 	for (const c of shared.cases) {
 		it(c.name, () => {
 			expect(resolveOptions(shared.data as StyleData, c.component, (c as { plant?: string }).plant)).toEqual(c.want);
+		});
+	}
+	for (const c of shared.cases) {
+		it(`${c.name}: where from`, () => {
+			expect(optionSources(shared.data as StyleData, c.component, (c as { plant?: string }).plant)).toEqual(c.from);
 		});
 	}
 	it('a component with no list has no options', () => {
@@ -81,5 +86,27 @@ describe('style: whole project', () => {
 			expect(css.includes(line)).toBe(true);
 		}
 		expect(/--(good|crit|accent|edge): var\(/.test(css)).toBe(false);
+	});
+});
+
+describe('style: on one element', () => {
+	const set: StyleData = { global: { font: 'system', spacing: 110, accent: { dark: '#111111', light: '#222222' } } };
+	const css = globalCss(set, '.canvas');
+	it('touches nothing outside it', () => {
+		expect(css.includes(':root')).toBe(false);
+		for (const rule of css.split('\n')) {
+			for (const sel of rule.split('{')[0].split(',')) expect(sel.trim().startsWith('.canvas')).toBe(true);
+		}
+	});
+	it('follows the element\'s own theme', () => {
+		expect(css.includes(".canvas[data-theme='light'], .canvas [data-theme='light'] { --accent: #222222;")).toBe(true);
+	});
+	it('works out again what the root worked out from a token', () => {
+		expect(css.includes('--space-4: calc(var(--space-unit) * 4);')).toBe(true);
+		expect(css.includes('font-family: var(--font);')).toBe(true);
+	});
+	it('unscoped is as it was', () => {
+		expect(globalCss(set).includes('--space-4')).toBe(false);
+		expect(globalCss(set).includes('font-family: var(--font);')).toBe(false);
 	});
 });
