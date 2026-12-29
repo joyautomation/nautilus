@@ -2,6 +2,7 @@ package project
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"sort"
@@ -130,12 +131,13 @@ type pipeEnd struct {
 // (the kit's, or its {Name}.component.json's).
 //
 // A control may write a member of a tag (P101.Start): rt gives the tags'
-// types, and the path is checked to be one the tag API can write.
+// types, and the path is checked to be one the tag API can write. With no
+// runtime (nil) such a write is an error, which says noRuntime.
 //
 // strict is false for a manifest other than the project's own (-m line.yaml):
 // a screen is drawn for the project's nautilus.yaml, and a second manifest
 // may leave tags it binds out on purpose, so those are warnings there.
-func (p *Project) CheckMimics(fsys fs.FS, rt *runtime.Runtime, strict bool) ([]MimicReport, []string, []string) {
+func (p *Project) CheckMimics(fsys fs.FS, rt *runtime.Runtime, strict bool, noRuntime ...error) ([]MimicReport, []string, []string) {
 	tags := map[string]runtime.TagDef{}
 	for _, d := range p.Runtime.Tags {
 		tags[d.Name] = d
@@ -189,6 +191,10 @@ func (p *Project) CheckMimics(fsys fs.FS, rt *runtime.Runtime, strict bool) ([]M
 			}
 			if d, ok = declared(t[:i]); !ok {
 				return d, false, ""
+			}
+			if rt == nil {
+				say("cannot check %s: %v", t, errors.Join(noRuntime...))
+				return d, true, ""
 			}
 			why = p.writeProblem(rt, t)
 			return d, why == "", why

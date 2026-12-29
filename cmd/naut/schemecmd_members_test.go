@@ -75,20 +75,23 @@ func TestHMIBuildRefusesAMisspeltWrittenMember(t *testing.T) {
 	}
 }
 
-// A program that doesn't compile gives no types to check a screen's writes
-// against, so the build fails and says why.
-func TestHMIBuildFailsWhenTheProgramDoesNotCompile(t *testing.T) {
+// A program that doesn't compile gives no types to check a written member
+// against: the screens build unless one writes a member, which fails by name.
+func TestHMIBuildWhenTheProgramDoesNotCompile(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, s string) {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(s), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	write("nautilus.yaml", "name: p\ntasks:\n  - program: main.st\n    scan: 100ms\n")
-	write("main.st", "PROGRAM main\nVAR x : REAL; END_VAR\nx := nosuch;\nEND_PROGRAM\n")
-	write("x.mimic.json", `{"canvas":{"width":800,"height":600}}`)
-	_, out, code := captureOutErr(t, func() int { return runHMI([]string{"build", dir}) })
-	if code != 1 || !strings.Contains(out, "cannot check what the screens write") || !strings.Contains(out, "nosuch") {
-		t.Errorf("exit %d\n%s", code, out)
+	write("nautilus.yaml", "name: p\ntasks:\n  - program: main.st\n    scan: 100ms\ntags:\n  - { name: P101, type: PumpT, role: state }\n")
+	write("main.st", "TYPE PumpT : STRUCT Start : BOOL; END_STRUCT; END_TYPE\nPROGRAM main\nVAR x : REAL; END_VAR\nx := nosuch;\nEND_PROGRAM\n")
+	for tag, want := range map[string]int{"P101": 0, "P101.Start": 1} {
+		write("x.mimic.json", `{"canvas":{"width":800,"height":600},"equipment":[{"id":"B","component":"CommandButton","x":0,"y":0,"props":{"tag":"`+tag+`"}}]}`)
+		_, out, code := captureOutErr(t, func() int { return runHMI([]string{"build", dir}) })
+		said := strings.Contains(out, "cannot check P101.Start: ") && strings.Contains(out, "nosuch")
+		if code != want || said != (want == 1) {
+			t.Errorf("%s: exit %d, want %d\n%s", tag, code, want, out)
+		}
 	}
 }
