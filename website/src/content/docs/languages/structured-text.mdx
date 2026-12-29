@@ -227,7 +227,8 @@ declared `RETAIN` or not: in one that is not, those variables alone survive,
 however deeply the block is nested. An array of blocks keeps only what the
 block declares `VAR RETAIN`, matched by subscript, even when the array is
 declared `VAR RETAIN`. This does not yet reach a global instance: retain the
-instance itself to keep it.
+instance itself to keep it. It also does not reach an instance held in a
+`STRUCT` member.
 
 ```iecst
 PROGRAM Pumps

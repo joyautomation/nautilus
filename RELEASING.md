@@ -205,7 +205,8 @@ section says:
   declared `VAR RETAIN`. Before, they started from their initial values. A
   retain file written by an earlier naut loads as it is, and these variables
   start from their initial values once. A block that counted on starting
-  over should declare the variable `VAR`. Global instances are unchanged.
+  over should declare the variable `VAR`. Global instances, and instances held
+  in a `STRUCT` member, are unchanged.
   Going back to an older naut: a retain file written by this one has an array
   of blocks that is under `VAR RETAIN` (or inside a retained instance) saved
   by subscript, which the older one refuses and reports (`retainErrors` and a
