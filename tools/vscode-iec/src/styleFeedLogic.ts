@@ -9,6 +9,7 @@ export interface StyleFacts {
   plant: Record<string, string>;
   components: Record<string, unknown[]>;
   fonts: Record<string, string>;
+  check?: string[];
   problems?: string[];
 }
 
@@ -55,4 +56,17 @@ export function confined(root: string, style: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** What a style webview's message asks of the host: the style page's. */
+export function onStyleMessage(
+  msg: { type?: unknown; base?: unknown; text?: unknown; msg?: unknown } | undefined,
+  feed: { send(): void; edit(base: string, next: string): void; open(): void },
+  warn: (text: string) => void
+): void {
+  if (msg?.type === "styleReady") feed.send();
+  else if (msg?.type === "styleEdit" && typeof msg.base === "string" && typeof msg.text === "string") feed.edit(msg.base, msg.text);
+  else if (msg?.type === "openStyle") feed.open();
+  // an edit the webview refused to make
+  else if (msg?.type === "mimicError") warn("nautilus: " + String(msg.msg ?? ""));
 }

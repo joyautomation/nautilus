@@ -250,3 +250,19 @@ func TestHMIStyleFactsCheck(t *testing.T) {
 		t.Errorf("facts: %s", out)
 	}
 }
+
+// A warning the manifest switched off is not on the page either.
+func TestHMIStyleFactsCheckDisabled(t *testing.T) {
+	files := styleProject("global: { cornres: 4 }\n", nil)
+	files["nautilus.yaml"] += "check:\n  disable: [style/warning]\n"
+	dir := t.TempDir()
+	simTree(t, dir, files)
+	out, code := capture(t, func() int { return runHMI([]string{"style", "--json", dir}) })
+	var got styleFacts
+	if err := json.Unmarshal([]byte(out), &got); code != 0 || err != nil {
+		t.Fatalf("exit %d, %v\n%s", code, err, out)
+	}
+	if len(got.Check) != 0 {
+		t.Errorf("facts: %s", out)
+	}
+}

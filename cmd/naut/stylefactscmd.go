@@ -81,12 +81,20 @@ func readStyleFacts(proj *project.Project, dir string) styleFacts {
 			return facts
 		}
 	}
+	off := func(id string) bool { return checkDisables(dir, project.ManifestName, id) }
 	facts.Components = ps.own
 	errs, warns := hmistyle.Check(ps.style, ps.env)
-	for _, p := range append(errs, warns...) {
+	for _, p := range errs {
 		facts.Check = append(facts.Check, p.Msg)
 	}
-	facts.Problems = append(facts.Problems, ps.bad...)
+	for _, p := range warns {
+		if !off(styleRuleID(p.Rule)) {
+			facts.Check = append(facts.Check, p.Msg)
+		}
+	}
+	if !off("style/warning") {
+		facts.Problems = append(facts.Problems, ps.bad...)
+	}
 	for _, f := range ps.style.FontFiles() {
 		url, err := fontURL(dir, f)
 		if err != nil {

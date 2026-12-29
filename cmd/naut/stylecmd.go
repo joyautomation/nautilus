@@ -224,6 +224,17 @@ func fontURL(dir, f string) (string, error) {
 	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(raw), nil
 }
 
+// styleRuleID is the warning ID a style rule reports under.
+func styleRuleID(rule string) string {
+	switch rule {
+	case hmistyle.RuleContrast:
+		return "style/contrast"
+	case hmistyle.RuleAlike:
+		return "style/look-alike"
+	}
+	return "style/warning"
+}
+
 // checkStyle is naut check's pass over the style file and the option lists.
 func checkStyle(loc manifestLoc, dir string, proj *project.Project) (errs, warns int) {
 	ps, err := readStyle(proj, dir)
@@ -242,14 +253,7 @@ func checkStyle(loc manifestLoc, dir string, proj *project.Project) (errs, warns
 	}
 	for _, p := range ws {
 		warns++
-		switch m := proj.Style + ": " + p.Msg; p.Rule {
-		case hmistyle.RuleContrast:
-			dw(loc.file, "style/contrast", m)
-		case hmistyle.RuleAlike:
-			dw(loc.file, "style/look-alike", m)
-		default:
-			dw(loc.file, "style/warning", m)
-		}
+		dw(loc.file, styleRuleID(p.Rule), proj.Style+": "+p.Msg)
 	}
 	if proj.Style != "" {
 		say("%s: style: %s\n", loc.file, proj.Style)

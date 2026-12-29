@@ -6,6 +6,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { webviewOptions } from "./fbdPreview";
 import { feedStyle, manifestRoot } from "./styleFeed";
+import { onStyleMessage } from "./styleFeedLogic";
 import { userComponentScriptTag, type UserComponentManager } from "./userComponents";
 
 export const STYLE_PAGE_COMMAND = "nautilus.style.open";
@@ -63,15 +64,9 @@ export function registerStylePage(context: vscode.ExtensionContext, userComponen
       post({ type: "userComponentDiagnostics", diagnostics: userComponents.lastDiagnostics(), building: userComponents.isBuilding() });
     userComponents.registerPanel(panel);
     const subs = [
-      panel.webview.onDidReceiveMessage((msg: { type?: string; base?: unknown; text?: unknown }) => {
-        if (msg?.type === "styleReady") {
-          diagnostics();
-          feed.send();
-        } else if (msg?.type === "styleEdit" && typeof msg.base === "string" && typeof msg.text === "string") {
-          feed.edit(msg.base, msg.text);
-        } else if (msg?.type === "openStyle") {
-          feed.open();
-        }
+      panel.webview.onDidReceiveMessage((msg: { type?: string }) => {
+        if (msg?.type === "styleReady") diagnostics();
+        onStyleMessage(msg, feed, (text) => void vscode.window.showWarningMessage(text));
       }),
       userComponents.onDidChange(() => {
         panel.webview.html = html();

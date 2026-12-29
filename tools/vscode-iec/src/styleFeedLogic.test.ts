@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { NEEDS_NEWER, confined, mayReplace, readFacts } from "./styleFeedLogic";
+import { NEEDS_NEWER, confined, mayReplace, onStyleMessage, readFacts } from "./styleFeedLogic";
 
 test("facts are read from the command's output", () => {
   const got = readFacts(0, '{"style":"style.yaml","plant":{"p1":"Pump"},"components":{},"fonts":{}}\n', "");
@@ -38,4 +38,14 @@ test("a style file outside the project is refused", (t) => {
   fs.symlinkSync(tmp, path.join(root, "up"));
   fs.symlinkSync(path.join(tmp, "x.yaml"), path.join(root, "a\\b.yaml"));
   for (const bad of ["link.yaml", "dangling.yaml", "up/x.yaml", "up/new.yaml", "a\\b.yaml"]) assert.equal(confined(root, bad), false, bad);
+});
+
+test("the page's messages reach the feed, and a refused edit is said", () => {
+  const got: unknown[] = [];
+  const feed = { send: () => got.push("send"), edit: (b: string, n: string) => got.push([b, n]), open: () => got.push("open") };
+  const warn = (t: string) => got.push(t);
+  for (const m of [{ type: "styleReady" }, { type: "styleEdit", base: "a", text: "b" }, { type: "openStyle" }, { type: "mimicError", msg: "fix the file" }]) {
+    onStyleMessage(m, feed, warn);
+  }
+  assert.deepEqual(got, ["send", ["a", "b"], "open", "nautilus: fix the file"]);
 });
