@@ -30,7 +30,7 @@ modbus/
   driver.go     io.Driver + io.BatchReader + io.QualityReporter; one goroutine per source
   status.go     Status → server.DriverStatus (one device row per source; VolatileExtra)
   codegen/      `naut modbus import` → modbus_manifest.yaml + tags/modbus.yaml
-  slave/        in-repo Modbus TCP server (tests; `naut modbus serve` bench)
+  slave/        in-repo Modbus server, TCP and RTU (tests; `naut modbus serve` bench)
 ```
 
 ```go
@@ -316,7 +316,7 @@ health") becomes **all drivers healthy**. ≈1 day; unblocks any second bus.
 |---|---|
 | `import --map devices.yaml [--out dir] [--tags-out tags/modbus.yaml] [--writable globs] [--plan]` | offline: a **device map** (register maps + scaling, one entry per device *type*; instances with host/unit-id) → `modbus_manifest.yaml` + `tags/modbus.yaml` (+ `modbus_types.st` for struct bindings). Byte-identical on re-run. `--plan` prints the block-read plan |
 | `browse --host \| --serial [--baud --parity --stopbits] --unit --table --from --count [--format]` | live poke: read a range, print raw + decoded in every format — the commissioning tool most stacks never ship |
-| `serve --manifest modbus_manifest.yaml [--listen :5020] [--source id] [--values tags.json] [--ramp]` | the in-repo slave: serves every source in a manifest as a Modbus TCP server (multi-unit-id on one port, or one port per source); values from a JSON file or built-in ramps — hardware-in-the-loop without hardware |
+| `serve --manifest modbus_manifest.yaml [--listen :5020 \| --serial --baud --parity --stopbits] [--source id] [--values tags.json] [--ramp]` | the in-repo slave: serves every source in a manifest as a Modbus TCP server (multi-unit-id on one port, or one port per source) or, with `--serial`, as RTU devices on a serial line; values from a JSON file or built-in ramps — hardware-in-the-loop without hardware |
 | `tags` | regenerate the tag file only (mirrors `eip tags`) |
 
 The device map is ordinary content when written for generic devices (a
@@ -393,8 +393,9 @@ to an I/O list (io-list.md §12).
    port, on go.bug.st/serial) over the RTU transport (`rtu.go`: framing, and a
    line held after a timeout, since RTU has no transaction id). Refused under
    `redundancy:` (no serial fence). `browse --serial` reads a port, and CI runs
-   the driver and its client against pymodbus on a pty pair. Open: a serial server
-   (`serve` on a port), real RS-485 hardware.
+   the driver and its client against pymodbus on a pty pair. `serve --serial` is the
+   bench slave on a line, checked against a pymodbus master. Open: real RS-485
+   hardware, and the runtime as a slave (TCP and RTU together).
 9. **Open: does `tag-classes:` glob on the nautilus name or the device
    address?** `eip` globs on the nautilus name; keep that.
 10. **Open: block-typed bindings in the generator** — structs by default, or

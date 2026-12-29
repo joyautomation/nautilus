@@ -1392,6 +1392,23 @@ jobs:
             | tee ev/modbus/modbus-rtu-foreign.json | go run ./tools/evidence cat
           passed=$(grep -cE '"Action":"pass".*"Test":"TestForeignSerial(Driver|Client)"' ev/modbus/modbus-rtu-foreign.json || true)
           [ "$passed" -eq 2 ] || { echo "::error::$passed of 2 serial foreign tests ran"; exit 1; }
+      # The other end of the bus: pymodbus is the master and `naut modbus
+      # serve --serial` the devices, so our slave's framing meets somebody
+      # else's. The script fails on the first wrong or missing answer.
+      - name: Modbus RTU — a foreign master against naut modbus serve
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          a="$RUNNER_TEMP/ttyRTU-c" b="$RUNNER_TEMP/ttyRTU-d"
+          socat pty,raw,echo=0,link="$a" pty,raw,echo=0,link="$b" > socat-serve.log 2>&1 &
+          for i in $(seq 1 50); do [ -e "$a" ] && [ -e "$b" ] && break; sleep 0.2; done
+          go build -o "$RUNNER_TEMP/naut-serve" ./cmd/naut
+          "$RUNNER_TEMP/naut-serve" modbus serve --manifest modbus/testdata/serve/manifest.yaml \
+            --values modbus/testdata/serve/values.json --serial "$b" --parity none > serve-serial.log 2>&1 &
+          for i in $(seq 1 50); do grep -q 'listening on' serve-serial.log && break; sleep 0.2; done
+          grep -q 'listening on' serve-serial.log \
+            || { echo '::error::naut modbus serve did not start'; cat socat-serve.log serve-serial.log; exit 1; }
+          "$RUNNER_TEMP/v-modbus/bin/python" modbus/testdata/serve/pymodbus_master.py "$a"
       # OPC UA: every other OPC UA test speaks gopcua to gopcua, the same
       # codec on both ends. asyncua is the foreign implementation doing what a
       # SCADA gateway does against the server. Pinned exactly; bump with

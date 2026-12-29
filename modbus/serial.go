@@ -121,6 +121,27 @@ func openSerial(_ context.Context, l lineSettings) (serialLine, error) {
 	return &portLine{port: p}, nil
 }
 
+// Port is an open serial line: what OpenPort returns.
+type Port interface {
+	io.ReadWriteCloser
+	SetReadDeadline(time.Time) error
+}
+
+// OpenPort opens the serial port a source names, with the manifest's defaults
+// for the line settings left zero, for the device's end of the bus (`naut
+// modbus serve --serial`). gap is the silence the line wants between frames.
+func OpenPort(ctx context.Context, s Source) (port Port, gap time.Duration, err error) {
+	if errs := s.serialErrors(); len(errs) > 0 {
+		return nil, 0, errors.Join(errs...)
+	}
+	l := s.line()
+	ln, err := openSerial(ctx, l)
+	if err != nil {
+		return nil, 0, err
+	}
+	return ln, l.gap, nil
+}
+
 // portPoll is the longest one library read blocks, so a read deadline moved
 // while a Read is blocked (a cancel) is seen.
 const portPoll = 10 * time.Millisecond

@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/nautilus/internal/fence"
+	"github.com/joyautomation/nautilus/modbus/internal/crc"
 )
 
 // serialLine is an open serial port as the RTU transport needs it.
@@ -48,22 +49,8 @@ const rtuGap = 1750 * time.Microsecond
 // rtuMaxADU is the largest RTU frame: address, 253 bytes of PDU, CRC.
 const rtuMaxADU = 256
 
-// crc16 is the Modbus CRC (polynomial 0xA001 reflected, initial 0xFFFF). It
-// goes on the wire low byte first.
-func crc16(b []byte) uint16 {
-	crc := uint16(0xFFFF)
-	for _, c := range b {
-		crc ^= uint16(c)
-		for range 8 {
-			if crc&1 != 0 {
-				crc = crc>>1 ^ 0xA001
-			} else {
-				crc >>= 1
-			}
-		}
-	}
-	return crc
-}
+// crc16 is the Modbus CRC. It goes on the wire low byte first.
+func crc16(b []byte) uint16 { return crc.Sum(b) }
 
 // appendRTUFrame renders one RTU ADU: address, function code, PDU data, CRC.
 func appendRTUFrame(dst []byte, unit uint8, fc byte, pdu []byte) []byte {
