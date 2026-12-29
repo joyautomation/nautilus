@@ -84,7 +84,10 @@ func (s *scaffold) settle() {
 	if s.Dir == "" {
 		s.Dir = s.Name
 	}
-	s.Name = filepath.Base(s.Dir)
+	if s.Dir != "" {
+		s.Dir = filepath.Clean(s.Dir)
+		s.Name = filepath.Base(s.Dir)
+	}
 	switch s.Template {
 	case tmplDemo:
 		s.Language = "fbd" // control is FBD; sim is ST, interlocks are LD
@@ -371,7 +374,7 @@ func prompt(sc *scaffold) error {
 	return nil
 }
 
-// write renders the template tree into ./<name>.
+// write renders the template tree into the scaffold's Dir.
 func write(sc *scaffold) error {
 	sc.settle() // zero-value scaffolds (tests) get the defaults
 	if _, err := os.Stat(sc.Dir); err == nil {
