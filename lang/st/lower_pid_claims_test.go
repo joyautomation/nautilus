@@ -388,7 +388,7 @@ func TestPIDBoundDTOverridesClock(t *testing.T) {
 	r.expect(4, "iTermOut", 10*0.5*3) // three integrating scans of 0.5 s
 }
 
-// FN-161: the block's first call starts CV at CV_MAN although AUTO is
+// FN-162: the block's first call starts CV at CV_MAN although AUTO is
 // already TRUE (#1709), as one scan in MANUAL first does, and integrates
 // from the next call.
 func TestPIDFirstCallInAutoStartsAtCVMan(t *testing.T) {

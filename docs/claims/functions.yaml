@@ -1712,7 +1712,7 @@ claims:
       scan (back-solved every scan, not once on entering MANUAL), and the
       switch to AUTO continues from the last CV_MAN.
 
-  - id: FN-161
+  - id: FN-162
     claim: >-
       The first call after a start works like a switch from manual to
       automatic even with AUTO already TRUE: CV starts at CV_MAN and the loop
