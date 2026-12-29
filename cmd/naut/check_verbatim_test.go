@@ -109,14 +109,18 @@ END_FUNCTION_BLOCK
 // references, through stproject.AnalysisOverlay); the Logix writer's
 // lowering that finds the tags a program names; and the importer asking
 // whether a rung would pass check beside the project's blocks, which keeps
-// only the error (storage.go, compiles). Anything new is a
+// only the error (storage.go, compiles); and `naut compose` on a Logix
+// target asking whether the rest of a library compiles, which keeps only
+// the error too (stproject.ComposeLibraries). Anything new is a
 // reviewed change to this list.
 func TestVerbatimAnalysisStaysInCheck(t *testing.T) {
 	allowed := map[string][]string{
 		"AnalysisSource": {"lang/ld/verbatim.go", "cmd/naut/check.go", "cmd/naut/check_analysisfs.go",
 			"internal/stproject/analysis.go", "internal/lsp/analysis.go", "internal/lsp/references.go", "logix/importer/storage.go"},
 		"AnalysisOverlay": {"internal/stproject/analysis.go", "cmd/naut/check_analysisfs.go", "internal/lsp/server.go"},
-		"AllowVerbatim":   {"lang/ld/ld.go", "cmd/naut/check.go", "logix/writer/uses.go"},
+		"AllowVerbatim":   {"lang/ld/ld.go", "cmd/naut/check.go", "logix/writer/uses.go", "internal/stproject/stproject.go"},
+		// compose's lenient library set: never the project's load.
+		"ComposeLibraries": {"internal/stproject/stproject.go", "internal/composecmd/composecmd.go"},
 		// check's own wrappers, in the package naut run and naut test
 		// live in too.
 		"analysisFS":      {"cmd/naut/check_analysisfs.go", "cmd/naut/check.go"},

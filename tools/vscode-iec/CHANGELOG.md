@@ -30,6 +30,10 @@ finds the two sides agree again (then the same values set later show again). It 
 
 ### Fixed
 
+- A Logix project with a block that keeps a rung as Logix text (`@logix verbatim`, from an import
+  that could not carry it) can be pushed, downloaded and compared from the editor again. It failed
+  with "nautilus cannot run it, or write it for any target but Logix" though the target was Logix.
+  Needs a naut newer than 0.24.1.
 - A click on the sync status while it is being refreshed does what the item says (for one reading
   "changed outside, not pulled", it pulls rather than opening the diff).
 - The FBD viewer no longer opens with the end of a diagram cut off: it waits for every block's size

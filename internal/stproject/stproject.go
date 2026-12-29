@@ -29,6 +29,7 @@
 package stproject
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -257,6 +258,59 @@ type Library struct {
 // override maps a project-relative slash path to in-editor content; nil
 // reads fsys only.
 func Libraries(fsys fs.FS, override map[string]string) ([]Library, error) {
+	return libraries(fsys, override, LibraryST)
+}
+
+// ComposeLibraries is Libraries for `naut compose` alone. On a project whose
+// deploy target is Logix, a ladder library that keeps a rung as Logix text
+// (@logix verbatim) joins as its ladder text, as written, instead of being
+// refused: the Logix writer sends that rung back unchanged, so the project
+// composes. A nautilus controller refuses the composed source, naming the
+// rung (runtime.Compile finds the ladder text), so what this returns is
+// never run. The library's other errors are still errors, and with any
+// other target, or none, it is Libraries.
+func ComposeLibraries(fsys fs.FS, override map[string]string) ([]Library, error) {
+	if !logixTarget(fsys) {
+		return Libraries(fsys, override)
+	}
+	return libraries(fsys, override, func(name, src string, libs ...string) (string, error) {
+		stSrc, err := LibraryST(name, src, libs...)
+		var kept *ld.VerbatimError
+		if !errors.As(err, &kept) || kept.Vendor != "logix" {
+			return stSrc, err
+		}
+		// The kept rung hid whatever comes after it: compile the rest for its
+		// error only. The ST it gives has a hole where the rung is and goes
+		// nowhere.
+		fbdSrc, _, err := ld.TranspileWithOptions(src, ld.TranspileOptions{AllowVerbatim: true}, libs...)
+		if err == nil {
+			_, err = fbd.TranspileLadder(fbdSrc)
+		}
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", name, err)
+		}
+		return src, nil
+	})
+}
+
+// logixTarget reports whether the project's manifest declares a Logix deploy
+// target (target: logix:), as `naut check` reads it.
+func logixTarget(fsys fs.FS) bool {
+	raw, err := fs.ReadFile(fsys, "nautilus.yaml")
+	if err != nil {
+		return false
+	}
+	var m struct {
+		Target struct {
+			Logix *struct{} `yaml:"logix"`
+		} `yaml:"target"`
+	}
+	return yaml.Unmarshal(raw, &m) == nil && m.Target.Logix != nil
+}
+
+// libraries is Libraries with the way a graphical library becomes prelude
+// text.
+func libraries(fsys fs.FS, override map[string]string, graphical func(name, src string, libs ...string) (string, error)) ([]Library, error) {
 	stNames, gNames, err := LibraryPaths(fsys)
 	if err != nil {
 		return nil, err
@@ -316,7 +370,7 @@ func Libraries(fsys fs.FS, override map[string]string) ([]Library, error) {
 		libs = append(libs, Library{l.name, l.src})
 	}
 	for _, l := range gLibs {
-		stSrc, err := LibraryST(l.name, l.src, sources...)
+		stSrc, err := graphical(l.name, l.src, sources...)
 		if err != nil {
 			return nil, err
 		}
