@@ -347,7 +347,9 @@ export function layout(model: FbdModel): {
       ...placed.filter((n) => (relative || !pinned.has(n.id)) && !n.ghost).map((n) => n.x + n.w + 14)
     );
     for (const f of frames) f.w = right - f.x;
-    holdWires(frames, placed, edges, laneIdx, (n) => relative || !pinned.has(n.id));
+    // Pinned positions count from their network in a relative layout and from
+    // the diagram otherwise: then no network can move without leaving them.
+    holdWires(frames, placed, edges, laneIdx, (n) => relative || !pinned.has(n.id), relative || !pinned.size);
   }
   return { placed, edges, laneIdx, frames };
 }
@@ -355,18 +357,23 @@ export function layout(model: FbdModel): {
 /** Grow the frames until they hold their backward wires too, which run past
  * the blocks they join (wireRoute.ts). A frame that grows downward moves the
  * networks below it. held says which nodes a frame holds: those move with
- * it, and only their wires size it (a pinned node can sit anywhere). */
+ * it, and only their wires size it (a pinned node can sit anywhere). Unless
+ * movable, no network moves: a frame grows only into the gap under it (the
+ * last one has nothing under it). */
 function holdWires(
   frames: NetFrame[],
   placed: Placed[],
   edges: FbdEdge[],
   laneIdx: Map<FbdEdge, number>,
-  held: (n: Placed) => boolean
+  held: (n: Placed) => boolean,
+  movable: boolean
 ): void {
   let shift = 0;
   let left = frames[0].x;
   let right = frames[0].x + frames[0].w;
   for (const f of frames) {
+    const fixed = !movable && f !== frames[frames.length - 1];
+    const tallest = fixed ? f.h + NET_GAP - 4 : Infinity;
     f.y += shift;
     f.top += shift;
     const members = placed.filter((n) => (n.net ?? 1) === f.number);
@@ -387,10 +394,10 @@ function holdWires(
       );
       left = Math.min(left, route.ix - WIRE_PAD);
       right = Math.max(right, route.ox + WIRE_PAD);
-      const grow = route.ly + WIRE_PAD - (f.y + f.h);
+      const grow = Math.min(route.ly + WIRE_PAD - f.y, tallest) - f.h;
       if (grow > 0) {
         f.h += grow;
-        shift += grow;
+        if (!fixed) shift += grow;
       }
     }
   }

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyNetworks, layout, pinOffset, storedLayout, type FbdModel } from './layout.ts';
 import { backwardRoute } from './wireRoute.ts';
+import { fbdDiagram } from './export/fbdExport.ts';
 import { mergeDiff } from './diff.ts';
 
 // A relative layout (`(* @layout relative`): each network keeps its own
@@ -120,3 +121,42 @@ for (const relative of [true, false]) {
 		assert.equal(f2.x, f1.x);
 	});
 }
+
+// An absolute layout's pinned positions count from the diagram: a frame that
+// grows must not move the networks, or their blocks, under it.
+test('a grown frame moves nothing in a layout with pinned nodes', () => {
+	const nodes: FbdModel['nodes'] = [
+		{ id: 'b:A', kind: 'block', label: 'AND', layer: 0, net: 1, inputs: ['IN1', 'IN2'], outputs: ['OUT'] },
+		{ id: 'c:B', kind: 'coil', label: 'B', layer: 1, net: 1 },
+		{ id: 'v:C', kind: 'input', label: 'C', layer: 0, net: 2, x: 24, y: 234 },
+		{ id: 'c:D', kind: 'coil', label: 'D', layer: 1, net: 2 },
+	];
+	const wires = [{ from: 'b:A', fromPin: 'OUT', to: 'c:B' }, { from: 'v:C', to: 'c:D' }];
+	const m = (back: boolean): FbdModel => ({
+		name: 'P',
+		networks: [{ number: 1 }, { number: 2 }],
+		nodes,
+		edges: back ? [...wires, { from: 'c:B', to: 'b:A', toPin: 'IN2', feedback: true }] : wires,
+	});
+	const without = layout(m(false));
+	const held = layout(m(true));
+	assert.equal(held.frames[1].y, without.frames[1].y);
+	assert.ok(held.frames[0].y + held.frames[0].h < held.frames[1].y, 'frame 1 reaches into network 2');
+});
+
+test('an exported diagram keeps a frame that reaches left of it on the page', () => {
+	const back = (toPin: string) => ({ from: 'c:B', to: 'b:A', toPin, feedback: true, negated: true });
+	const d = fbdDiagram({
+		name: 'P',
+		networks: [{ number: 1 }],
+		nodes: [
+			{ id: 'b:A', kind: 'block', label: 'AND', layer: 0, net: 1, inputs: ['I1', 'I2', 'I3', 'I4'], outputs: ['OUT'] },
+			{ id: 'c:B', kind: 'coil', label: 'B', layer: 1, net: 1 },
+		],
+		edges: [{ from: 'b:A', fromPin: 'OUT', to: 'c:B' }, back('I1'), back('I2'), back('I3'), back('I4')],
+	});
+	for (const p of d.items) {
+		if (p.t === 'rect') assert.ok(p.x >= 0, `a rect starts at ${p.x}`);
+		if (p.t === 'path') for (const s of p.d) if (s[0] === 'L') assert.ok(s[1] >= 0, `a wire reaches ${s[1]}`);
+	}
+});

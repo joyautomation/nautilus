@@ -26,6 +26,12 @@ export function fbdDiagram(model: FbdModel, live?: LiveSnapshot): Diagram {
 	const pen = new Pen();
 	const spans: Block[] = [];
 
+	// A frame holding a feedback wire can start left of the diagram: move
+	// the drawing right so the page does not clip it.
+	const dx = Math.max(0, ...frames.map((f) => -f.x));
+	for (const f of frames) f.x += dx;
+	for (const n of all) n.x += dx;
+
 	for (const f of frames) {
 		pen.rect(f.x, f.y, f.w, f.h, { rx: 4, s: { color: FAINT, width: 0.8 } });
 		pen.rect(f.x, f.y, f.w, NET_HEAD_H, { rx: 4, fill: SHADE });
