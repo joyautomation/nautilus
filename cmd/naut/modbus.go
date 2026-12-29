@@ -36,14 +36,14 @@ import (
 	"github.com/joyautomation/nautilus/virtdev"
 )
 
-const modbusUsage = `naut modbus — Modbus TCP tools
+const modbusUsage = `naut modbus — Modbus TCP and RTU tools
 
 Usage:
   naut modbus import --map devices.yaml [flags]
         Offline: generate modbus_manifest.yaml + tags/modbus.yaml from a
         committed device map (device types + instances; the schema is
         documented in modbus/codegen). Byte-identical on re-run.
-  naut modbus browse --host <ip> [flags]
+  naut modbus browse --host <ip> | --serial <port> [flags]
         Live: read a register range from one device and print every address
         raw and decoded in every format — the commissioning poke.
   naut modbus serve --manifest modbus_manifest.yaml [flags]
@@ -65,9 +65,14 @@ Import flags:
   --plan       Print the block-read plan the driver would poll with
 
 Browse flags:
-  --host       Device IP or hostname (required)
+  --host       Device IP or hostname (this or --serial)
   --port       TCP port (default 502)
-  --unit       Unit id (default 1)
+  --unit       Unit id (default 1; 1..247 on a serial line)
+  --serial     Serial port of a Modbus RTU device (/dev/ttyUSB0, COM3),
+               instead of --host and --port
+  --baud       Serial baud rate (default 19200)
+  --parity     Serial parity: even (default) | odd | none
+  --stopbits   Serial stop bits: 1 | 2 (default 1, 2 with no parity)
   --table      holding | input | coil | discrete (default holding)
   --from       First 0-based PDU address (default 0; 40001 is holding 0)
   --count      Addresses to read (default 10)
@@ -272,6 +277,10 @@ func runModbusBrowse(args []string) int {
 	fs := flag.NewFlagSet("modbus browse", flag.ContinueOnError)
 	host := fs.String("host", "", "device IP or hostname")
 	port := fs.Int("port", 502, "TCP port")
+	serialPort := fs.String("serial", "", "serial port of a Modbus RTU device, instead of --host")
+	baud := fs.Int("baud", 0, "serial baud rate (default 19200)")
+	parity := fs.String("parity", "", "serial parity: even (default) | odd | none")
+	stopBits := fs.Int("stopbits", 0, "serial stop bits: 1 | 2 (default 1, 2 with no parity)")
 	unit := fs.Int("unit", 1, "unit id")
 	table := fs.String("table", "holding", "holding | input | coil | discrete")
 	from := fs.Int("from", 0, "first 0-based PDU address")
@@ -283,8 +292,20 @@ func runModbusBrowse(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if *host == "" {
-		fmt.Fprintln(os.Stderr, "naut modbus browse: --host is required")
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	switch {
+	case *host == "" && *serialPort == "":
+		fmt.Fprintln(os.Stderr, "naut modbus browse: --host or --serial is required")
+		return 2
+	case *serialPort != "" && (set["host"] || set["port"]):
+		fmt.Fprintln(os.Stderr, "naut modbus browse: --serial is instead of --host and --port, not beside them")
+		return 2
+	case *serialPort == "" && (set["baud"] || set["parity"] || set["stopbits"]):
+		fmt.Fprintln(os.Stderr, "naut modbus browse: --baud, --parity and --stopbits are a serial line's: set --serial, or remove them")
+		return 2
+	case *serialPort != "" && (*unit < 1 || *unit > 247):
+		fmt.Fprintln(os.Stderr, "naut modbus browse: --unit on a serial line must be 1..247 (0 is broadcast, 248..255 are reserved)")
 		return 2
 	}
 	switch *table {
@@ -310,16 +331,26 @@ func runModbusBrowse(args []string) int {
 		}
 	}
 
-	addr, err := browseAddr(*host, *port)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "naut modbus browse:", err)
-		return 2
-	}
 	ctx := context.Background()
-	cl, err := modbus.Dial(ctx, addr, *timeout)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "naut modbus browse: cannot connect to %s: %v\n", addr, err)
-		return 1
+	var cl *modbus.Client
+	if *serialPort != "" {
+		var err error
+		cl, err = modbus.DialSerial(ctx, modbus.Source{ID: *serialPort, Serial: *serialPort,
+			Baud: *baud, Parity: *parity, StopBits: *stopBits, UnitID: uint8(*unit)}, *timeout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "naut modbus browse:", err)
+			return 1
+		}
+	} else {
+		addr, err := browseAddr(*host, *port)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "naut modbus browse:", err)
+			return 2
+		}
+		if cl, err = modbus.Dial(ctx, addr, *timeout); err != nil {
+			fmt.Fprintf(os.Stderr, "naut modbus browse: cannot connect to %s: %v\n", addr, err)
+			return 1
+		}
 	}
 	defer cl.Close()
 
@@ -327,7 +358,7 @@ func runModbusBrowse(args []string) int {
 	if *table == modbus.TableCoil || *table == modbus.TableDiscrete {
 		bits, err := readAllBits(ctx, cl, u, *table, uint16(*from), *count)
 		if err != nil {
-			return browseError(err, u, *timeout)
+			return browseError(err, u, *timeout, *serialPort != "")
 		}
 		for i, v := range bits {
 			fmt.Printf("%-6d %t\n", *from+i, v)
@@ -337,7 +368,7 @@ func runModbusBrowse(args []string) int {
 
 	regs, err := readAllRegisters(ctx, cl, u, *table, uint16(*from), *count)
 	if err != nil {
-		return browseError(err, u, *timeout)
+		return browseError(err, u, *timeout, *serialPort != "")
 	}
 	printRegisters(os.Stdout, *from, regs, f, *wordOrder, *byteOrder)
 	return 0
@@ -438,7 +469,7 @@ func hexWords(regs []uint16) string {
 
 // browseError renders a live-read failure the way a commissioning tech
 // needs it: what the device SAID, not just what Go saw.
-func browseError(err error, unit uint8, timeout time.Duration) int {
+func browseError(err error, unit uint8, timeout time.Duration, serial bool) int {
 	var exc modbus.ExceptionError
 	var nerr net.Error
 	switch {
@@ -446,6 +477,10 @@ func browseError(err error, unit uint8, timeout time.Duration) int {
 		fmt.Fprintf(os.Stderr, "naut modbus browse: %v\n"+
 			"  the device answered and refused this request — wrong table, an\n"+
 			"  unimplemented address in the range, or the wrong unit id.\n", err)
+	case errors.As(err, &nerr) && nerr.Timeout() && serial:
+		fmt.Fprintf(os.Stderr, "naut modbus browse: no answer from unit %d within %s —\n"+
+			"  wrong unit id, --baud or --parity unlike the device's, or the\n"+
+			"  A/B wires swapped?\n", unit, timeout)
 	case errors.As(err, &nerr) && nerr.Timeout():
 		fmt.Fprintf(os.Stderr, "naut modbus browse: no answer from unit %d within %s —\n"+
 			"  wrong unit id, or a gateway drop with no device behind it?\n", unit, timeout)

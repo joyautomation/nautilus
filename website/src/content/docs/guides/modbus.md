@@ -1,6 +1,6 @@
 ---
-title: Modbus TCP
-description: Poll field devices over Modbus TCP from a committed device map — block reads, per-source word order, per-tag quality, keep-alive rewrites, and a bench slave that needs no hardware.
+title: Modbus TCP and RTU
+description: Poll field devices over Modbus TCP or serial RTU from a committed device map — block reads, per-source word order, per-tag quality, keep-alive rewrites, and a bench slave that needs no hardware.
 ---
 
 A `driver: {type: modbus}` section puts a manifest project on the oldest
@@ -229,6 +229,9 @@ are always 8. The same source in a wiring or an I/O list takes `serial`,
   takeover.
 - A live I/O apply does not probe a serial device, since the running driver
   holds the port, and changing `serial:` or a line setting needs a restart.
+
+To try a device or find its line settings, use [`naut modbus browse
+--serial`](#bench-without-a-device-serve-and-browse).
 
 Tests run on virtual serial ports, which carry no baud rate, parity or bus
 direction: run a new adapter and device on a bench before the field.
@@ -585,7 +588,13 @@ the bench) and see every address raw and decoded:
 ```sh
 naut modbus browse --host 127.0.0.1 --port 5020 --unit 5 --from 0 --count 8
 naut modbus browse --host 192.168.10.51 --unit 4 --word-order little --format float32 --count 8
+naut modbus browse --serial /dev/ttyUSB0 --baud 9600 --parity none --unit 1 --count 8
 ```
+
+On a serial port, `--serial` takes the place of `--host` and `--port`, and
+`--baud`, `--parity` and `--stopbits` have the source keys' defaults. Stop
+`naut run` first if it polls that port: a line has one master. `serve` is TCP
+only.
 
 Without `--format` it prints every format side by side, which is how you
 find a device's real word order in one shot. Other flags: `--table`
@@ -719,12 +728,15 @@ that a foreign encoder agrees with ours, that each writable format round
 trips, that the refused range marks its block bad while siblings stay Good,
 and that a slow response drives the reconnect path with values held.
 
+The serial side gets the same: CI puts the pymodbus server on one end of a
+virtual serial pair and runs the driver and `browse --serial` on the other,
+so our RTU framing and CRC meet a foreign implementation.
+
 ## Not supported
 
 - **Modbus ASCII, and RTU framing over TCP.** A device that speaks either
   reaches nautilus through a gateway that speaks Modbus TCP.
-- **A serial Modbus server, and `browse` on a serial port.** `naut modbus
-  serve` and `browse` speak TCP.
+- **A serial Modbus server.** `naut modbus serve` speaks TCP.
 - **BCD, `int64`, and string formats.** The set is `int16`, `uint16`,
   `int32`, `uint32`, `float32`, `float64`, `bool`, `bit:N`.
 - **One-based addressing.** There is no `--one-based` or `base: 40001`

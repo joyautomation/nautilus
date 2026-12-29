@@ -5,9 +5,16 @@ driver's decoder, block planner, write coalescing and exception handling are
 checked against somebody else's encoder rather than our own slave.
 
     python3 pymodbus_sim.py [--host 127.0.0.1] [--port 5020] [--latency-ms N]
+    python3 pymodbus_sim.py --serial /tmp/ttySIM
 
-Prints one line, "listening on HOST:PORT", once it accepts connections.
-Requires pymodbus 3.15.x (SimData/SimDevice API — see the pin in ci.yml).
+With --serial it is a Modbus RTU server (19200 baud) for all four units on that
+port, usually one end of a socat pty pair. It asks for no parity: Linux refuses
+pyserial a parity bit on a pty, which carries none anyway.
+
+Prints one line, "listening on HOST:PORT" or "listening on PORT", once it
+accepts connections.
+Requires pymodbus 3.15.x (SimData/SimDevice API — see the pin in ci.yml);
+--serial also needs pyserial (pip install 'pymodbus[serial]').
 
 REGISTER MAP — foreign_test.go asserts this table byte for byte; change both.
 Four unit ids, identical maps, differing only in how multi-register values and
@@ -50,7 +57,7 @@ import argparse
 import asyncio
 import struct
 
-from pymodbus.server import ModbusTcpServer
+from pymodbus.server import ModbusSerialServer, ModbusTcpServer
 from pymodbus.simulator import DataType, SimData, SimDevice
 
 # (struct format, engineering value) per register-table cell, in address order.
@@ -105,6 +112,7 @@ async def main():
     ap.add_argument("--port", type=int, default=5020)
     ap.add_argument("--latency-ms", type=int, default=0,
                     help="delay every request by this much (drives the driver's timeout path)")
+    ap.add_argument("--serial", help="serve Modbus RTU on this serial port instead of TCP")
     args = ap.parse_args()
 
     action = None
@@ -116,9 +124,15 @@ async def main():
             return None
 
     devices = [device(u, wl, bl, action) for u, (wl, bl) in UNITS.items()]
-    server = ModbusTcpServer(devices, address=(args.host, args.port))
+    if args.serial:
+        where = args.serial
+        server = ModbusSerialServer(devices, port=args.serial, baudrate=19200, parity="N",
+                                    stopbits=1, allow_multiple_devices=True)
+    else:
+        where = f"{args.host}:{args.port}"
+        server = ModbusTcpServer(devices, address=(args.host, args.port))
     await server.serve_forever(background=True)
-    print(f"listening on {args.host}:{args.port}", flush=True)
+    print(f"listening on {where}", flush=True)
     await server.serving
 
 

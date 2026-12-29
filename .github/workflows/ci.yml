@@ -1347,7 +1347,7 @@ jobs:
       - name: Modbus — install pymodbus
         run: |
           python -m venv "$RUNNER_TEMP/v-modbus"
-          "$RUNNER_TEMP/v-modbus/bin/pip" install 'pymodbus==3.15.0'
+          "$RUNNER_TEMP/v-modbus/bin/pip" install 'pymodbus[serial]==3.15.0'
       # Two sims from one script: the seeded map on 5020, and the same map
       # answering every request 1s late on 5021 for the timeout case. Wait
       # for each one's "listening on" line rather than sleeping.
@@ -1371,6 +1371,27 @@ jobs:
           mkdir -p ev/modbus
           NAUTILUS_MODBUS_SIM=127.0.0.1:5020 NAUTILUS_MODBUS_SIM_SLOW=127.0.0.1:5021 \
             go test -json ./modbus/ -run TestForeign -v -timeout 120s | tee ev/modbus/modbus-foreign.json | go run ./tools/evidence cat
+      # Modbus RTU: the same pymodbus map on one end of a pty pair, so our
+      # framing and CRC meet somebody else's. NAUTILUS_MODBUS_SIM_SERIAL is
+      # our end; a run that skipped there is a failure.
+      - name: Modbus RTU — foreign-stack tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          command -v socat >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q socat; }
+          a="$RUNNER_TEMP/ttyRTU-a" b="$RUNNER_TEMP/ttyRTU-b"
+          socat pty,raw,echo=0,link="$a" pty,raw,echo=0,link="$b" > socat.log 2>&1 &
+          for i in $(seq 1 50); do [ -e "$a" ] && [ -e "$b" ] && break; sleep 0.2; done
+          "$RUNNER_TEMP/v-modbus/bin/python" modbus/testdata/sim/pymodbus_sim.py --serial "$b" > sim-serial.log 2>&1 &
+          for i in $(seq 1 50); do grep -q 'listening on' sim-serial.log && break; sleep 0.2; done
+          grep -q 'listening on' sim-serial.log \
+            || { echo '::error::serial simulator did not start'; cat socat.log sim-serial.log; exit 1; }
+          mkdir -p ev/modbus
+          NAUTILUS_MODBUS_SIM_SERIAL="$a" \
+            go test -json ./modbus/ ./cmd/naut/ -run '^TestForeign(Serial|ModbusBrowseSerial)' -v -timeout 300s \
+            | tee ev/modbus/modbus-rtu-foreign.json | go run ./tools/evidence cat
+          passed=$(grep -cE '"Action":"pass".*"Test":"TestForeign(SerialDriver|SerialClient|ModbusBrowseSerial)"' ev/modbus/modbus-rtu-foreign.json || true)
+          [ "$passed" -eq 3 ] || { echo "::error::$passed of 3 serial foreign tests ran"; exit 1; }
       # OPC UA: every other OPC UA test speaks gopcua to gopcua, the same
       # codec on both ends. asyncua is the foreign implementation doing what a
       # SCADA gateway does against the server. Pinned exactly; bump with
