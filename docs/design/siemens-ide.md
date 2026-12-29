@@ -2960,7 +2960,13 @@ gives.
 5. the tiad C# source;
 6. the serve facade.
 
-The SimaticML reader waits for real S2a exports to use as fixtures.
+**Built:** the SCL reader, `siemens/scl` (slice 2 of the pull from the CPU).
+It reads a block's SimaticML export, or the writer's SCL source, into
+declarations and statements, and `Diff` says whether two blocks are the same.
+What it does not know is an error that names the block and the line, never
+left out. Its fixtures are TIA V21's own exports of every writer golden
+(`siemens/scl/testdata/README.md`). Nothing uses it yet: `naut siemens pull`
+will.
 
 ## 8. Decisions (2026-11-17)
 
