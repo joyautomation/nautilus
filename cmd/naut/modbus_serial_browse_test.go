@@ -44,4 +44,11 @@ func TestForeignModbusBrowseSerial(t *testing.T) {
 	if code != 0 || !strings.Contains(stdout, "-1234") {
 		t.Fatalf("browse = %d\n%s%s", code, stdout, stderr)
 	}
+	// A unit the sim does not have: silence, and the serial line's hint.
+	_, stderr, code = captureOutErr(t, func() int {
+		return runModbusBrowse([]string{"--serial", port, "--unit", "9", "--count", "1", "--timeout", "300ms"})
+	})
+	if code != 1 || !strings.Contains(stderr, "--baud or --parity") {
+		t.Fatalf("absent unit: browse = %d, %q; want 1 with the serial hint", code, stderr)
+	}
 }

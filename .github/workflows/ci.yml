@@ -1387,8 +1387,9 @@ jobs:
           grep -q 'listening on' sim-serial.log \
             || { echo '::error::serial simulator did not start'; cat socat.log sim-serial.log; exit 1; }
           mkdir -p ev/modbus
+          # -p 1: the two packages' tests are two masters on one line.
           NAUTILUS_MODBUS_SIM_SERIAL="$a" \
-            go test -json ./modbus/ ./cmd/naut/ -run '^TestForeign(Serial|ModbusBrowseSerial)' -v -timeout 300s \
+            go test -p 1 -json ./modbus/ ./cmd/naut/ -run '^TestForeign(Serial|ModbusBrowseSerial)' -v -timeout 300s \
             | tee ev/modbus/modbus-rtu-foreign.json | go run ./tools/evidence cat
           passed=$(grep -cE '"Action":"pass".*"Test":"TestForeign(SerialDriver|SerialClient|ModbusBrowseSerial)"' ev/modbus/modbus-rtu-foreign.json || true)
           [ "$passed" -eq 3 ] || { echo "::error::$passed of 3 serial foreign tests ran"; exit 1; }
