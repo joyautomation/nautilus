@@ -20,10 +20,14 @@ type slicePort struct {
 	after   int // reads that time out before data
 	wrote   []byte
 	perCall int // bytes a Write takes
+	waits   []time.Duration
 }
 
-func (p *slicePort) SetReadTimeout(time.Duration) error { return nil }
-func (p *slicePort) ResetInputBuffer() error            { return nil }
+func (p *slicePort) SetReadTimeout(d time.Duration) error {
+	p.waits = append(p.waits, d)
+	return nil
+}
+func (p *slicePort) ResetInputBuffer() error { return nil }
 func (p *slicePort) Read(b []byte) (int, error) {
 	p.reads++
 	if p.reads <= p.after || len(p.data) == 0 {
@@ -58,6 +62,38 @@ func TestPortLine(t *testing.T) {
 	p.perCall = 0
 	if _, err := l.Write([]byte("x")); !errors.Is(err, io.ErrShortWrite) {
 		t.Errorf("a port taking nothing: %v", err)
+	}
+}
+
+// The library truncates to milliseconds, and 0 on Windows is not a poll:
+// a deadline less than 1ms away still asks for 1ms.
+func TestPortLineShortWaitIsNotZero(t *testing.T) {
+	p := &slicePort{}
+	l := &portLine{port: p}
+	// The deadline can pass before the first read on a loaded machine.
+	for i := 0; i < 100 && len(p.waits) == 0; i++ {
+		_ = l.SetReadDeadline(time.Now().Add(900 * time.Microsecond))
+		_, _ = l.Read(make([]byte, 8))
+	}
+	if len(p.waits) == 0 {
+		t.Fatal("never read")
+	}
+	for _, w := range p.waits {
+		if w < time.Millisecond {
+			t.Fatalf("asked the library for %v", w)
+		}
+	}
+}
+
+func TestSerialName(t *testing.T) {
+	for _, c := range []struct{ path, goos, want string }{
+		{"com3", "windows", "COM3"},
+		{"COM3", "windows", "COM3"},
+		{"/dev/./ttyUSB0", "linux", "/dev/ttyUSB0"},
+	} {
+		if got := serialName(c.path, c.goos); got != c.want {
+			t.Errorf("%s on %s: %q, want %q", c.path, c.goos, got, c.want)
+		}
 	}
 }
 

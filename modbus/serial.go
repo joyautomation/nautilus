@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -36,7 +37,7 @@ type lineSettings struct {
 }
 
 func (s Source) line() lineSettings {
-	l := lineSettings{path: filepath.Clean(s.Serial), baud: s.Baud, parity: s.Parity, stopBits: s.StopBits, gap: s.FrameGap}
+	l := lineSettings{path: serialName(s.Serial, runtime.GOOS), baud: s.Baud, parity: s.Parity, stopBits: s.StopBits, gap: s.FrameGap}
 	if l.baud == 0 {
 		l.baud = defaultBaud
 	}
@@ -70,13 +71,23 @@ func (l lineSettings) String() string {
 	return fmt.Sprintf("%d baud, parity %s, %d stop bits, frame gap %s", l.baud, l.parity, l.stopBits, l.gap)
 }
 
-// LinkName is what the source connects to: the serial port's path as
-// spelled (cleaned), else host:port with the host lower-cased. Sources of
+// serialName is a serial port's path as it is known and opened: cleaned, and
+// on Windows upper-cased, where COM3 and com3 are one port.
+func serialName(path, goos string) string {
+	path = filepath.Clean(path)
+	if goos == "windows" {
+		return strings.ToUpper(path)
+	}
+	return path
+}
+
+// LinkName is what the source connects to: the serial port's name
+// (serialName), else host:port with the host lower-cased. Sources of
 // one driver with one LinkName share one connection. Two names for one port
 // (a /dev/serial/by-id link and the ttyUSB0 behind it) are not seen as one.
 func (s Source) LinkName() string {
 	if s.Serial != "" {
-		return filepath.Clean(s.Serial)
+		return serialName(s.Serial, runtime.GOOS)
 	}
 	return strings.ToLower(s.Addr())
 }
@@ -139,7 +150,9 @@ func (p *portLine) Read(b []byte) (int, error) {
 			if left <= 0 {
 				return 0, os.ErrDeadlineExceeded
 			}
-			wait = min(wait, left)
+			// The library counts in whole milliseconds, and on Windows a
+			// timeout of 0 is not a poll: the read may block for good.
+			wait = max(min(wait, left), time.Millisecond)
 		}
 		// Only the reading goroutine touches the library's timeout.
 		if err := p.port.SetReadTimeout(wait); err != nil {

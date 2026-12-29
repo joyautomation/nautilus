@@ -221,9 +221,25 @@ func ManifestYAML(m modbus.Manifest, command string) []byte {
 	b.WriteString("sources:\n")
 	for _, s := range m.Sources {
 		fmt.Fprintf(&b, "  - id: %s\n", s.ID)
-		fmt.Fprintf(&b, "    host: %s\n", yamlHost(s.Host))
-		if s.Port != 0 && s.Port != 502 {
-			fmt.Fprintf(&b, "    port: %d\n", s.Port)
+		if s.Serial != "" {
+			fmt.Fprintf(&b, "    serial: %s\n", yamlHost(s.Serial))
+			if s.Baud != 0 {
+				fmt.Fprintf(&b, "    baud: %d\n", s.Baud)
+			}
+			if s.Parity != "" {
+				fmt.Fprintf(&b, "    parity: %s\n", s.Parity)
+			}
+			if s.StopBits != 0 {
+				fmt.Fprintf(&b, "    stopbits: %d\n", s.StopBits)
+			}
+			if s.FrameGap != 0 {
+				fmt.Fprintf(&b, "    framegap: %s\n", s.FrameGap)
+			}
+		} else {
+			fmt.Fprintf(&b, "    host: %s\n", yamlHost(s.Host))
+			if s.Port != 0 && s.Port != 502 {
+				fmt.Fprintf(&b, "    port: %d\n", s.Port)
+			}
 		}
 		fmt.Fprintf(&b, "    unitid: %d\n", s.UnitID)
 		if s.WordOrder != "" && s.WordOrder != modbus.OrderBig {
