@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/retain"
 )
 
@@ -455,4 +456,122 @@ END_PROGRAM`
 	if got != saved || !strings.Contains(got, `"plain":{"pump":{"n":`) || !strings.Contains(got, `"kept":{"hours":`) {
 		t.Fatalf("image carries %s, the saver %s", got, saved)
 	}
+}
+
+// A VAR_IN_OUT struct holding blocks is the caller's: the callee saves
+// nothing of it, declared VAR RETAIN or not.
+func TestAnInOutStructHoldingBlocksIsTheCallers(t *testing.T) {
+	const lib = retainStructs + `
+
+FUNCTION_BLOCK User
+VAR_IN_OUT u : Unit; us : ARRAY[1..2] OF Unit; END_VAR
+VAR RETAIN used : DINT; END_VAR
+VAR step : Run; END_VAR
+step(b := u.pump);
+step(b := us[1].pump);
+used := used + 1;
+END_FUNCTION_BLOCK`
+	const main = `PROGRAM Main
+VAR a : Unit; arr : ARRAY[1..2] OF Unit; plain : User; END_VAR
+VAR RETAIN kept : User; END_VAR
+plain(u := a, us := arr);
+kept(u := a, us := arr);
+END_PROGRAM`
+	rt := blockRuntime(t, main, lib, &memStore{})
+	for range 3 {
+		rt.Scan()
+	}
+	got := localsJSON(t, rt.retainState())
+	t.Log(got)
+	for _, callee := range []string{`"kept":{`, `"plain":{`} {
+		i := strings.Index(got, callee)
+		if i < 0 {
+			t.Fatalf("no %s in %s", callee, got)
+		}
+	}
+	saved := rt.retainState().Locals["main"]
+	for _, n := range []string{"kept", "plain"} {
+		m := saved[n].(map[string]any)
+		if m["u"] != nil || m["us"] != nil {
+			t.Errorf("%s saved the caller's struct: %v", n, m)
+		}
+	}
+}
+
+// A retained global instance keeps the blocks its struct holds too.
+func TestAGlobalInstanceWithAStructHoldingBlocks(t *testing.T) {
+	const lib = `TYPE Tally : STRUCT c : CTU; hours : DINT; END_STRUCT; END_TYPE
+
+FUNCTION_BLOCK Up
+VAR_IN_OUT c : CTU; END_VAR
+c(CU := TRUE, PV := 100);
+c(CU := FALSE, PV := 100);
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK Meter
+VAR u : Tally; step : Up; END_VAR
+step(c := u.c);
+u.hours := u.hours + 1;
+END_FUNCTION_BLOCK`
+	const main = `PROGRAM Main
+VAR_EXTERNAL g : Meter; END_VAR
+g();
+END_PROGRAM`
+	start := func(store retain.Store) *Runtime {
+		rt, err := New(Options{
+			Program: main, Libraries: []string{lib}, Retain: store,
+			Tags: []TagDef{{Name: "g", Role: RoleState, Type: "Meter", Retain: true}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rt
+	}
+	store := &memStore{}
+	rt := start(store)
+	for range 3 {
+		rt.Scan()
+	}
+	if _, err := rt.saveRetainedErr(nil); err != nil {
+		t.Fatal(err)
+	}
+	rt2 := start(&memStore{st: viaJSON(t, store.st)})
+	rt2.Scan()
+	for path, want := range map[string]string{"u.hours": "4", "u.c.CV": "4"} {
+		if got := fmt.Sprint(instPath(t, rt2, "g", path)); got != want {
+			t.Errorf("g.%s = %s, want %s", path, got, want)
+		}
+	}
+	if got := rt2.Stats().RetainRefused; len(got) != 0 {
+		t.Errorf("refused: %+v", got)
+	}
+}
+
+// instPath is a member of a global instance, by dotted name.
+func instPath(t *testing.T, rt *Runtime, tag, path string) any {
+	t.Helper()
+	v, err := rt.Tags().ReadGlobal(tag)
+	if err != nil {
+		t.Fatal(err)
+	}
+next:
+	for _, name := range strings.Split(path, ".") {
+		if v.Kind == ir.TypeFB {
+			for i, s := range v.FB.Def.AllSlots() {
+				if s.Name == name {
+					v = v.FB.Slots[i]
+					continue next
+				}
+			}
+		} else if v.Kind == ir.TypeStruct {
+			for i, f := range v.Struct.Fields {
+				if f.Name == name {
+					v = v.Fld[i]
+					continue next
+				}
+			}
+		}
+		t.Fatalf("%s.%s: no %s", tag, path, name)
+	}
+	return v.I
 }

@@ -316,17 +316,10 @@ func savedMember(m map[string]any, name string) (any, bool) {
 	return nil, false
 }
 
-// inOutBlockPin reports a VAR_IN_OUT of a block, or of an array of blocks:
-// the caller's instances, which the caller keeps.
+// inOutBlockPin reports a VAR_IN_OUT of a block, or of an array or struct
+// holding blocks: the caller's instances, which the caller keeps.
 func inOutBlockPin(d *ir.FBDef, i int) bool {
-	if !d.IsInOut(i) {
-		return false
-	}
-	t := d.Slot(i).Type
-	for t != nil && t.Kind == ir.TypeArray {
-		t = t.Elem
-	}
-	return t != nil && t.Kind == ir.TypeFB
+	return d.IsInOut(i) && holdsFB(d.Slot(i).Type, 0)
 }
 
 // clockFB reports a built-in that keeps time against the controller's clock:
