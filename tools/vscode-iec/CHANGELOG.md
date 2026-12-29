@@ -45,6 +45,9 @@ finds the two sides agree again (then the same values set later show again). It 
 
 ### Fixed
 
+- With a naut newer than 0.24.1, a Logix pull after an import no longer takes files of a
+  controller that has not changed: neither the first line naming the source nor the export date
+  in `definitions.L5X` is a change.
 - The Function Block Diagram's network frames hold their feedback wires, which could run past the
   right, left or bottom edge (in the editor and in exported diagrams).
 - **Compare Project with Logix Controller** works: it asked `naut logix upload` for the controller's
