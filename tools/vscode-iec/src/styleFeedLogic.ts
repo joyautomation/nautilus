@@ -37,7 +37,8 @@ export function mayReplace(current: string, base: string): boolean {
 /** Whether the manifest's style: name stays in the project folder, links
  *  followed: the editor reads and writes that file. */
 export function confined(root: string, style: string): boolean {
-  const parts = style.split(/[\\/]+/).filter((p) => p !== "" && p !== ".");
+  // a backslash is part of a name except on Windows
+  const parts = style.split(path.sep === "\\" ? /[\\/]+/ : /\/+/).filter((p) => p !== "" && p !== ".");
   if (path.isAbsolute(style) || !parts.length || parts.includes("..")) return false;
   try {
     const top = fs.realpathSync(root);

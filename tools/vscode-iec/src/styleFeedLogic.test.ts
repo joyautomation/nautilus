@@ -36,5 +36,6 @@ test("a style file outside the project is refused", (t) => {
   fs.symlinkSync(path.join(tmp, "x.yaml"), path.join(root, "link.yaml"));
   fs.symlinkSync(path.join(tmp, "gone.yaml"), path.join(root, "dangling.yaml"));
   fs.symlinkSync(tmp, path.join(root, "up"));
-  for (const bad of ["link.yaml", "dangling.yaml", "up/x.yaml", "up/new.yaml"]) assert.equal(confined(root, bad), false, bad);
+  fs.symlinkSync(path.join(tmp, "x.yaml"), path.join(root, "a\\b.yaml"));
+  for (const bad of ["link.yaml", "dangling.yaml", "up/x.yaml", "up/new.yaml", "a\\b.yaml"]) assert.equal(confined(root, bad), false, bad);
 });
