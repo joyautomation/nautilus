@@ -196,6 +196,25 @@ branch head on the lead's OK of that exact sha, close the PR unmerged, keep
 the branch. v0.23.1 left the vote protocol's wire version at 9, so a pair
 of v0.23.0 and v0.23.1 controllers upgrades one at a time.
 
+#2229: the first release that keeps a function block's own `VAR
+RETAIN` in an instance declared without it. The release notes' "Upgrading"
+section says:
+
+- **A function block's `VAR RETAIN` variables now survive a restart,
+  redeploy or failover in every instance a program declares**, not only one
+  declared `VAR RETAIN`. Before, they started from their initial values. A
+  retain file written by an earlier naut loads as it is, and these variables
+  start from their initial values once. A block that counted on starting
+  over should declare the variable `VAR`. Global instances, and instances held
+  in a `STRUCT` member, are unchanged.
+  Going back to an older naut: a retain file written by this one has an array
+  of blocks that is under `VAR RETAIN` (or inside a retained instance) saved
+  by subscript, which the older one refuses and reports (`retainErrors` and a
+  refused row per array). Those arrays start from their initial values there,
+  as they did before this release; nothing else in the file is affected.
+
+Remove this paragraph after that release.
+
 #2218: the first release where tiad refuses a pinned CPU certificate it
 compared with nothing. The release notes' "Upgrading" section says:
 

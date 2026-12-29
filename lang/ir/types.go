@@ -502,6 +502,10 @@ type FBSlot struct {
 	// Temp marks a VAR_TEMP slot: reset at the start of every call (the
 	// body's Program.Temps does it) and never carried by MigrateFrame.
 	Temp bool
+	// Retain marks a block's VAR RETAIN member: it is kept over a restart
+	// in every instance, one declared without RETAIN too. It is not part
+	// of the block's layout.
+	Retain bool
 }
 
 // SlotInitial is s's starting value: Init when declared, else the type's

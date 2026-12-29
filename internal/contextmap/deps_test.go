@@ -150,6 +150,11 @@ func rules(u universe) []rule {
 			why:  "the CODESYS importer is an anti-corruption layer like the Logix and Siemens ones; the CLI composes it",
 		},
 		{
+			from: []string{"siemens/scl"},
+			to:   u.allBut(),
+			why:  "the SCL reader is a leaf over the standard library: it judges the Siemens side as TIA has it, never through the writer it is compared with, and knows no nautilus model",
+		},
+		{
 			from: []string{"siemens/live"},
 			to:   u.allBut("io", "siemens/webapi"),
 			why:  "the Siemens live data path is a field driver (#1500): the Web API's values and the poller sit behind io.Driver and reach the CPU only through the Web API client; siemens/facade composes it for naut siemens serve, never the reverse",
@@ -456,6 +461,7 @@ var (
 		module + "/internal/report",   // naut report (#1600): the CLI's, never the playground's
 		module + "/siemens/live",      // the siemens field driver (#1500); the playground simulates it (project_js.go)
 		module + "/siemens/webapi",    // ... and its Web API client
+		module + "/siemens/scl",       // the SCL reader (naut siemens pull): the CLI's
 		module + "/internal/hmistyle", // the style file's rules (naut check, naut hmi build): the CLI's
 		"html/template",
 		"github.com/lib/pq", // the Postgres driver

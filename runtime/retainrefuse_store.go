@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/ir"
+	"github.com/joyautomation/nautilus/retain"
 )
 
 // savedMax bounds the saved value a log line carries.
@@ -244,4 +246,42 @@ func (t *Tags) clearLoadFaultsLocked(evs []SubstituteEvent, at int64) []Substitu
 	end(&t.subLoadFault, SubstituteReasonRetainLoadFailed)
 	end(&t.subValueFault, SubstituteReasonRetainValueRefused)
 	return evs
+}
+
+// warnOutOfRange says which restored values are outside their tag's or
+// member's min/max. They are kept: a range refuses writes from outside and
+// never clamps (a change of the range is how one gets here).
+func (r *Runtime) warnOutOfRange(st retain.State) {
+	names := slices.Collect(maps.Keys(st.Tags))
+	for inst, members := range st.Members {
+		for p := range members {
+			names = append(names, inst+addrSuffix(p))
+		}
+	}
+	slices.Sort(names)
+	log := r.log
+	if log == nil {
+		log = slog.Default()
+	}
+	for _, name := range names {
+		rg, ok := r.tags.Range(name)
+		if !ok {
+			continue
+		}
+		v, found := r.tags.ReadPath(name)
+		if !found {
+			continue
+		}
+		f, ok := paramNum(v)
+		if !ok || !((rg.Min != nil && f < *rg.Min) || (rg.Max != nil && f > *rg.Max)) {
+			continue
+		}
+		bound := func(b *float64) any {
+			if b == nil {
+				return "none"
+			}
+			return *b
+		}
+		log.Warn("runtime: a restored value is outside its tag's range; it is kept", "tag", name, "value", f, "min", bound(rg.Min), "max", bound(rg.Max))
+	}
 }

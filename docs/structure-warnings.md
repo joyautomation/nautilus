@@ -125,7 +125,7 @@ kind. It never switches off an error. The IDs:
 `driver/warning`, `hmi/render-warning`, `hmi/stale-build`, `hmi/warning`,
 `instances/no-alarms-section`, `manifest/first-task-name`, `mimics/warning`,
 `opcua/anonymous-writes`, `opcua/writable`, `plant/warning`,
-`redundancy/lease`, `scenes/warning`, `sim/screen-not-judged`,
+`redundancy/lease`, `retain/unkept`, `scenes/warning`, `sim/screen-not-judged`,
 `sparkplug/writable`, `sparkplug/write-grant-missing`, `streams/warning`,
 `substitutes/ack-unread`, `tags/alias-undelivered`, `tags/declared-unbound`,
 `tags/output-untyped-maybe`, `tags/written-undeclared`,

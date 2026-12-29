@@ -12,6 +12,10 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Added
 
+- The mimic editor draws symbols with the project's `style.yaml`, and its inspector has a **Style**
+  section: change what a symbol lets you change, for this one or every one of its asset type, and
+  reset a row. The change is written to `style.yaml`, keeping its comments; undo it there. Needs a
+  naut newer than 0.24.1.
 - Completion and hover for `style:` in `nautilus.yaml`, and for `options` in a component's
   `.component.json`.
 - `nautilus.yaml` completion and checking accept the right `syslog` for a Siemens web server user.
@@ -32,6 +36,9 @@ finds the two sides agree again (then the same values set later show again). It 
 
 ### Fixed
 
+- A comment before `RUNG` on its line is an error that says where to write it; it crashed the ladder
+  compiler. A comment before `FUNCTION_BLOCK` no longer crashes the diagram of a ladder block. Needs
+  a naut newer than 0.24.1.
 - A click on the sync status while it is being refreshed does what the item says (for one reading
   "changed outside, not pulled", it pulls rather than opening the diff).
 - The FBD viewer no longer opens with the end of a diagram cut off: it waits for every block's size

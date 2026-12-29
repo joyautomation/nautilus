@@ -466,7 +466,7 @@ func TestSimOnlyReadsNothingInWhatTheWalkSkips(t *testing.T) {
 		"a screen": {screen("<h1>x</h1>\n"), ". hmi hmi/src", "", ""},
 		"mimics and no page": {func(t *testing.T, proj string) {
 			simTree(t, proj, map[string]string{"nautilus.yaml": simYAML, "p.st": simST, "Own.svelte": "<b>own</b>\n",
-				"main.mimic.json": `{"schema": 1, "name": "main", "width": 400, "height": 300, "equipment": [{"id": "o", "component": "Own", "x": 10, "y": 10, "width": 40, "height": 40}]}`})
+				"main.mimic.json": `{"schema": 1, "name": "main", "canvas": {"width": 400, "height": 300}, "equipment": [{"id": "o", "component": "Own", "x": 10, "y": 10, "width": 40, "height": 40}]}`})
 		}, ". screens", "", ""},
 		// The build reads these as it reads any other directory, so it is the
 		// one to refuse them.
@@ -879,7 +879,7 @@ func TestSimOnlyMakesNoCopy(t *testing.T) {
 	t.Parallel()
 	proj := t.TempDir()
 	simTree(t, proj, map[string]string{"nautilus.yaml": simYAML, "p.st": simST, "package.json": "",
-		"plant.mimic.json": `{"title": "Plant", "width": 400, "height": 200, "equipment": []}`})
+		"plant.mimic.json": `{"title": "Plant", "canvas": {"width": 400, "height": 200}, "equipment": []}`})
 	env := []string{"TMPDIR=" + filepath.Join(proj, "nothere")} // a copy fails
 	if r := nautIn(t, proj, env, "check", "--json", "--sim-only", proj); r.code != 0 {
 		t.Errorf("exit %d\n%s%s", r.code, r.out, r.errOut)

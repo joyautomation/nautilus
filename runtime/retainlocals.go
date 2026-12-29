@@ -1,8 +1,12 @@
+//go:build !js
+
 package runtime
 
 import (
 	"fmt"
 	"math"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/ir"
@@ -21,6 +25,10 @@ import (
 // clock (a TON, TOF, TP or PID: see clockFB) is not kept at all and starts
 // over, since a timestamp from before the restart means nothing after it.
 // A CONSTANT is never kept: its value is its declaration's.
+//
+// An instance not declared VAR RETAIN keeps only what its block declares
+// VAR RETAIN, however deep, as a mapping of those members; in an array of
+// blocks, by the element's subscript (retainedPart).
 func (p *Program) RetainedLocals() map[string]any {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -36,10 +44,17 @@ func retainedSlot(s *ir.VarSlot) bool {
 func retainedLocalsOf(prog *ir.Program, frame *ir.Frame) map[string]any {
 	var out map[string]any
 	for i, s := range prog.Slots {
-		if !retainedSlot(&s) || i >= len(frame.Slots) {
+		if s.Kind != ir.VarLocal || s.Temp || s.Constant || i >= len(frame.Slots) {
 			continue
 		}
-		v, ok := retainLocal(frame.Slots[i])
+		var v any
+		ok := false
+		if retainedSlot(&s) {
+			v, ok = retainLocal(frame.Slots[i])
+		}
+		if !ok { // not RETAIN, or an array of blocks, which has no whole form
+			v, ok = retainedPart(frame.Slots[i], s.Type)
+		}
 		if !ok {
 			continue
 		}
@@ -61,10 +76,14 @@ func retainLocal(v ir.Value) (any, bool) {
 		}
 		out := map[string]any{}
 		for i, s := range v.FB.Def.AllSlots() {
-			if i >= len(v.FB.Slots) || v.FB.Def.IsInOutBlock(i) && !mutRuntime("inout_block_retained") {
+			if i >= len(v.FB.Slots) || inOutBlockPin(v.FB.Def, i) && !mutRuntime("inout_block_retained") {
 				continue // an in-out block pin holds no state of this instance's
 			}
-			if e, ok := retainLocal(v.FB.Slots[i]); ok {
+			e, ok := retainLocal(v.FB.Slots[i])
+			if !ok { // an array of blocks inside: their RETAIN members
+				e, ok = retainedPart(v.FB.Slots[i], s.Type)
+			}
+			if ok {
 				out[s.Name] = e
 			}
 		}
@@ -80,6 +99,146 @@ func retainLocal(v ir.Value) (any, bool) {
 		return nil, false
 	}
 	return plainNumeric(v), true
+}
+
+// retainedPart is what the blocks' own VAR RETAIN declarations keep of a
+// variable that is not kept whole: of an instance, a mapping of its RETAIN
+// members (each whole) and of what the instances inside it keep; of an
+// array of blocks, a mapping by subscript, so a change of bounds cannot
+// move a value to another element. false when there is nothing to keep, so
+// a program with no such member saves what it did before.
+func retainedPart(v ir.Value, t *ir.Type) (any, bool) {
+	out := map[string]any{}
+	switch {
+	case v.Kind == ir.TypeFB:
+		if v.FB == nil || v.FB.Def == nil || clockFB(v.FB.Def) {
+			return nil, false
+		}
+		for i, s := range v.FB.Def.AllSlots() {
+			if i >= len(v.FB.Slots) || inOutBlockPin(v.FB.Def, i) || s.Constant || s.Temp {
+				continue
+			}
+			var e any
+			ok := false
+			if s.Retain {
+				e, ok = retainLocal(v.FB.Slots[i])
+			}
+			if !ok {
+				e, ok = retainedPart(v.FB.Slots[i], s.Type)
+			}
+			if ok {
+				out[s.Name] = e
+			}
+		}
+	case v.Kind == ir.TypeArray && keepsPart(t):
+		for i, el := range v.Arr {
+			if e, ok := retainedPart(el, t.Elem); ok {
+				out[strconv.Itoa(t.ArrLoBound+i)] = e
+			}
+		}
+	}
+	return out, len(out) > 0
+}
+
+// keepsPart reports whether a variable of type t has a block's VAR RETAIN
+// member anywhere in it.
+func keepsPart(t *ir.Type) bool {
+	switch {
+	case t == nil:
+		return false
+	case t.Kind == ir.TypeArray:
+		return keepsPart(t.Elem)
+	case t.Kind == ir.TypeFB && t.FB != nil:
+		for i, s := range t.FB.AllSlots() {
+			if !inOutBlockPin(t.FB, i) && !s.Constant && !s.Temp && (s.Retain || keepsPart(s.Type)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// holdsBlocks reports an array with block instances in it: it is restored
+// element by element (restorePart), never written whole.
+func holdsBlocks(v ir.Value) bool {
+	return v.Kind == ir.TypeArray && slices.ContainsFunc(v.Arr, func(e ir.Value) bool {
+		return e.Kind == ir.TypeFB || holdsBlocks(e)
+	})
+}
+
+// restoreKept restores a variable kept whole.
+func restoreKept(cur ir.Value, t *ir.Type, raw any, what string) (ir.Value, []error) {
+	if holdsBlocks(cur) {
+		return cur, restorePart(cur, t, raw, what)
+	}
+	return restoreLocal(cur, t, raw, what)
+}
+
+// restorePart restores into cur, in place, what retainedPart keeps of it.
+// The declarations say what is taken, not the saved keys: a member saved
+// that is no longer VAR RETAIN is left alone.
+func restorePart(cur ir.Value, t *ir.Type, raw any, what string) []error {
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return nil // saved when the variable was something else
+	}
+	var errs []error
+	switch {
+	case cur.Kind == ir.TypeFB:
+		if cur.FB == nil || cur.FB.Def == nil || clockFB(cur.FB.Def) {
+			return nil
+		}
+		for i, s := range cur.FB.Def.AllSlots() {
+			if i >= len(cur.FB.Slots) || inOutBlockPin(cur.FB.Def, i) || s.Constant || s.Temp {
+				continue
+			}
+			v, has := savedMember(m, s.Name)
+			switch {
+			case !has:
+			case s.Retain:
+				nv, err := restoreKept(cur.FB.Slots[i], s.Type, v, what+"."+s.Name)
+				errs = append(errs, err...)
+				cur.FB.Slots[i] = nv
+			default:
+				errs = append(errs, restorePart(cur.FB.Slots[i], s.Type, v, what+"."+s.Name)...)
+			}
+		}
+	case cur.Kind == ir.TypeArray && t != nil:
+		for k, v := range m {
+			n, err := strconv.Atoi(k)
+			if i := n - t.ArrLoBound; err == nil && i >= 0 && i < len(cur.Arr) {
+				errs = append(errs, restorePart(cur.Arr[i], t.Elem, v, what+"["+k+"]")...)
+			}
+		}
+	}
+	return errs
+}
+
+// savedMember is the value saved for a member: a member renamed only in
+// case is the same member.
+func savedMember(m map[string]any, name string) (any, bool) {
+	if v, has := m[name]; has {
+		return v, true
+	}
+	for k, v := range m {
+		if ir.SameName(k, name) {
+			return v, true
+		}
+	}
+	return nil, false
+}
+
+// inOutBlockPin reports a VAR_IN_OUT of a block, or of an array of blocks:
+// the caller's instances, which the caller keeps.
+func inOutBlockPin(d *ir.FBDef, i int) bool {
+	if !d.IsInOut(i) {
+		return false
+	}
+	t := d.Slot(i).Type
+	for t != nil && t.Kind == ir.TypeArray {
+		t = t.Elem
+	}
+	return t != nil && t.Kind == ir.TypeFB
 }
 
 // clockFB reports a built-in that keeps time against the controller's clock:
@@ -108,7 +267,7 @@ func (p *Program) RestoreLocals(vals map[string]any) []error {
 	for name, raw := range vals {
 		i := -1
 		for j, s := range p.prog.Slots {
-			if s.Retained && s.Kind == ir.VarLocal && !s.Temp && !s.Constant && ir.SameName(s.Name, name) {
+			if s.Kind == ir.VarLocal && !s.Temp && !s.Constant && ir.SameName(s.Name, name) {
 				i = j
 				break
 			}
@@ -117,7 +276,11 @@ func (p *Program) RestoreLocals(vals map[string]any) []error {
 			continue
 		}
 		s := p.prog.Slots[i]
-		nv, err := restoreLocal(p.frame.Slots[i], s.Type, raw, s.Name)
+		if !retainedSlot(&s) {
+			errs = append(errs, restorePart(p.frame.Slots[i], s.Type, raw, s.Name)...)
+			continue
+		}
+		nv, err := restoreKept(p.frame.Slots[i], s.Type, raw, s.Name)
 		errs = append(errs, err...)
 		p.frame.Slots[i] = nv
 	}
@@ -155,22 +318,14 @@ func restoreLocal(cur ir.Value, t *ir.Type, raw any, what string) (ir.Value, []e
 	}
 	var errs []error
 	for i, s := range cur.FB.Def.AllSlots() {
-		if i >= len(cur.FB.Slots) || cur.FB.Def.IsInOutBlock(i) {
+		if i >= len(cur.FB.Slots) || inOutBlockPin(cur.FB.Def, i) {
 			continue
 		}
-		v, has := m[s.Name]
-		if !has {
-			for k, kv := range m { // a member renamed only in case is the same member
-				if ir.SameName(k, s.Name) {
-					v, has = kv, true
-					break
-				}
-			}
-		}
+		v, has := savedMember(m, s.Name)
 		if !has {
 			continue
 		}
-		nv, err := restoreLocal(cur.FB.Slots[i], s.Type, v, what+"."+s.Name)
+		nv, err := restoreKept(cur.FB.Slots[i], s.Type, v, what+"."+s.Name)
 		errs = append(errs, err...)
 		cur.FB.Slots[i] = nv
 	}

@@ -114,6 +114,12 @@ END_PROGRAM
   recomputed every scan. `RunHours` is marked `retain: true`, so a restart
   does not reset it to zero.
 
+Without a `retain:` section nothing is kept, whatever a tag or a block
+says: `naut check` makes `retain: true` an error there and `VAR RETAIN` a
+warning (`retain/unkept`; switch it off with `(* @allow retain/unkept: why *)`
+or `check: disable:`). A Logix controller keeps every value itself, and a
+Siemens one keeps a program's `VAR RETAIN`.
+
 ## How a tag comes to exist
 
 **Every program sees the project's tags without declaring them.** A tag in

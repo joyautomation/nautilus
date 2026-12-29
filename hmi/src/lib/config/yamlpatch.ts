@@ -96,6 +96,18 @@ function pairOf(map: YAMLMap, k: string): Pair | undefined {
 	return map.items.find((p) => isScalar(p.key) && String(p.key.value) === k) as Pair | undefined;
 }
 
+/** The node at path. getIn() wants a key of the parsed type, so a map keyed
+ *  `101:` would not answer to "101". */
+function nodeAt(doc: ReturnType<typeof parse>, path: Path): Node | undefined {
+	let at: unknown = doc.contents;
+	for (const k of path) {
+		if (isMap(at)) at = pairOf(at, String(k))?.value;
+		else if (isSeq(at) && typeof k === 'number') at = at.items[k];
+		else return undefined;
+	}
+	return (at ?? undefined) as Node | undefined;
+}
+
 function parentAndLast(path: Path): [Path, string | number] {
 	if (!path.length) throw new Error('an edit needs a path');
 	return [path.slice(0, -1), path[path.length - 1]];
@@ -148,7 +160,7 @@ function sameValue(n: unknown, v: Json): boolean {
 }
 
 function set(text: string, doc: ReturnType<typeof parse>, path: Path, value: Json): string {
-	const existing = doc.getIn(path, true) as Node | undefined;
+	const existing = nodeAt(doc, path);
 	if (existing) {
 		if (sameValue(existing, value)) return text; // nothing changed: not a byte moves
 		if (shared(existing)) throw new Error(`${path.join('.')} carries an anchor or a tag in the manifest; edit it in the file`);
@@ -163,7 +175,7 @@ function set(text: string, doc: ReturnType<typeof parse>, path: Path, value: Jso
 		return splice(text, s, trimEnd(text, e, s), scalar ? renderScalar(value) : renderFlow(value));
 	}
 	const [parentPath, k] = parentAndLast(path);
-	const parent = (parentPath.length ? doc.getIn(parentPath, true) : doc.contents) as Node | undefined;
+	const parent = nodeAt(doc, parentPath);
 	if (!isMap(parent) || typeof k !== 'string') throw new Error(`cannot set ${path.join('.')}: its parent is not a map in the manifest`);
 	return insertPair(text, parent, k, value);
 }
@@ -186,7 +198,7 @@ function insertPair(text: string, parent: YAMLMap, k: string, value: Json): stri
 
 function del(text: string, doc: ReturnType<typeof parse>, path: Path): string {
 	const [parentPath, k] = parentAndLast(path);
-	const parent = (parentPath.length ? doc.getIn(parentPath, true) : doc.contents) as Node | undefined;
+	const parent = nodeAt(doc, parentPath);
 	if (isMap(parent) && typeof k === 'string') {
 		const idx = parent.items.findIndex((p) => isScalar(p.key) && String(p.key.value) === k);
 		if (idx < 0) return text;

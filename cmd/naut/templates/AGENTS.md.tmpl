@@ -50,6 +50,9 @@ tags:
 
 - Roles: `input` (driver writes), `output` (logic writes, driver sends),
   `setpoint` (operator writes), `state` (logic writes, nothing sends).
+- **Nothing survives a restart without a `retain:` section** (`retain: {}`):
+  not a setpoint, not `retain: true`, not `VAR RETAIN`. Add it before you
+  tell anyone a value is kept.
 - Give **every** tag an `init:`, so it starts at a value you chose. Without
   one, a typed `setpoint` or `state` tag starts at zero, but an `output`
   (or a local-I/O `input` before its first reading) holds nothing until it

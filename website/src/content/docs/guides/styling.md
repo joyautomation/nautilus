@@ -58,6 +58,23 @@ set for the whole project only, under `global`.
 A component of your own lists its options in the `options` key of its
 `{Name}.component.json`, and gets them as one `options` prop.
 
+## In the mimic editor
+
+The VS Code mimic editor draws each symbol with these values, from `style.yaml` as it is in the
+editor, saved or not. Select a symbol and use **Style** in the inspector to change what it offers,
+for this one or for every one of its asset type. A symbol has to be linked to plant equipment
+first; the section offers the link. Each row says where its value comes from, and **reset** takes
+it out of the file.
+
+A change is written into `style.yaml`, keeping your comments, and saved unless the file already had
+unsaved changes. Undo it in `style.yaml`: Ctrl+Z in the mimic editor undoes only the drawing.
+
+A colour option in your own component's list may give its `default` as one `#rrggbb`. A value in
+`style.yaml` is still a role or a `{dark, light}` pair.
+
+The extension asks `naut hmi style --json` for what it draws with (asset types, your components'
+option lists, fonts).
+
 ## What naut check says
 
 - `style/warning`: an unknown option, asset type or equipment, a value of the
