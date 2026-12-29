@@ -75,10 +75,10 @@ func checkRetainStore(loc manifestLoc, dir, manifestName, target string) (errs, 
 			}
 			warns++
 			msg := "VAR RETAIN is kept by nothing: the project has no retain: section, so these variables start over on every restart; add `retain: {}` to " + filepath.Base(loc.file) + ", which keeps them in retain.json"
-			// a store saves what the program declares retained: a block's own
-			// VAR RETAIN keeps nothing without its instance there
+			// with a store, a block's VAR RETAIN is kept in every instance in a
+			// program; a global instance is saved only when it is retained itself
 			if inBlock && kw.Type == st.TokenVar {
-				msg = "VAR RETAIN in a function block is kept by nothing: the project has no retain: section; add `retain: {}` to " + filepath.Base(loc.file) + " and declare the block's instance under VAR RETAIN in the program"
+				msg = "VAR RETAIN in a function block is kept by nothing: the project has no retain: section; add `retain: {}` to " + filepath.Base(loc.file) + ", which keeps them for every instance in a program; a global instance also needs `retain: true` on its tag"
 			}
 			emit(Diag{File: filepath.Join(dir, filepath.FromSlash(f)), Line: kw.Line, Col: kw.Col, Sev: sevWarning, ID: "retain/unkept", ShowID: true, Msg: msg})
 		}

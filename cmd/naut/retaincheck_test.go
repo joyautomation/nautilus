@@ -36,7 +36,7 @@ func TestCheckRetainWithNoStore(t *testing.T) {
 		"a tag on logix":        {files: project("", ", retain: true", plain, nil), target: "logix", not: []string{"kept by nothing"}},
 		"a tag on siemens":      {files: project("", ", retain: true", plain, nil), target: "siemens", code: 1, want: []string{"(Mode)"}},
 		"VAR RETAIN":            {files: project("", "", local, nil), want: []string{"warning:", "main.st:3", "retain/unkept"}},
-		"a block's VAR RETAIN":  {files: project("", "", plain, map[string]string{"lib/b.st": block}), want: []string{"b.st:2", "declare the block's instance under VAR RETAIN"}, not: []string{"keeps them in retain.json"}},
+		"a block's VAR RETAIN":  {files: project("", "", plain, map[string]string{"lib/b.st": block}), want: []string{"b.st:2", "add `retain: {}` to nautilus.yaml", "a global instance also needs `retain: true` on its tag"}, not: []string{"keeps them in retain.json"}},
 		"VAR RETAIN on logix":   {files: project("", "", local, nil), target: "logix", not: []string{"retain/unkept"}},
 		"VAR RETAIN on siemens": {files: project("", "", local, nil), target: "siemens", not: []string{"retain/unkept"}},
 		"allowed":               {files: project("", "", allowed, nil), not: []string{"retain/unkept"}},
