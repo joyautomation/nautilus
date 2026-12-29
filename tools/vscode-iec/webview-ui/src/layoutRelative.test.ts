@@ -115,7 +115,7 @@ for (const relative of [true, false]) {
 			assert.ok(r.ox < f1.x + f1.w, `lane ${lane} leaves the frame's right edge`);
 			assert.ok(r.ly < f1.y + f1.h, `lane ${lane} leaves the frame's bottom`);
 		}
-		assert.ok(f2.y > f1.y + f1.h, 'network 2 overlaps network 1');
+		assert.equal(f2.y - (f1.y + f1.h), 28, 'the gap under a grown frame');
 		assert.ok(byId.get('v:Y')!.y >= f2.top, 'network 2 did not move with its frame');
 		assert.equal(f2.x, f1.x);
 	});
