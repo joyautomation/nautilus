@@ -201,79 +201,82 @@ func TestNothingIsDroppedInSilence(t *testing.T) {
 	uid := regexp.MustCompile(` (UId|ID)="\d+"`)
 	for _, name := range []string{"hand/naut_HandForms", "arrays/naut_Pick", "arrays/naut_Tags", "arrays/naut_R",
 		"structs/naut_Tags", "tasks/naut_OB_fast", "coverage/naut_Main", "instances/naut_main_DB"} {
-		data := uid.ReplaceAllString(string(files[name+".xml"]), "")
-		want := mustXML(t, []byte(data))
-		lines := strings.SplitAfter(data, "\n")
-		// The members of a type or a block, repeated below its use: TIA
-		// derives them. Below a member, Sections opens and closes them.
-		derived := make([]bool, len(lines))
-		depth := 0
-		for i, l := range lines {
-			if strings.Contains(l, "</Sections>") {
-				depth--
-			}
-			derived[i] = depth > 0
-			if strings.Contains(l, "<Sections>") {
-				depth++
-				derived[i] = true
-			}
-		}
-		tried := 0
-		seen := map[string]bool{}
-		try := func(i int, what, line string) {
-			tried++
-			changed := strings.Join(lines[:i], "") + line + strings.Join(lines[i+1:], "")
-			got, err := ReadXML([]byte(changed))
-			if err != nil {
-				var e *NotReadError
-				if !errors.As(err, &e) || got != nil {
-					t.Errorf("%s: line %d %s: %v with a block: %v", name, i+1, what, err, got != nil)
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			data := uid.ReplaceAllString(string(files[name+".xml"]), "")
+			want := mustXML(t, []byte(data))
+			lines := strings.SplitAfter(data, "\n")
+			// The members of a type or a block, repeated below its use: TIA
+			// derives them. Below a member, Sections opens and closes them.
+			derived := make([]bool, len(lines))
+			depth := 0
+			for i, l := range lines {
+				if strings.Contains(l, "</Sections>") {
+					depth--
 				}
-				return
+				derived[i] = depth > 0
+				if strings.Contains(l, "<Sections>") {
+					depth++
+					derived[i] = true
+				}
 			}
-			if len(Diff(got, want)) == 0 {
-				t.Errorf("%s: line %d %s unnoticed: %s", name, i+1, what, strings.TrimSpace(lines[i]))
+			tried := 0
+			seen := map[string]bool{}
+			try := func(i int, what, line string) {
+				tried++
+				changed := strings.Join(lines[:i], "") + line + strings.Join(lines[i+1:], "")
+				got, err := ReadXML([]byte(changed))
+				if err != nil {
+					var e *NotReadError
+					if !errors.As(err, &e) || got != nil {
+						t.Errorf("%s: line %d %s: %v with a block: %v", name, i+1, what, err, got != nil)
+					}
+					return
+				}
+				if len(Diff(got, want)) == 0 {
+					t.Errorf("%s: line %d %s unnoticed: %s", name, i+1, what, strings.TrimSpace(lines[i]))
+				}
 			}
-		}
-		for i, l := range lines {
-			if i < 2 { // <?xml and <Document>
-				continue
-			}
-			if derived[i] && !strings.Contains(l, "<StartValue>") || dropped.MatchString(l) {
-				continue
-			}
-			// Once for each line below the same line: the code repeats itself.
-			key := strings.TrimSpace(lines[i-1]) + strings.TrimSpace(l)
-			if seen[key] || strings.Contains(lines[i-2], "<Instance ") { // TIA leaves the quotes mark off some
-				continue
-			}
-			seen[key] = true
-			if m := element.FindStringIndex(l); m != nil {
-				try(i, "given one more attribute", l[:m[1]]+` Extra="1"`+l[m[1]:])
-			}
-			for _, m := range value.FindAllStringSubmatchIndex(l, -1) {
-				if strings.HasSuffix(l[:m[2]], " Lang") { // the language of a comment
+			for i, l := range lines {
+				if i < 2 { // <?xml and <Document>
 					continue
 				}
-				if strings.TrimSpace(l[m[4]:m[5]]) == "" || strings.HasSuffix(l[:m[2]], " xmlns") && strings.Contains(l, "xmlns:") {
+				if derived[i] && !strings.Contains(l, "<StartValue>") || dropped.MatchString(l) {
 					continue
 				}
-				try(i, "changed", l[:m[4]]+"9z"+l[m[4]:m[5]]+l[m[5]:])
-			}
-			// A line that is an element of its own can go.
-			trim := strings.TrimSpace(l)
-			if strings.HasPrefix(trim, "<NewLine ") {
-				continue // layout; its number is checked above
-			}
-			if strings.HasSuffix(trim, "/>") || strings.Count(trim, "<") == 2 && strings.Contains(trim, "</") {
-				if !usualLine(trim) {
-					try(i, "removed", "")
+				// Once for each line below the same line: the code repeats itself.
+				key := strings.TrimSpace(lines[i-1]) + strings.TrimSpace(l)
+				if seen[key] || strings.Contains(lines[i-2], "<Instance ") { // TIA leaves the quotes mark off some
+					continue
+				}
+				seen[key] = true
+				if m := element.FindStringIndex(l); m != nil {
+					try(i, "given one more attribute", l[:m[1]]+` Extra="1"`+l[m[1]:])
+				}
+				for _, m := range value.FindAllStringSubmatchIndex(l, -1) {
+					if strings.HasSuffix(l[:m[2]], " Lang") { // the language of a comment
+						continue
+					}
+					if strings.TrimSpace(l[m[4]:m[5]]) == "" || strings.HasSuffix(l[:m[2]], " xmlns") && strings.Contains(l, "xmlns:") {
+						continue
+					}
+					try(i, "changed", l[:m[4]]+"9z"+l[m[4]:m[5]]+l[m[5]:])
+				}
+				// A line that is an element of its own can go.
+				trim := strings.TrimSpace(l)
+				if strings.HasPrefix(trim, "<NewLine ") {
+					continue // layout; its number is checked above
+				}
+				if strings.HasSuffix(trim, "/>") || strings.Count(trim, "<") == 2 && strings.Contains(trim, "</") {
+					if !usualLine(trim) {
+						try(i, "removed", "")
+					}
 				}
 			}
-		}
-		if tried < 25 {
-			t.Errorf("%s: %d changes tried", name, tried)
-		}
+			if tried < 25 {
+				t.Errorf("%s: %d changes tried", name, tried)
+			}
+		})
 	}
 }
 
