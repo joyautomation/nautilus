@@ -89,7 +89,7 @@ The same document renders in a SvelteKit HMI through the
 | Component | Props to bind | Ports |
 |---|---|---|
 | `Tank` | `levelPct` (`shape`: `vessel`, `open` or `pit`; `hatchAt`: where a pit's access hatch sits across its slab, 0 to 1; `marks`: the levels that matter, `[{"label": "Lead on", "tag": "LeadOnSP"}, {"label": "High alarm", "value": 90, "alarm": true}]`, an arrow and its value at each on the vessel's left, or past its scale with `marksSide: "right"`; an `alarm` mark, `true`, `"high"` or `"low"`, is also a dotted line across the vessel and stays grey with a hollow arrow until the level reaches it; `ranges`: a pump's start and stop as one bracket beside the scale (right-hand marks stand beyond them), `[{"label": "Lead", "on": "LeadOnSP", "off": 30}]`, a number in % or a tag at each end, overlapping ranges in columns of their own; `alarm`: a condition that turns the liquid, otherwise a neutral grey, the alarm colour while it holds) | `top`, `left`, `right`, `bottom` |
-| `Pump` | `running`, `speedPct` | `in`, `out` |
+| `Pump` | `running`, `speedPct`, `fault` | `in`, `out` |
 | `Valve` | `openPct` | `in`, `out` |
 | `Heater` | `powerPct` | |
 | `Gauge` | `value`, `setpoint` | |

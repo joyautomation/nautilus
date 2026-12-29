@@ -29,6 +29,13 @@ assert.match(running, /class="casing[^"]*"[^>]*fill="var\(--eq-state-run/, 'stat
 assert.doesNotMatch(running, /class="[^"]*spin/, 'impeller held still');
 assert.match(pump({ running: true, speedPct: 100 }), /class="[^"]*spin/, 'impeller turns by default');
 
+// a fault is drawn in either look, running or not
+const faulted = pump({ fault: true, running: true, speedPct: 100 });
+assert.match(faulted, /class="casing[^"]*"[^>]*fill="var\(--eq-state-fault/, 'fault colour');
+assert.doesNotMatch(faulted, /class="[^"]*spin/, 'a faulted pump does not spin');
+assert.match(faulted, /aria-label="Pump : faulted"/, 'fault in words');
+assert.match(pump({ fault: true, look: 'realistic' }), /<circle[^>]*fill="var\(--eq-state-fault/, 'fault lamp');
+
 // <Mimic> hands each piece the values for its plant id.
 const mimic = await renderer('Mimic');
 mimic.setStyle({ global: { 'outline-width': 2 }, equipment: { P102: { 'outline-width': 5 } } });

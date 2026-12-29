@@ -268,6 +268,7 @@ var ManifestWarnings = map[string]bool{
 	"mimics/warning":                true,
 	"opcua/anonymous-writes":        true,
 	"opcua/writable":                true,
+	"plant/no-alarms":               true,
 	"plant/warning":                 true,
 	"redundancy/lease":              true,
 	"scenes/warning":                true,
