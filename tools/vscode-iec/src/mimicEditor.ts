@@ -11,6 +11,7 @@
 // bound components animate with the real process.
 
 import * as vscode from "vscode";
+import { feedStyle } from "./styleFeed";
 import { errorAwareChannel } from "./errorPopup";
 import { controllerCompiling, controllerStarting, onDidChangeControllerStarting } from "./controllerStatus";
 import { webviewOptions } from "./fbdPreview";
@@ -47,7 +48,7 @@ function mimicHtml(webview: vscode.Webview, extensionUri: vscode.Uri, userCompon
 <head>
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy"
-      content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';">
+      content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; font-src data:;">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="stylesheet" href="${styleUri}">
 <title>Mimic</title>
@@ -274,6 +275,7 @@ export class MimicEditorProvider implements vscode.CustomTextEditorProvider {
     // is shared across every open panel — this one just registers to
     // receive its broadcasts and asks for the current snapshot once ready.
     this.panels.add(panel);
+    const style = feedStyle(document.uri, (m) => void panel.webview.postMessage(m));
     const postPorts = () => void panel.webview.postMessage(this.manifestMessage(panel));
 
     const messageSub = panel.webview.onDidReceiveMessage(
@@ -290,6 +292,7 @@ export class MimicEditorProvider implements vscode.CustomTextEditorProvider {
           void postTags();
           postUserComponentDiagnostics();
           postConfig();
+          style.send();
           return;
         }
         if (msg?.type === "mimicTrace") {
@@ -407,6 +410,7 @@ export class MimicEditorProvider implements vscode.CustomTextEditorProvider {
       changeSub.dispose();
       configSub.dispose();
       messageSub.dispose();
+      style.dispose();
       userComponentsSub.dispose();
       userBuildingSub.dispose();
       this.panels.delete(panel);

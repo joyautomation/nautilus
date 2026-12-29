@@ -1,0 +1,108 @@
+// Feeds a mimic editor what it draws the project's style with: the facts from
+// `naut hmi style --json` and the style file's text as it is now, saved or
+// not. The webview reads the values out of the text itself.
+
+import { execFile } from "node:child_process";
+import * as vscode from "vscode";
+import { cliCommand, cliExecOptions } from "./cli";
+import { readFacts, StyleFacts } from "./styleFeedLogic";
+
+export interface StyleMessage {
+  type: "mimicStyle";
+  facts?: StyleFacts;
+  /** The style file's text; "" when the project names none or it isn't there. */
+  text: string;
+  problem?: string;
+}
+
+const DEBOUNCE_MS = 300;
+
+/** The nearest directory at or above the file with a nautilus.yaml. */
+async function manifestRoot(file: vscode.Uri): Promise<vscode.Uri | undefined> {
+  let dir = vscode.Uri.joinPath(file, "..");
+  for (let i = 0; i < 32; i++) {
+    try {
+      await vscode.workspace.fs.stat(vscode.Uri.joinPath(dir, "nautilus.yaml"));
+      return dir;
+    } catch {
+      const parent = vscode.Uri.joinPath(dir, "..");
+      if (parent.path === dir.path) return undefined;
+      dir = parent;
+    }
+  }
+  return undefined;
+}
+
+export function feedStyle(mimic: vscode.Uri, post: (m: StyleMessage) => void): vscode.Disposable & { send(): void } {
+  const subs: vscode.Disposable[] = [];
+  let root: vscode.Uri | undefined;
+  let last: { facts?: StyleFacts; problem?: string } = {};
+  let seq = 0;
+  let disposed = false;
+  let factsTimer: NodeJS.Timeout | undefined;
+  let textTimer: NodeJS.Timeout | undefined;
+
+  const styleUri = () => (root && last.facts?.style ? vscode.Uri.joinPath(root, last.facts.style) : undefined);
+
+  const text = async (): Promise<string> => {
+    const uri = styleUri();
+    if (!uri) return "";
+    try {
+      return (await vscode.workspace.openTextDocument(uri)).getText();
+    } catch {
+      return "";
+    }
+  };
+
+  const postNow = async () => {
+    const t = await text();
+    if (!disposed && root) post({ type: "mimicStyle", ...last, text: t });
+  };
+
+  const refresh = async () => {
+    if (!root || root.scheme !== "file") return;
+    const mine = ++seq;
+    const got = await new Promise<ReturnType<typeof readFacts>>((resolve) => {
+      execFile(cliCommand(), ["hmi", "style", "--json", root!.fsPath], cliExecOptions({ cwd: root!.fsPath }), (err, stdout, stderr) => {
+        const code = err ? (typeof (err as { code?: unknown }).code === "number" ? (err as { code: number }).code : undefined) : 0;
+        resolve(readFacts(code, String(stdout ?? ""), String(stderr ?? "")));
+      });
+    });
+    // a slower, older run never overwrites a newer one
+    if (mine !== seq || disposed) return;
+    last = got;
+    await postNow();
+  };
+
+  const ready = manifestRoot(mimic).then((r) => {
+    root = r;
+    if (!r || disposed) return;
+    const watcher = vscode.workspace.createFileSystemWatcher(
+      new vscode.RelativePattern(r, "**/{*.yaml,*.yml,*.component.json,*.mimic.json,*.woff,*.woff2,*.ttf,*.otf}")
+    );
+    const again = () => {
+      clearTimeout(factsTimer);
+      factsTimer = setTimeout(() => void refresh(), DEBOUNCE_MS);
+    };
+    subs.push(watcher, watcher.onDidChange(again), watcher.onDidCreate(again), watcher.onDidDelete(again));
+    return refresh();
+  });
+
+  subs.push(
+    vscode.workspace.onDidChangeTextDocument((e) => {
+      if (e.document.uri.toString() !== styleUri()?.toString()) return;
+      clearTimeout(textTimer);
+      textTimer = setTimeout(() => void postNow(), DEBOUNCE_MS);
+    })
+  );
+
+  return {
+    send: () => void ready.then(() => (last.facts || last.problem ? postNow() : undefined)),
+    dispose: () => {
+      disposed = true;
+      clearTimeout(factsTimer);
+      clearTimeout(textTimer);
+      for (const s of subs) s.dispose();
+    },
+  };
+}
