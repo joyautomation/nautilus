@@ -34,6 +34,9 @@ finds the two sides agree again (then the same values set later show again). It 
 
 ### Fixed
 
+- A comment before `RUNG` on its line is an error that says where to write it; it crashed the ladder
+  compiler. A comment before `FUNCTION_BLOCK` no longer crashes the diagram of a ladder block. Needs
+  a naut newer than 0.24.1.
 - A click on the sync status while it is being refreshed does what the item says (for one reading
   "changed outside, not pulled", it pulls rather than opening the diff).
 - The FBD viewer no longer opens with the end of a diagram cut off: it waits for every block's size
