@@ -359,9 +359,9 @@ func (s *source) elements(path, typ string) []string {
 	out := []string{""}
 	for _, d := range strings.Split(dims, ", ") {
 		a, z, _ := strings.Cut(d, "..")
-		lo, err1 := strconv.Atoi(a)
-		hi, err2 := strconv.Atoi(z)
-		if err1 != nil || err2 != nil || hi < lo || lo < -1<<31 || hi > 1<<31 || hi-lo+1 > maxElements/len(out) {
+		lo, err1 := strconv.ParseInt(a, 10, 32)
+		hi, err2 := strconv.ParseInt(z, 10, 32)
+		if err1 != nil || err2 != nil || hi < lo || hi-lo+1 > int64(maxElements/len(out)) {
 			fail(s.tok.Line, "%s with start values for %s", path, typ)
 		}
 		var next []string
@@ -371,7 +371,7 @@ func (s *source) elements(path, typ string) []string {
 				if o == "" {
 					sep = ""
 				}
-				next = append(next, o+sep+strconv.Itoa(i))
+				next = append(next, o+sep+strconv.FormatInt(i, 10))
 			}
 		}
 		out = next
