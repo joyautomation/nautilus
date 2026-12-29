@@ -145,3 +145,19 @@ func TestCheckStylePath(t *testing.T) {
 		t.Errorf("../style.yaml: exit %d\n%s", code, out)
 	}
 }
+
+// A project's own colour default is a role, a pair or a hex; anything else
+// draws nothing.
+func TestCheckStyleColourDefault(t *testing.T) {
+	for def, warns := range map[string]bool{
+		`"s1"`: false, `"#1a2b3c"`: false, `{"dark":"#111111","light":"#222222"}`: false,
+		`"blue"`: true, `"#123"`: true, `{"dark":"#111111"}`: true,
+	} {
+		out, code := checkStyleIn(t, styleProject("global: {}\n", map[string]string{
+			"Pump.component.json": `{"options":[{"id":"body","ui":"colour","default":` + def + `}]}`,
+		}))
+		if got := strings.Contains(out, "Pump.component.json: options: body: default"); code != 0 || got != warns {
+			t.Errorf("%s: exit %d, warned %v, want %v\n%s", def, code, got, warns, out)
+		}
+	}
+}

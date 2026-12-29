@@ -25,6 +25,17 @@ describe('style: precedence', () => {
 	});
 });
 
+describe('style: a colour default', () => {
+	const list = (def: unknown): StyleData => ({ components: { Mixer: [{ id: 'body', ui: 'colour', default: def }] } });
+	it('a bare hex draws', () => {
+		expect(resolveOptions(list('#1a2B3c'), 'Mixer')).toEqual({ body: '#1a2B3c' });
+	});
+	it('as a value it is still set aside', () => {
+		const data = { ...list('s1'), global: { body: '#1a2b3c' } };
+		expect(resolveOptions(data, 'Mixer')).toEqual({ body: 'var(--s1, #3987e5)' });
+	});
+});
+
 describe('style: lists', () => {
 	it('every released option id is still there', () => {
 		for (const [name, ids] of Object.entries(RELEASED)) {

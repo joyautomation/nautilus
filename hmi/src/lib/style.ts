@@ -91,6 +91,14 @@ function take(o: StyleOption, v: unknown): unknown {
 	return undefined;
 }
 
+/** An option's own default. A list may give a colour as one bare hex, which
+ *  a value in style.yaml can't. */
+function takeDefault(o: StyleOption): unknown {
+	const v = o.default;
+	if (o.ui === 'colour' && typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)) return v;
+	return take(o, v);
+}
+
 /**
  * The values one piece of equipment draws with: the kit's default, then
  * `global`, then `types` (its asset type), then `equipment` (its plant id),
@@ -112,7 +120,7 @@ export function resolveOptions(
 	];
 	const out: Record<string, unknown> = {};
 	for (const o of list) {
-		let value = take(o, o.default);
+		let value = takeDefault(o);
 		for (const layer of layers) {
 			const v = layer && Object.hasOwn(layer, o.id) ? take(o, layer[o.id]) : undefined;
 			if (v !== undefined) value = v;

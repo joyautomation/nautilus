@@ -68,6 +68,11 @@ func readStyle(proj *project.Project, dir string) (*projectStyle, error) {
 			// a list of its own replaces the kit's; a file with only ports
 			// says nothing about options
 			out.own[name], out.env.Components[name] = opts, opts
+			for _, o := range opts {
+				if o.UI == "colour" && !hmistyle.ColourDefaultDraws(o.Default) {
+					out.bad = append(out.bad, fmt.Sprintf("%s.component.json: options: %s: default %v is not a colour role, a {dark, light} pair or \"#rrggbb\" (nothing is drawn for it)", name, o.ID, o.Default))
+				}
+			}
 		}
 	}
 	slices.Sort(out.bad)
