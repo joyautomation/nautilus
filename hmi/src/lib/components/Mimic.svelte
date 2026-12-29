@@ -20,6 +20,7 @@
 	import Pipe from './Pipe.svelte';
 	import StatusPill from './StatusPill.svelte';
 	import { sampleTag, tagHistory } from '../taghistory.svelte.js';
+	import { optionsFor } from '../style.js';
 	import { equipmentRefs, labelRefs, BUILTIN_PORTS, autoRoutes, brokenPipes, expandUnits, labelState, orthogonalPoints, makeGetPort, partRect, pipeCrossings, pipeTees, CROSSED_MANY, type PipeCrossing, pointsToPath, resolveBindings, formatLabelValue, resolveRuntimePorts, routedPoints, unresolvedBindings, unresolvedMessage } from '../mimic.js';
 	import { STATUS_META, worstStatus, type ValueStatus } from '../quality.js';
 	import type { Quality } from '../types.js';
@@ -184,8 +185,16 @@
 		eq.component in BUILTIN_PORTS
 			? ''
 			: (eq.width ? `; width: ${eq.width}px` : '') + (eq.height ? `; height: ${eq.height}px` : '');
+	/** The project's style values for one piece (style.ts), for a component
+	 * that has options; before `props`, so a component's own `options` prop
+	 * still wins. */
+	const styled = (eq: MimicEquipment): Record<string, unknown> => {
+		const options = optionsFor(eq.component, eq.plant);
+		return options ? { options } : {};
+	};
 	const eqProps = (eq: MimicEquipment): Record<string, unknown> => ({
 		look: drawLook,
+		...styled(eq),
 		...(eq.width !== undefined ? { width: eq.width } : {}),
 		...(eq.height !== undefined ? { height: eq.height } : {}),
 		...(eq.label !== undefined ? { label: eq.label } : {}),

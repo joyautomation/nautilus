@@ -29,12 +29,14 @@ type vmod struct {
 // appSource is an app as naut builds it: its directory, its routes, and
 // the modules naut generates for it (entry, router, $app/*).
 type appSource struct {
-	dir      string // the app's root (src/ and static/ in it)
-	routes   []route
-	layouts  []layout
-	appHTML  string // src/app.html, or naut's own
-	virtual  map[string]vmod
-	noStatic bool
+	// Options.Style, for the entry module
+	styleData json.RawMessage
+	dir       string // the app's root (src/ and static/ in it)
+	routes    []route
+	layouts   []layout
+	appHTML   string // src/app.html, or naut's own
+	virtual   map[string]vmod
+	noStatic  bool
 }
 
 type route struct {
@@ -297,7 +299,7 @@ func (a *appSource) generate() {
 		a.virtual = map[string]vmod{}
 	}
 	for k, v := range map[string]vmod{
-		"nx:entry":              {entryJS, plain},
+		"nx:entry":              {a.entry(), plain},
 		"nx:root.svelte":        {rootSvelte, component},
 		"nx:chain.svelte":       {chainSvelte, component},
 		"nx:passthrough.svelte": {"<script>let { children } = $props();</script>\n{@render children?.()}\n", component},
@@ -311,6 +313,16 @@ func (a *appSource) generate() {
 	} {
 		a.virtual[k] = v
 	}
+}
+
+// entry is the app's entry module: with a style, it hands it to the kit
+// before anything mounts. JSON is a JavaScript expression, and the kit is one
+// of the build's packages.
+func (a *appSource) entry() string {
+	if len(a.styleData) == 0 {
+		return entryJS
+	}
+	return "import { setStyle } from '@joyautomation/nautilus-hmi';\nsetStyle(" + string(a.styleData) + ");\n" + entryJS
 }
 
 const entryJS = `import { mount } from 'svelte';

@@ -64,6 +64,9 @@ func buildHMILeavingOut(proj *project.Project, dir, text string) (*hmibuild.Resu
 	}
 	opts.Packs = simPacks(abs)
 	opts.Assets, opts.Areas = assetpages.For(proj.Plant, proj.Devices().DevicePoints(), proj.AssetSignals())
+	if opts.Style, err = styleData(proj, abs); err != nil {
+		return nil, err
+	}
 	if proj.PWA != nil || proj.PWAIcon != nil {
 		opts.PWA = &hmibuild.PWA{Icon: proj.PWAIcon}
 		if c := proj.PWA; c != nil {

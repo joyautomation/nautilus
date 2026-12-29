@@ -1,0 +1,16 @@
+{
+	"options": [
+		{ "id": "font", "ui": "choice", "name": "Text font", "of": ["house", "system"], "files": true, "default": "house" },
+		{ "id": "number-font", "ui": "choice", "name": "Number font", "of": ["house", "system"], "files": true, "default": "house" },
+		{ "id": "text-size", "ui": "slider", "name": "Text size (%)", "min": 100, "max": 130, "step": 5, "default": 100 },
+		{ "id": "spacing", "ui": "slider", "name": "Spacing (%)", "min": 80, "max": 140, "step": 5, "default": 100 },
+		{ "id": "corners", "ui": "slider", "name": "Corners (px)", "min": 0, "max": 16, "step": 1, "default": 10 },
+		{ "id": "accent", "ui": "colour", "name": "Accent", "default": "accent" },
+		{ "id": "outline", "ui": "colour", "name": "Outlines", "default": "edge" },
+		{ "id": "background", "ui": "colour", "name": "Background", "default": "bg" },
+		{ "id": "good", "ui": "colour", "name": "Good, running", "default": "good", "state": true },
+		{ "id": "warning", "ui": "colour", "name": "Warning", "default": "warn", "state": true },
+		{ "id": "serious", "ui": "colour", "name": "Serious", "default": "serious", "state": true },
+		{ "id": "critical", "ui": "colour", "name": "Critical, fault", "default": "crit", "state": true }
+	]
+}

@@ -172,6 +172,10 @@ st/library-write
 st/shadows-tag
 st/warning
 streams/warning
+style/contrast
+style/error
+style/look-alike
+style/warning
 substitutes/ack-unread
 substitutes/error
 tag-meta/unknown-tag
