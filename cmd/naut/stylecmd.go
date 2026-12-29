@@ -226,13 +226,14 @@ func fontURL(dir, f string) (string, error) {
 
 // styleRuleID is the warning ID a style rule reports under.
 func styleRuleID(rule string) string {
+	id := "style/warning"
 	switch rule {
 	case hmistyle.RuleContrast:
-		return "style/contrast"
+		id = "style/contrast"
 	case hmistyle.RuleAlike:
-		return "style/look-alike"
+		id = "style/look-alike"
 	}
-	return "style/warning"
+	return id
 }
 
 // checkStyle is naut check's pass over the style file and the option lists.
