@@ -65,7 +65,11 @@ func foldedKey(set map[string]bool, name string) bool {
 // plant would look quiet. noAlarms are the types with alarms that the
 // manifest, having no alarms: section, raises none of.
 func (p *Project) checkPlantAlarms(rt *runtime.Runtime) (errs, noAlarms []string) {
-	types := rt.Types()
+	// rt nil: the tags' types are not known, so members are not checked
+	var types map[string]*ir.Type
+	if rt != nil {
+		types = rt.Types()
+	}
 	said := map[string]bool{}
 	for _, e := range p.Plant.Equipment {
 		t := p.Plant.Type(e.Type)
@@ -79,6 +83,9 @@ func (p *Project) checkPlantAlarms(rt *runtime.Runtime) (errs, noAlarms []string
 		where := fmt.Sprintf("plant: equipment %s (type %s): alarms", e.ID, t.Type)
 		if strings.ContainsAny(e.Tag, ".[") {
 			errs = append(errs, fmt.Sprintf("%s: tag %s is part of another tag; an alarmed equipment needs a tag of its own", where, e.Tag))
+			continue
+		}
+		if rt == nil {
 			continue
 		}
 		var def *ir.StructDef

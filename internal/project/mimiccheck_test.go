@@ -197,7 +197,7 @@ tags:
 		"screen.mimic.json": file(`{"canvas":{"width":2000,"height":1200},"equipment":[
 			{"id":"V1","component":"Valve","x":0,"y":0,"openPct":50,"bind":{"open":"XV101_ZSO"}},
 			{"id":"V2","component":"Valve","x":0,"y":0,"props":{"openPct":50}},
-			{"id":"P1","component":"Pump","x":0,"y":0,"label":"Pump","bind":{"running":"P101_Run"},"props":{"fault":false}}]}`),
+			{"id":"P1","component":"Pump","x":0,"y":0,"label":"Pump","bind":{"running":"P101_Run"},"props":{"flow":false}}]}`),
 	}
 	p, err := Load(fsys, ManifestName)
 	if err != nil {
@@ -212,7 +212,7 @@ tags:
 		`equipment V1 has "openPct", which equipment doesn't have`,
 		`put it in "props": {"openPct": 50}`,
 		"equipment V1's bind has open, which Valve doesn't take, so it shows nothing (Valve takes openPct)",
-		"equipment P1's props has fault, which Pump doesn't take",
+		"equipment P1's props has flow, which Pump doesn't take",
 	} {
 		if !strings.Contains(all, want) {
 			t.Errorf("no warning %q in:\n%s", want, all)

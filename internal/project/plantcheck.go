@@ -18,7 +18,7 @@ import (
 type PlantReport struct {
 	// NoAlarms are the asset types in use that declare alarms no alarms:
 	// section raises.
-	NoAlarms []string
+	NoAlarms                       []string
 	Areas, Equipment, Flows, Types int
 }
 

@@ -43,6 +43,9 @@ func Names() []string {
 	return out
 }
 
+// Names are what the template declares, which an equipment's id must not be.
+func (t Template) Names() []string { return []string{t.Name, t.Name + "Control", t.Name + "Sim"} }
+
 // Get is the template with the name, case aside.
 func Get(name string) (Template, bool) {
 	for _, t := range templates {

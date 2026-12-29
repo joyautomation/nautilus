@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -22,6 +23,8 @@ import (
 	"github.com/joyautomation/nautilus/internal/eqtemplate"
 	"github.com/joyautomation/nautilus/internal/plant"
 	"github.com/joyautomation/nautilus/internal/project"
+	"github.com/joyautomation/nautilus/lang/st"
+	"github.com/joyautomation/nautilus/runtime"
 )
 
 const equipmentUsage = `Usage: naut equipment add <template> [project-dir] [--id P101]
@@ -130,15 +133,37 @@ func addEquipment(dir, name, id string, w io.Writer) error {
 		}
 	case !equipmentID.MatchString(id):
 		return fmt.Errorf("--id %q: a letter, then letters, digits and underscores", id)
+	case st.IsKeyword(id) || slices.ContainsFunc(tpl.Names(), func(n string) bool { return strings.EqualFold(n, id) }):
+		return fmt.Errorf("--id %q is a keyword or a name the %s template declares: choose another", id, tpl.Name)
 	case !free(id):
 		return fmt.Errorf("%s is already in the project (a tag, a piece of equipment or one of its files): choose another --id", id)
 	}
 
-	// every destination is looked at before anything is written
+	// Everything is worked out and compiled as it would be, and only then
+	// written: a refusal leaves the project as it was.
+	if _, err := compiles(project.DirFS(dir)); err != nil {
+		return fmt.Errorf("%w\n(fix that first)", err)
+	}
 	assets := tpl.AssetType()
-	assets.Path = path.Join(path.Dir(plantFile), "asset-types", assets.Path)
+	assetDir := path.Join(path.Dir(plantFile), "asset-types")
+	// an asset type of the name in other letters is the project's own
+	kept := ""
+	if have, err := os.ReadDir(filepath.Join(dir, filepath.FromSlash(assetDir))); err == nil {
+		for _, d := range have {
+			if strings.EqualFold(d.Name(), assets.Path) && d.Name() != assets.Path {
+				kept = path.Join(assetDir, d.Name())
+			}
+		}
+	}
+	assets.Path = path.Join(assetDir, assets.Path)
+	files := tpl.Library()
+	if kept == "" {
+		files = append(files, assets)
+	} else {
+		fmt.Fprintf(w, "kept your %s (the template's asset type is not added)\n", kept)
+	}
 	var write []eqtemplate.File
-	for _, f := range append(append(tpl.Library(), assets), tpl.Instance(id)...) {
+	for _, f := range append(files, tpl.Instance(id)...) {
 		dst := filepath.Join(dir, filepath.FromSlash(f.Path))
 		if err := ownFolders(dir, path.Dir(f.Path)); err != nil {
 			return err
@@ -160,26 +185,83 @@ func addEquipment(dir, name, id string, w io.Writer) error {
 			}
 		}
 	}
+
+	row := fmt.Sprintf("{ id: %s, type: %s, tag: %s, class: %s }", id, tpl.Name, id, tpl.Class)
+	pe, err := planPlantRow(dir, plantFile, row, id)
+	if err != nil {
+		return fmt.Errorf("%w\nNothing was written. Run the command again once %s can take a row under equipment:\n  - %s", err, plantFile, row)
+	}
+	me, added, took, err := planManifestRows(dir, tpl, id, plantFile)
+	if err != nil {
+		return fmt.Errorf("%w\nNothing was written. Run the command again once %s can take these:\n%s", err, project.ManifestName, manifestRowsText(tpl, id, m, plantFile))
+	}
+	after := map[string][]byte{plantFile: pe.data, me.name: me.raw}
+	for _, f := range write {
+		after[f.Path] = f.Data
+	}
+	proj, err := compiles(overlayFS{base: project.DirFS(dir), files: after})
+	if err != nil {
+		return fmt.Errorf("the project would not compile with %s added, so nothing was written: %w", id, err)
+	}
+	if !took(proj) {
+		return fmt.Errorf("%s: the rows would not say what was meant, so nothing was written; they are:\n%s", project.ManifestName, manifestRowsText(tpl, id, m, plantFile))
+	}
+
+	var made []string
+	undo := func(err error) error {
+		for _, f := range made {
+			os.Remove(f)
+		}
+		return err
+	}
+	if pe.orig == nil {
+		write = append(write, eqtemplate.File{Path: plantFile, Data: pe.data})
+	}
 	for _, f := range write {
 		dst := filepath.Join(dir, filepath.FromSlash(f.Path))
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return err
+			return undo(err)
 		}
 		if err := createInDir(filepath.Dir(dst), filepath.Base(dst), f.Data); err != nil {
-			return err
+			return undo(err)
 		}
+		made = append(made, dst)
+	}
+	plantPath := filepath.Join(dir, filepath.FromSlash(plantFile))
+	if pe.orig != nil {
+		if err := replaceFile(plantPath, pe.data, pe.orig); err != nil {
+			return undo(err)
+		}
+	}
+	if _, err := me.save(took); err != nil {
+		if pe.orig != nil {
+			err = errors.Join(err, replaceFile(plantPath, pe.orig, pe.data))
+		}
+		return undo(err)
+	}
+	for _, f := range write {
 		fmt.Fprintf(w, "added %s\n", f.Path)
 	}
-
-	row := fmt.Sprintf("{ id: %s, type: %s, tag: %s, class: %s }", id, tpl.Name, id, tpl.Class)
-	if err := addPlantRow(dir, plantFile, row, id, w); err != nil {
-		return fmt.Errorf("%w\nAdd this under equipment: in %s yourself:\n  - %s\nand these to %s:\n%s", err, plantFile, row, project.ManifestName, manifestRowsText(tpl, id, m, plantFile))
+	if pe.orig != nil {
+		fmt.Fprintf(w, "%s: - %s\n", plantFile, row)
 	}
-	if err := addManifestRows(dir, tpl, id, plantFile, w); err != nil {
-		return fmt.Errorf("%w\nAdd these to %s yourself:\n%s", err, project.ManifestName, manifestRowsText(tpl, id, m, plantFile))
+	for _, a := range added {
+		fmt.Fprintf(w, "%s: %s\n", project.ManifestName, a)
 	}
 	fmt.Fprintf(w, "%s is in the project: naut test runs it, naut run shows it.\n", id)
 	return nil
+}
+
+// compiles loads the project in fsys and compiles its programs.
+func compiles(fsys fs.FS) (*project.Manifest, error) {
+	proj, err := project.Load(fsys, "")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := runtime.New(proj.Runtime); err != nil {
+		return nil, err
+	}
+	return project.ReadManifest(fsys, project.ManifestName)
 }
 
 // ownFolders refuses a folder on the way to a file that is not a plain
@@ -270,87 +352,117 @@ func lastLine(n *yaml.Node) int {
 	return last
 }
 
-// addManifestRows writes the equipment's rows into nautilus.yaml, leaving
-// every other byte as it was.
-func addManifestRows(dir string, tpl eqtemplate.Template, id, plantFile string, w io.Writer) error {
-	e, err := openManifestEdit(dir, "")
-	if err != nil {
-		return err
+// planManifestRows is nautilus.yaml with the equipment's rows, every other
+// byte as it was, not yet written. added says what it gained; took reports
+// whether a manifest loaded from it holds that and nothing else.
+func planManifestRows(dir string, tpl eqtemplate.Template, id, plantFile string) (e *manifestEdit, added []string, took func(*project.Manifest) bool, err error) {
+	if e, err = openManifestEdit(dir, ""); err != nil {
+		return nil, nil, nil, err
+	}
+	// alarms: and plant: with nothing after them take a value on their line
+	// (appending a second key would not load)
+	var doc yaml.Node
+	if err := yaml.Unmarshal(e.raw, &doc); err != nil {
+		return nil, nil, nil, err
+	}
+	bare := map[string]bool{}
+	for key, value := range map[string]string{"plant": plantFile, "alarms": "{}"} {
+		k, v := child(doc.Content[0], key)
+		if k == nil || v.Kind != yaml.ScalarNode || v.Tag != "!!null" || v.Value != "" {
+			continue
+		}
+		if err := e.setAfterKey(k, value); err != nil {
+			return nil, nil, nil, err
+		}
+		bare[key] = true
+		added = append(added, key+": "+value)
 	}
 	tasks, tag := manifestRows(tpl, id)
 	if err := e.appendItems("tasks", tasks); err != nil {
-		return err
+		return nil, nil, nil, err
 	}
 	if err := e.appendItems("tags", []string{tag}); err != nil {
-		return err
+		return nil, nil, nil, err
 	}
-	added := append(append([]string{}, tasks...), tag)
-	if e.m.PlantFile == "" {
+	added = append(append(added, tasks...), tag)
+	if e.m.PlantFile == "" && !bare["plant"] {
 		e.appendBlock("plant: " + plantFile + "\n")
 		added = append(added, "plant: "+plantFile)
 	}
-	if e.m.Alarms == nil {
+	if e.m.Alarms == nil && !bare["alarms"] {
 		e.appendBlock("alarms: {}\n")
 		added = append(added, "alarms: {}")
 	}
-	_, err = e.save(func(m *project.Manifest) bool {
+	took = func(m *project.Manifest) bool {
 		return len(m.Tasks) == len(e.m.Tasks)+len(tasks) &&
 			len(m.Tags) == len(e.m.Tags)+1 &&
 			m.PlantFile != "" && m.Alarms != nil &&
 			sameBut(e.m, m, func(x *project.Manifest) { x.Tasks, x.Tags, x.PlantFile, x.Alarms = nil, nil, "", nil })
-	})
-	if err != nil {
-		return err
 	}
-	for _, a := range added {
-		fmt.Fprintf(w, "%s: %s\n", project.ManifestName, a)
+	return e, added, took, nil
+}
+
+// setAfterKey writes value after the colon of the key k, whose line holds no
+// value (a comment there stays after it).
+func (e *manifestEdit) setAfterKey(k *yaml.Node, value string) error {
+	off := 0
+	for i := 1; i < k.Line; i++ {
+		off += bytes.IndexByte(e.raw[off:], '\n') + 1
 	}
+	line, _, _ := bytes.Cut(e.raw[off:], []byte("\n"))
+	colon := bytes.IndexByte(line, ':')
+	if colon < 0 {
+		return fmt.Errorf("%s: %s (line %d) is not a key a command can give a value", e.name, k.Value, k.Line)
+	}
+	at := off + colon + 1
+	e.raw = append(e.raw[:at:at], append([]byte(" "+value), e.raw[at:]...)...)
 	return nil
 }
 
-// addPlantRow writes the equipment's row into the plant file, making the
-// file when there is none.
-func addPlantRow(dir, plantFile, row, id string, w io.Writer) error {
+// plantEdit is the plant file with the equipment's row, not yet written.
+type plantEdit struct {
+	data []byte
+	orig []byte // nil: there is no plant file yet
+}
+
+// planPlantRow is the plant file with the equipment's row.
+func planPlantRow(dir, plantFile, row, id string) (plantEdit, error) {
+	var none plantEdit
+	if err := ownFolders(dir, path.Dir(plantFile)); err != nil {
+		return none, err
+	}
 	full := filepath.Join(dir, filepath.FromSlash(plantFile))
-	raw, err := os.ReadFile(full)
+	fi, err := os.Lstat(full)
 	if errors.Is(err, fs.ErrNotExist) {
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			return err
-		}
-		body := "# The plant model: what is in the plant (docs/design/plant-model.md).\nequipment:\n  - " + row + "\n"
-		if err := createInDir(filepath.Dir(full), filepath.Base(full), []byte(body)); err != nil {
-			return err
-		}
-		fmt.Fprintf(w, "added %s\n", plantFile)
-		return nil
+		return plantEdit{data: []byte("# The plant model: what is in the plant (docs/design/plant-model.md).\nequipment:\n  - " + row + "\n")}, nil
 	}
 	if err != nil {
-		return err
+		return none, err
 	}
-	if fi, err := os.Lstat(full); err != nil || !fi.Mode().IsRegular() {
-		return fmt.Errorf("%s is a symlink or not a regular file", plantFile)
+	if !fi.Mode().IsRegular() {
+		return none, fmt.Errorf("%s is a symlink or not a regular file", plantFile)
+	}
+	raw, err := os.ReadFile(full)
+	if err != nil {
+		return none, err
 	}
 	if err := oddBreaks(raw); err != nil {
-		return fmt.Errorf("%s: %w", plantFile, err)
+		return none, fmt.Errorf("%s: %w", plantFile, err)
 	}
 	old, err := plant.Parse(raw, plantFile)
 	if err != nil {
-		return err
+		return none, err
 	}
 	e := &manifestEdit{name: plantFile, raw: bytes.Clone(raw), nl: "\n"}
 	if bytes.Contains(raw, []byte("\r\n")) {
 		e.nl = "\r\n"
 	}
 	if err := e.appendItems("equipment", []string{row}); err != nil {
-		return err
+		return none, err
 	}
 	now, err := plant.Parse(e.raw, plantFile)
 	if err != nil || len(now.Equipment) != len(old.Equipment)+1 || now.Equipment[len(old.Equipment)].ID != id {
-		return fmt.Errorf("%s: the row could not be added where the file would read it, so it is unchanged", plantFile)
+		return none, fmt.Errorf("%s: the row could not be added where the file would read it", plantFile)
 	}
-	if err := os.WriteFile(full, e.raw, 0o644); err != nil {
-		return err
-	}
-	fmt.Fprintf(w, "%s: - %s\n", plantFile, row)
-	return nil
+	return plantEdit{data: e.raw, orig: raw}, nil
 }
