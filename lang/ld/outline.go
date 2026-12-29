@@ -37,7 +37,7 @@ func Rungs(src string) []RungSpan {
 		s := stripped[i]
 		switch {
 		case !inLD && fbStartRe.MatchString(s):
-			pou = fbStartRe.FindStringSubmatch(lines[i])[1]
+			pou = fbStartRe.FindStringSubmatch(s)[1]
 		case !inLD && fbEndRe.MatchString(s):
 			pou = ""
 		case !inLD && ldStartRe.MatchString(s):
