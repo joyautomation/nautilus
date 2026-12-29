@@ -353,6 +353,10 @@ func contractPinUpload(t *testing.T, start Starter) {
 	if got := a.OnlineEvents(t); !slices.Equal(got, events) {
 		t.Fatalf("online events %v, want %v", got, events)
 	}
+	// The instance trusts certCPU now: another pin could not be compared.
+	if _, err := s.UploadWith(ctx, pinnedUpload(certStale)); tiad.Kind(err) != tiad.KindBadRequest || !strings.Contains(err.Error(), "restart the agent") {
+		t.Fatalf("another pin in an instance that trusts one: %v", err)
+	}
 	if ps := pinsOf(t, a.Client()); len(ps) != 0 {
 		t.Fatalf("a pinned upload made device pins %+v", ps)
 	}
