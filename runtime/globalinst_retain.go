@@ -57,7 +57,7 @@ func retainedInstance(v ir.Value) (any, bool) {
 	if v.Kind != ir.TypeFB {
 		return nil, false
 	}
-	return retainLocal(v)
+	return retainLocal(v, nil)
 }
 
 // resetInstances writes each global instance back to its seed: a cold
@@ -166,7 +166,7 @@ func (r *Runtime) restoreInstancesFrom(pending map[string]any) []error {
 		}
 		nv, err := restoreLocal(ir.CloneValue(seed), nil, raw, "tag "+name)
 		errs = append(errs, err...)
-		goneMembers(seed, raw, name, func(path string, saved any) {
+		goneMembers(seed, nil, raw, name, true, func(path string, saved any) {
 			gone = append(gone, goneMember{path, saved})
 		})
 		if _, key, ok := r.tags.lookupLocked(name); ok {

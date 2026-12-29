@@ -205,13 +205,19 @@ section says:
   declared `VAR RETAIN`. Before, they started from their initial values. A
   retain file written by an earlier naut loads as it is, and these variables
   start from their initial values once. A block that counted on starting
-  over should declare the variable `VAR`. Global instances, and instances held
-  in a `STRUCT` member, are unchanged.
+  over should declare the variable `VAR`. `VAR_GLOBAL` instances are unchanged
+  by this.
+- **A `STRUCT` that holds a function block is now retained.** Before, nothing
+  of it was: declared `VAR RETAIN` it now keeps every member, and otherwise
+  what its blocks declare `VAR RETAIN`. A retained global instance keeps such a
+  member too.
   Going back to an older naut: a retain file written by this one has an array
   of blocks that is under `VAR RETAIN` (or inside a retained instance) saved
   by subscript, which the older one refuses and reports (`retainErrors` and a
   refused row per array). Those arrays start from their initial values there,
-  as they did before this release; nothing else in the file is affected.
+  as they did before this release. A `VAR RETAIN` `STRUCT` holding a block is
+  refused and reported the same way; what a plain one keeps is ignored there.
+  Nothing else in the file is affected.
 
 Remove this paragraph after that release.
 

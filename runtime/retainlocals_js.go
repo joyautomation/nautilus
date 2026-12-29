@@ -19,4 +19,4 @@ func restoreLocal(cur ir.Value, _ *ir.Type, _ any, _ string) (ir.Value, []error)
 
 func clockFB(*ir.FBDef) bool { return false }
 
-func retainLocal(ir.Value) (any, bool) { return nil, false }
+func retainLocal(ir.Value, *ir.Type) (any, bool) { return nil, false }
