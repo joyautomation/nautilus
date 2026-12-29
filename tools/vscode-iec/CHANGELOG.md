@@ -45,6 +45,9 @@ finds the two sides agree again (then the same values set later show again). It 
 
 ### Fixed
 
+- `naut new a/b/plant` now names the project `plant` (its `name:`, PROGRAM, test file and build
+  output, and `PROGRAM Plant` where it was `ABPlant`), not the whole path. Needs a naut newer than
+  0.24.1.
 - The Function Block Diagram's network frames hold their feedback wires, which could run past the
   right, left or bottom edge (in the editor and in exported diagrams).
 - **Compare Project with Logix Controller** works: it asked `naut logix upload` for the controller's

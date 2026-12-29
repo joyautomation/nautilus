@@ -428,3 +428,40 @@ func TestScaffoldCIPinsToolchainAndNaut(t *testing.T) {
 		}
 	}
 }
+
+// naut new takes a path: the project is written there and named by its last
+// element, not by the whole path.
+func TestNewNestedPathNamesTheLastElement(t *testing.T) {
+	for _, arg := range []string{"a/b/plant", "a/b/plant/"} {
+		t.Run(arg, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			if code := quietly(func() int { return runNew([]string{arg, "--no-input", "--deploy"}) }); code != 0 {
+				t.Fatalf("naut new %s: exit %d", arg, code)
+			}
+			for _, f := range []string{"plant_test.yaml", "AGENTS.md", ".git"} {
+				if _, err := os.Stat(filepath.Join("a", "b", "plant", f)); err != nil {
+					t.Error(err)
+				}
+			}
+			for _, f := range []string{filepath.Join("a", "b", "plant", "a"), "plant"} {
+				if _, err := os.Stat(f); err == nil {
+					t.Errorf("%s was written", f)
+				}
+			}
+			for f, want := range map[string]string{
+				"nautilus.yaml":   "\nname: plant\n",
+				"program.fbd":     "PROGRAM Plant\n",
+				"deploy/k8s.yaml": "\n  name: plant\n",
+				".gitignore":      "\n/plant\n",
+			} {
+				raw, err := os.ReadFile(filepath.Join("a", "b", "plant", f))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(string(raw), want) {
+					t.Errorf("%s lacks %q", f, want)
+				}
+			}
+		})
+	}
+}
