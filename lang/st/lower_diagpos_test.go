@@ -1,9 +1,12 @@
 package st
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/joyautomation/nautilus/lang/ir"
 )
 
 // TestLowerErrorPinsOffendingName covers issue #141: a lowering error about
@@ -136,5 +139,30 @@ func TestLowerErrorStatementFallback(t *testing.T) {
 	}
 	if le.Pos.Line != 6 || le.Pos.Col != 3 || le.End != (Pos{}) {
 		t.Errorf("pos = %+v end = %+v, want 6:3 and no end", le.Pos, le.End)
+	}
+}
+
+// Types reads a TYPE that holds a project block, as an element or a member,
+// and the zero of such a type does not build the block.
+func TestTypesReadsATypeHoldingAProjectBlock(t *testing.T) {
+	prog, err := Parse(`TYPE
+  Unit : STRUCT pump : Leaf; spare : ARRAY[1..2] OF Leaf; END_STRUCT;
+  Rack : ARRAY[1..2] OF Leaf;
+END_TYPE
+FUNCTION_BLOCK Leaf
+VAR n : DINT; END_VAR
+END_FUNCTION_BLOCK`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	types, err := Types(prog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"Unit": "member pump is a Leaf", "Rack": "Leaf is a function block"} {
+		if _, err := ResolveTypeName(name, types); !errors.Is(err, ErrFunctionBlockType) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", name, err, want)
+		}
+		ir.Zero(types[name])
 	}
 }

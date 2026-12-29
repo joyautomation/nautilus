@@ -18,10 +18,10 @@ import (
 // lowering any POU. The result keys each TYPE by its declared spelling.
 //
 // Each FUNCTION_BLOCK the source declares is in the result too, as a
-// TypeFB with no FBDef, after the TYPEs resolve (so no TYPE can reach
-// one): enough for ResolveTypeName to refuse a project block by name, as
-// it refuses a standard one. Callers that want only the TYPEs skip
-// Kind == ir.TypeFB.
+// TypeFB with no FBDef: enough for a TYPE to hold one, and for
+// ResolveTypeName to refuse a project block, or a type holding one, by
+// name, as it refuses a standard one. Callers that want only the TYPEs
+// skip Kind == ir.TypeFB.
 func Types(prog *Program) (map[string]*ir.Type, error) {
 	l := newLowerer(prog, nil)
 	// The same sequence LowerWithOpts runs: shells and enumerations, the
@@ -32,13 +32,14 @@ func Types(prog *Program) (map[string]*ir.Type, error) {
 	if err := l.collectGlobalConsts(); err != nil {
 		return nil, err
 	}
-	if err := l.collectTypes(); err != nil {
-		return nil, err
-	}
+	// The blocks before the rest of the TYPEs: a STRUCT member may be one.
 	for _, fb := range prog.FBDecls {
 		if _, _, dup := ir.Lookup(l.types, fb.Name); !dup {
 			l.types[fb.Name] = &ir.Type{Kind: ir.TypeFB, Name: fb.Name}
 		}
+	}
+	if err := l.collectTypes(); err != nil {
+		return nil, err
 	}
 	return l.types, nil
 }
