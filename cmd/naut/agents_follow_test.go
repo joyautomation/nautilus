@@ -106,3 +106,81 @@ func TestDevicesAddRefreshesAgentsMD(t *testing.T) {
 		t.Errorf("warnings: %v", w)
 	}
 }
+
+// Line endings outside the block are the person's: a file that mixes them
+// keeps every byte there.
+func TestAgentsRefreshKeepsLineEndingsOutsideTheBlock(t *testing.T) {
+	dir := followProject(t)
+	ap := filepath.Join(dir, "AGENTS.md")
+	block := readFile(t, dir, "AGENTS.md")
+	for _, c := range []struct{ name, block string }{{"lf block", block}, {"crlf block", strings.ReplaceAll(block, "\n", "\r\n")}} {
+		head, tail := "# Ours\r\nplain\n", "\nnote\r\nlast\n"
+		if err := os.WriteFile(ap, []byte(head+c.block+tail), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(filepath.Join(dir, "profiles")); err != nil {
+			t.Fatal(err)
+		}
+		if code := runDevicesAdd([]string{"abb-acs580-fmbt21", dir}, io.Discard); code != 0 {
+			t.Fatalf("%s: exit %d", c.name, code)
+		}
+		got := readFile(t, dir, "AGENTS.md")
+		if !strings.HasPrefix(got, head+"<!-- nautilus:begin") || !strings.HasSuffix(got, agentsEndMark+c.block[strings.LastIndex(c.block, agentsEndMark)+len(agentsEndMark):]+tail) {
+			t.Errorf("%s: text outside the block changed: %q ... %q", c.name, got[:60], got[len(got)-60:])
+		}
+		inside := strings.TrimSuffix(strings.TrimPrefix(got, head), tail)
+		lines, crlfs := strings.Count(inside, "\n"), strings.Count(inside, "\r\n")
+		if want := map[bool]int{true: lines, false: 0}[strings.Contains(c.block, "\r\n")]; crlfs != want {
+			t.Errorf("%s: %d of the block's %d lines end in CRLF, want %d", c.name, crlfs, lines, want)
+		}
+		if w := agentsWarnings(dir); len(w) != 0 {
+			t.Errorf("%s: %v", c.name, w)
+		}
+	}
+}
+
+// A symlinked AGENTS.md is not written through.
+func TestAgentsRefreshLeavesASymlink(t *testing.T) {
+	dir := followProject(t)
+	ap := filepath.Join(dir, "AGENTS.md")
+	target := filepath.Join(t.TempDir(), "shared.md")
+	old := readFile(t, dir, "AGENTS.md")
+	if err := os.WriteFile(target, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(ap); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, ap); err != nil {
+		t.Skip(err)
+	}
+	if code := runDevicesAdd([]string{"abb-acs580-fmbt21", dir}, io.Discard); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if readFile(t, filepath.Dir(target), "shared.md") != old {
+		t.Error("written through the symlink")
+	}
+	if fi, err := os.Lstat(ap); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the symlink was replaced: %v", err)
+	}
+}
+
+// equipment add brings ST into a ladder project, which refreshes too.
+func TestEquipmentAddRefreshesAgentsMD(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if code := quietly(func() int {
+		return runNew([]string{"plant", "--template", "minimal", "--language", "ld", "--no-input"})
+	}); code != 0 {
+		t.Fatalf("naut new: exit %d", code)
+	}
+	var out strings.Builder
+	if code := runEquipmentAdd([]string{"Pump", "plant"}, &out); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if !strings.Contains(out.String(), "updated AGENTS.md: ST guidance\n") {
+		t.Errorf("output: %s", out.String())
+	}
+	if w := agentsWarnings("plant"); len(w) != 0 {
+		t.Errorf("warnings: %v", w)
+	}
+}

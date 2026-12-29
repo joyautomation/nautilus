@@ -587,28 +587,41 @@ func agentsGained(was, now agentsFeatures) string {
 func agentsFollow(dir string) func(w io.Writer) {
 	ap := filepath.Join(dir, agentsFileName)
 	before := agentsFeaturesFor(dir)
-	owned := func(doc string) bool {
-		_, _, body, found, err := agentsSpan(lf(doc))
-		return found && err == nil && oneNewline(body) == agentsText(before)
+	// owned returns the file and where naut's block is in it, as the file
+	// is on disk, when the block is this naut's text for before. A symlink
+	// is not followed: it may point outside the project.
+	owned := func() (doc string, start, end int, ok bool) {
+		if fi, err := os.Lstat(ap); err != nil || !fi.Mode().IsRegular() {
+			return "", 0, 0, false
+		}
+		doc, ok, err := readIfThere(ap)
+		if err != nil || !ok {
+			return "", 0, 0, false
+		}
+		start, end, body, found, err := agentsSpan(doc)
+		return doc, start, end, found && err == nil && oneNewline(lf(body)) == agentsText(before)
 	}
-	doc, ok, err := readIfThere(ap)
-	if err != nil || !ok || !owned(doc) {
+	if _, _, _, ok := owned(); !ok {
 		return func(io.Writer) {}
 	}
 	return func(w io.Writer) {
 		now := agentsFeaturesFor(dir)
-		doc, ok, err := readIfThere(ap)
-		if err != nil || !ok || !owned(doc) {
+		doc, start, end, ok := owned()
+		if !ok || agentsText(now) == agentsText(before) {
 			return
 		}
-		out, _, changed, err := agentsRender(now, doc, true, agentsRefuse)
-		if err == nil && changed {
-			err = os.WriteFile(ap, []byte(out), 0o644)
+		// Only the block is re-encoded, in its own line endings: every
+		// byte outside it stays as it was.
+		old := doc[start:end]
+		block := eol(agentsBlock(now), old)
+		if !strings.HasSuffix(old, "\n") {
+			block = strings.TrimRight(block, "\r\n")
 		}
+		err := replaceFile(ap, []byte(doc[:start]+block+doc[end:]), []byte(doc))
 		switch {
 		case err != nil:
 			fmt.Fprintf(w, "%s not updated: %v (run naut agents)\n", agentsFileName, err)
-		case changed:
+		default:
 			what := ""
 			if gained := agentsGained(before, now); gained != "" {
 				what = ": " + gained + " guidance"
