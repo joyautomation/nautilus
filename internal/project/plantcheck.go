@@ -16,6 +16,9 @@ import (
 
 // PlantReport is what CheckPlant counted, for the summary line.
 type PlantReport struct {
+	// NoAlarms are the asset types in use that declare alarms no alarms:
+	// section raises.
+	NoAlarms []string
 	Areas, Equipment, Flows, Types int
 }
 
@@ -114,6 +117,10 @@ func (p *Project) CheckPlant(fsys fs.FS, rt *runtime.Runtime, alarmEquipment []s
 	if len(stray) > 0 {
 		warns = append(warns, fmt.Sprintf("plant: alarm equipment %s names nothing in the plant (an asset page lists the alarms of its equipment's id, tag or device)", strings.Join(stray, ", ")))
 	}
+
+	aerrs, noAlarms := p.checkPlantAlarms(rt)
+	errs = append(errs, aerrs...)
+	rep.NoAlarms = noAlarms
 
 	errs = append(errs, p.checkDrawingPlants(fsys, pl)...)
 	warns = append(warns, p.drawingWarnings(fsys, pl)...)

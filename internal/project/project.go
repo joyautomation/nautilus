@@ -2104,6 +2104,9 @@ func readManifest(fsys fs.FS, name string, noSheet bool) (*Manifest, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: plant: %w", name, err)
 		}
+		if err := validatePlantAlarms(pl); err != nil {
+			return nil, fmt.Errorf("%s: plant: %w", name, err)
+		}
 		m.plant = pl
 	}
 	if m.Requirements != "" {

@@ -1724,6 +1724,18 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 			warns++
 			dw(loc.file, "plant/warning", m)
 		}
+		for _, typ := range prep.NoAlarms {
+			file, allowed, notes := assetTypeAlarmAllow(dir, manifestName, typ)
+			for _, n := range notes {
+				warns++
+				emit(Diag{File: file, Line: n.Line, Col: n.Col, Sev: sevWarning, ID: n.Rule, Msg: n.Message, ShowID: true})
+			}
+			if allowed {
+				continue
+			}
+			warns++
+			dw(file, "plant/no-alarms", fmt.Sprintf("asset type %s declares alarms and the manifest has no alarms: section, so none is raised: add `alarms: {}` to %s", typ, filepath.Base(loc.file)))
+		}
 		say("%s: plant: %s, %d %s, %s, %s\n", loc.file, plural(prep.Areas, "area"), prep.Equipment, map[bool]string{true: "piece of equipment", false: "pieces of equipment"}[prep.Equipment == 1], plural(prep.Flows, "flow"), plural(prep.Types, "asset type"))
 	}
 	// The style file (style:) and the symbols' option lists.
