@@ -40,10 +40,10 @@ import "math"
 //     instead of jumping; ordinary integration resumes the scan after.
 //   - The very first call counts as the scan before that switch, even
 //     with AUTO already TRUE (#1709): the integral is preloaded from
-//     CV_MAN, so CV starts there and not at the P term alone. That
-//     preload stops at CV_MIN/CV_MAX, so a CV_MAN outside them (0 when
-//     unbound) leaves no windup to work off first. Without integral
-//     action (KI = 0) there is nothing to preload.
+//     CV_MAN, so CV starts there and not at the P term alone. Without
+//     integral action (KI = 0) there is nothing to preload.
+//   - Both preloads stop at CV_MIN/CV_MAX, as CV does, so a CV_MAN
+//     outside them (0 when unbound) leaves no windup to work off first.
 //   - Derivative-on-PV means MANUAL never has to freeze or fake the D
 //     term to avoid a kick — it keeps tracking PV the whole time.
 //
@@ -193,13 +193,13 @@ func registerPID() {
 			switch {
 			case !auto || !havePrev:
 				if kp != 0 && ki != 0 {
+					// CV_MAN past a rail: preload to the rail, where CV is,
+					// so AUTO starts with no windup.
 					target := cvMan
-					if auto { // the first call: start on the rail, not past it
-						if target > cvMax {
-							target, limHi = cvMax, true
-						} else if target < cvMin {
-							target, limLo = cvMin, true
-						}
+					if target > cvMax {
+						target, limHi = cvMax, true
+					} else if target < cvMin {
+						target, limLo = cvMin, true
 					}
 					integral = (target - pTerm - dTerm) / (kp * ki)
 				} else {

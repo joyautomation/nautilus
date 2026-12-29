@@ -1,6 +1,7 @@
 package st
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
@@ -636,5 +637,52 @@ func TestPIDAntiWindupStepLandsOnRail(t *testing.T) {
 	r.expect(2, "cvOut", 60)
 	if r.getB("satHiOut") {
 		t.Fatal("SAT_HI on a RESET scan with CV off the rail")
+	}
+}
+
+// FN-127: a CV_MAN past a limit in MANUAL winds nothing up. CV is on that
+// limit in MANUAL, and after the switch to AUTO it leaves the limit on the
+// first step that calls for it (#1709).
+func TestPIDManualPastLimitLeavesNoWindup(t *testing.T) {
+	for _, direct := range []bool{false, true} {
+		for _, c := range []struct {
+			name         string
+			cvMan        float64
+			err          float64 // the error that takes CV off the limit
+			rail, wantCV float64
+		}{
+			{"above CV_MAX", 75, -10, 60, 59},
+			{"below CV_MIN", 0, 10, 30, 31},
+		} {
+			t.Run(fmt.Sprintf("%s, direct %v", c.name, direct), func(t *testing.T) {
+				r := newPIDRig(t)
+				r.setB("direct", direct)
+				r.set("kp", 0.5)
+				r.set("ki", 0.2) // one step: 0.5 x 0.2 x 10 = 1
+				r.set("cvMin", 30)
+				r.set("cvMax", 60)
+				r.set("cvMan", c.cvMan)
+				sp := 50 + c.err
+				if direct {
+					sp = 50 - c.err
+				}
+				r.set("sp", sp)
+				r.set("pv", 50)
+				r.setB("auto", false)
+				for i := 1; i <= 3; i++ {
+					r.scan()
+					r.expect(i, "cvOut", c.rail)
+					if hi, lo := r.getB("satHiOut"), r.getB("satLoOut"); hi != (c.err < 0) || lo != (c.err > 0) {
+						t.Fatalf("scan %d: SAT_HI=%v SAT_LO=%v", i, hi, lo)
+					}
+				}
+				r.setB("auto", true)
+				r.scan() // the switch itself does not integrate
+				r.expect(4, "cvOut", c.rail)
+				r.scan()
+				r.expect(5, "cvOut", c.wantCV)
+				r.expect(5, "iTermOut", c.wantCV-0.5*c.err)
+			})
+		}
 	}
 }

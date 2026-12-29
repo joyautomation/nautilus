@@ -1699,11 +1699,13 @@ claims:
     claim: >-
       Manual mode (AUTO = FALSE): CV tracks CV_MAN and the integral is
       back-solved every scan so returning to AUTO is bumpless, with no jump
-      in CV.
+      in CV. A CV_MAN outside CV_MIN..CV_MAX leaves no windup: after the
+      switch CV moves off the limit as soon as the error asks for that.
     source: "#pid-closed-loop-control"
     tests:
       - go ./lang/st TestPIDManualToAutoBumpless
       - go ./lang/st TestPIDManualTracksMovingCVMan
+      - go ./lang/st TestPIDManualPastLimitLeavesNoWindup
     note: >-
       TestPIDManualTracksMovingCVMan moves CV_MAN, PV and SP on every manual
       scan: CV follows CV_MAN, P_TERM + I_TERM + D_TERM equals CV_MAN on each
@@ -1722,8 +1724,7 @@ claims:
       - go ./lang/st TestPIDFirstCallInAutoStartsAtCVMan
     note: >-
       The first call equals CV_MAN and the next ones ramp by KP x KI x error x
-      dt, reverse and direct acting, the same as after one scan in manual with
-      CV_MAN inside the limits. An unbound CV_MAN reaches P_TERM after 1/KI
+      dt, reverse and direct acting, the same as after one scan in manual. An unbound CV_MAN reaches P_TERM after 1/KI
       seconds at a steady error. With CV_MAN past a limit, CV leaves the limit
       on the first scan the error asks for that.
 
