@@ -299,6 +299,7 @@ namespace Tiad
             // or a modal dialog in the visible Portal could change or stall
             // a load, dry runs included.
             if (cfg.Ui) throw TiadException.BadRequest("{0}", UiRefusesDownload);
+            HeldOnlineRefuses(s, "download");
             if (!Target(req.Address))
             {
                 throw new TiadException(403, Kinds.TargetRefused, req.Address + " is not in TIAD_TARGETS");

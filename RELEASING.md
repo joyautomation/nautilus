@@ -180,7 +180,8 @@ compared with nothing. The release notes' "Upgrading" section says:
 - **`naut siemens deploy --adopt upload` with `--trust-certificate` pins
   the upload too, and then makes no device pin**, so later calls need no
   `--attest-order` and `--attest-firmware`. A device pin that exists stays
-  and is still checked.
+  and is still checked. `--trust-certificate` together with
+  `--trust-unverified-certificate` is refused.
 - **Reinstall tiad with this release's `naut`.** `naut` refuses to send
   `--trust-certificate` to an older agent, which would not check it. An
   older `naut` with a new tiad reports such a refusal as an unknown

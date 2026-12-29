@@ -55,9 +55,12 @@ func (f *Fake) show(r *http.Request) (any, *failure) {
 const OnlineNeedsUI = `this agent runs TIA Portal without its user interface, so there is no window to hold a project online in: start the agent with TIAD_UI=1 (install-tiad.ps1 -Ui) to go online in TIA's window; such an agent refuses every download`
 
 // heldOnlineRefuses is the agent's HeldOnlineRefuses.
-func heldOnlineRefuses(s *session, call string) *failure {
+func (f *Fake) heldOnlineRefuses(s *session, call string) *failure {
 	if s.heldOnline == "" {
 		return nil
+	}
+	if !f.UI {
+		return fail(http.StatusConflict, tiad.KindBusy, "the session is still online to %s, since tiad could not take it offline after an upload's certificate check: close the session (which takes it offline), then %s in a new one", s.heldOnline, call)
 	}
 	return fail(http.StatusConflict, tiad.KindBusy, "the session is held online to %s in TIA's window: take it offline first (POST /v1/sessions/%s/online {\"online\": false}), then %s", s.heldOnline, s.id, call)
 }

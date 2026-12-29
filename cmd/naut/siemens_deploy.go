@@ -341,6 +341,8 @@ func (o siemensDeployOptions) flagsError() error {
 	case o.trustCertificate != "" && !validPin(o.trustCertificate):
 		_, err := tiad.NormalizeCertificatePin(o.trustCertificate)
 		return fmt.Errorf("--trust-certificate %q %v", o.trustCertificate, err)
+	case o.trustUnverified && o.trustCertificate != "":
+		return errors.New("--trust-certificate and --trust-unverified-certificate exclude each other: one trusts exactly that certificate, the other any")
 	case o.trustUnverified && o.adopt != adoptUpload:
 		return errors.New("--trust-unverified-certificate goes with --adopt upload: no other step of a deploy trusts a certificate blindly")
 	case o.allowStop && !o.resetData:

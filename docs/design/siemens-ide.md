@@ -1930,7 +1930,7 @@ behaviour. So, until then:
     them twice, once in the check and once in the upload. An upload that
     asks to trust a certificate all the same is answered no. A project that
     cannot be taken offline after the check uploads nothing and stays held
-    until the session is closed.
+    until the session is closed; the session refuses downloads until then.
   - `other` (the check's own text).
 - **A real download** answers each question only from `decisions`.
   - The first check the request does not answer fails the call with

@@ -393,6 +393,9 @@ func TestUploadsOwnQuestionIsAnsweredNo(t *testing.T) {
 	if tiad.Kind(err) != tiad.KindOperationFailed || !strings.Contains(err.Error(), "no certificate to compare with the pinned one") {
 		t.Fatalf("an upload that asks again: %v", err)
 	}
+	if _, err := s.Save(ctx, false); tiad.Kind(err) != tiad.KindUncleanSession {
+		t.Fatalf("a save after an upload that failed inside TIA: %v", err)
+	}
 	log := p.Log()
 	if !strings.Contains(log, `audit certificate-check call=upload address="192.0.2.10" check=compared`) {
 		t.Error("the pin did not hold going online, so this shows nothing")

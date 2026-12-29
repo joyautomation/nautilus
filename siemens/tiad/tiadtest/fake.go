@@ -1762,6 +1762,9 @@ func (f *Fake) download(r *http.Request) (any, *failure) {
 	if f.UI {
 		return nil, fail(http.StatusBadRequest, tiad.KindBadRequest, "%s", UIRefusesDownload)
 	}
+	if fl := f.heldOnlineRefuses(s, "download"); fl != nil {
+		return nil, fl
+	}
 	if !contains(f.Targets, req.Address) {
 		return nil, fail(http.StatusForbidden, tiad.KindTargetRefused, "%s is not in TIAD_TARGETS", req.Address)
 	}
@@ -2247,7 +2250,7 @@ func (f *Fake) compare(r *http.Request) (any, *failure) {
 	if fl != nil {
 		return nil, fl
 	}
-	if fl := heldOnlineRefuses(s, "compare"); fl != nil {
+	if fl := f.heldOnlineRefuses(s, "compare"); fl != nil {
 		return nil, fl
 	}
 	var req tiad.CompareRequest
@@ -2364,7 +2367,7 @@ func (f *Fake) upload(r *http.Request) (any, *failure) {
 	if fl != nil {
 		return nil, fl
 	}
-	if fl := heldOnlineRefuses(s, "upload"); fl != nil {
+	if fl := f.heldOnlineRefuses(s, "upload"); fl != nil {
 		return nil, fl
 	}
 	var req tiad.UploadRequest
@@ -2551,7 +2554,7 @@ func (f *Fake) readFingerprint(r *http.Request) (any, *failure) {
 	if fl != nil {
 		return nil, fl
 	}
-	if fl := heldOnlineRefuses(s, "read the fingerprint"); fl != nil {
+	if fl := f.heldOnlineRefuses(s, "read the fingerprint"); fl != nil {
 		return nil, fl
 	}
 	var req tiad.FingerprintRequest

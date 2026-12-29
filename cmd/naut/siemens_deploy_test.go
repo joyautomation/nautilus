@@ -957,6 +957,7 @@ func TestSiemensDeployFlagsGoTogether(t *testing.T) {
 		{siemensDeployOptions{adopt: "project.ap21"}, `--adopt "project.ap21": want a project archive (.zap21), last-deploy or upload`},
 		{siemensDeployOptions{adopt: "latest"}, "want a project archive"},
 		{siemensDeployOptions{trustUnverified: true}, "--trust-unverified-certificate goes with --adopt upload"},
+		{dl(siemensDeployOptions{adopt: "upload", trustUnverified: true, trustCertificate: strings.Repeat("ab", 32)}), "exclude each other"},
 		{siemensDeployOptions{adopt: "x.zap21", trustUnverified: true}, "--trust-unverified-certificate goes with --adopt upload"},
 		{dl(siemensDeployOptions{turnOnAccess: true}), "--turn-on-access-control with --download needs --hardware and --cpu-access-control disabled"},
 		{dl(siemensDeployOptions{turnOnAccess: true, dryRun: true, hardware: true, attest: "x", cpuAccess: "disabled", by: "op"}), "--turn-on-access-control goes without --dry-run"},

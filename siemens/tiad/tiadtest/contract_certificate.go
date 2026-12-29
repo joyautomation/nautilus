@@ -447,8 +447,15 @@ func contractPinUploadStaysOnline(t *testing.T, start Starter) {
 		if tiad.Kind(err) != want || !strings.Contains(err.Error(), "STILL ONLINE") || !strings.Contains(err.Error(), "nothing was uploaded") {
 			t.Fatalf("pin %s: %v, want %s", pin, err, want)
 		}
-		if _, err := s.UploadWith(ctx, pinnedUpload(pin)); tiad.Kind(err) != tiad.KindBusy {
+		if _, err := s.UploadWith(ctx, pinnedUpload(pin)); tiad.Kind(err) != tiad.KindBusy || !strings.Contains(err.Error(), "close the session") {
 			t.Fatalf("pin %s: an upload while still online: %v", pin, err)
+		}
+		dry := pinnedSoftware("")
+		dry.DryRun = true
+		for _, req := range []tiad.DownloadRequest{dry, pinnedSoftware("")} {
+			if _, err := s.Download(ctx, req); tiad.Kind(err) != tiad.KindBusy {
+				t.Fatalf("pin %s: a download while still online (dry run %v): %v", pin, req.DryRun, err)
+			}
 		}
 		a.SetReleaseOnlineFails(t, "")
 		closeFirst(t, s)
