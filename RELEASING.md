@@ -213,9 +213,9 @@ section says:
   of blocks that is under `VAR RETAIN` (or inside a retained instance) saved
   by subscript, which the older one refuses and reports (`retainErrors` and a
   refused row per array). Those arrays start from their initial values there,
-  as they did before this release. A `STRUCT` holding a block is saved too,
-  which the older one refuses and reports the same way. Nothing else in the
-  file is affected.
+  as they did before this release. A `VAR RETAIN` `STRUCT` holding a block is
+  refused and reported the same way; what a plain one keeps is ignored there.
+  Nothing else in the file is affected.
 
 Remove this paragraph after that release.
 
