@@ -381,3 +381,23 @@ func TestOnlineInTIAsWindowFailedAfterTheTrust(t *testing.T) {
 		t.Fatalf("online events: %v, want none", got)
 	}
 }
+
+// TestUploadsOwnQuestionIsAnsweredNo: should TIA ask to trust the CPU
+// inside an upload although it trusted the pinned certificate going online,
+// it shows no certificate there (bench, 2026-12-28), and the pin does not
+// answer for one it does not see.
+func TestUploadsOwnQuestionIsAnsweredNo(t *testing.T) {
+	p, s := loggedOnBench(t)
+	p.SetScript(t, tiadtest.Script{OnlineCertificate: []string{pinnedCert}, OnlineCertificateAsksAlways: true})
+	_, err := s.UploadWith(ctx, tiad.UploadRequest{Secrets: tiadtest.BenchLogin, TrustCertificate: pinnedCert})
+	if tiad.Kind(err) != tiad.KindOperationFailed || !strings.Contains(err.Error(), "no certificate to compare with the pinned one") {
+		t.Fatalf("an upload that asks again: %v", err)
+	}
+	log := p.Log()
+	if !strings.Contains(log, `audit certificate-check call=upload address="192.0.2.10" check=compared`) {
+		t.Error("the pin did not hold going online, so this shows nothing")
+	}
+	if strings.Contains(log, `audit online-login call=upload address`) {
+		t.Error("the upload answered credentials after a no")
+	}
+}

@@ -484,7 +484,6 @@ func (p *Process) SetCertificate(t testing.TB, cs CertificateScript) {
 	}
 	p.script.ProjectCertificate = cs.Project
 	p.script.ProjectCertificateFails = cs.ProjectFails
-	p.script.UploadAsksTLS = cs.UploadAsks
 	s := p.script
 	p.mu.Unlock()
 	p.SetScript(t, s)

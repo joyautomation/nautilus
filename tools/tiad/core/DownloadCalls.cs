@@ -1220,15 +1220,21 @@ namespace Tiad
             });
         }
 
+        // UploadProjectOnly is why an upload refuses a pin that only the
+        // project's own certificate vouches for (the Go fake's constant).
+        public const string UploadProjectOnly = "the TIA project's own certificate for this CPU is the pinned one, so TIA asked no certificate question going online. An upload replaces the project's station, and that certificate with it: TIA would then ask to trust one it does not show. Upload into a new project instead";
+
         // CheckUploadPin compares an upload's pinned certificate before the
         // upload, and returns what it was compared with (PinGate; "" for no
         // pin). TIA's question inside an upload shows no certificate (bench
-        // 1510SP, TIA V21, 2026-12-28), but going online does: so the project goes
-        // online with the pin and offline again, and the upload, in the
-        // same TIA instance, rides on that trust. A pin compared earlier in
-        // the instance needs no second look. It runs on the TIA thread and
-        // changes nothing in the project. A CPU whose pin holds against
-        // nothing gets no password.
+        // 1510SP, TIA V21, 2026-12-28), but going online does: so the
+        // project goes online with the pin and offline again, and the
+        // upload, in the same TIA instance, rides on that trust. A pin
+        // compared earlier in the instance needs no second look. Only a
+        // certificate the CPU presented counts, not the project's own (same
+        // bench: TIA drops that trust with the station). It runs on the TIA
+        // thread and changes nothing in the project, and no password goes
+        // out before the pin held.
         string CheckUploadPin(ITia t, Session s, string address, string password, string pin)
         {
             const string call = "upload certificate check";
@@ -1239,9 +1245,16 @@ namespace Tiad
             string check = gate.How(null);
             if (check != PinGate.Earlier)
             {
-                string silent = gate.Refusal(null);
+                string unheld = gate.Refusal(null);
+                bool project = unheld == null;
+                if (project) unheld = UploadProjectOnly;
+                Func<string, TiadException> refused = delegate(string then)
+                {
+                    string why = "upload: " + unheld + "; " + then;
+                    return project ? TiadException.BadRequest("{0}", why) : PinGate.Refused(why);
+                };
                 var use = new LoginUse(LoginFor(t, password, blindTrust, address, call), call, address, pin);
-                use.PasswordOnlyOncePinned(silent);
+                use.PasswordOnlyOncePinned(unheld);
                 try
                 {
                     t.HoldOnline(s.Handle, address, use);
@@ -1250,14 +1263,15 @@ namespace Tiad
                 {
                     // Not online. TIA asked credentials and no certificate
                     // question: the pin is what is wrong, not the logon.
-                    if (use.RefusedUnheld) throw PinGate.Refused("upload: " + silent + "; no password was sent and nothing was uploaded");
+                    if (use.RefusedUnheld) throw refused("no password was sent and nothing was uploaded");
                     throw;
                 }
                 finally
                 {
                     pinnedTrusts.After(t, address, use);
                 }
-                string unheld = gate.Refusal(use);
+                check = gate.How(use);
+                bool held = check == PinGate.Compared;
                 // Held until the release returned, as Online does: a close
                 // then releases it again.
                 s.HeldOnline = address;
@@ -1268,12 +1282,11 @@ namespace Tiad
                 catch (TiaException e)
                 {
                     string still = "taking the project offline again after the certificate check failed (" + e.Message + "), so it is STILL ONLINE: close the session; nothing was uploaded";
-                    if (unheld != null) throw PinGate.Refused("upload: " + unheld + "; " + still);
+                    if (!held) throw refused(still);
                     throw new TiaException("upload: " + still, e);
                 }
                 s.HeldOnline = "";
-                if (unheld != null) throw PinGate.Refused("upload: " + unheld + "; the project was taken offline again and nothing was uploaded");
-                check = gate.How(use);
+                if (!held) throw refused("the project was taken offline again and nothing was uploaded");
             }
             AuditCheck("upload", address, check);
             return check;

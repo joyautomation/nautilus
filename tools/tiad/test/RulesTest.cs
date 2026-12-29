@@ -1771,9 +1771,6 @@ namespace Tiad.Test
             use.TrustedPinned(PinA);
             Eq(use.Decide(true, types), null, "the pinned certificate shown: the password goes");
             True(!use.RefusedUnheld, "not refused");
-            use = new LoginUse(OnlineLogin.For("pw", null), "upload certificate check", "192.0.2.10", PinA);
-            use.PasswordOnlyOncePinned(null);
-            Eq(use.Decide(true, types), null, "a pin that holds without a question: the password goes");
         }
 
         // #2218: a pin holds only against what TIA presented now, or earlier

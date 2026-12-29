@@ -1320,9 +1320,8 @@ namespace Tiad
 
         // PasswordOnlyOncePinned answers credentials no with why until a
         // handler of this operation answered the pinned certificate
-        // Trusted: the pin holds against nothing else (PinGate.Refusal
-        // before going online), so no password may go to this CPU yet. A
-        // null why asks for nothing. RefusedUnheld is true once it
+        // Trusted: nothing else the pin may hold against counts for this
+        // operation (CheckUploadPin). RefusedUnheld is true once it
         // answered a credentials question no.
         public void PasswordOnlyOncePinned(string why)
         {

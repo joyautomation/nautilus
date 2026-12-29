@@ -1152,7 +1152,9 @@ type UploadRequest struct {
 	// before the upload, going online and offline again, since TIA shows
 	// no certificate in the upload's own question; one it can compare with
 	// nothing is refused (KindCertificateNotCompared) with no password
-	// sent and the project as it was. Such an upload makes no device pin
+	// sent and the project as it was. So is one that only the project's
+	// own certificate matches (KindBadRequest): upload into a new project
+	// then. Such an upload makes no device pin
 	// (PinNone). Never with TrustUnverifiedCertificate.
 	TrustCertificate string `json:"trustCertificate,omitempty"`
 	// Secrets answer TIA's credentials question (OnlineSecrets). Never
@@ -1173,8 +1175,8 @@ type UploadResult struct {
 	// request pinned a certificate. A different identity fails the upload
 	// with KindDeviceChanged and leaves the pin as it was.
 	Pin string `json:"pin"`
-	// CertificateCheck is what the request's TrustCertificate was compared
-	// with (CertificateCompared, ...), "" when it pinned none.
+	// CertificateCheck is CertificateCompared or CertificateComparedEarlier
+	// for an upload with TrustCertificate, "" for one without.
 	CertificateCheck string `json:"certificateCheck,omitempty"`
 	// CPU is the uploaded CPU as the project now holds it: a spec that
 	// names its name, order and firmware reuses it on the next apply. It

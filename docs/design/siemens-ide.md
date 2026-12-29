@@ -1921,10 +1921,12 @@ behaviour. So, until then:
     rules above, and then uploads in the same TIA instance, which rides on
     that trust. A pin compared earlier in the instance needs no second
     look. The check comes before anything in the project changes: a pin
-    that does not hold leaves the session as it was. It is stricter than a
-    verify's in one point: when TIA asks credentials without having shown
-    the pinned certificate, and the pin holds against nothing else, no
-    password is sent. When the CPU asks credentials, one upload may answer
+    that does not hold leaves the session as it was, and no password is
+    sent before it held. Only `compared` and `compared-earlier` count. The
+    project's own certificate does not: an upload deletes the project's
+    station, TIA drops that trust with it, and then asks to trust a
+    certificate it does not show (same bench). That is a `bad_request`
+    that says to upload into a new project. When the CPU asks credentials, one upload may answer
     them twice, once in the check and once in the upload. An upload that
     asks to trust a certificate all the same is answered no. A project that
     cannot be taken offline after the check uploads nothing and stays held

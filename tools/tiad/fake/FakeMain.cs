@@ -2614,7 +2614,7 @@ namespace Tiad.Fake
             if (script.UploadAsksTls || script.OnlineCertificate.Count > 0)
             {
                 if (trustUnverifiedCertificate) AskTls(address, true, trusted, use);
-                else if (!tlsTrusted) AnswerOnlineTls(address, use, new List<string>(), new List<string>());
+                else if (!tlsTrusted || script.OnlineCertificateAsksAlways) AnswerOnlineTls(address, use, new List<string>(), new List<string>());
             }
             AskLogin(address, use, new List<string>());
             var up = (FakeProject)project;

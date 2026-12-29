@@ -44,7 +44,6 @@ func contractPinCompared(t *testing.T, start Starter) {
 	t.Run("BlindTrust", func(t *testing.T) { contractPinBlindTrust(t, start) })
 	t.Run("Upload", func(t *testing.T) { contractPinUpload(t, start) })
 	t.Run("UploadNoPassword", func(t *testing.T) { contractPinUploadNoPassword(t, start) })
-	t.Run("UploadOwnQuestion", func(t *testing.T) { contractPinUploadOwnQuestion(t, start) })
 	t.Run("UploadStaysOnline", func(t *testing.T) { contractPinUploadStaysOnline(t, start) })
 }
 
@@ -309,7 +308,15 @@ func contractPinUpload(t *testing.T, start Starter) {
 		wantNotCompared(t, tc.name, err, append(tc.says, "taken offline again and nothing was uploaded")...)
 		events = append(events, "online "+benchCPU, "offline "+benchCPU)
 	}
-	// Another certificate, and no pin, for a CPU that presents one.
+	// The project's own certificate goes with the station an upload
+	// replaces, so TIA would not trust the CPU any more (bench): refused
+	// before the project changes.
+	a.SetCertificate(t, CertificateScript{Project: certCPU})
+	if _, err := s.UploadWith(ctx, pinnedUpload(certCPU)); tiad.Kind(err) != tiad.KindBadRequest || !strings.Contains(err.Error(), UploadProjectOnly+"; the project was taken offline again and nothing was uploaded") {
+		t.Fatalf("the project's own certificate: %v", err)
+	}
+	events = append(events, "online "+benchCPU, "offline "+benchCPU)
+	// Another certificate, and a blind trust beside a pin, for a CPU that presents one.
 	a.SetCertificate(t, CertificateScript{Presented: certCPU})
 	if _, err := s.UploadWith(ctx, pinnedUpload(certStale)); tiad.Kind(err) != tiad.KindOperationFailed || !strings.Contains(err.Error(), "not the pinned") {
 		t.Fatalf("another certificate: %v", err)
@@ -337,9 +344,8 @@ func contractPinUpload(t *testing.T, start Starter) {
 		want   string
 		online bool
 	}{
-		{CertificateScript{Project: certCPU}, tiad.CertificateComparedProject, true},
-		{CertificateScript{Presented: certCPU}, tiad.CertificateCompared, true},
-		{CertificateScript{Presented: certCPU}, tiad.CertificateComparedEarlier, false},
+		{CertificateScript{Presented: certCPU, Project: certStale}, tiad.CertificateCompared, true},
+		{CertificateScript{Project: certCPU}, tiad.CertificateComparedEarlier, false},
 	} {
 		a.SetCertificate(t, step.cs)
 		r, err := s.UploadWith(ctx, pinnedUpload(certCPU))
@@ -398,6 +404,11 @@ func contractPinUploadNoPassword(t *testing.T, start Starter) {
 		wantNotCompared(t, tc.name, err, append(tc.says, "no password was sent and nothing was uploaded")...)
 		notSent(tc.name)
 	}
+	a.SetCertificate(t, CertificateScript{Project: certCPU})
+	if _, err := s.UploadWith(ctx, pinnedUpload(certCPU)); tiad.Kind(err) != tiad.KindBadRequest || !strings.Contains(err.Error(), UploadProjectOnly+"; no password was sent and nothing was uploaded") {
+		t.Fatalf("the project's own certificate: %v", err)
+	}
+	notSent("the project's own certificate")
 	a.SetCertificate(t, CertificateScript{Presented: certCPU})
 	if _, err := s.UploadWith(ctx, pinnedUpload(certStale)); tiad.Kind(err) != tiad.KindOperationFailed {
 		t.Fatalf("another certificate: %v", err)
@@ -418,30 +429,15 @@ func contractPinUploadNoPassword(t *testing.T, start Starter) {
 	}
 }
 
-// contractPinUploadOwnQuestion: TIA's question inside an upload shows no
-// certificate, so a pin that held going online does not answer it.
-func contractPinUploadOwnQuestion(t *testing.T, start Starter) {
-	a, s := compiledBench(t, start)
-	a.SetCertificate(t, CertificateScript{Project: certCPU, UploadAsks: true})
-	r, err := s.UploadWith(ctx, pinnedUpload(certCPU))
-	if tiad.Kind(err) != tiad.KindOperationFailed || !strings.Contains(err.Error(), "trust the TLS certificate of PLC_1") || r.CertificateCheck != "" {
-		t.Fatalf("the upload's own question: %+v %v, want it answered no", r, err)
-	}
-	if _, err := s.Save(ctx, false); tiad.Kind(err) != tiad.KindUncleanSession {
-		t.Fatalf("a save after an upload that failed inside TIA: %v", err)
-	}
-	if ps := pinsOf(t, a.Client()); len(ps) != 0 {
-		t.Fatalf("device pins %+v", ps)
-	}
-}
-
 // contractPinUploadStaysOnline: when the project cannot be taken offline
 // after the check, nothing is uploaded, whether the pin held or not, and
 // the session stays held, to be closed again.
 func contractPinUploadStaysOnline(t *testing.T, start Starter) {
 	for _, pin := range []string{certStale, certCPU} {
 		a, s := compiledBench(t, start)
-		a.SetCertificate(t, CertificateScript{Project: certCPU})
+		if pin == certCPU {
+			a.SetCertificate(t, CertificateScript{Presented: certCPU})
+		}
 		a.SetReleaseOnlineFails(t, "TIA is busy")
 		_, err := s.UploadWith(ctx, pinnedUpload(pin))
 		want := tiad.KindOperationFailed

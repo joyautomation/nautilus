@@ -2388,7 +2388,7 @@ func (f *Fake) upload(r *http.Request) (any, *failure) {
 	// The upload's own TLS question shows no certificate, so no pin
 	// answers it. The fake does not model trusting it blindly (tiad-fake
 	// does).
-	if (f.certificate.Presented != "" || f.certificate.UploadAsks) && !f.tlsTrusted && !req.TrustUnverifiedCertificate {
+	if f.certificate.Presented != "" && !f.tlsTrusted && !req.TrustUnverifiedCertificate {
 		s.compiled, s.unclean = false, true
 		return nil, fail(http.StatusInternalServerError, tiad.KindOperationFailed, "TIA: %s", onlineRefused(s.station.CPU.Address, "trust the TLS certificate of PLC_1"))
 	}

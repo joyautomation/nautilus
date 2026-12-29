@@ -1545,7 +1545,7 @@ func TestSiemensDeployAdoptsAnUpload(t *testing.T) {
 		r := newDeployRig(t)
 		r.cpuRuns(false)
 		r.setStation(", access-control: keep, configuration-protection: keep")
-		r.fake.SetCertificate(tiadtest.CertificateScript{Project: cpu})
+		r.fake.SetCertificate(tiadtest.CertificateScript{Presented: cpu})
 		r.fake.SetQuestions([]tiad.Question{{ID: tiad.QuestionStopCPU, Message: "stop the CPU"}})
 		out, code := r.run("", false, "--download", "--yes", "--allow-stop", "--reset-data", "--adopt", "upload", "--trust-certificate", cpu)
 		if code != 0 || !strings.Contains(out, "(device pin: none)") || strings.Contains(out, "the agent pinned this CPU's identity") || len(r.downloads()) != 1 {
