@@ -118,9 +118,9 @@ func TestVerbatimAnalysisStaysInCheck(t *testing.T) {
 		"AnalysisSource": {"lang/ld/verbatim.go", "cmd/naut/check.go", "cmd/naut/check_analysisfs.go",
 			"internal/stproject/analysis.go", "internal/lsp/analysis.go", "internal/lsp/references.go", "logix/importer/storage.go"},
 		"AnalysisOverlay": {"internal/stproject/analysis.go", "cmd/naut/check_analysisfs.go", "internal/lsp/server.go"},
-		"AllowVerbatim":   {"lang/ld/ld.go", "cmd/naut/check.go", "logix/writer/uses.go", "internal/stproject/stproject.go"},
+		"AllowVerbatim":   {"lang/ld/ld.go", "cmd/naut/check.go", "logix/writer/uses.go", "internal/stproject/composelogix.go"},
 		// compose's lenient library set: never the project's load.
-		"ComposeLibraries": {"internal/stproject/stproject.go", "internal/composecmd/composecmd.go"},
+		"ComposeLibraries": {"internal/stproject/composelogix.go", "internal/stproject/composelogix_js.go", "internal/composecmd/composecmd.go"},
 		// check's own wrappers, in the package naut run and naut test
 		// live in too.
 		"analysisFS":      {"cmd/naut/check_analysisfs.go", "cmd/naut/check.go"},
