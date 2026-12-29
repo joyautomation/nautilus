@@ -30,7 +30,8 @@ jobs:
   # reads changes (tools/vscode-iec/, hmi/, hmi-3d/; not the example
   # diagrams or components, #916) or a .github/ change touches the e2e's own
   # definition (ci-scope.sh's e2e-all): those legs wait longest for a runner,
-  # and every push to main runs all three anyway. A PR without them runs the
+  # and every push to main runs Linux and Windows anyway (macOS: PRs and the
+  # nightly only). A PR without them runs the
   # e2e on Linux only, the other legs left out of the matrix (absent, not
   # "skipped": were they ever made required checks, they would wait at
   # "expected"). A skipped
@@ -1127,11 +1128,13 @@ jobs:
         run: npm run test:e2e
   vscode-iec-e2e-macos:
     needs: changes
-    if: needs.changes.outputs.full != 'false' && needs.changes.outputs.e2e-macos == 'true'
+    # PRs only: on main a capacity cancel marked the whole run red with ci-ok
+    # green, and the nightly covers main.
+    if: github.event_name == 'pull_request' && needs.changes.outputs.full != 'false' && needs.changes.outputs.e2e-macos == 'true'
     name: VS Code extension — CLI discovery e2e (macos-latest, informational)
     # Informational (ci-ok leaves a continue-on-error job unjudged): hosted
     # macOS arm64 runners are capacity-limited and the job is cancelled
-    # ("not acquired by Runner of type hosted") on a third of main runs.
+    # ("not acquired by Runner of type hosted"), a third of the time.
     # Ubuntu and Windows stay gating. The nightly (macos-e2e-nightly.yml)
     # opens one issue when macOS fails for a real reason, so a macOS
     # regression cannot hide.
