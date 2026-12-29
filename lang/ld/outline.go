@@ -46,9 +46,13 @@ func Rungs(src string) []RungSpan {
 			inLD, cur = false, -1
 		case inLD && rungRe.MatchString(s):
 			r := RungSpan{Line: i + 1, EndLine: i + 1, POU: pou, BodyLine: i + 1, BodyCol: len(lines[i]) + 1}
-			r.Col = len(lines[i]) - len(strings.TrimLeft(lines[i], " \t")) + 1
-			if loc := rungNameRe.FindStringSubmatchIndex(lines[i]); loc != nil && loc[2] >= 0 {
-				r.Name, r.NameCol = lines[i][loc[2]:loc[3]], loc[2]+1
+			// From RUNG itself: a comment before it is an error, and the rung is
+			// listed all the same.
+			at := len(s) - len(strings.TrimLeft(s, " \t"))
+			r.Col = at + 1
+			head := lines[i][at:]
+			if loc := rungNameRe.FindStringSubmatchIndex(head); loc != nil && loc[2] >= 0 {
+				r.Name, r.NameCol = head[loc[2]:loc[3]], at+loc[2]+1
 			}
 			if hdr, err := parseRungHeader(lines, i); err == nil {
 				r.Comment = hdr.comment

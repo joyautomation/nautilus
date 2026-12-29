@@ -27,10 +27,23 @@ func TestCommentBeforeRung(t *testing.T) {
 		if _, err := Graph(src); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: Graph = %v, want %q", header, err, want)
 		}
-		if out, changed := AnalysisSource(src); changed || out != src {
-			t.Errorf("%q: AnalysisSource changed the source:\n%s", header, out)
+		// A Logix project's analysis: a kept rung above it is still taken as
+		// one, so the comment is what is reported.
+		kept := strings.Replace(src, "RUNG first\n    A ( B )", "RUNG first\n    A ( B )\n  RUNG keep (* @logix verbatim text: 'OTE(B);', operands: 'B', reason: 'k' *)", 1)
+		out, changed := AnalysisSource(kept)
+		if _, err := Transpile(out); !changed || err == nil || !strings.Contains(err.Error(), "ld: line 7: a comment before RUNG") {
+			t.Errorf("%q: Transpile(AnalysisSource) = %v (changed %v), want the comment on line 7", header, err, changed)
 		}
-		Rungs(src) // an editor mid-edit: anything but a panic
+		// The outline lists the rung at its keyword, by its name.
+		r := Rungs(src)
+		at := strings.LastIndex(header, "RUNG")
+		name, nameCol := "r", at+6
+		if strings.HasSuffix(header, "RUNG") {
+			name, nameCol = "rung6", 0
+		}
+		if len(r) != 2 || r[1].Name != name || r[1].Line != 6 || r[1].Col != at+1 || r[1].NameCol != nameCol {
+			t.Errorf("%q: Rungs = %+v, want %s at column %d, its name at %d", header, r, name, at+1, nameCol)
+		}
 	}
 }
 

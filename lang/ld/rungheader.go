@@ -42,7 +42,7 @@ func parseRungHeader(lines []string, i int) (rungHeader, error) {
 		// Only a comment can stand between the line's start and RUNG. It is
 		// refused, as a block comment is anywhere in a rung but after its name:
 		// the diagram editor would drop it.
-		return rungHeader{}, fmt.Errorf("ld: line %d: a comment before RUNG on its line: write it after the rung's name, RUNG name (* … *), or as a // note on the line above", i+1)
+		return rungHeader{}, fmt.Errorf("ld: line %d: a comment before RUNG on its line: a rung's comment goes after its name, RUNG name (* … *)", i+1)
 	}
 	name := ""
 	if loc[2] >= 0 {
