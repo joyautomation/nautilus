@@ -68,6 +68,9 @@ type Block struct {
 	Body []Token
 	// Stmts is Body as statements: every token is in exactly one.
 	Stmts []Stmt
+
+	starts     map[string]int // where a path is in Starts, while reading
+	fromSource bool
 }
 
 // Section is one declaration section, named as TIA's export names it: Input,
@@ -179,6 +182,7 @@ func read(f func(b *Block)) (b *Block, err error) {
 		}
 	}()
 	f(b)
+	b.starts = nil
 	return b, nil
 }
 
@@ -195,12 +199,14 @@ func (b *Block) section(name string) *Section {
 // setStart gives path a start value, in place of one it had: a data block's
 // BEGIN part comes after its declarations.
 func (b *Block) setStart(path, value string) {
-	for i := range b.Starts {
-		if b.Starts[i].Path == path {
-			b.Starts[i].Value = value
-			return
-		}
+	if i, ok := b.starts[path]; ok {
+		b.Starts[i].Value = value
+		return
 	}
+	if b.starts == nil {
+		b.starts = map[string]int{}
+	}
+	b.starts[path] = len(b.Starts)
 	b.Starts = append(b.Starts, Start{path, value})
 }
 

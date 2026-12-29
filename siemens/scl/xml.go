@@ -16,6 +16,7 @@ type node struct {
 	attrs map[string]string
 	kids  []*node
 	text  string
+	buf   []byte // text until the element ends
 }
 
 // The namespaces of the schema versions the reader was written against
@@ -193,9 +194,10 @@ func tree(data []byte) *node {
 			n.kids = append(n.kids, k)
 			open = append(open, k)
 		case xml.EndElement:
+			n.text, n.buf = string(n.buf), nil
 			open = open[:len(open)-1]
 		case xml.CharData:
-			n.text += string(t)
+			n.buf = append(n.buf, t...)
 		case xml.Directive:
 			fail(0, "a directive in the export")
 		}
@@ -344,7 +346,7 @@ func (b *Block) xmlAttrs(list *node) {
 			continue
 		}
 		for _, m := range s.kids {
-			if m.attrs["Informative"] == "true" {
+			if m.attrs["Informative"] == "true" && b.Kind == Organization && name == "Input" {
 				continue // the start information TIA itself adds to an OB's inputs
 			}
 			sec := b.section(name)
@@ -429,8 +431,8 @@ func (b *Block) xmlStarts(n *node, path string) {
 }
 
 // xmlDerived reads the start values below a member of a data type or block
-// type. The rest repeats the type's own declaration, which its own export
-// holds.
+// type. The names and types repeat the type's own declaration, which its own
+// export holds; anything else set there is not read.
 func (b *Block) xmlDerived(n *node, path string) {
 	for _, k := range n.kids {
 		switch k.name {
@@ -438,6 +440,16 @@ func (b *Block) xmlDerived(n *node, path string) {
 			b.xmlDerived(k, path)
 		case "Member":
 			p := join(path, k.attrs["Name"])
+			for a := range k.attrs {
+				if a != "Name" && a != "Datatype" && a != "Version" {
+					fail(0, "%s with %s of its own, below its type", p, a)
+				}
+			}
+			for _, x := range k.kids {
+				if x.name == "Comment" || x.name == "AttributeList" {
+					fail(0, "%s with its own %s, below its type", p, x.name)
+				}
+			}
 			b.xmlStarts(k, p)
 			b.xmlDerived(k, p)
 		case "Sections":
@@ -493,6 +505,9 @@ func (b *Block) xmlObjects(n *node) {
 	unit.holds("ID CompositionName")
 	if unit.attrs["CompositionName"] != "CompileUnits" {
 		fail(0, "a network as %q", unit.attrs["CompositionName"])
+	}
+	if unit.one("AttributeList") == nil || unit.one("ObjectList") == nil {
+		fail(0, "a network without its attributes or its texts")
 	}
 	for _, k := range unit.kids {
 		switch k.name {

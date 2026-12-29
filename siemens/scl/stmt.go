@@ -43,7 +43,7 @@ type parser struct {
 }
 
 // parse splits a body into statements. Expressions are checked only for
-// brackets that match and for a keyword inside one.
+// brackets that match, a keyword inside one and two values side by side.
 func parse(toks []Token) []Stmt {
 	p := &parser{toks: toks}
 	out := p.list(false)
@@ -216,20 +216,31 @@ func (p *parser) until(end string) []Token {
 	return head
 }
 
-// expr moves to the first ; or keyword outside the expression.
+// expr moves to the first ; or keyword outside the expression. Two values
+// with nothing between them are a missing ; or operator.
 func (p *parser) expr(end string) {
 	var open []string
+	value := false // the token before is a value or ends one
 	for ; p.pos < len(p.toks); p.pos++ {
 		t := p.toks[p.pos]
 		if t.Kind == Keyword {
 			if end == "DO" && (t.Text == "TO" || t.Text == "BY") && len(open) == 0 {
+				value = false
 				continue
 			}
 			break
 		}
-		if t.Kind != Op {
+		if t.Kind == Comment {
 			continue
 		}
+		if t.Kind != Op {
+			if value {
+				fail(t.Line, "%s where a ; or an operator should be", t)
+			}
+			value = true
+			continue
+		}
+		value = t.Text == ")" || t.Text == "]" || slice(t.Text)
 		if t.Text == ";" {
 			break
 		}

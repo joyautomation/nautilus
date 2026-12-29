@@ -45,7 +45,8 @@ func orNothing(s string) string {
 //
 // Two more are left out because one side cannot know: Block.Info, and an
 // instance DB's members when one side was read from source. Start values set
-// in the instance DB itself do count.
+// in the instance DB itself do count. A cyclic OB's period is in Info, so
+// someone who changed only that in TIA is not seen here.
 func Diff(got, want *Block) []Difference {
 	var out []Difference
 	add := func(where, g, w string) {
@@ -58,7 +59,7 @@ func Diff(got, want *Block) []Difference {
 	add("version", got.Version, want.Version)
 	add("title", got.Title, want.Title)
 	add("instance of", got.InstanceOf, want.InstanceOf)
-	if got.Kind != InstanceDB || want.Kind != InstanceDB || got.Sections != nil && want.Sections != nil {
+	if got.Kind != InstanceDB || want.Kind != InstanceDB || !got.fromSource && !want.fromSource {
 		diffSections(add, got.Sections, want.Sections)
 	}
 	diffMaps(add, startMap(got), startMap(want))

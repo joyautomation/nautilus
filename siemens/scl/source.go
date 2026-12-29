@@ -22,6 +22,7 @@ func ReadSource(src []byte) (*Block, error) {
 				panic(r)
 			}
 		}()
+		b.fromSource = true
 		s.advance()
 		s.block()
 	})
@@ -360,7 +361,7 @@ func (s *source) elements(path, typ string) []string {
 		a, z, _ := strings.Cut(d, "..")
 		lo, err1 := strconv.Atoi(a)
 		hi, err2 := strconv.Atoi(z)
-		if err1 != nil || err2 != nil || hi < lo || (hi-lo+1) > maxElements/len(out) {
+		if err1 != nil || err2 != nil || hi < lo || lo < -1<<31 || hi > 1<<31 || hi-lo+1 > maxElements/len(out) {
 			fail(s.tok.Line, "%s with start values for %s", path, typ)
 		}
 		var next []string

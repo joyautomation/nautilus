@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -422,6 +423,33 @@ func TestInstanceDB(t *testing.T) {
 	}
 }
 
+// Two exports of an instance DB have their members compared, even if one has
+// none.
+func TestInstanceDBMembers(t *testing.T) {
+	files := archive(t)
+	b := mustXML(t, files["bench/naut_Main_DB.xml"])
+	none := *b
+	none.Sections = nil
+	if len(Diff(b, &none)) == 0 {
+		t.Error("an instance DB without its members is the same")
+	}
+}
+
+// TestLargeExport: the memory an export takes grows with its size, not with
+// the square of it.
+func TestLargeExport(t *testing.T) {
+	x := string(archive(t)["hand/naut_HandForms.xml"])
+	at := strings.Index(x, "<NewLine")
+	data := []byte(x[:at] + strings.Repeat("<NewLine Num=\"1\" />\n              ", 10_000) + x[at:])
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	mustXML(t, data)
+	runtime.ReadMemStats(&after)
+	if n := (after.TotalAlloc - before.TotalAlloc) / uint64(len(data)); n > 200 {
+		t.Errorf("%d bytes for each byte of the export", n)
+	}
+}
+
 func fb(decl, code string) string {
 	return "FUNCTION_BLOCK \"F\"\n{ S7_Optimized_Access := 'TRUE' }\nVERSION : 0.1\n" + decl + "\nBEGIN\n" + code + "\nEND_FUNCTION_BLOCK\n"
 }
@@ -490,6 +518,13 @@ func TestNotRead(t *testing.T) {
 		{"a protected block", regexp.MustCompile(`(?s)<SW.Blocks.CompileUnit.*</SW.Blocks.CompileUnit>`).ReplaceAllString(forms, ""), "protected", 0},
 		{"another element", strings.Replace(forms, `<Token Text="WHILE"`, `<Token2 Text="WHILE"`, 1), "Token2 in StructuredText", 1},
 		{"another scope", strings.Replace(forms, `Scope="LocalConstant"`, `Scope="GlobalConstant"`, 1), "GlobalConstant", 12},
+		{"a comment below a type", strings.Replace(string(files["structs/naut_Tags.xml"]), `<Member Name="Speed" Datatype="Real" />`,
+			`<Member Name="Speed" Datatype="Real"><Comment><MultiLanguageText Lang="en-US">x</MultiLanguageText></Comment></Member>`, 1), "WL101.Pump.Speed with its own Comment", 0},
+		{"retain below a type", strings.Replace(string(files["structs/naut_Tags.xml"]), `<Member Name="Speed" Datatype="Real" />`,
+			`<Member Name="Speed" Datatype="Real" Remanence="Retain" />`, 1), "WL101.Pump.Speed with Remanence of its own", 0},
+		{"a member TIA calls its own", strings.Replace(string(files["structs/naut_Tags.xml"]), `Accessibility="Public"`, `Accessibility="Public" Informative="true"`, 1), "Informative", 0},
+		{"two sources", strings.Replace(forms, `<SW.Blocks.CompileUnit ID="3" CompositionName="CompileUnits">`,
+			`<SW.Blocks.CompileUnit ID="3" CompositionName="CompileUnits"><AttributeList/>`, 1), "2 elements AttributeList", 0},
 		{"a tag table", "<Document><SW.Tags.PlcTagTable/></Document>", "a Tags.PlcTagTable", 0},
 		{"nothing", "", "not a TIA Portal export", 0},
 		{"no end", forms[:len(forms)/2], "not XML", 0},
@@ -502,6 +537,9 @@ func TestNotRead(t *testing.T) {
 	}{
 		{"", "#a := 1;\nGOTO x;", "GOTO", 3},
 		{"", "\n#a := %I0.0;", "a direct address (%I0)", 3},
+		{"", "#a := 1\n#b := 2;", "#b where a ; or an operator should be", 3},
+		{"", "#t(IN := #x)\n#b := 2;", "#b where a ; or an operator should be", 3},
+		{"VAR\n a : Array[-9223372036854775807..9223372036854775807] of Int := [0];\nEND_VAR", "", "with start values for", 0},
 		{"", "#a := 1", "the end of the code where ; should be", 2},
 		{"", "IF #a THEN\n#b := 1;", "where END_IF should be", 3},
 		{"", "END_IF;", "END_IF without its beginning", 2},
