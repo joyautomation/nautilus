@@ -295,7 +295,8 @@ func populateFBSignature(fbDecl *FunctionBlockDecl, def *ir.FBDef, env *lowerer)
 			if err := checkTemp(vb, vd, t); err != nil {
 				return err
 			}
-			slot := ir.FBSlot{Name: vd.Name, Type: t, Constant: vb.Constant, Temp: vb.Kind == "VAR_TEMP"}
+			slot := ir.FBSlot{Name: vd.Name, Type: t, Constant: vb.Constant, Temp: vb.Kind == "VAR_TEMP",
+				Retain: vb.Retain && !vb.Constant}
 			if si, ok := vd.Initial.(*StructInit); ok && vb.Kind != "VAR_IN_OUT" {
 				// A structured initializer builds an instance or a structure
 				// of types this pass may not have finished yet (an FB declared
