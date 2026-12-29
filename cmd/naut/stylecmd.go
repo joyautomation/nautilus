@@ -40,7 +40,11 @@ type projectStyle struct {
 func readStyle(proj *project.Project, dir string) (*projectStyle, error) {
 	out := &projectStyle{style: &hmistyle.Style{}, own: map[string][]hmistyle.Option{}}
 	if proj.Style != "" {
-		raw, err := fs.ReadFile(project.DirFS(dir), proj.Style)
+		file := path.Clean(proj.Style)
+		if !fs.ValidPath(file) {
+			return nil, fmt.Errorf("style: path %q is outside the project", proj.Style)
+		}
+		raw, err := fs.ReadFile(project.DirFS(dir), file)
 		if err != nil {
 			return nil, fmt.Errorf("style: %w", err)
 		}

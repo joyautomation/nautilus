@@ -1797,7 +1797,8 @@ type Project struct {
 	// Requirements is the requirements file's path in the project
 	// (requirements:), "" when none. naut check reads it; nothing else does.
 	Requirements string
-	// Style is the style file's path in the project (style:), "" when none.
+	// Style is the manifest's style: as written, "" when none. cmd/naut reads
+	// and judges it: a check here costs the browser build 2 KB.
 	Style string
 	// Docs is the manifest's docs: key (nil when absent).
 	Docs *DocsConfig
@@ -2103,13 +2104,6 @@ func readManifest(fsys fs.FS, name string, noSheet bool) (*Manifest, error) {
 			return nil, fmt.Errorf("%s: plant: %w", name, err)
 		}
 		m.plant = pl
-	}
-	if m.Style != "" {
-		sf, err := projectPath(m.Style)
-		if err != nil {
-			return nil, fmt.Errorf("%s: style: %w", name, err)
-		}
-		m.Style = sf
 	}
 	if m.Requirements != "" {
 		rf, err := projectPath(m.Requirements)

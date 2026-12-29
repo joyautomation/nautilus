@@ -130,3 +130,18 @@ func TestCheckStyleTypeDrawnByAMimic(t *testing.T) {
 		t.Errorf("exit %d\n%s", code, out)
 	}
 }
+
+// The style: path is cmd/naut's to judge: ./ is fine, a way out is refused by name.
+func TestCheckStylePath(t *testing.T) {
+	at := func(p string) map[string]string {
+		files := styleProject("types: { Pump: { spin: false } }\n", nil)
+		files["nautilus.yaml"] = strings.Replace(files["nautilus.yaml"], "style: style.yaml", "style: "+p, 1)
+		return files
+	}
+	if out, code := checkStyleIn(t, at("./style.yaml")); code != 0 {
+		t.Errorf("./style.yaml: exit %d\n%s", code, out)
+	}
+	if out, code := checkStyleIn(t, at("../style.yaml")); code == 0 || !strings.Contains(out, "outside the project") {
+		t.Errorf("../style.yaml: exit %d\n%s", code, out)
+	}
+}
