@@ -56,3 +56,21 @@ func TestSchemeOverAStructTagPassesCheck(t *testing.T) {
 		}
 	}
 }
+
+// naut hmi build checks a written member as naut check does.
+func TestHMIBuildRefusesAMisspeltWrittenMember(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, s string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("nautilus.yaml", "name: p\ntasks:\n  - program: main.st\n    scan: 100ms\ntags:\n  - { name: P101, type: PumpT, role: state }\n")
+	write("main.st", "TYPE PumpT : STRUCT Start : BOOL; END_STRUCT; END_TYPE\nPROGRAM main\nEND_PROGRAM\n")
+	for member, want := range map[string]int{"Start": 0, "Strat": 1} {
+		write("x.mimic.json", `{"canvas":{"width":800,"height":600},"equipment":[{"id":"B","component":"CommandButton","x":0,"y":0,"props":{"tag":"P101.`+member+`"}}]}`)
+		if _, out, code := captureOutErr(t, func() int { return runHMI([]string{"build", dir}) }); code != want {
+			t.Errorf("P101.%s: exit %d, want %d\n%s", member, code, want, out)
+		}
+	}
+}
