@@ -45,6 +45,10 @@ finds the two sides agree again (then the same values set later show again). It 
 
 ### Fixed
 
+- **Compare Project with Logix Controller** no longer says the controller matches when only a block
+  setting differs (a timer's preset): it counts and lists them, and says where settings could not be
+  read. A project with no `target.logix.comm-path` is told so instead of being shown `naut logix
+  upload`'s usage (needs a naut newer than 0.24.1).
 - The Function Block Diagram's network frames hold their feedback wires, which could run past the
   right, left or bottom edge (in the editor and in exported diagrams).
 - **Compare Project with Logix Controller** works: it asked `naut logix upload` for the controller's

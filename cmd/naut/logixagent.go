@@ -1243,6 +1243,10 @@ func runLogixUpload(args []string) int {
 			*agent = p.agent
 		}
 	}
+	if fs.NArg() == 1 && *commPath == "" {
+		fmt.Fprintf(os.Stderr, "naut logix upload: %s names no controller: set target.logix.comm-path (the FactoryTalk Linx path) in its nautilus.yaml, or pass --comm-path\n", fs.Arg(0))
+		return 2
+	}
 	if fs.NArg() > 1 || *commPath == "" {
 		fmt.Fprintln(os.Stderr, "usage: naut logix upload [-o file.L5X [--keep-acd]] [--detailed] (--comm-path <path> | <project-dir>)")
 		return 2
