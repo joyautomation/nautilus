@@ -131,6 +131,17 @@ func TestLogixUploadNamesItsController(t *testing.T) {
 	if got := f.uploadToNew["commPath"]; got != `AB_ETH-1\192.0.2.10` {
 		t.Errorf("uploaded from %v, want the project's comm path", got)
 	}
+
+	// Flags may follow the directory, as the guide and the project tasks
+	// have written it.
+	after := filepath.Join(t.TempDir(), "after.L5X")
+	msg, code = captureStderr(t, func() int { return runLogixUpload([]string{dir, "-o", after, "--keep-acd"}) })
+	if code != 0 {
+		t.Fatalf("flags after the directory: exit %d, %q", code, msg)
+	}
+	if raw, err := os.ReadFile(after); err != nil || string(raw) != uploadedL5X {
+		t.Errorf("flags after the directory wrote %q (%v)", raw, err)
+	}
 }
 
 // getL5X polls GET /api/logix/l5x until the upload behind it is done.

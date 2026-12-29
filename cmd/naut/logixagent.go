@@ -1208,8 +1208,18 @@ func runLogixUpload(args []string) int {
 	out := fs.String("o", "-", "where to write the L5X (- is stdout)")
 	detailed := fs.Bool("detailed", false, "a detailed export (References, Context, ProductDefinedTypes, IOTags); the default lean export diffs better")
 	keepACD := fs.Bool("keep-acd", false, "also keep the uploaded ACD, the backup Studio 5000 restores from, as <-o without its extension>.ACD; an existing file is overwritten, like -o (needs -o)")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	// Flags may follow the project directory, as they may follow the file of
+	// `naut logix diff`.
+	var dirs []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return 2
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		dirs = append(dirs, fs.Arg(0))
+		args = fs.Args()[1:]
 	}
 	acdDst := ""
 	if *keepACD {
@@ -1225,10 +1235,10 @@ func runLogixUpload(args []string) int {
 	}
 	// Either --comm-path, or a project directory whose target: logix names
 	// the controller (and, failing --agent and the variable, the agent).
-	if fs.NArg() == 1 {
+	if len(dirs) == 1 {
 		// An upload only reads: a project of several tasks, or a recorded
 		// Logix program (target.logix.programs), still names its controller.
-		p, err := loadLogixProjectTask(fs.Arg(0), 0, false)
+		p, err := loadLogixProjectTask(dirs[0], 0, false)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "naut logix upload:", err)
 			return 2
@@ -1243,11 +1253,11 @@ func runLogixUpload(args []string) int {
 			*agent = p.agent
 		}
 	}
-	if fs.NArg() == 1 && *commPath == "" {
-		fmt.Fprintf(os.Stderr, "naut logix upload: %s names no controller: set target.logix.comm-path (the FactoryTalk Linx path) in its nautilus.yaml, or pass --comm-path\n", fs.Arg(0))
+	if len(dirs) == 1 && *commPath == "" {
+		fmt.Fprintf(os.Stderr, "naut logix upload: %s names no controller: set target.logix.comm-path (the FactoryTalk Linx path) in its nautilus.yaml, or pass --comm-path\n", dirs[0])
 		return 2
 	}
-	if fs.NArg() > 1 || *commPath == "" {
+	if len(dirs) > 1 || *commPath == "" {
 		fmt.Fprintln(os.Stderr, "usage: naut logix upload [-o file.L5X [--keep-acd]] [--detailed] (--comm-path <path> | <project-dir>)")
 		return 2
 	}
