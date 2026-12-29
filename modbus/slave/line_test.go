@@ -173,6 +173,15 @@ func TestLineFramesByLengthAndResyncs(t *testing.T) {
 		m.expect(1, 0x06, 0, 0, 0, 3)
 		m.expect(1, 0x03, 2, 0, 3)
 	})
+	// FC15's length is in the frame: it must not wait for the quiet, or what
+	// follows it goes first and it is lost.
+	t.Run("coils with a request behind", func(t *testing.T) {
+		s, _, _ := twoUnits()
+		m := serveLine(t, s)
+		m.send(append(request(1, 0x0F, 0, 0, 0, 2, 1, 0b11), request(1, 0x01, 0, 0, 0, 2)...))
+		m.expect(1, 0x0F, 0, 0, 0, 2)
+		m.expect(1, 0x01, 1, 0b11)
+	})
 	t.Run("half a long frame, then quiet", func(t *testing.T) {
 		s, _, _ := twoUnits()
 		m := serveLine(t, s)
