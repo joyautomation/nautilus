@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/joyautomation/nautilus/internal/mimicdoc"
@@ -219,6 +220,50 @@ func (p *Project) drawingWarnings(fsys fs.FS, pl *plant.Plant) []string {
 		}
 	}
 	return warns
+}
+
+// writeProblem says why the tag API could not write path, a member or an
+// element of a declared tag: "" when it can, or when the tag's type isn't
+// known. Unlike pathProblem, which lets a reading it can't judge pass, it
+// takes only a struct's member and an array's element inside its bounds, as
+// the write does.
+func (p *Project) writeProblem(rt *runtime.Runtime, path string) string {
+	at, segs := ir.SplitAddress(path)
+	t := rt.Tags().TypeOf(at)
+	if t == nil {
+		t = p.tagType(rt, at)
+	}
+	for _, s := range segs {
+		if t == nil {
+			return ""
+		}
+		if strings.HasPrefix(s, "[") {
+			if t.Kind != ir.TypeArray {
+				return fmt.Sprintf("%s is not an array, so it has no element %s", at, s)
+			}
+			n, err := strconv.Atoi(strings.TrimSpace(strings.Trim(s, "[]")))
+			if err != nil || n < t.ArrLoBound || n >= t.ArrLoBound+t.ArrLen {
+				return fmt.Sprintf("%s has no element %s (it has [%d..%d])", at, s, t.ArrLoBound, t.ArrLoBound+t.ArrLen-1)
+			}
+			t = t.Elem
+			at += s
+			continue
+		}
+		if t.Kind != ir.TypeStruct || t.Struct == nil {
+			return fmt.Sprintf("%s is not a struct, so it has no member %s", at, s)
+		}
+		f := memberOf(t.Struct, s)
+		if f == nil {
+			var names []string
+			for _, sf := range t.Struct.Fields {
+				names = append(names, sf.Name)
+			}
+			return fmt.Sprintf("%s has no member %s (it has %s)", at, s, strings.Join(names, ", "))
+		}
+		t = f.Type
+		at += "." + f.Name
+	}
+	return ""
 }
 
 // pathProblem walks a tag path (`A.B`, `A[3].B`) down the declared types and
