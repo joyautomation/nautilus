@@ -104,6 +104,7 @@ network internal/webpush/send.go off
 network internal/vcs/git.go nofetch
 network logix/logixd/client.go command
 network modbus/driver.go driver
+network modbus/serial.go driver
 network modbus/slave/server.go command
 network modbus/tcp.go driver
 network opcua/browse.go driver
