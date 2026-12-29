@@ -44,8 +44,8 @@ func TestPIDGolden(t *testing.T) {
 // side must redo that proof, so this pins both files.
 func TestPIDTwinMatchesNautilus(t *testing.T) {
 	for _, f := range []struct{ path, want string }{
-		{"../../lang/ir/builtins_pid.go", "dff8ce7aa42a9a1a4f19a24a717652bd97529b061f3cbd9ed4689288b4d84230"},
-		{"pid.scl", "888d925cbaa768227a4911c34713378209137c656fc94d90a9f2a73d1f253dc2"},
+		{"../../lang/ir/builtins_pid.go", "91b7614414fc29d722cd1b75aabbb7eb81d576cf88b530139c9d29533d28c8f0"},
+		{"pid.scl", "a19b4358953d55a4663d2d0c77ed0ddd97e92d9a99c3ae51b0f1e11da460045c"},
 	} {
 		b, err := os.ReadFile(f.path)
 		if err != nil {

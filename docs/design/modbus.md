@@ -390,7 +390,9 @@ to an I/O list (io-list.md §12).
 7. **Formats out of scope for this wave:** `UInt64`/`int64`, BCD and string.
    `UInt32` above 2^31 is fine (it widens into the int64 tag).
 8. **Modbus RTU / serial** — out of scope. A `serial:` source form can be added
-   later; `tcp.go`'s framing is the only thing that changes.
+   later. The transport under it is in (`rtu.go`: framing, and a line held
+   after a timeout, since RTU has no transaction id); no config reaches it
+   yet.
 9. **Open: does `tag-classes:` glob on the nautilus name or the device
    address?** `eip` globs on the nautilus name; keep that.
 10. **Open: block-typed bindings in the generator** — structs by default, or

@@ -60,6 +60,10 @@ type Options struct {
 	// Areas are the plant model's areas ({id, label, assets: [ids]}) for the
 	// default app's area pages; one with a mimic named for it links to it.
 	Areas []json.RawMessage
+	// Style is the project's style values and what the kit needs to read
+	// them (hmi/src/lib/style.ts StyleData), nil for none: the built app
+	// hands it to the kit before it mounts.
+	Style json.RawMessage
 	// Minify the output (on for serving; off reads better when debugging).
 	Minify bool
 	// PWA names and themes the installed app (#722). nil still builds an
@@ -219,6 +223,9 @@ func build(o Options) (*Result, error) {
 		return nil, err
 	}
 	b.app = app
+	app.styleData = o.Style
+	// the pages were generated above, with no style
+	app.virtual["nx:entry"] = vmod{app.entry(), plain}
 	sidecarsIn := o.Project
 	if sidecarsIn == "" {
 		sidecarsIn = app.dir

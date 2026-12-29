@@ -474,6 +474,17 @@ The rules:
     through the writer (`naut siemens deploy`; a PID with DT bound, one
     nested in a user FB, one declared `VAR RETAIN`) ended with the same
     values as `naut run` gave.
+  - **The trace compare again for #1709** (first call in AUTO, the step onto
+    the rail, no windup from a CV_MAN past a limit), same CPU and TIA,
+    2026-12-29 UTC: 480 scans, the last 80 with steps that cross a rail.
+    The three instances with DT given (one of them with CV_MAN held at 150
+    and one at -50, past a limit on the first call in AUTO and in MANUAL)
+    were equal on all 480 scans, to the last bit. With DT 0, SAT_HI/SAT_LO
+    were equal on every scan and CV within 2.2e-3 relative (I_TERM 1.3e-2
+    near zero); the dt each step implies was a median of 14 and at most
+    46 microseconds from the harness's own. The PID from before #1709,
+    replayed on the same log, differed on 34 of the 480 scans of the first
+    instance and on 345 of each of the two with CV_MAN past a limit.
   - Where it differs, by design: with DT 0, nautilus measures dt in whole
     milliseconds of the host's wall clock, RUNTIME continuously. Two calls
     of one instance less than a millisecond apart get dt 0 in nautilus (no

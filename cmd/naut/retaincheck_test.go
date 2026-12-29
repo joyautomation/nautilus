@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -20,6 +21,7 @@ func TestCheckRetainWithNoStore(t *testing.T) {
 	}
 	const plain = "PROGRAM main\nVAR_EXTERNAL Mode : BOOL; END_VAR\nMode := Mode;\nEND_PROGRAM\n"
 	const local = "PROGRAM main\nVAR_EXTERNAL Mode : BOOL; END_VAR\nVAR RETAIN\n  n : INT;\nEND_VAR\nn := n + 1;\nMode := Mode;\nEND_PROGRAM\n"
+	const block = "FUNCTION_BLOCK B\nVAR RETAIN\n  n : INT;\nEND_VAR\nn := n + 1;\nEND_FUNCTION_BLOCK\n"
 	const allowed = "(* @allow retain/unkept: a bench, nothing to keep *)\n" + local
 
 	for name, c := range map[string]struct {
@@ -34,6 +36,7 @@ func TestCheckRetainWithNoStore(t *testing.T) {
 		"a tag on logix":        {files: project("", ", retain: true", plain, nil), target: "logix", not: []string{"kept by nothing"}},
 		"a tag on siemens":      {files: project("", ", retain: true", plain, nil), target: "siemens", code: 1, want: []string{"(Mode)"}},
 		"VAR RETAIN":            {files: project("", "", local, nil), want: []string{"warning:", "main.st:3", "retain/unkept"}},
+		"a block's VAR RETAIN":  {files: project("", "", plain, map[string]string{"lib/b.st": block}), want: []string{"b.st:2", "declare the block's instance under VAR RETAIN"}, not: []string{"keeps them in retain.json"}},
 		"VAR RETAIN on logix":   {files: project("", "", local, nil), target: "logix", not: []string{"retain/unkept"}},
 		"VAR RETAIN on siemens": {files: project("", "", local, nil), target: "siemens", not: []string{"retain/unkept"}},
 		"allowed":               {files: project("", "", allowed, nil), not: []string{"retain/unkept"}},
@@ -51,6 +54,10 @@ func TestCheckRetainWithNoStore(t *testing.T) {
 			// a target's writer has rules of its own, so only naut's exit is pinned
 			if c.target == "" && code != c.code {
 				t.Errorf("exit %d, want %d\n%s", code, c.code, out)
+			}
+			// the warning names the file from where naut ran, not from the project
+			if strings.Contains(out, "retain/unkept") && !regexp.MustCompile(`/(lib/)?[a-z]+\.st:\d+:\d+: warning: VAR RETAIN`).MatchString(out) {
+				t.Errorf("no project directory on the file\n%s", out)
 			}
 			for _, w := range c.want {
 				if !strings.Contains(out, w) {

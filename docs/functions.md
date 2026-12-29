@@ -928,7 +928,7 @@ their defaults.
 | `KP` | input | `REAL` | proportional gain. **`KP = 0` disables the whole controller**, not just the P term — see below |
 | `KI` | input | `REAL` | integral gain, **repeats/second** (`1/TI`); `0` disables integral action |
 | `KD` | input | `REAL` | derivative gain, **seconds** (`TD`); `0` disables derivative action |
-| `CV_MAN` | input | `REAL` | manual output, used when `AUTO = FALSE` |
+| `CV_MAN` | input | `REAL` | manual output, used when `AUTO = FALSE`, and where `CV` starts on the first call |
 | `CV_MIN` | input | `REAL` | output clamp floor. Default `0` (see below) |
 | `CV_MAX` | input | `REAL` | output clamp ceiling. Default `100` (see below) |
 | `DIRECT` | input | `BOOL` | `FALSE` = reverse acting, `error = SP − PV` (e.g. a heater — raise `CV` when `PV` is low); `TRUE` = direct acting, `error = PV − SP` (e.g. a cooling valve) |
@@ -946,22 +946,35 @@ The derivative acts on `PV`, not on `error` (so a setpoint step never
 filter (time constant `KD/10`) that keeps sensor noise from being
 amplified into a noisy `CV`. Anti-windup is **conditional integration**:
 the integral only accumulates when doing so wouldn't push the unclamped
-output further past a rail it has already reached — cheap, and unlike
+output further past a rail it has already reached, and a step that would
+cross the rail stops exactly on it — cheap, and unlike
 back-calculation it needs no extra tracking-gain to tune. `AUTO`/`MANUAL`
 is bumpless both ways: in `MANUAL`, the integral is continuously
 back-solved every scan so `P_TERM + I_TERM + D_TERM` already equals
 `CV_MAN`, so the instant `AUTO` goes `TRUE`, `CV` continues from exactly
-where `CV_MAN` left off instead of jumping. Leaving `CV_MIN`/`CV_MAX` both
+where `CV_MAN` left off instead of jumping. With `CV_MAN` outside
+`CV_MIN`..`CV_MAX`, `CV` is on the nearer limit and the sum equals that
+limit, so after the switch `CV` moves off it as soon as the error asks
+for that. The first call after a start
+works the same way even with `AUTO` already `TRUE`: `CV` starts at
+`CV_MAN` and the loop integrates from there. So bind `CV_MAN` in a loop
+that can start in `AUTO`, to a safe starting output. Unbound it is 0: the loop
+starts at 0 (or at `CV_MIN` when that is higher) and at a steady error
+takes up to about `1/KI` seconds to reach what the proportional term
+asks for. With
+`KI = 0` there is no integral to hold `CV_MAN`, so `CV` goes straight to
+`P_TERM`, on the first call as on any switch to `AUTO`. Leaving `CV_MIN`/`CV_MAX` both
 unbound (they default to `0`) falls back to the IEC `0..100` range, since
 an explicit `0..0` clamp would otherwise pin `CV` at zero.
 
 ```iecst
 (* LIC-101: tank level, reverse acting — open the inlet valve more as
-   level falls below setpoint, close it as level rises to setpoint. *)
+   level falls below setpoint, close it as level rises to setpoint.
+   After a start the valve begins at CV_MAN, 40 % open. *)
 VAR lic : PID; END_VAR
 lic(AUTO   := TRUE,     PV     := LevelPct, SP    := LevelSP,
     KP     := 1.5,      KI     := 0.05,     KD    := 0.0,
-    CV_MAN := 0.0,      CV_MIN := 0.0,      CV_MAX := 100.0,
+    CV_MAN := 40.0,     CV_MIN := 0.0,      CV_MAX := 100.0,
     DIRECT := FALSE,    DB     := 0.5,      DT    := ScanDtS);
 InletValve := lic.CV;
 IF lic.SAT_HI THEN InletMaxedAlm := TRUE; END_IF;

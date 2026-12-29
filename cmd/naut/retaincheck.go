@@ -55,8 +55,15 @@ func checkRetainStore(loc manifestLoc, dir, manifestName, target string) (errs, 
 		}
 		allows := lint.TargetAllows(string(raw))
 		toks := st.Lex(string(raw))
-		for i := 1; i < len(toks); i++ {
-			if toks[i].Type != st.TokenRetain {
+		inBlock := false
+		for i := range toks {
+			switch toks[i].Type {
+			case st.TokenFunctionBlock:
+				inBlock = true
+			case st.TokenEndFunctionBlock:
+				inBlock = false
+			}
+			if i == 0 || toks[i].Type != st.TokenRetain {
 				continue
 			}
 			kw := toks[i-1]
@@ -67,8 +74,13 @@ func checkRetainStore(loc manifestLoc, dir, manifestName, target string) (errs, 
 				continue
 			}
 			warns++
-			emit(Diag{File: f, Line: kw.Line, Col: kw.Col, Sev: sevWarning, ID: "retain/unkept", ShowID: true,
-				Msg: "VAR RETAIN is kept by nothing: the project has no retain: section, so these variables start over on every restart; add `retain: {}` to " + filepath.Base(loc.file) + ", which keeps them in retain.json"})
+			msg := "VAR RETAIN is kept by nothing: the project has no retain: section, so these variables start over on every restart; add `retain: {}` to " + filepath.Base(loc.file) + ", which keeps them in retain.json"
+			// a store saves what the program declares retained: a block's own
+			// VAR RETAIN keeps nothing without its instance there
+			if inBlock && kw.Type == st.TokenVar {
+				msg = "VAR RETAIN in a function block is kept by nothing: the project has no retain: section; add `retain: {}` to " + filepath.Base(loc.file) + " and declare the block's instance under VAR RETAIN in the program"
+			}
+			emit(Diag{File: filepath.Join(dir, filepath.FromSlash(f)), Line: kw.Line, Col: kw.Col, Sev: sevWarning, ID: "retain/unkept", ShowID: true, Msg: msg})
 		}
 	}
 	return errs, warns

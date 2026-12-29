@@ -21,7 +21,7 @@ VAR
   dwell : TON;
 END_VAR
 FBD
-  loop : PID(AUTO := TRUE, PV := 0.0, SP := 1.0, KP := 1.0, KI := 1.0, DT := 1.0)
+  loop : PID(AUTO := TRUE, PV := 0.0, SP := 1.0, KP := 1.0, KI := 1.0, CV_MAN := 1.0, DT := 1.0)
   ITerm := loop.I_TERM
   dwell : TON(IN := Run, PT := T#10S)
   Done := dwell.Q

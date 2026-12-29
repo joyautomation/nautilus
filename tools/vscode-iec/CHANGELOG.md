@@ -12,6 +12,8 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Completion and hover for `style:` in `nautilus.yaml`, and for `options` in a component's
+  `.component.json`.
 - When a Logix controller's logic is changed outside the project (a rung edited in Studio 5000, a
   download from another computer), the extension says so and offers to pull it. *Pull* runs
   **nautilus: Read Controller into Project**; *Not now* leaves that change alone for good. Nothing
