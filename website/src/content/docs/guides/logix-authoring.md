@@ -2325,8 +2325,9 @@ EtherNet/IP, separately from the deploy. If nothing answers at
 An agent that wants a token is asked for it: when compare, pull, plan, online
 edit or download is refused, the extension asks once, keeps the token in VS
 Code's secret storage by the agent's URL, and uses it from then on. For a
-deploy it starts `naut logix serve` again with the token (a serve you started
-yourself, you stop first). **nautilus: Forget Logix Agent Token** removes it.
+plan or deploy it starts `naut logix serve` again with the token (a serve you
+started yourself, you stop first). A plan then goes on by itself; a push or
+download is never resent for you, so run the command again. **nautilus: Forget Logix Agent Token** removes it.
 `NAUTILUS_LOGIXD_TOKEN`, when VS Code is started with it set, wins and nothing
 is asked.
 

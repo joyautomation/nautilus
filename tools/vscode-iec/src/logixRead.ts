@@ -12,7 +12,7 @@ import { hookFail, hookOk, HookResult } from "./logixCompareLogic";
 import { headline, outcome, parsePull, problems, PullReport, pullArgs, pullDocument } from "./logixReadLogic";
 import { runNaut } from "./logixRun";
 import { tokenDeps } from "./logixToken";
-import { refusedAgent, withAgentToken } from "./logixTokenLogic";
+import { withAgentToken } from "./logixTokenLogic";
 import { projectDirFor } from "./projectFiles";
 import { notifyError, notifyInfo, notifyWarning } from "./testHooks";
 
@@ -79,7 +79,7 @@ export class LogixRead implements vscode.Disposable {
         const res = await withAgentToken(
           tokenDeps(),
           (env) => runNaut(pullArgs(dir.fsPath), dir.fsPath, PULL_TIMEOUT_MS, env),
-          (r) => (r.code === 0 ? undefined : refusedAgent(r.stdout + r.stderr))
+          (r) => r.refused
         );
         const report = parsePull(res.stdout);
         if (typeof report === "string") {

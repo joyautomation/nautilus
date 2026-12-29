@@ -317,8 +317,9 @@ export function runCliInTerminal(o: { name: string; cwd: string; args: string[];
   }
   const line = cliTerminalLine(o.args);
   if (!line) return undefined;
-  // A secret goes here, never in the line typed into the shell.
-  const term = vscode.window.createTerminal({ name: o.name, cwd: o.cwd, ...(o.env ? { env: o.env } : {}) });
+  // A secret goes here, never in the line typed into the shell. Transient:
+  // VS Code saves a persistent terminal's environment to disk.
+  const term = vscode.window.createTerminal({ name: o.name, cwd: o.cwd, ...(o.env ? { env: o.env, isTransient: true } : {}) });
   term.show(o.preserveFocus);
   term.sendText(line);
   return term;

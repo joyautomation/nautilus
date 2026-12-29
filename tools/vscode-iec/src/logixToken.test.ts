@@ -105,19 +105,20 @@ test("an echoed token is blanked", () => {
   assert.equal(redact("x", undefined), "x");
 });
 
-function serveDeps(o: Parameters<typeof deps>[0] & { own?: string; stopFirst?: boolean; stillUp?: boolean } = {}) {
+function serveDeps(o: Parameters<typeof deps>[0] & { own?: string; stopFirst?: boolean; stillUp?: boolean; slow?: boolean } = {}) {
   const t = deps(o);
   const log: string[] = [];
   let up = true;
-  let own = o.own === undefined ? undefined : { token: o.own };
+  let waits = 0;
+  let own: { token: string } | undefined = o.own === undefined ? undefined : { token: o.own };
   const d: ServeDeps = {
     ...t.d,
     own: () => own,
     stop: () => ((own = undefined), (up = !!o.stillUp), void log.push("stop")),
     answers: async () => up,
-    start: (env) => (log.push(`start ${env[URL_ENV]} ${env[TOKEN_ENV]}`), (up = true)),
+    start: (env) => (log.push(`start ${env[URL_ENV]} ${env[TOKEN_ENV]}`), (own = { token: env[TOKEN_ENV] }), (up = !o.slow), true),
     askStopped: async () => (log.push("ask stopped"), (up = !o.stopFirst), true),
-    wait: async () => undefined,
+    wait: async () => void (o.slow && ++waits === 300 && (up = true)),
     fail: (m) => void log.push("fail " + m),
   };
   return { ...t, d, log };
@@ -155,6 +156,11 @@ test("serve is not started over one that will not stop, nor with an env var set"
   assert.deepEqual(env.log, []);
 });
 
+test("a serve that browses for minutes is waited for", async () => {
+  const s = serveDeps({ own: "", kept: { [A]: GOOD }, slow: true });
+  assert.equal(await restartServeWithToken(s.d, A), true);
+});
+
 // ── the commands, against a fake VS Code, naut and serve ────────────────────
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nautilus-token-test-"));
@@ -184,6 +190,8 @@ const commands = new Map<string, () => Promise<void>>();
 const prompts: { password?: boolean; title?: string }[] = [];
 const terminals: { env?: Record<string, string>; line: string; dispose: () => void }[] = [];
 let serveToken: string | undefined;
+let echo = false;
+const posted: string[] = [];
 
 const uri = (p: string) => ({ scheme: "file", path: p, fsPath: p });
 const disposable = { dispose() {} };
@@ -233,13 +241,15 @@ const fakes: Record<string, unknown> = {
   "./testHooks": { notifyError: notify, notifyInfo: notify, notifyWarning: notify },
   "./projectFiles": { projectDirFor: async () => uri(dir) },
   "./apiFetch": {
-    apiFetch: async (url: string) => {
+    apiFetch: async (url: string, init?: { body?: unknown }) => {
       if (serveToken === undefined) throw new Error("ECONNREFUSED");
       if (!url.endsWith("/api/logix/deploy")) return new Response(JSON.stringify({ target: "logix", controller: "DemoLine", canDownload: true, canPlan: true }));
       const line =
         serveToken === GOOD
           ? { event: "done", plan: { controller: "DemoLine", token: "t" }, lines: ["planned"] }
           : { event: "error", status: 502, error: "logixd: unauthorized: " + A + " wants a token and none was sent" };
+      posted.push((JSON.parse(String(init?.body)) as { mode: string }).mode);
+      if (echo && serveToken) return new Response(JSON.stringify({ event: "error", status: 502, error: "bad reply: Bearer " + serveToken, detail: serveToken }) + "\n");
       return new Response(JSON.stringify(line) + "\n");
     },
   },
@@ -256,6 +266,7 @@ const { initLogixToken } = require("./logixToken") as typeof import("./logixToke
 const { LogixCompare } = require("./logixCompare") as typeof import("./logixCompare");
 const { LogixRead } = require("./logixRead") as typeof import("./logixRead");
 const { LogixDeploy } = require("./logixDeploy") as typeof import("./logixDeploy");
+const { runNaut } = require("./logixRun") as typeof import("./logixRun");
 
 initLogixToken({
   subscriptions: [],
@@ -313,5 +324,53 @@ test("plan: a refused serve is restarted with the token in its environment, and 
   assert.deepEqual(terminals[0].env, { [URL_ENV]: A, [TOKEN_ENV]: GOOD });
   assert.ok(!terminals[0].line.includes(GOOD));
   assert.ok(!shown.join("\n").includes(GOOD));
+  deploy.dispose();
+});
+
+test("a mistyped token that is a word of the refusal is still seen as refused", async () => {
+  const r = await runNaut(["logix", "upload"], dir, 10_000, { [TOKEN_ENV]: A });
+  assert.equal(r.refused, A);
+  assert.ok(!r.stderr.includes(A));
+  runs();
+});
+
+type Private = {
+  startServe(cwd: string): boolean;
+  deploy(mode: string, info: object, prog: object, extra: object): Promise<void>;
+  logixInfo(dir: object, action: string): Promise<unknown>;
+};
+const newDeploy = () => {
+  terminals.length = posted.length = shown.length = prompts.length = 0;
+  secrets.clear();
+  serveToken = undefined;
+  const deploy = new LogixDeploy({} as never, { get: () => undefined, update: async () => undefined } as never);
+  return { deploy, inside: deploy as unknown as Private };
+};
+const prog = { programFile: "main.st", programBody: "", dir: uri(dir) };
+
+test("a refused push restarts serve and is not sent again", async () => {
+  const { deploy, inside } = newDeploy();
+  inside.startServe(dir);
+  await inside.deploy("online", { controller: "DemoLine" }, prog, {});
+  assert.deepEqual(posted, ["online"]);
+  assert.equal(serveToken, GOOD);
+  assert.ok(shown.some((s) => s.includes("Run the command again")), shown.join("\n"));
+  deploy.dispose();
+});
+
+test("a token the server echoes is not shown, and no second serve starts during a restart", async () => {
+  const { deploy, inside } = newDeploy();
+  inside.startServe(dir);
+  await inside.deploy("online", { controller: "DemoLine" }, prog, {});
+  echo = true;
+  await inside.deploy("online", { controller: "DemoLine" }, prog, {});
+  echo = false;
+  assert.ok(shown.some((s) => s.includes("***")), shown.join("\n"));
+  assert.ok(!shown.join("\n").includes(GOOD));
+
+  (deploy as unknown as { restarting: Promise<boolean> }).restarting = new Promise(() => undefined);
+  serveToken = undefined;
+  assert.equal(await inside.logixInfo(uri(dir), "a download"), undefined);
+  assert.ok(shown.at(-1)!.includes("being restarted"), shown.at(-1));
   deploy.dispose();
 });

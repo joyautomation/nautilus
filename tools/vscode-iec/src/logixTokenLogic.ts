@@ -87,12 +87,16 @@ export interface ServeDeps extends TokenDeps {
   fail: (message: string) => void;
 }
 
-/** How many waits (half a second each) a serve gets to stop, or to answer. */
-export const SERVE_WAITS = 60;
+/** Waits of half a second a serve gets to stop, and to answer: it browses
+ * the controller before it listens, which may take minutes. */
+export const STOP_WAITS = 60;
+export const START_WAITS = 720;
 
 async function until(d: ServeDeps, answering: boolean): Promise<boolean> {
-  for (let i = 0; i < SERVE_WAITS; i++) {
+  for (let i = 0; i < (answering ? START_WAITS : STOP_WAITS); i++) {
     if ((await d.answers()) === answering) return true;
+    // Its terminal closed (or the wait was given up): it will not answer.
+    if (answering && !d.own()) return false;
     await d.wait();
   }
   return false;
@@ -107,9 +111,8 @@ async function until(d: ServeDeps, answering: boolean): Promise<boolean> {
 export async function restartServeWithToken(d: ServeDeps, url: string): Promise<boolean> {
   if (!mayUse(d)) return false;
   let token = await d.get(url);
-  const running = d.own();
   // No token kept, or the running serve has the kept one and it was refused.
-  if (!token || running?.token === token) {
+  if (!token || d.own()?.token === token) {
     const typed = (await d.ask(url, !!token))?.trim();
     if (!typed) return false;
     token = typed;
@@ -117,7 +120,8 @@ export async function restartServeWithToken(d: ServeDeps, url: string): Promise<
     // refusal there asks again.
     await d.save(url, token);
   }
-  if (running) {
+  // Read now: the terminal may have closed while the box was open.
+  if (d.own()) {
     d.stop();
     if (!(await until(d, false))) {
       d.fail("nautilus: `naut logix serve` is still answering after its terminal was closed; stop it, then run the command again");

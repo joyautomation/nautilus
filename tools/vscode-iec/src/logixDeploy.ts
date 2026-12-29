@@ -15,7 +15,7 @@ import { errorAwareChannel } from "./errorPopup";
 import * as vscode from "vscode";
 import { runCliInTerminal } from "./cli";
 import { tokenDeps } from "./logixToken";
-import { refusedAgent, restartServeWithToken, TOKEN_ENV } from "./logixTokenLogic";
+import { redact, refusedAgent, restartServeWithToken, TOKEN_ENV } from "./logixTokenLogic";
 import { notifyError, notifyInfo, notifyWarning } from "./testHooks";
 import { OnlineEdit } from "./onlineEdit";
 import { projectDirFor } from "./projectFiles";
@@ -143,6 +143,10 @@ export class LogixDeploy implements vscode.Disposable {
    * not, with the way out offered. */
   private async logixInfo(dir: vscode.Uri, action: string, pou = ""): Promise<LogixInfo | undefined> {
     const url = runtimeUrl();
+    if (this.restarting) {
+      void notifyWarning("nautilus: `naut logix serve` is being restarted with the agent token; try again when it has");
+      return undefined;
+    }
     let res: Awaited<ReturnType<typeof fetch>>;
     try {
       // A recorded project's server answers for the routine of that name; one
@@ -286,7 +290,8 @@ export class LogixDeploy implements vscode.Disposable {
       return;
     }
     const next = await this.failed("online", final, {}, prog.dir);
-    if (next === PLAN_EDIT_AGAIN || next === WITH_TOKEN) await this.onlineEdit();
+    if (next === PLAN_EDIT_AGAIN) await this.onlineEdit();
+    else if (next === WITH_TOKEN) this.runAgain();
   }
 
   /** The plan reads the project from disk. Offers to save what is not there;
@@ -411,6 +416,8 @@ export class LogixDeploy implements vscode.Disposable {
       return undefined;
     }
     this.running = true;
+    this.refused = undefined;
+    const token = this.serve?.token;
     const name = info.controller || "the Logix controller";
     this.out.appendLine(`── ${new Date().toLocaleTimeString()} ${what}: ${prog.programFile} → ${name}${info.commPath ? " (" + info.commPath + ")" : ""}`);
     try {
@@ -433,12 +440,18 @@ export class LogixDeploy implements vscode.Disposable {
           // goes on (the online session for the next edit opening), and
           // what it says goes to the output channel only.
           const { result } = await readDeployStream(read, (message, after) => {
-            this.out.appendLine("  " + message);
-            if (!after) progress.report({ message });
+            const shown = redact(message, token);
+            this.out.appendLine("  " + shown);
+            if (!after) progress.report({ message: shown });
           });
           let last = result;
           if (!last && !res.ok) last = { event: "error", status: res.status, error: res.statusText };
           if (last?.event === "error" && last.status === undefined) last.status = res.status;
+          if (last?.event === "error") {
+            this.refused = refusedAgent(last.error);
+            last.error = redact(last.error, token);
+            if (last.detail) last.detail = redact(last.detail, token);
+          }
           return last;
         }
       );
@@ -466,8 +479,7 @@ export class LogixDeploy implements vscode.Disposable {
       return;
     }
     const pick = await this.failed(mode, final, extra, prog.dir);
-    // From the start, with its questions asked again: nothing is resent.
-    if (pick === WITH_TOKEN) return mode === "download" ? this.download() : this.onlineEdit();
+    if (pick === WITH_TOKEN) return this.runAgain();
     if (pick === PUSH_ANYWAY) await this.deploy("online", info, prog, {});
     else if (pick === DOWNLOAD_PROJECT) await this.download();
     // The controller is not as the plan said: plan again, from the start.
@@ -481,7 +493,7 @@ export class LogixDeploy implements vscode.Disposable {
     const err = final?.event === "error" ? final : { event: "error" as const, error: "the server closed the stream without a result" };
     this.out.appendLine("  FAILED: " + err.error);
     if (err.detail) this.out.appendLine("  the SDK said: " + err.detail.replace(/\n/g, "\n  "));
-    const agent = refusedAgent(err.error);
+    const agent = final?.event === "error" ? this.refused : undefined;
     if (agent && (await this.restartServe(agent, dir.fsPath))) return WITH_TOKEN;
     const buttons = refusalButtons(mode, err, extra.programMode === true);
     // A status is the server's answer; without one the request never got one.
@@ -511,6 +523,15 @@ export class LogixDeploy implements vscode.Disposable {
     }
   }
 
+  /** A push or download is never resent by itself: what is in front may no
+   * longer be what was confirmed. */
+  private runAgain(): void {
+    void notifyInfo("nautilus: `naut logix serve` was restarted with the agent token. Run the command again.");
+  }
+
+  private refused: string | undefined;
+  private restarting: Promise<boolean> | undefined;
+
   /** The `naut logix serve` this window started, while its terminal is open. */
   private serve: { terminal: vscode.Terminal; token: string } | undefined;
 
@@ -525,6 +546,12 @@ export class LogixDeploy implements vscode.Disposable {
 
   /** The agent refused what serve holds: starts it again with its token. */
   private restartServe(agent: string, cwd: string): Promise<boolean> {
+    return (this.restarting ??= Promise.resolve(
+      vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "nautilus: giving `naut logix serve` the agent token…" }, () => this.restartNow(agent, cwd))
+    ).finally(() => (this.restarting = undefined)));
+  }
+
+  private restartNow(agent: string, cwd: string): Promise<boolean> {
     const open = () => (this.serve && vscode.window.terminals.includes(this.serve.terminal) ? this.serve : undefined);
     return restartServeWithToken(
       {

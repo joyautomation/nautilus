@@ -421,7 +421,7 @@ test("a naut verb opens a terminal in the given folder and types the checked lin
 test("a secret for a terminal goes in its environment, not in the typed line", unixOnlyTerm, () => {
   termCase("/opt/naut", () => {
     cli.runCliInTerminal({ name: "n", cwd: "/w", args: ["logix", "serve"], env: { NAUTILUS_LOGIXD_TOKEN: "fake-token" } });
-    assert.deepEqual(ui.terminals[0].opts, { name: "n", cwd: "/w", env: { NAUTILUS_LOGIXD_TOKEN: "fake-token" } });
+    assert.deepEqual(ui.terminals[0].opts, { name: "n", cwd: "/w", env: { NAUTILUS_LOGIXD_TOKEN: "fake-token" }, isTransient: true });
     assert.ok(!ui.terminals[0].sent.join().includes("fake-token"));
   });
 });

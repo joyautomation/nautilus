@@ -2,9 +2,11 @@
 
 import { execFile } from "node:child_process";
 import { cliCommand, cliExecOptions } from "./cli";
-import { redact, TOKEN_ENV } from "./logixTokenLogic";
+import { redact, refusedAgent, TOKEN_ENV } from "./logixTokenLogic";
 
-export type Ran = { code: number | undefined; stdout: string; stderr: string };
+/** refused: the agent that would not take the token, read before anything
+ * was blanked (a mistyped token may be a word of the refusal itself). */
+export type Ran = { code: number | undefined; stdout: string; stderr: string; refused: string | undefined };
 
 /** env is added to this process's environment (the agent token goes this
  * way, never in args), and its token is blanked from what comes back. */
@@ -14,7 +16,9 @@ export function runNaut(args: string[], cwd: string, timeoutMs: number, env?: Re
     execFile(cliCommand(), args, options, (err, stdout, stderr) => {
       const code = err ? (typeof (err as { code?: unknown }).code === "number" ? (err as { code: number }).code : undefined) : 0;
       const token = env?.[TOKEN_ENV];
-      resolve({ code, stdout: redact(String(stdout ?? ""), token), stderr: redact(String(stderr ?? err?.message ?? ""), token) });
+      const out = String(stdout ?? "");
+      const errText = String(stderr ?? err?.message ?? "");
+      resolve({ code, stdout: redact(out, token), stderr: redact(errText, token), refused: code === 0 ? undefined : refusedAgent(out + errText) });
     });
   });
 }

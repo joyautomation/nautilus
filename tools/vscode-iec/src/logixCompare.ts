@@ -13,7 +13,7 @@ import { declaresLogixTarget, SAVE_AND_PLAN, unsavedInProject } from "./logixDep
 import { compareDocument, diffArgs, diffHasReport, DiffReport, headline, hookFail, hookOk, HookResult, parseDiff, problems, uploadArgs } from "./logixCompareLogic";
 import { tokenDeps } from "./logixToken";
 import { runNaut } from "./logixRun";
-import { refusedAgent, withAgentToken } from "./logixTokenLogic";
+import { withAgentToken } from "./logixTokenLogic";
 import { projectDirFor } from "./projectFiles";
 import { notifyError, notifyInfo, notifyWarning } from "./testHooks";
 
@@ -71,7 +71,7 @@ export class LogixCompare implements vscode.Disposable {
         const up = await withAgentToken(
           tokenDeps(),
           (env) => runNaut(uploadArgs(dir.fsPath, upload), dir.fsPath, UPLOAD_TIMEOUT_MS, env),
-          (r) => (r.code === 0 ? undefined : refusedAgent(r.stderr))
+          (r) => r.refused
         );
         if (up.code !== 0) {
           this.out.appendLine(up.stderr);
