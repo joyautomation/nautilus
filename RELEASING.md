@@ -196,7 +196,7 @@ branch head on the lead's OK of that exact sha, close the PR unmerged, keep
 the branch. v0.23.1 left the vote protocol's wire version at 9, so a pair
 of v0.23.0 and v0.23.1 controllers upgrades one at a time.
 
-fb-var-retain: the first release that keeps a function block's own `VAR
+#2229: the first release that keeps a function block's own `VAR
 RETAIN` in an instance declared without it. The release notes' "Upgrading"
 section says:
 
