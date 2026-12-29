@@ -105,7 +105,7 @@ test("an echoed token is blanked", () => {
   assert.equal(redact("x", undefined), "x");
 });
 
-function serveDeps(o: Parameters<typeof deps>[0] & { own?: string; stopFirst?: boolean; stillUp?: boolean; slow?: boolean } = {}) {
+function serveDeps(o: Parameters<typeof deps>[0] & { own?: string; stopFirst?: boolean; stillUp?: boolean; slow?: boolean; givenUp?: boolean } = {}) {
   const t = deps(o);
   const log: string[] = [];
   let up = true;
@@ -118,6 +118,7 @@ function serveDeps(o: Parameters<typeof deps>[0] & { own?: string; stopFirst?: b
     answers: async () => up,
     start: (env) => (log.push(`start ${env[URL_ENV]} ${env[TOKEN_ENV]}`), (own = { token: env[TOKEN_ENV] }), (up = !o.slow), true),
     askStopped: async () => (log.push("ask stopped"), (up = !o.stopFirst), true),
+    cancelled: () => !!o.givenUp && waits >= 3,
     wait: async () => void (o.slow && ++waits === 300 && (up = true)),
     fail: (m) => void log.push("fail " + m),
   };
@@ -159,6 +160,12 @@ test("serve is not started over one that will not stop, nor with an env var set"
 test("a serve that browses for minutes is waited for", async () => {
   const s = serveDeps({ own: "", kept: { [A]: GOOD }, slow: true });
   assert.equal(await restartServeWithToken(s.d, A), true);
+});
+
+test("waiting for serve can be given up, with no error of its own", async () => {
+  const s = serveDeps({ own: "", kept: { [A]: GOOD }, slow: true, givenUp: true });
+  assert.equal(await restartServeWithToken(s.d, A), false);
+  assert.ok(!s.log.some((l) => l.startsWith("fail")), s.log.join());
 });
 
 // ── the commands, against a fake VS Code, naut and serve ────────────────────

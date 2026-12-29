@@ -84,6 +84,9 @@ export interface ServeDeps extends TokenDeps {
   /** Says a serve nautilus did not start has to be stopped; true to go on. */
   askStopped: () => Promise<boolean>;
   wait: () => Promise<void>;
+  /** The person gave up waiting: serve may have exited in its terminal,
+   * which stays open and says nothing to us. */
+  cancelled: () => boolean;
   fail: (message: string) => void;
 }
 
@@ -96,7 +99,7 @@ async function until(d: ServeDeps, answering: boolean): Promise<boolean> {
   for (let i = 0; i < (answering ? START_WAITS : STOP_WAITS); i++) {
     if ((await d.answers()) === answering) return true;
     // Its terminal closed (or the wait was given up): it will not answer.
-    if (answering && !d.own()) return false;
+    if (d.cancelled() || (answering && !d.own())) return false;
     await d.wait();
   }
   return false;
@@ -124,7 +127,7 @@ export async function restartServeWithToken(d: ServeDeps, url: string): Promise<
   if (d.own()) {
     d.stop();
     if (!(await until(d, false))) {
-      d.fail("nautilus: `naut logix serve` is still answering after its terminal was closed; stop it, then run the command again");
+      if (!d.cancelled()) d.fail("nautilus: `naut logix serve` is still answering after its terminal was closed; stop it, then run the command again");
       return false;
     }
   } else {
@@ -136,7 +139,7 @@ export async function restartServeWithToken(d: ServeDeps, url: string): Promise<
   }
   if (!d.start(tokenEnv(url, token))) return false;
   if (!(await until(d, true))) {
-    d.fail("nautilus: `naut logix serve` did not answer; see its terminal");
+    if (!d.cancelled()) d.fail("nautilus: `naut logix serve` did not answer; see its terminal");
     return false;
   }
   return true;

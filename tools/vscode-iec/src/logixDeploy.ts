@@ -447,6 +447,10 @@ export class LogixDeploy implements vscode.Disposable {
           let last = result;
           if (!last && !res.ok) last = { event: "error", status: res.status, error: res.statusText };
           if (last?.event === "error" && last.status === undefined) last.status = res.status;
+          if (last?.event === "done") {
+            if (last.warnings) last.warnings = last.warnings.map((w) => redact(w, token));
+            if (last.lines) last.lines = last.lines.map((l) => redact(l, token));
+          }
           if (last?.event === "error") {
             this.refused = refusedAgent(last.error);
             last.error = redact(last.error, token);
@@ -511,6 +515,7 @@ export class LogixDeploy implements vscode.Disposable {
     try {
       const res = await apiFetch(runtimeUrl() + "/api/logix/run", { method: "POST", headers: writeHeaders(), body: "{}" });
       const body = (await res.json().catch(() => ({}))) as { mode?: string; error?: string };
+      if (body.error) body.error = redact(body.error, this.serve?.token);
       if (!res.ok) {
         this.out.appendLine("  Run refused: " + (body.error ?? res.statusText));
         void notifyError(`nautilus: putting the controller in Run failed — ${body.error ?? res.statusText}`);
@@ -547,11 +552,13 @@ export class LogixDeploy implements vscode.Disposable {
   /** The agent refused what serve holds: starts it again with its token. */
   private restartServe(agent: string, cwd: string): Promise<boolean> {
     return (this.restarting ??= Promise.resolve(
-      vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "nautilus: giving `naut logix serve` the agent token…" }, () => this.restartNow(agent, cwd))
+      vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "nautilus: restarting `naut logix serve` with the agent token (see its terminal)", cancellable: true }, (_, cancel) =>
+        this.restartNow(agent, cwd, () => !!cancel?.isCancellationRequested)
+      )
     ).finally(() => (this.restarting = undefined)));
   }
 
-  private restartNow(agent: string, cwd: string): Promise<boolean> {
+  private restartNow(agent: string, cwd: string, cancelled: () => boolean): Promise<boolean> {
     const open = () => (this.serve && vscode.window.terminals.includes(this.serve.terminal) ? this.serve : undefined);
     return restartServeWithToken(
       {
@@ -577,6 +584,7 @@ export class LogixDeploy implements vscode.Disposable {
             START
           )) === START,
         wait: () => new Promise((r) => setTimeout(r, 500)),
+        cancelled,
         fail: (m) => void notifyError(m),
       },
       agent
