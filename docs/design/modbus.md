@@ -30,7 +30,7 @@ modbus/
   driver.go     io.Driver + io.BatchReader + io.QualityReporter; one goroutine per source
   status.go     Status → server.DriverStatus (one device row per source; VolatileExtra)
   codegen/      `naut modbus import` → modbus_manifest.yaml + tags/modbus.yaml
-  slave/        in-repo Modbus TCP server (tests; `naut modbus serve` bench)
+  slave/        in-repo Modbus server, TCP and RTU (tests; `naut modbus serve` bench)
 ```
 
 ```go
@@ -393,8 +393,9 @@ to an I/O list (io-list.md §12).
    port, on go.bug.st/serial) over the RTU transport (`rtu.go`: framing, and a
    line held after a timeout, since RTU has no transaction id). Refused under
    `redundancy:` (no serial fence). `browse --serial` reads a port, and CI runs
-   the driver and its client against pymodbus on a pty pair. Open: a serial server
-   (`serve` on a port), real RS-485 hardware.
+   the driver and its client against pymodbus on a pty pair. `serve --serial` is the
+   bench slave on a line, checked against a pymodbus master. Open: real RS-485
+   hardware, and the runtime as a slave (TCP and RTU together).
 9. **Open: does `tag-classes:` glob on the nautilus name or the device
    address?** `eip` globs on the nautilus name; keep that.
 10. **Open: block-typed bindings in the generator** — structs by default, or

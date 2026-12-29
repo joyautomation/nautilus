@@ -591,10 +591,25 @@ naut modbus browse --host 192.168.10.51 --unit 4 --word-order little --format fl
 naut modbus browse --serial /dev/ttyUSB0 --baud 9600 --parity none --unit 1 --count 8
 ```
 
-On a serial port, `--serial` takes the place of `--host` and `--port`, and
+`serve --serial` puts the same devices on a serial line as Modbus RTU
+slaves, for a master that has no TCP:
+
+```sh
+naut modbus serve --manifest modbus_manifest.yaml --values seed.json --serial /dev/ttyUSB1
+```
+
+`--serial` takes the place of `--listen`, `--baud`, `--parity` and
+`--stopbits` are as above, and every source's unit id must be 1..247. It
+behaves as a device on a shared bus does: it answers only its own units (a
+request for any other gets no reply, not exception 0x0B), ignores a frame
+with a bad CRC, and takes a write to unit 0 into every unit without a reply.
+It exits with an error if the port goes away. On a 2-wire RS-485 adapter,
+turn local echo off: a write's reply is the request again, and the server
+would answer its own.
+
+On a serial port, `browse --serial` takes the place of `--host` and `--port`, and
 `--baud`, `--parity` and `--stopbits` have the source keys' defaults. Stop
-`naut run` first if it polls that port: a line has one master. `serve` is TCP
-only.
+`naut run` first if it polls that port: a line has one master.
 
 Without `--format` it prints every format side by side, which is how you
 find a device's real word order in one shot. Other flags: `--table`
@@ -730,13 +745,16 @@ and that a slow response drives the reconnect path with values held.
 
 The serial side gets the same: CI puts the pymodbus server on one end of a
 virtual serial pair and runs the driver, and the client `browse --serial` uses, on the other,
-so our RTU framing and CRC meet a foreign implementation.
+so our RTU framing and CRC meet a foreign implementation. It also puts
+`naut modbus serve --serial` on one end and the pymodbus master on the other.
 
 ## Not supported
 
 - **Modbus ASCII, and RTU framing over TCP.** A device that speaks either
   reaches nautilus through a gateway that speaks Modbus TCP.
-- **A serial Modbus server.** `naut modbus serve` speaks TCP.
+- **A project as a Modbus server.** `naut modbus serve` is a bench stand-in
+  for the devices in a manifest; a running project does not publish its tags
+  over Modbus.
 - **BCD, `int64`, and string formats.** The set is `int16`, `uint16`,
   `int32`, `uint32`, `float32`, `float64`, `bool`, `bit:N`.
 - **One-based addressing.** There is no `--one-based` or `base: 40001`

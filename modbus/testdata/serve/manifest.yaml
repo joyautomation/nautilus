@@ -1,0 +1,8 @@
+# What CI serves with `naut modbus serve --serial` for pymodbus_master.py.
+sources:
+  - {id: A, host: 192.0.2.1, unitid: 3}
+  - {id: B, host: 192.0.2.2, unitid: 4}
+tags:
+  - {name: COUNT, source: A, table: holding, address: 0, format: int16, writable: true}
+  - {name: RUN, source: A, table: coil, address: 0, writable: true}
+  - {name: LEVEL, source: B, table: input, address: 0, format: uint16}
