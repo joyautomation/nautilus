@@ -2320,7 +2320,15 @@ Live values keep streaming through both: they are polled over
 EtherNet/IP, separately from the deploy. If nothing answers at
 `nautilus.runtimeUrl`, the commands offer to start `naut logix serve
 --project` in a terminal. That terminal needs `NAUTILUS_LOGIXD_URL` (or
-`target.logix.agent`) and `NAUTILUS_LOGIXD_TOKEN`, as the CLI does.
+`target.logix.agent`), as the CLI does.
+
+An agent that wants a token is asked for it: when compare, pull, plan, online
+edit or download is refused, the extension asks once, keeps the token in VS
+Code's secret storage by the agent's URL, and uses it from then on. For a
+deploy it starts `naut logix serve` again with the token (a serve you started
+yourself, you stop first). **nautilus: Forget Logix Agent Token** removes it.
+`NAUTILUS_LOGIXD_TOKEN`, when VS Code is started with it set, wins and nothing
+is asked.
 
 The server answers these commands on `POST /api/logix/deploy`:
 `{"mode": "online" | "plan" | "download", "source", "baseHash",

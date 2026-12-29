@@ -14,6 +14,8 @@ import * as path from "node:path";
 import { errorAwareChannel } from "./errorPopup";
 import * as vscode from "vscode";
 import { runCliInTerminal } from "./cli";
+import { tokenDeps } from "./logixToken";
+import { refusedAgent, restartServeWithToken, TOKEN_ENV } from "./logixTokenLogic";
 import { notifyError, notifyInfo, notifyWarning } from "./testHooks";
 import { OnlineEdit } from "./onlineEdit";
 import { projectDirFor } from "./projectFiles";
@@ -58,6 +60,10 @@ const CONTEXT_KEY = "nautilus.logixTarget";
 /** Where a push without an answer yet is kept (workspaceState). */
 const PENDING_KEY = "nautilus.logix.pendingEdit";
 const IEC_FILE = /\.(st|ld|fbd|sfc)$/i;
+const START = "Start naut logix serve";
+/** failed()'s answer when serve was restarted with the agent's token: the
+ * command runs again from its start. Not a button. */
+const WITH_TOKEN = "restarted with the agent token";
 
 function runtimeUrl(): string {
   return vscode.workspace
@@ -137,7 +143,6 @@ export class LogixDeploy implements vscode.Disposable {
    * not, with the way out offered. */
   private async logixInfo(dir: vscode.Uri, action: string, pou = ""): Promise<LogixInfo | undefined> {
     const url = runtimeUrl();
-    const START = "Start naut logix serve";
     let res: Awaited<ReturnType<typeof fetch>>;
     try {
       // A recorded project's server answers for the routine of that name; one
@@ -148,7 +153,7 @@ export class LogixDeploy implements vscode.Disposable {
         `nautilus: nothing answers at ${url} — ${action} goes through \`naut logix serve --project\`, which also serves the live values`,
         START
       );
-      if (pick === START) this.runInTerminal("naut logix serve", serveCliArgs(url), dir.fsPath);
+      if (pick === START) this.startServe(dir.fsPath);
       return undefined;
     }
     const body = (await res.json().catch(() => ({}))) as LogixInfo & { error?: string };
@@ -158,7 +163,7 @@ export class LogixDeploy implements vscode.Disposable {
           "Stop it and start it with --project.",
         START
       );
-      if (pick === START) this.runInTerminal("naut logix serve", serveCliArgs(url), dir.fsPath);
+      if (pick === START) this.startServe(dir.fsPath);
       return undefined;
     }
     if (!res.ok) {
@@ -195,7 +200,8 @@ export class LogixDeploy implements vscode.Disposable {
         const planned = await this.send("online-plan", info, pushed, {}, "online edit plan");
         if (planned === undefined && this.running) return undefined;
         if (planned?.event === "done" && planned.plan) return planned;
-        if ((await this.failed("online-plan", planned, {})) === PLAN_EDIT_AGAIN) await this.onlineEdit();
+        const next = await this.failed("online-plan", planned, {}, pushed.dir);
+        if (next === PLAN_EDIT_AGAIN || next === WITH_TOKEN) await this.onlineEdit();
         return undefined;
       },
       show: async (routine, lines, refused) => {
@@ -236,11 +242,13 @@ export class LogixDeploy implements vscode.Disposable {
           planProg = again;
         }
         const resetValues = vscode.workspace.getConfiguration("nautilus").get<boolean>("logix.resetValuesOnDownload", false);
-        const planned = await this.send(mode, info, planProg, mode === "plan" ? { resetValues } : {}, mode === "plan" ? "download plan" : "online edit plan");
-        if (planned === undefined && this.running) return undefined;
-        if (planned?.event === "done" && planned.plan) return planned;
-        await this.failed(mode, planned, {});
-        return undefined;
+        // A plan sends nothing, so it is safe to ask for again.
+        for (;;) {
+          const planned = await this.send(mode, info, planProg, mode === "plan" ? { resetValues } : {}, mode === "plan" ? "download plan" : "online edit plan");
+          if (planned === undefined && this.running) return undefined;
+          if (planned?.event === "done" && planned.plan) return planned;
+          if ((await this.failed(mode, planned, {}, planProg.dir)) !== WITH_TOKEN) return undefined;
+        }
       },
       show: async (content, lines) => {
         for (const l of lines) this.out.appendLine("  " + l);
@@ -277,7 +285,8 @@ export class LogixDeploy implements vscode.Disposable {
       void notifyInfo(msg);
       return;
     }
-    if ((await this.failed("online", final, {})) === PLAN_EDIT_AGAIN) await this.onlineEdit();
+    const next = await this.failed("online", final, {}, prog.dir);
+    if (next === PLAN_EDIT_AGAIN || next === WITH_TOKEN) await this.onlineEdit();
   }
 
   /** The plan reads the project from disk. Offers to save what is not there;
@@ -359,7 +368,7 @@ export class LogixDeploy implements vscode.Disposable {
 
     const planned = await this.send("plan", info, prog, { resetValues }, "download plan");
     if (planned?.event !== "done" || !planned.plan) {
-      await this.failed("plan", planned, {});
+      if ((await this.failed("plan", planned, {}, prog.dir)) === WITH_TOKEN) await this.download();
       return;
     }
     const plan = planned.plan;
@@ -456,7 +465,9 @@ export class LogixDeploy implements vscode.Disposable {
       if (offerRunAfter(final)) await this.runAfter(info);
       return;
     }
-    const pick = await this.failed(mode, final, extra);
+    const pick = await this.failed(mode, final, extra, prog.dir);
+    // From the start, with its questions asked again: nothing is resent.
+    if (pick === WITH_TOKEN) return mode === "download" ? this.download() : this.onlineEdit();
     if (pick === PUSH_ANYWAY) await this.deploy("online", info, prog, {});
     else if (pick === DOWNLOAD_PROJECT) await this.download();
     // The controller is not as the plan said: plan again, from the start.
@@ -465,11 +476,13 @@ export class LogixDeploy implements vscode.Disposable {
   }
 
   /** Says why a deploy or plan did not go, and answers the button picked. */
-  private async failed(mode: DeployMode, final: DeployEvent | undefined, extra: Record<string, unknown>): Promise<string | undefined> {
+  private async failed(mode: DeployMode, final: DeployEvent | undefined, extra: Record<string, unknown>, dir: vscode.Uri): Promise<string | undefined> {
     const what = { download: "download", plan: "download plan", online: "online edit", "online-plan": "online edit plan" }[mode];
     const err = final?.event === "error" ? final : { event: "error" as const, error: "the server closed the stream without a result" };
     this.out.appendLine("  FAILED: " + err.error);
     if (err.detail) this.out.appendLine("  the SDK said: " + err.detail.replace(/\n/g, "\n  "));
+    const agent = refusedAgent(err.error);
+    if (agent && (await this.restartServe(agent, dir.fsPath))) return WITH_TOKEN;
     const buttons = refusalButtons(mode, err, extra.programMode === true);
     // A status is the server's answer; without one the request never got one.
     const verdict = err.status !== undefined ? "refused" : "failed";
@@ -498,10 +511,49 @@ export class LogixDeploy implements vscode.Disposable {
     }
   }
 
-  /** Run a naut verb in a VS Code terminal, which still never leaves the
-   * editor. */
-  private runInTerminal(name: string, args: string[], cwd: string): void {
-    runCliInTerminal({ name, cwd, args });
+  /** The `naut logix serve` this window started, while its terminal is open. */
+  private serve: { terminal: vscode.Terminal; token: string } | undefined;
+
+  /** Starts `naut logix serve` in a VS Code terminal, which still never
+   * leaves the editor. env carries the agent token, when one is needed. */
+  private startServe(cwd: string, env?: Record<string, string>): boolean {
+    const terminal = runCliInTerminal({ name: "naut logix serve", cwd, args: serveCliArgs(runtimeUrl()), env });
+    if (!terminal) return false;
+    this.serve = { terminal, token: env?.[TOKEN_ENV] ?? "" };
+    return true;
+  }
+
+  /** The agent refused what serve holds: starts it again with its token. */
+  private restartServe(agent: string, cwd: string): Promise<boolean> {
+    const open = () => (this.serve && vscode.window.terminals.includes(this.serve.terminal) ? this.serve : undefined);
+    return restartServeWithToken(
+      {
+        ...tokenDeps(),
+        own: open,
+        stop: () => {
+          open()?.terminal.dispose();
+          this.serve = undefined;
+        },
+        answers: async () => {
+          try {
+            await apiFetch(runtimeUrl() + "/api/program", { signal: AbortSignal.timeout(2000) });
+            return true;
+          } catch {
+            return false;
+          }
+        },
+        start: (env) => this.startServe(cwd, env),
+        askStopped: async () =>
+          (await notifyWarning(
+            `nautilus: the Logix agent at ${agent} refused the token \`naut logix serve\` has. It was not started from this window: stop it (Ctrl+C in its terminal), then choose ${START}.`,
+            { modal: true },
+            START
+          )) === START,
+        wait: () => new Promise((r) => setTimeout(r, 500)),
+        fail: (m) => void notifyError(m),
+      },
+      agent
+    );
   }
 
   dispose(): void {

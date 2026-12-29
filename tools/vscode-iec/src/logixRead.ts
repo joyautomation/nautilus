@@ -5,29 +5,19 @@
 // flag that loosens it). The result opens beside the editor and in the
 // Problems panel. The pure half is logixReadLogic.ts.
 
-import { execFile } from "node:child_process";
 import * as vscode from "vscode";
-import { cliCommand, cliExecOptions } from "./cli";
 import { errorAwareChannel } from "./errorPopup";
 import { declaresLogixTarget, SAVE_AND_PLAN, unsavedInProject } from "./logixDeployLogic";
 import { hookFail, hookOk, HookResult } from "./logixCompareLogic";
 import { headline, outcome, parsePull, problems, PullReport, pullArgs, pullDocument } from "./logixReadLogic";
+import { runNaut } from "./logixRun";
+import { tokenDeps } from "./logixToken";
+import { refusedAgent, withAgentToken } from "./logixTokenLogic";
 import { projectDirFor } from "./projectFiles";
 import { notifyError, notifyInfo, notifyWarning } from "./testHooks";
 
 /** An upload takes about 40 s; a big project far longer. */
 const PULL_TIMEOUT_MS = 30 * 60_000;
-
-type Ran = { code: number | undefined; stdout: string; stderr: string };
-
-function run(args: string[], cwd: string, timeoutMs: number): Promise<Ran> {
-  return new Promise((resolve) => {
-    execFile(cliCommand(), args, cliExecOptions({ cwd, timeoutMs }), (err, stdout, stderr) => {
-      const code = err ? (typeof (err as { code?: unknown }).code === "number" ? (err as { code: number }).code : undefined) : 0;
-      resolve({ code, stdout: String(stdout ?? ""), stderr: String(stderr ?? err?.message ?? "") });
-    });
-  });
-}
 
 function activeFileUri(): vscode.Uri | undefined {
   const doc = vscode.window.activeTextEditor?.document;
@@ -86,7 +76,11 @@ export class LogixRead implements vscode.Disposable {
       return await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "nautilus: reading the Logix controller into the project…" }, async () => {
         this.out.appendLine(`$ naut ${pullArgs(dir.fsPath).join(" ")}`);
         const pulled = this.onPull();
-        const res = await run(pullArgs(dir.fsPath), dir.fsPath, PULL_TIMEOUT_MS);
+        const res = await withAgentToken(
+          tokenDeps(),
+          (env) => runNaut(pullArgs(dir.fsPath), dir.fsPath, PULL_TIMEOUT_MS, env),
+          (r) => (r.code === 0 ? undefined : refusedAgent(r.stdout + r.stderr))
+        );
         const report = parsePull(res.stdout);
         if (typeof report === "string") {
           this.out.appendLine(res.stderr);

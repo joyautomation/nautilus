@@ -54,7 +54,7 @@ const vscodeStub = {
       ui.progress++;
       return ui.onProgress();
     },
-    createTerminal: (o: { name: string; cwd?: string }) => {
+    createTerminal: (o: { name: string; cwd?: string; env?: Record<string, string> }) => {
       const t = { opts: o, shown: undefined as unknown, sent: [] as string[] };
       ui.terminals.push(t);
       return {
@@ -410,7 +410,7 @@ function termCase(cliPath: string, fn: () => void): void {
 test("a naut verb opens a terminal in the given folder and types the checked line", unixOnlyTerm, () => {
   termCase("/opt/my tools/naut", () => {
     const ok = cli.runCliInTerminal({ name: "naut logix serve", cwd: "/w/some folder", args: ["logix", "serve", "--project", "."], preserveFocus: true });
-    assert.equal(ok, true);
+    assert.ok(ok);
     assert.equal(ui.terminals.length, 1);
     assert.deepEqual(ui.terminals[0].opts, { name: "naut logix serve", cwd: "/w/some folder" });
     assert.equal(ui.terminals[0].shown, true);
@@ -418,18 +418,26 @@ test("a naut verb opens a terminal in the given folder and types the checked lin
   });
 });
 
+test("a secret for a terminal goes in its environment, not in the typed line", unixOnlyTerm, () => {
+  termCase("/opt/naut", () => {
+    cli.runCliInTerminal({ name: "n", cwd: "/w", args: ["logix", "serve"], env: { NAUTILUS_LOGIXD_TOKEN: "fake-token" } });
+    assert.deepEqual(ui.terminals[0].opts, { name: "n", cwd: "/w", env: { NAUTILUS_LOGIXD_TOKEN: "fake-token" } });
+    assert.ok(!ui.terminals[0].sent.join().includes("fake-token"));
+  });
+});
+
 test("no terminal for a naut that was not found, a relative path, or a path the shell cannot take", unixOnlyTerm, () => {
   termCase("naut-absent-" + process.pid, () => {
-    assert.equal(cli.runCliInTerminal({ name: "n", cwd: "/w", args: ["run", "."] }), false);
+    assert.equal(cli.runCliInTerminal({ name: "n", cwd: "/w", args: ["run", "."] }), undefined);
   });
   for (const rel of ["bin/naut", "./naut", "C:/tools/naut.exe"]) {
     termCase(rel, () => {
-      assert.equal(cli.runCliInTerminal({ name: "n", cwd: "/w", args: ["run", "."] }), false, rel);
+      assert.equal(cli.runCliInTerminal({ name: "n", cwd: "/w", args: ["run", "."] }), undefined, rel);
     });
   }
   vscodeStub.env.shell = "/usr/bin/nu";
   termCase("/opt/my tools/naut", () => {
-    assert.equal(cli.runCliInTerminal({ name: "n", cwd: "/w", args: ["run", "."] }), false);
+    assert.equal(cli.runCliInTerminal({ name: "n", cwd: "/w", args: ["run", "."] }), undefined);
   });
   assert.equal(ui.terminals.length, 0, "nothing was opened");
   assert.ok(ui.warn.length >= 5, "each said why");
@@ -443,7 +451,7 @@ test("the shell in use picks the quoting of the naut path", unixOnlyTerm, () => 
   for (const [shell, want] of cases) {
     vscodeStub.env.shell = shell;
     termCase("/opt/a b/naut", () => {
-      assert.equal(cli.runCliInTerminal({ name: "n", cwd: "/w", args: ["run", "."] }), true);
+      assert.ok(cli.runCliInTerminal({ name: "n", cwd: "/w", args: ["run", "."] }));
     });
     assert.equal(ui.terminals.at(-1)!.sent[0], want, shell);
   }
@@ -455,7 +463,7 @@ test("the shell in use picks the quoting of the naut path", unixOnlyTerm, () => 
 test("starting a naut verb in an untrusted workspace opens nothing and says so", unixOnlyTerm, () => {
   vscodeStub.workspace.isTrusted = false;
   termCase("/opt/naut", () => {
-    assert.equal(cli.runCliInTerminal({ name: "n", cwd: "/w", args: ["logix", "serve"] }), false);
+    assert.equal(cli.runCliInTerminal({ name: "n", cwd: "/w", args: ["logix", "serve"] }), undefined);
   });
   assert.equal(ui.terminals.length, 0);
   assert.match(ui.warn[0], /trusted workspace/);

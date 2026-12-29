@@ -308,19 +308,20 @@ export function cliTerminalLine(args: string[]): string | undefined {
 /** Run the naut CLI with `args` in a new integrated terminal that starts in
  * `cwd`. Starting it needs a trusted workspace (the verbs act on that
  * folder's manifest). Nothing starts, and a message says why, when the
- * workspace is not trusted or the line cannot be written safely; true when
- * the terminal was opened. */
-export function runCliInTerminal(o: { name: string; cwd: string; args: string[]; preserveFocus?: boolean }): boolean {
+ * workspace is not trusted or the line cannot be written safely; the terminal
+ * when it was opened. */
+export function runCliInTerminal(o: { name: string; cwd: string; args: string[]; preserveFocus?: boolean; env?: Record<string, string> }): vscode.Terminal | undefined {
   if (!vscode.workspace.isTrusted) {
     void vscode.window.showWarningMessage(`nautilus: starting \`naut ${o.args.slice(0, 2).join(" ")}\` from the editor needs a trusted workspace — trust it first.`);
-    return false;
+    return undefined;
   }
   const line = cliTerminalLine(o.args);
-  if (!line) return false;
-  const term = vscode.window.createTerminal({ name: o.name, cwd: o.cwd });
+  if (!line) return undefined;
+  // A secret goes here, never in the line typed into the shell.
+  const term = vscode.window.createTerminal({ name: o.name, cwd: o.cwd, ...(o.env ? { env: o.env } : {}) });
   term.show(o.preserveFocus);
   term.sendText(line);
-  return true;
+  return term;
 }
 
 /** The line to type into an integrated terminal to run `cmd args` (cmd a
