@@ -236,7 +236,7 @@ func Graph(src string, libs ...string) (*Model, error) {
 		stripped := strippedLines[i]
 		switch {
 		case !inLD && fbStartRe.MatchString(stripped):
-			pou = fbStartRe.FindStringSubmatch(raw)[1]
+			pou = fbStartRe.FindStringSubmatch(stripped)[1]
 		case !inLD && fbEndRe.MatchString(stripped):
 			pou = ""
 		case !inLD && ldStartRe.MatchString(stripped):

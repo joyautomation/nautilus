@@ -18,7 +18,7 @@ func TestHMIBuildNamesWhatCheckFindsInAScreen(t *testing.T) {
 	for name, body := range map[string]string{
 		"nautilus.yaml":   "name: p\ntasks:\n  - program: main.st\n    scan: 100ms\ntags:\n  - { name: MotorRunning, role: state, type: BOOL }\n",
 		"main.st":         "PROGRAM main\nEND_PROGRAM\n",
-		"skid.mimic.json": `{"equipment":[{"id":"V1","component":"Valve","x":0,"y":0,"bind":{"openPct":"MotorRunn"}}]}`,
+		"skid.mimic.json": `{"canvas":{"width":800,"height":480},"equipment":[{"id":"V1","component":"Valve","x":0,"y":0,"bind":{"openPct":"MotorRunn"}}]}`,
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
 			t.Fatal(err)

@@ -2,7 +2,10 @@
 
 package runtime
 
-import "github.com/joyautomation/nautilus/lang/ir"
+import (
+	"github.com/joyautomation/nautilus/lang/ir"
+	"github.com/joyautomation/nautilus/retain"
+)
 
 // The playground's wasm keeps no retain store, so no tag is restored,
 // nothing is refused and no load leaves a fault there (retainrefuse_store.go is the controller's).
@@ -27,3 +30,5 @@ func (r *Runtime) noteGoneTag(string, any)                         {}
 func (r *Runtime) noteGoneLocals(string, *Program, map[string]any) {}
 func (r *Runtime) noteRefused(RetainRefused, any, any)             {}
 func goneMembers(ir.Value, any, string, func(string, any))         {}
+
+func (r *Runtime) warnOutOfRange(retain.State) {}

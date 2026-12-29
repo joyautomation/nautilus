@@ -308,7 +308,9 @@ func AnalysisSource(src string) (out string, changed bool) {
 		case inLD && rungRe.MatchString(stripped[i]):
 			hdr, err := parseRungHeader(lines, i)
 			if err != nil {
-				return src, false
+				// Left for Transpile to refuse, as a pragma that does not
+				// parse is: the other kept rungs must not be refused first.
+				continue
 			}
 			v, ok, verr := ParseVerbatim(hdr.raw)
 			if !ok || verr != nil || hdr.tail != "" {

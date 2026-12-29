@@ -38,6 +38,12 @@ type rungHeader struct {
 func parseRungHeader(lines []string, i int) (rungHeader, error) {
 	raw := lines[i]
 	loc := rungNameRe.FindStringSubmatchIndex(raw)
+	if loc == nil {
+		// Only a comment can stand between the line's start and RUNG. It is
+		// refused, as a block comment is anywhere in a rung but after its name:
+		// the diagram editor would drop it.
+		return rungHeader{}, fmt.Errorf("ld: line %d: a comment before RUNG on its line: a rung's comment goes after its name, RUNG name (* … *)", i+1)
+	}
 	name := ""
 	if loc[2] >= 0 {
 		name = raw[loc[2]:loc[3]]

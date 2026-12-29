@@ -1181,6 +1181,8 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		warns++
 		dw(loc.file, "wiring/retained-memory-unkept", w)
 	}
+	es, ws := checkRetainStore(loc, dir, manifestName, target)
+	errs, warns = errs+es, warns+ws
 	// A member the wiring leaves out is retained memory (design §1): one
 	// line listing them, so a forgotten entry is seen. Not a warning: it is
 	// how user members on a wired type need no wiring at all.

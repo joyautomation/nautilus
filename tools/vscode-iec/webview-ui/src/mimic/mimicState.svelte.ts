@@ -231,3 +231,8 @@ export const GRID = 10;
  * saved doc). Shift-arrow nudging (EditorCanvas's onkeydown) bypasses this
  * entirely and always steps by GRID, regardless of the toggle. */
 export const snap = (v: number): number => (ed.snapToGrid ? Math.round(v / GRID) * GRID : Math.round(v));
+
+/** The Style section's writes to style.yaml (mimicEditor.ts). */
+export function postToHost(msg: { type: 'styleEdit'; base: string; text: string } | { type: 'openStyle' } | { type: 'mimicError'; msg: string }): void {
+	vscode.postMessage(msg);
+}

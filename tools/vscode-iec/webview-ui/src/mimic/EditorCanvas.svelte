@@ -50,6 +50,7 @@
 	import { readClip, typingTarget, writeClip } from '../clipboard';
 	import PortsPanel from './PortsPanel.svelte';
 	import UserIsland from './UserIsland.svelte';
+	import { styleCss, styledProps } from './styleState.svelte';
 
 	const doc = $derived(ed.doc);
 	/** A unit's copies (the doc's `units`, drawn out the way the screen draws
@@ -848,11 +849,24 @@
 		return settled?.pipes[p.id] ?? p.points;
 	};
 
+	// The project's colours, fonts and sizes, on the canvas only: the editor's
+	// own chrome stays VS Code's.
+	$effect(() => {
+		const css = styleCss('[data-naut-style]');
+		if (!css) return;
+		const el = document.createElement('style');
+		el.textContent = css;
+		document.head.append(el);
+		return () => el.remove();
+	});
+
 	const eqProps = (eq: MimicEquipment): Record<string, unknown> => {
 		const size = dispSize(eq);
 		return {
 			look: doc?.look ?? 'isa101',
 			...(DEMO_PROPS[eq.component] ?? {}),
+			// the project's style, before `props`: a component's own `options` wins
+			...styledProps(eq.component, eq.plant),
 			...(size.width !== undefined ? { width: size.width } : {}),
 			...(size.height !== undefined ? { height: size.height } : {}),
 			...(eq.label !== undefined ? { label: eq.label } : {}),
@@ -1750,6 +1764,7 @@
 			class="canvas"
 			class:crosshair={ed.tool !== 'select'}
 			data-theme={ed.previewTheme ?? themeColorMode.mode}
+			data-naut-style
 			bind:this={canvasEl}
 			style="width: {cw}px; height: {ch}px; transform: scale({scale}); --grid-px: {GRID}px"
 			onpointerdowncapture={onCanvasCapture}
