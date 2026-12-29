@@ -12,6 +12,7 @@ import { cliVersion, managedCliPath, resolveCliNow } from "../cli";
 import { nautCompose } from "../compose";
 import { fbdGraph } from "../fbdPreview";
 import { apiFetch } from "../apiFetch";
+import { feedStyle, StyleMessage } from "../styleFeed";
 
 const FBD = "PROGRAM Main\nVAR\n  a : BOOL;\n  b : BOOL;\nEND_VAR\nb := a;\nEND_PROGRAM\n";
 
@@ -435,6 +436,40 @@ async function presetsChangedOnTheController(folder: vscode.Uri, uri: vscode.Uri
   }
 }
 
+/** One Style row click is one edit of style.yaml: saved, and one undo there
+ * takes it back (the mimic's own Ctrl+Z doesn't reach that file). */
+async function undoStyleEdit(folder: vscode.Uri): Promise<void> {
+  const dir = vscode.Uri.joinPath(folder, "styled");
+  // Made here and deleted after: a second project in the workspace would make
+  // the steps before this one ask which project they mean.
+  const files = {
+    "main.st": "PROGRAM Main\nVAR\n  x : BOOL;\nEND_VAR\nx := TRUE;\nEND_PROGRAM\n",
+    "nautilus.yaml": "name: styled-e2e\nstyle: style.yaml\ntasks:\n  - program: main.st\n    scan: 100ms\n",
+    "style.yaml": "# the project's style\n",
+  };
+  await vscode.workspace.fs.createDirectory(dir);
+  for (const [name, content] of Object.entries(files)) {
+    await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(dir, name), Buffer.from(content));
+  }
+  let last: StyleMessage | undefined;
+  const feed = feedStyle(vscode.Uri.joinPath(dir, "plant.mimic.json"), (m) => (last = m));
+  try {
+    const before = await step("style facts", 60_000, () => waitFor("the style text", 60_000, () => last?.text || undefined));
+    const next = before + "# edited\n";
+    feed.edit(before, next);
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(dir, "style.yaml"));
+    await waitFor("the edit, saved", 30_000, () => (doc.getText() === next && !doc.isDirty ? true : undefined));
+    await vscode.window.showTextDocument(doc);
+    await vscode.commands.executeCommand("undo");
+    await waitFor("one undo to take it back", 30_000, () => (doc.getText() === before ? true : undefined));
+    await vscode.commands.executeCommand("workbench.action.files.revert");
+    await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+  } finally {
+    feed.dispose();
+    await vscode.workspace.fs.delete(dir, { recursive: true });
+  }
+}
+
 export async function run(): Promise<void> {
   const expect = process.env.NAUTILUS_E2E_EXPECT;
   console.log(`[e2e] suite started: expect=${expect} home=${os.homedir()} platform=${process.platform}`);
@@ -482,6 +517,7 @@ export async function run(): Promise<void> {
       await liveStreamComesBack(uri);
       await codeChangedOnTheController(folder.uri, uri);
       await presetsChangedOnTheController(folder.uri, uri);
+      await undoStyleEdit(folder.uri);
     }
   } else if (expect === "missing") {
     assert.equal(cli.found, false, `nothing to find, but resolved ${cli.command}`);
