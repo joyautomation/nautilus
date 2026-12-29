@@ -294,7 +294,7 @@ func TestEquipmentAddKeepsPlantFile(t *testing.T) {
 	dir := newMinimal(t)
 	const ours = "# ours\nequipment:\n  - { id: Sump, tag: Setpoint } # keep\n"
 	writeProjectFile(t, dir, "plant.yaml", ours)
-	if err := os.Chmod(filepath.Join(dir, "plant.yaml"), 0o600); err != nil {
+	if err := os.Chmod(filepath.Join(dir, "plant.yaml"), 0o640); err != nil {
 		t.Fatal(err)
 	}
 	writeProjectFile(t, dir, "nautilus.yaml", readProjectFile(t, dir, "nautilus.yaml")+"plant: plant.yaml\n")
@@ -305,7 +305,7 @@ func TestEquipmentAddKeepsPlantFile(t *testing.T) {
 	if !strings.HasPrefix(got, ours) || !strings.Contains(got, "id: P101, type: Pump") {
 		t.Errorf("plant file\n%s", got)
 	}
-	if st, err := os.Stat(filepath.Join(dir, "plant.yaml")); err != nil || st.Mode().Perm() != 0o600 {
+	if st, err := os.Stat(filepath.Join(dir, "plant.yaml")); err != nil || st.Mode().Perm() != 0o640 {
 		t.Errorf("mode %v, %v", st.Mode(), err)
 	}
 }
