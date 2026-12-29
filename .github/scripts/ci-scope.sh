@@ -36,7 +36,7 @@
 #                       changes job (it builds the e2e's OS list) or the
 #                       workflow's top-level keys (on, env, concurrency…).
 #                       Those legs wait longest for a runner (and GitHub
-#                       sometimes never gives one); every push to main runs
+#                       sometimes never gives one); a full run on main has
 #                       Linux and Windows regardless (macOS: PRs and the
 #                       nightly only). To compare, set CI_SCOPE_BASE_CI
 #                       to the base's ci.yml (CI_SCOPE_HEAD_CI defaults to
