@@ -389,10 +389,11 @@ to an I/O list (io-list.md §12).
    loop and `WriteOutputs`; confirm it gates driver start too.
 7. **Formats out of scope for this wave:** `UInt64`/`int64`, BCD and string.
    `UInt32` above 2^31 is fine (it widens into the int64 tag).
-8. **Modbus RTU / serial** — out of scope. A `serial:` source form can be added
-   later. The transport under it is in (`rtu.go`: framing, and a line held
-   after a timeout, since RTU has no transaction id); no config reaches it
-   yet.
+8. **Modbus RTU / serial** — a source's `serial:` form (`serial.go`: the
+   port, on go.bug.st/serial) over the RTU transport (`rtu.go`: framing, and a
+   line held after a timeout, since RTU has no transaction id). Refused under
+   `redundancy:` (no serial fence). Open: `browse`/`serve` on a port, a foreign
+   RTU peer in CI, real RS-485 hardware.
 9. **Open: does `tag-classes:` glob on the nautilus name or the device
    address?** `eip` globs on the nautilus name; keep that.
 10. **Open: block-typed bindings in the generator** — structs by default, or

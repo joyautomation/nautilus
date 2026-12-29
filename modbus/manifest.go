@@ -47,6 +47,17 @@ type Source struct {
 	Host string
 	// Port is the TCP port; 0 means 502.
 	Port int
+	// Serial is the serial port of a Modbus RTU device ("/dev/ttyUSB0",
+	// "COM3"), instead of Host and Port. Its UnitID is 1..247.
+	Serial string
+	// Baud, Parity ("even", "odd", "none") and StopBits (1 or 2) are the
+	// serial line's: 19200, even and 1 (2 with no parity) when unset.
+	Baud     int
+	Parity   string
+	StopBits int
+	// FrameGap is the silence left before a request on a serial line; 0 is
+	// 3.5 character times (1.75ms above 19200 baud).
+	FrameGap time.Duration
 	// UnitID is the Modbus unit identifier (0 is legal — many plain TCP
 	// devices use it; gateways route on it).
 	UnitID uint8
@@ -72,8 +83,12 @@ type Source struct {
 	MaxBlock int
 }
 
-// Addr is the dial address, applying the default port.
+// Addr is the dial address, applying the default port; a serial source's
+// is its port's path.
 func (s Source) Addr() string {
+	if s.Serial != "" {
+		return s.Serial
+	}
 	port := s.Port
 	if port == 0 {
 		port = 502
@@ -181,6 +196,11 @@ type sourceYAML struct {
 	ID        string
 	Host      string
 	Port      int
+	Serial    string   `yaml:",omitempty"`
+	Baud      int      `yaml:",omitempty"`
+	Parity    string   `yaml:",omitempty"`
+	StopBits  int      `yaml:",omitempty"`
+	FrameGap  duration `yaml:",omitempty"`
 	UnitID    uint8
 	WordOrder string
 	ByteOrder string
@@ -202,6 +222,8 @@ func (s *Source) UnmarshalYAML(node *yaml.Node) error {
 	}
 	*s = Source{
 		ID: r.ID, Host: r.Host, Port: r.Port, UnitID: r.UnitID,
+		Serial: r.Serial, Baud: r.Baud, Parity: r.Parity, StopBits: r.StopBits,
+		FrameGap:  time.Duration(r.FrameGap),
 		WordOrder: r.WordOrder, ByteOrder: r.ByteOrder,
 		Timeout: time.Duration(r.Timeout), RetryMin: time.Duration(r.RetryMin),
 		RetryMax: time.Duration(r.RetryMax), Enable: r.Enable, MaxBlock: r.MaxBlock,
@@ -215,6 +237,8 @@ func (s *Source) UnmarshalYAML(node *yaml.Node) error {
 func (s Source) MarshalYAML() (any, error) {
 	return sourceYAML{
 		ID: s.ID, Host: s.Host, Port: s.Port, UnitID: s.UnitID,
+		Serial: s.Serial, Baud: s.Baud, Parity: s.Parity, StopBits: s.StopBits,
+		FrameGap:  duration(s.FrameGap),
 		WordOrder: s.WordOrder, ByteOrder: s.ByteOrder,
 		Timeout: duration(s.Timeout), RetryMin: duration(s.RetryMin),
 		RetryMax: duration(s.RetryMax), Enable: s.Enable, MaxBlock: s.MaxBlock,
@@ -330,10 +354,15 @@ func (m Manifest) Validate() error {
 		}
 		byID[s.ID] = s
 		ids = append(ids, s.ID)
-		if s.Host == "" {
-			errs = append(errs, fmt.Errorf("source %s: missing host", s.ID))
+		if s.Serial != "" {
+			errs = append(errs, s.serialErrors()...)
+		} else if s.Host == "" {
+			errs = append(errs, fmt.Errorf("source %s: missing host (or serial: for a serial device)", s.ID))
 		} else if _, _, err := net.SplitHostPort(s.Host); err == nil {
 			errs = append(errs, fmt.Errorf("source %s: host %q carries a port; use port: for it", s.ID, s.Host))
+		}
+		if s.Serial == "" && (s.Baud != 0 || s.Parity != "" || s.StopBits != 0 || s.FrameGap != 0) {
+			errs = append(errs, fmt.Errorf("source %s: baud, parity, stopbits and framegap are a serial line's: set serial:, or remove them", s.ID))
 		}
 		if s.WordOrder != "" && s.WordOrder != OrderBig && s.WordOrder != OrderLittle {
 			errs = append(errs, fmt.Errorf("source %s: wordorder %q (want big or little)", s.ID, s.WordOrder))
@@ -349,6 +378,22 @@ func (m Manifest) Validate() error {
 		}
 		if s.MaxBlock < 0 {
 			errs = append(errs, fmt.Errorf("source %s: negative maxblock", s.ID))
+		}
+	}
+
+	ports := map[string]Source{} // LinkName -> the first source on it
+	for _, id := range ids {
+		s := byID[id]
+		if s.Serial == "" {
+			continue
+		}
+		first, ok := ports[s.LinkName()]
+		if !ok {
+			ports[s.LinkName()] = s
+			continue
+		}
+		if a, b := first.line(), s.line(); a != b {
+			errs = append(errs, fmt.Errorf("sources %s and %s share serial port %s and disagree about the line (%s; %s): one line has one setting", first.ID, s.ID, a.path, a, b))
 		}
 	}
 
@@ -408,6 +453,35 @@ func (m Manifest) Validate() error {
 		return nil
 	}
 	return errors.Join(errs...)
+}
+
+// serialErrors is what is wrong with a serial source's own settings.
+func (s Source) serialErrors() []error {
+	var errs []error
+	add := func(format string, a ...any) {
+		errs = append(errs, fmt.Errorf("source "+s.ID+": "+format, a...))
+	}
+	if s.Host != "" || s.Port != 0 {
+		add("serial: is instead of host: and port:, not beside them")
+	}
+	if s.UnitID < 1 || s.UnitID > 247 {
+		add("unitid %d on a serial line: set unitid: to the device's address, 1..247 (0 is broadcast, 248..255 are reserved)", s.UnitID)
+	}
+	if s.Baud < 0 {
+		add("negative baud")
+	}
+	switch s.Parity {
+	case "", ParityEven, ParityOdd, ParityNone:
+	default:
+		add("parity %q (want even, odd or none)", s.Parity)
+	}
+	if s.StopBits != 0 && s.StopBits != 1 && s.StopBits != 2 {
+		add("stopbits %d (want 1 or 2)", s.StopBits)
+	}
+	if s.FrameGap < 0 {
+		add("negative duration")
+	}
+	return errs
 }
 
 // format parses the binding's format, defaulting empty to bool on bit

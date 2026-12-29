@@ -169,7 +169,7 @@ func (d *Driver) ReplaceSource(src Source, tags []TagBinding, opts ReplaceOption
 			// At the same address the new source joins the link before the
 			// old one leaves it, so the connection stays open (#1531): no
 			// reconnect for a change of unit id, order or timeout.
-			if l := old.link.Load(); l != nil && linkKey(src) == linkKey(old.cfg) && !ns.held && ns.enabled {
+			if l := old.link.Load(); l != nil && linkSlot(src) == linkSlot(old.cfg) && !ns.held && ns.enabled {
 				ns.link.Store(l)
 				l.attach(ns)
 			}

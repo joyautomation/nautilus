@@ -144,7 +144,7 @@ export function problems(m: ModbusManifest, classes: string[] = []): Problem[] {
 	const ids = new Set(m.sources.map((s) => s.id));
 	for (const s of m.sources) {
 		const at = `source ${s.id}`;
-		if (!s.host.trim()) out.push({ where: at, message: `${at} needs a host` });
+		if (!s.host.trim() && !s.rest.serial) out.push({ where: at, message: `${at} needs a host` });
 		if (s.port !== undefined && !inRange(s.port, 0, 65535)) out.push({ where: at, message: `${at}: port must be a whole number from 0 to 65535 (0 or empty means 502)` });
 		if (s.unitid !== undefined && !inRange(s.unitid, 0, 255)) out.push({ where: at, message: `${at}: unit id must be a whole number from 0 to 255` });
 	}

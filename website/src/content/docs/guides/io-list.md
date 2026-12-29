@@ -53,7 +53,9 @@ declares it in `tags:`.
 
 - `driver:` names a `drivers:` entry, or the type `modbus` when the project
   has one Modbus driver (one is added if it has none).
-- `endpoint:` and `unit-id:` are the connection, as on a `devices:` row.
+- `endpoint:` and `unit-id:` are the connection, as on a `devices:` row. A
+  [serial device](/guides/modbus/#serial-devices-modbus-rtu) takes `serial:`
+  (with `baud:`, `parity:`, `stop-bits:`) in place of `endpoint:`.
 - `groups:` gives the channels of each kind (`DI`, `DO`, `AI`, `AO`): how
   many (`channels`), the number printed on the first (`first`, default 0),
   the address of the first (`base`, default 0), the table and format, and

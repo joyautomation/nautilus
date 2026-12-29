@@ -87,6 +87,8 @@ func platformNotices(m Manifest) []string {
 
 // oneDriverPerModbusDevice: the playground does not apply the one-device
 // rule (#1721): every field driver is simulated, and nothing dials a device.
+func noSerialUnderRedundancy(fs.FS, []DriverConfig) error { return nil }
+
 func oneDriverPerModbusDevice(fs.FS, []nio.NamedDriver, []DriverConfig) error { return nil }
 
 // withWiredOPCUA: in the browser every driver is simulated and an

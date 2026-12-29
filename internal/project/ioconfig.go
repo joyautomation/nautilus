@@ -1130,6 +1130,9 @@ func endpointOf(src modbus.Source) string {
 // hostPortOf is the connection a source uses: units behind one gateway
 // share it, as the driver's own link does (modbus linkKey).
 func hostPortOf(src modbus.Source) string {
+	if src.Serial != "" {
+		return "serial " + src.LinkName()
+	}
 	port := src.Port
 	if port == 0 {
 		port = 502

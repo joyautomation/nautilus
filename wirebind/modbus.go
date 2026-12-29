@@ -17,7 +17,7 @@ import (
 // The keys a Modbus source and a Modbus member take, as the devices: rows
 // and a modbus manifest spell them.
 var (
-	modbusSourceKeys = []string{"endpoint", "unit-id", "word-order", "byte-order", "timeout", "max-block"}
+	modbusSourceKeys = []string{"endpoint", "serial", "baud", "parity", "stop-bits", "unit-id", "word-order", "byte-order", "timeout", "max-block"}
 	modbusMemberKeys = []string{"table", "address", "format", "scale", "offset", "scan-class", "rewrite"}
 )
 
@@ -91,6 +91,9 @@ func (s *Set) ModbusManifest(owns func(driver string) bool) (modbus.Manifest, []
 // port (502 when none) and unit id. Two sources on one Endpoint are two
 // connections to one device.
 func Endpoint(src modbus.Source) string {
+	if src.Serial != "" {
+		return fmt.Sprintf("serial %s unit %d", src.LinkName(), src.UnitID)
+	}
 	port := src.Port
 	if port == 0 {
 		port = 502
@@ -131,7 +134,8 @@ func (a writeSpan) overlaps(b writeSpan) bool {
 func Overlap(a, b modbus.TagBinding) bool { return spanOf(a, "").overlaps(spanOf(b, "")) }
 
 // ModbusSource is the Modbus source a connection's keys (endpoint,
-// unit-id, word-order, byte-order, timeout, max-block) describe, named id:
+// serial, baud, parity, stop-bits, unit-id, word-order, byte-order, timeout,
+// max-block) describe, named id:
 // what an instance's connection and an I/O list module become.
 func ModbusSource(id string, keys map[string]any) (modbus.Source, error) {
 	return modbusSource(Conn{ID: id, Keys: keys})
@@ -184,21 +188,18 @@ func modbusSource(c Conn) (modbus.Source, error) {
 			return src, fmt.Errorf("%q is not a Modbus source key (it takes %s)", k, strings.Join(modbusSourceKeys, ", "))
 		}
 	}
-	ep, ok := c.Keys["endpoint"]
-	if !ok || ep == nil || fmt.Sprint(ep) == "" {
-		return src, fmt.Errorf("a Modbus source needs endpoint: (host or host:port), usually a param: endpoint: \"{endpoint}\"")
+	if err := modbusConnect(c.Keys, &src); err != nil {
+		return src, err
 	}
-	host, port, err := modbus.SplitHost(fmt.Sprint(ep))
-	if err != nil || host == "" {
-		return src, fmt.Errorf("endpoint %q is not host or host:port", fmt.Sprint(ep))
-	}
-	src.Host, src.Port = host, port
 	if v, ok := c.Keys["unit-id"]; ok {
 		n, err := intOf(v)
 		if err != nil || n < 0 || n > 255 {
 			return src, fmt.Errorf("unit-id %v is not 0..255", v)
 		}
 		src.UnitID = uint8(n)
+	}
+	if src.Serial != "" && (src.UnitID < 1 || src.UnitID > 247) {
+		return src, fmt.Errorf("a serial device needs unit-id: 1..247 (its address on the line)")
 	}
 	for _, k := range []string{"word-order", "byte-order"} {
 		v, ok := c.Keys[k]
@@ -230,6 +231,61 @@ func modbusSource(c Conn) (modbus.Source, error) {
 		src.MaxBlock = n
 	}
 	return src, nil
+}
+
+// modbusConnect sets where a source connects: endpoint: (TCP), or serial:
+// and its line's keys.
+func modbusConnect(keys map[string]any, src *modbus.Source) error {
+	set := func(k string) string {
+		if v, ok := keys[k]; ok && v != nil {
+			return fmt.Sprint(v)
+		}
+		return ""
+	}
+	ep, port := set("endpoint"), set("serial")
+	switch {
+	case ep != "" && port != "":
+		return fmt.Errorf("endpoint: and serial: are two ways to reach one device: give one")
+	case ep == "" && port == "":
+		return fmt.Errorf("a Modbus source needs endpoint: (host or host:port), usually a param: endpoint: \"{endpoint}\", or serial: (a serial port)")
+	case ep != "":
+		for _, k := range []string{"baud", "parity", "stop-bits"} {
+			if _, ok := keys[k]; ok {
+				return fmt.Errorf("%s: is a serial line's: it goes with serial:, not endpoint:", k)
+			}
+		}
+		host, p, err := modbus.SplitHost(ep)
+		if err != nil || host == "" {
+			return fmt.Errorf("endpoint %q is not host or host:port", ep)
+		}
+		src.Host, src.Port = host, p
+		return nil
+	}
+	src.Serial = port
+	for _, k := range []string{"baud", "stop-bits"} {
+		v, ok := keys[k]
+		if !ok {
+			continue
+		}
+		n, err := intOf(v)
+		if err != nil || n <= 0 || (k == "stop-bits" && n > 2) {
+			return fmt.Errorf("%s %v is not %s", k, v, map[string]string{"baud": "a baud rate (9600, 19200)", "stop-bits": "1 or 2"}[k])
+		}
+		if k == "baud" {
+			src.Baud = n
+		} else {
+			src.StopBits = n
+		}
+	}
+	if v, ok := keys["parity"]; ok {
+		switch p := fmt.Sprint(v); p {
+		case modbus.ParityEven, modbus.ParityOdd, modbus.ParityNone:
+			src.Parity = p
+		default:
+			return fmt.Errorf("parity %q is even, odd or none", p)
+		}
+	}
+	return nil
 }
 
 func modbusBinding(key, source string, mem Member) (modbus.TagBinding, error) {

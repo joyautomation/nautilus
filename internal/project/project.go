@@ -3224,6 +3224,11 @@ func buildDrivers(fsys fs.FS, m Manifest) (nio.Driver, []nio.NamedDriver, error)
 		return nil, nil, err
 	}
 	names := driverNames(configs)
+	if m.Redundancy != nil {
+		if err := noSerialUnderRedundancy(fsys, configs); err != nil {
+			return nil, nil, fmt.Errorf("drivers: %w", err)
+		}
+	}
 	switch len(configs) {
 	case 0:
 		// No driver section at all: the memory loopback, as ever.

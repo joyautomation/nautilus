@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"net"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -30,7 +29,16 @@ import (
 
 // linkKey is the link a source belongs to: its dial address with the host
 // lower-cased, as spelled (localhost and 127.0.0.1 are two links).
-func linkKey(s Source) string { return strings.ToLower(s.Addr()) }
+func linkKey(s Source) string { return s.LinkName() }
+
+// linkSlot is the key of d.links: a serial port opened with other settings
+// is another link, so a live replace that changes them reopens the port.
+func linkSlot(s Source) string {
+	if s.Serial == "" {
+		return linkKey(s)
+	}
+	return linkKey(s) + " " + s.line().String()
+}
 
 // turnKind is what a request waiting for the link's turn is.
 type turnKind int
@@ -69,6 +77,8 @@ type waiter struct {
 type hostLink struct {
 	d    *Driver
 	addr string
+	// serial is the port's settings; nil on a TCP link.
+	serial *lineSettings
 
 	sources atomic.Int32 // members, for Health
 	units   atomic.Int32 // distinct unit ids among members
@@ -111,7 +121,7 @@ func (d *Driver) linkOf(s *source) *hostLink {
 	if l := s.link.Load(); l != nil {
 		return l
 	}
-	key := linkKey(s.cfg)
+	key := linkSlot(s.cfg)
 	d.linkMu.Lock()
 	defer d.linkMu.Unlock()
 	if d.links == nil {
@@ -120,6 +130,10 @@ func (d *Driver) linkOf(s *source) *hostLink {
 	l := d.links[key]
 	if l == nil {
 		l = &hostLink{d: d, addr: s.cfg.Addr(), members: map[*source]bool{}, timedOut: map[uint8]time.Time{}}
+		if s.cfg.Serial != "" {
+			line := s.cfg.line()
+			l.serial = &line
+		}
 		d.links[key] = l
 	}
 	s.link.Store(l)
@@ -312,7 +326,7 @@ func (l *hostLink) connect(ctx context.Context, s *source) (*linkConn, error) {
 func (l *hostLink) dialOnce(timeout time.Duration) {
 	defer l.d.wg.Done()
 	ctx := l.d.linkCtx()
-	c, err := l.d.dialTransport(ctx, l.addr, timeout, &l.line)
+	c, err := l.d.dialTransport(ctx, l.addr, timeout, &l.line, l.serial)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	close(l.dialing)
@@ -864,7 +878,7 @@ func (l *hostLink) redialQuiet(h *linkConn, c transport) error {
 	l.mu.Lock()
 	timeout := l.dialTimeoutLocked()
 	l.mu.Unlock()
-	nc, err := l.d.dialTransport(l.d.linkCtx(), l.addr, timeout, &l.line)
+	nc, err := l.d.dialTransport(l.d.linkCtx(), l.addr, timeout, &l.line, l.serial)
 	if err != nil {
 		err = fmt.Errorf("reconnect after an idle close: %w", err)
 		l.fail(h.epoch, h.s, err, nil)
@@ -930,15 +944,26 @@ func (d *Driver) dialLink(ctx context.Context, addr string, timeout time.Duratio
 }
 
 // dialTransport opens a link's connection: the serial line with RTU framing
-// when the driver has an opener for one, else TCP (dialLink). An error
+// for a serial source (or when the driver has an opener for one), else TCP
+// (dialLink). An error
 // comes back with a nil transport, never a nil pointer inside one.
-func (d *Driver) dialTransport(ctx context.Context, addr string, timeout time.Duration, hold *lineHold) (transport, error) {
-	if d.openLine != nil {
-		ln, err := d.openLine(ctx, addr)
+func (d *Driver) dialTransport(ctx context.Context, addr string, timeout time.Duration, hold *lineHold, line *lineSettings) (transport, error) {
+	if d.openLine != nil || line != nil {
+		var ln serialLine
+		var err error
+		if d.openLine != nil {
+			ln, err = d.openLine(ctx, addr)
+		} else {
+			ln, err = openSerial(ctx, *line)
+		}
 		if err != nil {
 			return nil, err
 		}
-		return newRTUConn(ln, timeout, hold), nil
+		c := newRTUConn(ln, timeout, hold)
+		if line != nil {
+			c.gap = line.gap
+		}
+		return c, nil
 	}
 	c, err := d.dialLink(ctx, addr, timeout)
 	if err != nil {

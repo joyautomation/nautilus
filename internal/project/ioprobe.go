@@ -111,6 +111,11 @@ func probeTargets(c *IOCandidate, changes []IOChange, running map[string]ioUnit)
 		mode, why := modeFor(c, driver, u.device)
 		cfg := c.configs[driver]
 		src, tags := u.src, append([]modbus.TagBinding(nil), u.tags...)
+		if src.Serial != "" && mode == devbind.ValidateLive {
+			// The running driver holds the port, and a probe is a second
+			// opener.
+			mode, why = devbind.ValidateStatic, "a serial port has one opener, and the running driver holds it"
+		}
 		return probeTarget{
 			IOProbe: IOProbe{Driver: driver, Device: u.device, Mode: mode, Why: why},
 			addr:    endpointOf(src),
