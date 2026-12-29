@@ -74,7 +74,7 @@ func retainLocal(v ir.Value) (any, bool) {
 		}
 		out := map[string]any{}
 		for i, s := range v.FB.Def.AllSlots() {
-			if i >= len(v.FB.Slots) || v.FB.Def.IsInOutBlock(i) && !mutRuntime("inout_block_retained") {
+			if i >= len(v.FB.Slots) || inOutBlockPin(v.FB.Def, i) && !mutRuntime("inout_block_retained") {
 				continue // an in-out block pin holds no state of this instance's
 			}
 			e, ok := retainLocal(v.FB.Slots[i])
@@ -113,7 +113,7 @@ func retainedPart(v ir.Value, t *ir.Type) (any, bool) {
 			return nil, false
 		}
 		for i, s := range v.FB.Def.AllSlots() {
-			if i >= len(v.FB.Slots) || v.FB.Def.IsInOutBlock(i) || s.Constant || s.Temp {
+			if i >= len(v.FB.Slots) || inOutBlockPin(v.FB.Def, i) || s.Constant || s.Temp {
 				continue
 			}
 			var e any
@@ -148,7 +148,7 @@ func keepsPart(t *ir.Type) bool {
 		return keepsPart(t.Elem)
 	case t.Kind == ir.TypeFB && t.FB != nil:
 		for i, s := range t.FB.AllSlots() {
-			if !t.FB.IsInOutBlock(i) && !s.Constant && !s.Temp && (s.Retain || keepsPart(s.Type)) {
+			if !inOutBlockPin(t.FB, i) && !s.Constant && !s.Temp && (s.Retain || keepsPart(s.Type)) {
 				return true
 			}
 		}
@@ -187,7 +187,7 @@ func restorePart(cur ir.Value, t *ir.Type, raw any, what string) []error {
 			return nil
 		}
 		for i, s := range cur.FB.Def.AllSlots() {
-			if i >= len(cur.FB.Slots) || cur.FB.Def.IsInOutBlock(i) || s.Constant || s.Temp {
+			if i >= len(cur.FB.Slots) || inOutBlockPin(cur.FB.Def, i) || s.Constant || s.Temp {
 				continue
 			}
 			v, has := savedMember(m, s.Name)
@@ -224,6 +224,19 @@ func savedMember(m map[string]any, name string) (any, bool) {
 		}
 	}
 	return nil, false
+}
+
+// inOutBlockPin reports a VAR_IN_OUT of a block, or of an array of blocks:
+// the caller's instances, which the caller keeps.
+func inOutBlockPin(d *ir.FBDef, i int) bool {
+	if !d.IsInOut(i) {
+		return false
+	}
+	t := d.Slot(i).Type
+	for t != nil && t.Kind == ir.TypeArray {
+		t = t.Elem
+	}
+	return t != nil && t.Kind == ir.TypeFB
 }
 
 // clockFB reports a built-in that keeps time against the controller's clock:
@@ -303,7 +316,7 @@ func restoreLocal(cur ir.Value, t *ir.Type, raw any, what string) (ir.Value, []e
 	}
 	var errs []error
 	for i, s := range cur.FB.Def.AllSlots() {
-		if i >= len(cur.FB.Slots) || cur.FB.Def.IsInOutBlock(i) {
+		if i >= len(cur.FB.Slots) || inOutBlockPin(cur.FB.Def, i) {
 			continue
 		}
 		v, has := savedMember(m, s.Name)

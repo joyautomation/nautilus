@@ -206,6 +206,11 @@ section says:
   retain file written by an earlier naut loads as it is, and these variables
   start from their initial values once. A block that counted on starting
   over should declare the variable `VAR`. Global instances are unchanged.
+  Going back to an older naut: a retain file written by this one has an array
+  of blocks that is under `VAR RETAIN` (or inside a retained instance) saved
+  by subscript, which the older one refuses and reports (`retainErrors` and a
+  refused row per array). Those arrays start from their initial values there,
+  as they did before this release; nothing else in the file is affected.
 
 Remove this paragraph after that release.
 

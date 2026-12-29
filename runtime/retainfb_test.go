@@ -304,3 +304,36 @@ END_PROGRAM`
 	locals, _ := restart(t, main, lib, st)
 	wantAt(t, locals, map[string]int64{"arr.0.n": 4, "arr.0.m": 1, "rack.cards.1.n": 4, "rack.cards.1.m": 1, "rack.used": 4})
 }
+
+// A VAR_IN_OUT array of blocks is the caller's: the callee saves nothing of
+// it, declared VAR RETAIN or not.
+func TestAnInOutArrayOfBlocksIsTheCallers(t *testing.T) {
+	const lib = retainBlocks + `
+
+FUNCTION_BLOCK User
+VAR_IN_OUT cards : ARRAY[1..2] OF Leaf; END_VAR
+VAR RETAIN used : DINT; END_VAR
+cards[1]();
+used := used + 1;
+END_FUNCTION_BLOCK`
+	const main = `PROGRAM Main
+VAR arr : ARRAY[1..2] OF Leaf; plain : User; END_VAR
+VAR RETAIN kept : User; END_VAR
+plain(cards := arr);
+kept(cards := arr);
+END_PROGRAM`
+	rt := blockRuntime(t, main, lib, &memStore{})
+	for range 3 {
+		rt.Scan()
+	}
+	st := rt.retainState()
+	want := `{"main":{"arr":{"1":{"n":6},"2":{"n":0}},"kept":{"used":3},"plain":{"used":3}}}`
+	if got := localsJSON(t, st); got != want {
+		t.Fatalf("saved %s, want %s", got, want)
+	}
+	locals, rt2 := restart(t, main, lib, st)
+	wantAt(t, locals, map[string]int64{"arr.0.n": 8, "kept.used": 4, "plain.used": 4})
+	if got := rt2.Stats().RetainRefused; len(got) != 0 {
+		t.Errorf("refused: %+v", got)
+	}
+}
