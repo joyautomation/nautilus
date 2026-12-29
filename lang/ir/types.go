@@ -2,6 +2,7 @@ package ir
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 )
 
@@ -561,6 +562,18 @@ func (d *FBDef) AllSlots() []FBSlot {
 	out = append(out, d.InOuts...)
 	out = append(out, d.Internals...)
 	return out
+}
+
+// KeepsTime reports a block that keeps time against the controller's clock
+// (TON, TOF, TP, PID: a hidden TIME slot). Its state means nothing after a
+// restart, so it is never retained.
+func (d *FBDef) KeepsTime() bool {
+	for _, s := range d.AllSlots() {
+		if strings.HasPrefix(s.Name, "_") && s.Type != nil && s.Type.Kind == TypeTime {
+			return true
+		}
+	}
+	return false
 }
 
 // IsInput reports whether slot index i is a VAR_INPUT pin.

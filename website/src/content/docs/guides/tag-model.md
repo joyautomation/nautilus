@@ -405,7 +405,11 @@ variable by name, its edge memory too, so a counter's input held TRUE
 through the restart does not count again. A variable the block no longer
 has is dropped, and a new one, or one whose saved value no longer fits its
 type, takes its declaration or `init:`. A block that keeps time against the
-clock (TON, TOF, TP, PID) is not kept and starts over. A
+clock (TON, TOF, TP, PID) is not kept and starts over. A block's own
+`VAR RETAIN` does not retain a global instance: without `retain: true` on its
+tag all of it starts over, and `naut check` warns
+(`retain/global-instance-unkept`; switch it off with
+`(* @allow retain/global-instance-unkept: why *)` at that `VAR RETAIN`). A
 [redundant pair](/guides/redundancy/) carries it in the state
 image, so a hot takeover goes on with its timer and its count.
 

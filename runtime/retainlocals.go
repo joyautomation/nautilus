@@ -7,7 +7,6 @@ import (
 	"math"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/joyautomation/nautilus/lang/ir"
 )
@@ -326,14 +325,7 @@ func inOutBlockPin(d *ir.FBDef, i int) bool {
 // a hidden TIME variable (TON's _started, TOF's _stopped, PID's _lastMs).
 // User variables do not begin with an underscore, so a user FB's own TIME
 // variable does not count.
-func clockFB(d *ir.FBDef) bool {
-	for _, s := range d.AllSlots() {
-		if strings.HasPrefix(s.Name, "_") && s.Type != nil && s.Type.Kind == ir.TypeTime {
-			return true
-		}
-	}
-	return false
-}
+func clockFB(d *ir.FBDef) bool { return d.KeepsTime() }
 
 // RestoreLocals writes retained values back into the program's VAR RETAIN
 // variables, by name: the load side of RetainedLocals, before the first

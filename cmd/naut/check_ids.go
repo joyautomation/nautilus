@@ -89,6 +89,7 @@ var checkIDs = []struct{ ID, Fix string }{
 	{"sim/undecided-driver", ""},
 	{"sim/undecided-key", ""},
 	{"retain/no-store", ""},
+	{"retain/global-instance-unkept", ""},
 	{"retain/unkept", ""},
 	{"sparkplug/writable", ""},
 	{"sparkplug/write-grant-missing", "set `sparkplug: operator` under auth:"},

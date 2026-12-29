@@ -1279,6 +1279,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		dbare(loc.file, "project/global-instance-gap", "%s", err)
 		return 1, 0
 	}
+	warns += checkRetainInstances(proj, rt, dir, manifestName, target)
 
 	// A pair's state stream (#710 S1b): an image too big to send at all,
 	// or too big for the budget at 10 a second.

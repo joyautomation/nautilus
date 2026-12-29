@@ -147,6 +147,7 @@ plant/warning
 project/global-instance-gap
 project/library-dir-program
 redundancy/lease
+retain/global-instance-unkept
 retain/no-store
 retain/unkept
 scenes/error
