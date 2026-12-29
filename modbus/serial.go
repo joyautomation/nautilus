@@ -37,7 +37,7 @@ type lineSettings struct {
 }
 
 func (s Source) line() lineSettings {
-	l := lineSettings{path: serialName(s.Serial, runtime.GOOS), baud: s.Baud, parity: s.Parity, stopBits: s.StopBits, gap: s.FrameGap}
+	l := lineSettings{path: serialName(s.Serial), baud: s.Baud, parity: s.Parity, stopBits: s.StopBits, gap: s.FrameGap}
 	if l.baud == 0 {
 		l.baud = defaultBaud
 	}
@@ -71,11 +71,14 @@ func (l lineSettings) String() string {
 	return fmt.Sprintf("%d baud, parity %s, %d stop bits, frame gap %s", l.baud, l.parity, l.stopBits, l.gap)
 }
 
+// hostOS is runtime.GOOS; a test sets it.
+var hostOS = runtime.GOOS
+
 // serialName is a serial port's path as it is known and opened: cleaned, and
 // on Windows upper-cased, where COM3 and com3 are one port.
-func serialName(path, goos string) string {
+func serialName(path string) string {
 	path = filepath.Clean(path)
-	if goos == "windows" {
+	if hostOS == "windows" {
 		return strings.ToUpper(path)
 	}
 	return path
@@ -87,7 +90,7 @@ func serialName(path, goos string) string {
 // (a /dev/serial/by-id link and the ttyUSB0 behind it) are not seen as one.
 func (s Source) LinkName() string {
 	if s.Serial != "" {
-		return serialName(s.Serial, runtime.GOOS)
+		return serialName(s.Serial)
 	}
 	return strings.ToLower(s.Addr())
 }

@@ -85,15 +85,31 @@ func TestPortLineShortWaitIsNotZero(t *testing.T) {
 	}
 }
 
-func TestSerialName(t *testing.T) {
-	for _, c := range []struct{ path, goos, want string }{
-		{"com3", "windows", "COM3"},
-		{"COM3", "windows", "COM3"},
-		{"/dev/./ttyUSB0", "linux", "/dev/ttyUSB0"},
-	} {
-		if got := serialName(c.path, c.goos); got != c.want {
-			t.Errorf("%s on %s: %q, want %q", c.path, c.goos, got, c.want)
-		}
+// COM3 and com3 are one port on Windows: one link, one set of line
+// settings. Elsewhere the two names are two files.
+func TestSerialNamesOnWindows(t *testing.T) {
+	was := hostOS
+	t.Cleanup(func() { hostOS = was })
+	m, err := ParseManifest([]byte("sources:\n  - {id: A, serial: COM3, unitid: 1}\n  - {id: B, serial: com3, unitid: 2, baud: 9600}\ntags: []\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := m.Sources[0], m.Sources[1]
+	hostOS = "windows"
+	if a.LinkName() != b.LinkName() || a.line().path != b.line().path {
+		t.Errorf("windows: %q and %q, lines %q and %q", a.LinkName(), b.LinkName(), a.line().path, b.line().path)
+	}
+	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "sources A and B share serial port COM3 and disagree") {
+		t.Errorf("windows: %v", err)
+	}
+	// The same settings under two spellings agree.
+	b.Baud = 0
+	if a.line() != b.line() {
+		t.Errorf("windows: %v and %v", a.line(), b.line())
+	}
+	hostOS = "linux"
+	if a.LinkName() == b.LinkName() || m.Validate() != nil {
+		t.Errorf("linux: %q and %q, %v", a.LinkName(), b.LinkName(), m.Validate())
 	}
 }
 
