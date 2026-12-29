@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -189,14 +190,16 @@ func TestRestoreNeverMovesABlocksMember(t *testing.T) {
 	moved := strings.NewReplacer("ARRAY[1..2]", "ARRAY[0..1]", "arr[2]();\narr[2]();", "arr[0]();", "arr[2]", "arr[0]",
 		"a : Leaf", "b : Leaf", "a();", "b();").Replace(plainHolder)
 	locals, rt2 := restart(t, moved, retainBlocks, st)
-	// arr[1] keeps its count at position 1; arr[0] is new; b is not a.
+	// arr[1] keeps its count at position 1; arr[0] is new, arr[2] is gone;
+	// b is not a.
 	wantAt(t, locals, map[string]int64{"arr.0.n": 1, "arr.1.n": 4, "b.n": 1, "box.inner.n": 4})
 	var gone []string
 	for _, r := range rt2.Stats().RetainRefused {
 		gone = append(gone, r.Variable)
 	}
-	if !reflect.DeepEqual(gone, []string{"a"}) {
-		t.Errorf("reported gone %v, want a", gone)
+	slices.Sort(gone)
+	if !slices.Equal(gone, []string{"a", "arr[2]"}) {
+		t.Errorf("reported gone %v, want a and arr[2]", gone)
 	}
 }
 
@@ -574,4 +577,43 @@ next:
 		t.Fatalf("%s.%s: no %s", tag, path, name)
 	}
 	return v.I
+}
+
+// A saved member of a struct, or a subscript of an array, that is no longer
+// there is listed as gone wherever the restore passes over it in silence. A
+// plain struct kept whole is refused as a whole instead, and not listed too.
+func TestAStructsGoneMembersAreListed(t *testing.T) {
+	const lib = retainStructs + `
+
+TYPE Flat : STRUCT hours : DINT; END_STRUCT; END_TYPE`
+	const main = `PROGRAM Main
+VAR RETAIN kept : Unit; units : ARRAY[5..6] OF Unit; cards : ARRAY[1..2] OF Leaf; flat : Flat; END_VAR
+VAR plain : Unit; stripped : Flat; END_VAR
+END_PROGRAM`
+	old := map[string]any{"n": 5}
+	st := retain.State{Locals: map[string]map[string]any{"main": {
+		"kept":     map[string]any{"hours": 3, "old": old, "spare": map[string]any{"3": old}},
+		"plain":    map[string]any{"old": old},
+		"units":    map[string]any{"5": map[string]any{"old": old}, "9": map[string]any{"pump": old}},
+		"cards":    map[string]any{"3": old},
+		"stripped": map[string]any{"old": old},
+		"flat":     map[string]any{"hours": 1, "old": 1},
+	}}}
+	_, rt := restart(t, main, lib, st)
+	var gone, other []string
+	for _, row := range rt.Stats().RetainRefused {
+		if row.Kind == RetainRefusedGone {
+			gone = append(gone, row.Variable)
+		} else {
+			other = append(other, row.Variable)
+		}
+	}
+	slices.Sort(gone)
+	want := []string{"cards[3]", "kept.old", "kept.spare[3]", "plain.old", "stripped.old", "units[5].old", "units[9]"}
+	if !slices.Equal(gone, want) {
+		t.Errorf("gone %v, want %v", gone, want)
+	}
+	if !slices.Equal(other, []string{"flat"}) {
+		t.Errorf("refused %v, want flat alone", other)
+	}
 }

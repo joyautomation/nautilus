@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/ir"
@@ -128,7 +129,8 @@ func (r *Runtime) noteGoneLocals(task string, p *Program, vals map[string]any) {
 				gone(name, raw)
 				continue
 			}
-			goneMembers(p.frame.Slots[i], raw, name, gone)
+			s := p.prog.Slots[i]
+			goneMembers(p.frame.Slots[i], s.Type, raw, name, retainedSlot(&s), gone)
 		}
 		p.mu.Unlock()
 	}
@@ -137,20 +139,53 @@ func (r *Runtime) noteGoneLocals(task string, p *Program, vals map[string]any) {
 	}
 }
 
-// goneMembers calls gone for each saved member of a block instance that its
-// block no longer has.
-func goneMembers(cur ir.Value, raw any, path string, gone func(string, any)) {
+// goneMembers calls gone for each saved member of a block instance or of a
+// struct, and each saved subscript of an array, that a variable of type t no
+// longer has and that restoring it passes over in silence. whole says cur is
+// restored by restoreKept: a struct or array with no blocks is then written
+// as one value, and refused out loud, so it is not listed here too.
+func goneMembers(cur ir.Value, t *ir.Type, raw any, path string, whole bool, gone func(string, any)) {
 	m, ok := raw.(map[string]any)
-	if !ok || cur.Kind != ir.TypeFB || cur.FB == nil || cur.FB.Def == nil || clockFB(cur.FB.Def) {
+	if !ok {
 		return
 	}
-	slots := cur.FB.Def.AllSlots()
-	for k, v := range m {
-		i := slices.IndexFunc(slots, func(s ir.FBSlot) bool { return ir.SameName(s.Name, k) })
-		if i < 0 || i >= len(cur.FB.Slots) {
-			gone(path+"."+k, v)
-			continue
+	switch cur.Kind {
+	case ir.TypeFB:
+		if cur.FB == nil || cur.FB.Def == nil || clockFB(cur.FB.Def) {
+			return
 		}
-		goneMembers(cur.FB.Slots[i], v, path+"."+k, gone)
+		slots := cur.FB.Def.AllSlots()
+		for k, v := range m {
+			i := slices.IndexFunc(slots, func(s ir.FBSlot) bool { return ir.SameName(s.Name, k) })
+			if i < 0 || i >= len(cur.FB.Slots) {
+				gone(path+"."+k, v)
+				continue
+			}
+			goneMembers(cur.FB.Slots[i], slots[i].Type, v, path+"."+k, whole || slots[i].Retain, gone)
+		}
+	case ir.TypeStruct:
+		if cur.Struct == nil || whole && !holdsBlocks(cur) {
+			return
+		}
+		for k, v := range m {
+			i := slices.IndexFunc(cur.Struct.Fields, func(f ir.StructField) bool { return ir.SameName(f.Name, k) })
+			if i < 0 || i >= len(cur.Fld) {
+				gone(path+"."+k, v)
+				continue
+			}
+			goneMembers(cur.Fld[i], cur.Struct.Fields[i].Type, v, path+"."+k, whole && wholeByMember(cur), gone)
+		}
+	case ir.TypeArray:
+		if t == nil || whole && !holdsBlocks(cur) {
+			return
+		}
+		for k, v := range m {
+			n, err := strconv.Atoi(k)
+			if i := n - t.ArrLoBound; err != nil || i < 0 || i >= len(cur.Arr) {
+				gone(path+"["+k+"]", v)
+			} else {
+				goneMembers(cur.Arr[i], t.Elem, v, path+"["+k+"]", whole && wholeByMember(cur), gone)
+			}
+		}
 	}
 }
