@@ -249,6 +249,33 @@ holds one project at a time) and a verify that left its session open
 each exit 1 and say why. The password, when the CPU asks credentials
 going online, comes from `NAUTILUS_SIEMENS_FULL_ACCESS_PASSWORD`.
 
+**Built (pull, check only):** `naut siemens pull --check [--json] [dir]`
+(`cmd/naut/siemens_pull.go`, slice 3 of the pull). It reads two exports and
+compares them with `siemens/scl`:
+
+- **The baseline** is the XML export of the last deploy's archive
+  (`POST /v1/projects/adopt` with `deploy`, open, export, close), not what
+  the writer makes of the project today. So a local edit or another `naut`
+  version is never a change on the CPU, and what TIA respells (the
+  Windows-1252 reading of a comment's `±`) is on both sides.
+- **The CPU's side** is an upload with `trustCertificate` into a project
+  made from the station spec, then an export. Never into the adopted copy,
+  whose own certificate an upload refuses to compare a pin with.
+- Both are scratch projects (`<name>.pull-deployed`, `<name>.pull-cpu`; a
+  deploy's project name has no dot), closed without saving. They stay on the
+  agent and the next check replaces them. Each run exports into a directory
+  of its own, so files an interrupted run left are never in the way.
+- An agent from before #2218 is refused before anything is asked of it.
+- A block is `CHANGED` when `scl.Diff` finds a difference, or an OB's cycle
+  time, phase offset, event class or number differs (`Block.Info`, which
+  `Diff` leaves out), or when the two XML files differ in anything but their
+  export time. `SAME` is never more than TIA's two exports being alike.
+- **Not compared:** what the export of `BlockGroup` and `TypeGroup` does not
+  hold (tag tables and user constants, software and safety units, technology
+  objects), hardware, users and certificates. A block TIA refuses to export
+  fails the whole check.
+- Writing a change into the project is not built.
+
 **Built (show, viewing only):** an agent started with `TIAD_UI=1`
 (`install-tiad.ps1 -Ui`) runs TIA Portal with its user interface on the
 logged-on console desktop. `POST /v1/sessions/{id}/show` then opens a
@@ -2965,8 +2992,7 @@ It reads a block's SimaticML export, or the writer's SCL source, into
 declarations and statements, and `Diff` says whether two blocks are the same.
 What it does not know is an error that names the block and the line, never
 left out. Its fixtures are TIA V21's own exports of every writer golden
-(`siemens/scl/testdata/README.md`). Nothing uses it yet: `naut siemens pull`
-will.
+(`siemens/scl/testdata/README.md`).
 
 ## 8. Decisions (2026-11-17)
 

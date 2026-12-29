@@ -318,6 +318,38 @@ record. It exits 0 only when the CPU is equal, 1 when it is not or the
 compare could not say, and 2 on a usage or configuration error. tiad holds
 one project at a time, so close any open session first.
 
+### naut siemens pull --check
+
+```
+naut siemens pull --check --trust-certificate SHA256 [--json] [dir]
+```
+
+Says what changed in the program on the CPU since its last deploy. tiad
+uploads the program into a scratch project and compares it, block by block,
+with TIA Portal's export of the project that deploy loaded. It compares with
+what was deployed, not with your files, so what you have edited since, or a
+newer `naut`, never reads as a change on the CPU. A changed block is shown
+with a line diff.
+
+It only reads: nothing is loaded or changed on the CPU, and nothing in your
+project. `--trust-certificate` is required: the CPU's communication
+certificate, compared before the upload.
+
+- `SAME`, `CHANGED` and `ADDED` are nautilus's blocks (the block prefix,
+  `naut_`). A cyclic block's period counts, and so does a block's number.
+  Running values do not.
+- `OUTSIDE` names another block or type that differs. It is not read.
+- `STOPPED` is a nautilus block that cannot be read, one changed to LAD for
+  example.
+
+It does not cover hardware, users, certificates, tag tables and their user
+constants, software and safety units, or technology objects. A block TIA
+will not export (know-how protected, or not consistent) fails the whole
+check. It exits 0 when the check ran, changes or not, 1 when it failed, 2 on a usage or configuration error
+and 5 when a block is `STOPPED`; `--json` gives each block's verdict.
+Writing a change back into the project is not built yet. tiad holds one
+project at a time, so close any open session first.
+
 ### naut siemens show
 
 ```
