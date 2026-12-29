@@ -97,6 +97,24 @@ type conn interface {
 	Request(ctx context.Context, unit uint8, fc byte, pdu []byte) ([]byte, error)
 }
 
+// transport is one link's connection with its framing: what the link needs
+// beyond conn. tcpConn (MBAP over a socket) and rtuConn (RTU over a serial
+// line) implement it.
+type transport interface {
+	// request is one transaction with its own timeout.
+	request(ctx context.Context, unit uint8, fc byte, pdu []byte, timeout time.Duration) ([]byte, error)
+	// outstandingNow reports that the link's turn must hold writes back,
+	// and hold waits that out (link.turn).
+	outstandingNow() bool
+	hold(ctx context.Context) error
+	heardAt() time.Time
+	checkIdle() error
+	heldFor() time.Duration
+	// clocks: the last send, the open, and when the link was last known up.
+	clocks() (last, born, seen time.Time)
+	Close() error
+}
+
 // tcpConn is a Modbus TCP client connection: MBAP framing with transaction-id
 // matching over one net.Conn, requests strictly sequential (the mutex).
 // Sequential is deliberate — Modbus TCP allows pipelining by transaction id,
@@ -633,6 +651,12 @@ func (c *tcpConn) outstandingNow() bool {
 	defer c.mu.Unlock()
 	c.expire(time.Now())
 	return len(c.outstanding) > 0
+}
+
+func (c *tcpConn) clocks() (last, born, seen time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.last, c.born, c.seen
 }
 
 // heardAt is when the last whole frame arrived (zero: none yet).

@@ -153,6 +153,40 @@ runs the same build without the push (the `image` job in `ci.yml`) only when
 `packaging/image/`, `release.yml`, `.goreleaser.yaml` or `ci.yml` change.
 A failed image job after a good Release: re-run it; it is idempotent.
 
+#1709: the first release where a PID that is in AUTO on its first call
+starts from CV_MAN, where its anti-windup steps onto the rail, and where
+manual mode leaves no windup. The release notes' "Upgrading" section says
+all three, separately:
+
+- **A PID already in AUTO on its first call after a start now starts at
+  `CV_MAN`** (#1709), as in a switch from manual to automatic. Before, it
+  started at the proportional term alone. This changes what a loop in
+  automatic does after a restart, a redeploy or a cold takeover. **Bind
+  `CV_MAN` to a safe starting output in every PID that can start in AUTO.**
+  Unbound it is 0, so such a loop now starts at 0 (or at `CV_MIN` when that
+  is higher) and at a steady error takes up to about `1/KI` seconds to
+  reach what the proportional term gave it at once before. A `CV_MAN`
+  outside `CV_MIN`..`CV_MAX` starts the loop on the nearer limit. With
+  `KI = 0` nothing changes: the loop still starts at the proportional term.
+- **A PID now reaches `CV_MIN` and `CV_MAX` while the error asks for them**
+  (#1709). Before, it dropped an integration step that would have crossed
+  the limit, so `CV` could stop up to one step (`KP x KI x error x dt`)
+  short of it and stay there. It now stops on the limit, and `SAT_HI` or
+  `SAT_LO` is TRUE there. Loops with a slow scan and high gains see the
+  difference most; an alarm on `SAT_HI` or `SAT_LO` can come on where it
+  did not before. With `DT` unbound, one call after a long gap is one large
+  step, which now goes to the limit where it was dropped before.
+- **A loop switched from manual to automatic with `CV_MAN` outside
+  `CV_MIN`..`CV_MAX` now leaves the limit as soon as the error asks for
+  it** (#1709). Before, it first had to work off the difference between
+  `CV_MAN` and the limit, with `CV` held on the limit all that time. This
+  includes a loop that starts in manual with `CV_MAN` unbound (0) and
+  `CV_MIN` above 0. While in manual, `CV` is the same as before; `I_TERM`
+  now stops at the value that puts `CV` on the limit.
+
+All three hold on a Siemens CPU once the project is deployed again. Remove this
+paragraph after that release.
+
 Patch releases (v0.23.1, 2026-11-30): cut from the minor's tag, not from
 main. Push the tag's commit as `release/v0.23.x`, cherry-pick (`-x`) only
 the named fixes on a branch off it, and open a draft PR into

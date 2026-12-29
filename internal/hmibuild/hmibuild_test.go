@@ -708,3 +708,31 @@ func TestAreasAloneAreNothingToBuild(t *testing.T) {
 		t.Error("an area with no assets must say there is nothing to build")
 	}
 }
+
+// The project's style reaches the built app, which hands it to the kit
+// before it mounts; with none, the app is as it was.
+func TestStyleReachesTheApp(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "main.mimic.json", `{"canvas":{"width":400,"height":300},"equipment":[{"id":"P1","component":"Pump","x":10,"y":10,"plant":"P101"}]}`)
+	js := func(o Options) string {
+		res, err := Build(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var all strings.Builder
+		for name, b := range res.Files {
+			if strings.HasSuffix(name, ".js") {
+				all.Write(b)
+			}
+		}
+		return all.String()
+	}
+	plain := js(Options{Project: dir})
+	if strings.Contains(plain, "STYLE-MARK") {
+		t.Fatal("the mark is in an unstyled app")
+	}
+	styled := js(Options{Project: dir, Style: []byte(`{"global":{"font":"STYLE-MARK"}}`)})
+	if !strings.Contains(styled, "STYLE-MARK") {
+		t.Error("the style is not in the built app")
+	}
+}

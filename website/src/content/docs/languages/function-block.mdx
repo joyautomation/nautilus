@@ -67,7 +67,7 @@ FBD
   // setpoint calls for MORE speed.
   lic : PID(AUTO := LeadReq, PV := LIT101_Level, SP := LevelSP,
             KP := Kp, KI := Ki, KD := Kd,
-            CV_MIN := MinSpeedHz, CV_MAX := MaxSpeedHz,
+            CV_MAN := MinSpeedHz, CV_MIN := MinSpeedHz, CV_MAX := MaxSpeedHz,
             DIRECT := TRUE, DT := LevelDtS)
   SpeedRef := lic.CV
 

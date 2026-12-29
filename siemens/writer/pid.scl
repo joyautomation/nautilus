@@ -50,6 +50,10 @@ VERSION : 0.1
       t_integral : LREAL;
       t_candidate : LREAL;
       t_unclamped : LREAL;
+      t_before : LREAL;
+      t_target : LREAL;
+      t_limHi : BOOL;
+      t_limLo : BOOL;
       t_iTerm : LREAL;
       t_cv : LREAL;
    END_VAR
@@ -107,38 +111,59 @@ BEGIN
 	    #_dFilt := #t_rawDeriv;
 	END_IF;
 	#_prevPV := #PV;
-	#_havePrev := TRUE;
 	#t_derivSigned := #_dFilt;
 	IF NOT #DIRECT THEN
 	    #t_derivSigned := -#_dFilt;
 	END_IF;
 	#t_dTerm := #KP * #KD * #t_derivSigned;
-	// Integral: MANUAL back-solves it so that P+I+D equals CV_MAN
-	// (bumpless); AUTO integrates, except on the first scan after MANUAL
-	// and while the unclamped CV is past a limit the error pushes towards.
+	// Integral: MANUAL, and the first call in AUTO too, back-solves it so
+	// that P+I+D equals CV_MAN (bumpless); AUTO then integrates, except on
+	// the first scan after MANUAL and while the unclamped CV is past a limit
+	// the error pushes towards; a step that would cross the limit stops on it.
+	// With CV_MAN past a limit, P+I+D equals that limit: no windup.
 	#t_integral := #_integral;
-	IF NOT #AUTO THEN
+	#t_limHi := FALSE;
+	#t_limLo := FALSE;
+	IF NOT #AUTO OR NOT #_havePrev THEN
 	    IF #KP <> 0.0 AND #KI <> 0.0 THEN
-	        #t_integral := (#CV_MAN - #t_pTerm - #t_dTerm) / (#KP * #KI);
+	        #t_target := #CV_MAN;
+	        IF #t_target > #t_cvMax THEN
+	            #t_target := #t_cvMax;
+	            #t_limHi := TRUE;
+	        ELSIF #t_target < #t_cvMin THEN
+	            #t_target := #t_cvMin;
+	            #t_limLo := TRUE;
+	        END_IF;
+	        #t_integral := (#t_target - #t_pTerm - #t_dTerm) / (#KP * #KI);
 	    ELSE
 	        #t_integral := 0.0;
 	    END_IF;
 	ELSIF #KI <> 0.0 AND #t_dt > 0.0 AND #_prevAuto THEN
 	    #t_candidate := #t_integral + #t_errPID * #t_dt;
 	    #t_unclamped := #t_pTerm + #KP * #KI * #t_candidate + #t_dTerm;
+	    #t_before := #t_pTerm + #KP * #KI * #t_integral + #t_dTerm;
 	    IF #t_unclamped > #t_cvMax AND #t_errPID > 0.0 THEN
-	        ;
+	        IF #t_before < #t_cvMax THEN
+	            #t_integral := (#t_cvMax - #t_pTerm - #t_dTerm) / (#KP * #KI);
+	        END_IF;
+	        #t_limHi := TRUE;
 	    ELSIF #t_unclamped < #t_cvMin AND #t_errPID < 0.0 THEN
-	        ;
+	        IF #t_before > #t_cvMin THEN
+	            #t_integral := (#t_cvMin - #t_pTerm - #t_dTerm) / (#KP * #KI);
+	        END_IF;
+	        #t_limLo := TRUE;
 	    ELSE
 	        #t_integral := #t_candidate;
 	    END_IF;
 	END_IF;
 	IF #RESET THEN
 	    #t_integral := 0.0;
+	    #t_limHi := FALSE;
+	    #t_limLo := FALSE;
 	END_IF;
 	#_integral := #t_integral;
 	#_prevAuto := #AUTO;
+	#_havePrev := TRUE;
 	#t_iTerm := #KP * #KI * #t_integral;
 	// CV, clamped.
 	IF #AUTO THEN
@@ -148,10 +173,10 @@ BEGIN
 	END_IF;
 	#SAT_HI := FALSE;
 	#SAT_LO := FALSE;
-	IF #t_cv > #t_cvMax THEN
+	IF #t_cv > #t_cvMax OR #t_limHi THEN
 	    #t_cv := #t_cvMax;
 	    #SAT_HI := TRUE;
-	ELSIF #t_cv < #t_cvMin THEN
+	ELSIF #t_cv < #t_cvMin OR #t_limLo THEN
 	    #t_cv := #t_cvMin;
 	    #SAT_LO := TRUE;
 	END_IF;

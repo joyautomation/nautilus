@@ -32,6 +32,28 @@
         }
       }
     },
+    "options": {
+      "type": "array",
+      "description": "The things a project may change about this component, in style.yaml. A project's own list replaces the kit's. Ids are kept for good: a value in someone's style.yaml names them. At the defaults the component draws as it did without them.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "ui"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "ui": { "enum": ["slider", "colour", "switch", "choice"] },
+          "name": { "type": "string" },
+          "min": { "type": "number" },
+          "max": { "type": "number" },
+          "step": { "type": "number" },
+          "of": { "type": "array", "items": { "type": "string" } },
+          "default": {},
+          "look": { "enum": ["isa101", "realistic"] },
+          "files": { "type": "boolean" },
+          "state": { "type": "boolean" }
+        }
+      }
+    },
     "preview": {
       "type": "object",
       "additionalProperties": false,

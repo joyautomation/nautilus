@@ -25,7 +25,9 @@ import "math"
 //
 // Anti-windup is conditional integration: the integral only accumulates
 // when doing so would not push the *unclamped* output further past a
-// rail it has already reached. That is cheap (no extra tuning knob
+// rail it has already reached, and a step that would cross the rail stops
+// exactly on it (dropping the whole step would leave CV short of the rail
+// for as long as the error lasts). That is cheap (no extra tuning knob
 // beyond the clamp itself) and — unlike back-calculation — needs no
 // separate tracking gain to document or mistune.
 //
@@ -36,6 +38,12 @@ import "math"
 //     is used as-is (no fresh integration step is added on top of it),
 //     so the auto-computed CV starts exactly where CV_MAN left off
 //     instead of jumping; ordinary integration resumes the scan after.
+//   - The very first call counts as the scan before that switch, even
+//     with AUTO already TRUE (#1709): the integral is preloaded from
+//     CV_MAN, so CV starts there and not at the P term alone. Without
+//     integral action (KI = 0) there is nothing to preload.
+//   - Both preloads stop at CV_MIN/CV_MAX, as CV does, so a CV_MAN
+//     outside them (0 when unbound) leaves no windup to work off first.
 //   - Derivative-on-PV means MANUAL never has to freeze or fake the D
 //     term to avoid a kick — it keeps tracking PV the whole time.
 //
@@ -178,13 +186,22 @@ func registerPID() {
 			}
 			dTerm := kp * kd * derivSigned
 
-			// Integral: bumpless-manual tracking, or conditional-
+			// Integral: bumpless-manual tracking (the first call too), or conditional-
 			// integration anti-windup while in AUTO.
 			integral := inst.Slots[nINTEGRAL].F
+			limHi, limLo := false, false // the limiter holds CV at a rail
 			switch {
-			case !auto:
+			case !auto || !havePrev:
 				if kp != 0 && ki != 0 {
-					integral = (cvMan - pTerm - dTerm) / (kp * ki)
+					// CV_MAN past a rail: preload to the rail, where CV is,
+					// so AUTO starts with no windup.
+					target := cvMan
+					if target > cvMax {
+						target, limHi = cvMax, true
+					} else if target < cvMin {
+						target, limLo = cvMin, true
+					}
+					integral = (target - pTerm - dTerm) / (kp * ki)
 				} else {
 					integral = 0
 				}
@@ -199,17 +216,28 @@ func registerPID() {
 				// bump CV on the transition.
 				candidate := integral + errPID*dt
 				unclamped := pTerm + kp*ki*candidate + dTerm
+				before := pTerm + kp*ki*integral + dTerm
 				switch {
 				case unclamped > cvMax && errPID > 0:
-					// already saturated high, error still pushing higher: freeze
+					// Short of the ceiling: step onto it. At or past it, with
+					// the error still pushing higher: freeze.
+					if before < cvMax {
+						integral = (cvMax - pTerm - dTerm) / (kp * ki)
+					}
+					limHi = true
 				case unclamped < cvMin && errPID < 0:
-					// already saturated low, error still pushing lower: freeze
+					// The same at the floor.
+					if before > cvMin {
+						integral = (cvMin - pTerm - dTerm) / (kp * ki)
+					}
+					limLo = true
 				default:
 					integral = candidate
 				}
 			}
 			if reset {
 				integral = 0
+				limHi, limLo = false, false
 			}
 			inst.Slots[nINTEGRAL] = RealVal(integral)
 			inst.Slots[nPREVAUTO] = BoolVal(auto)
@@ -225,9 +253,9 @@ func registerPID() {
 			cv := rawCV
 			satHi, satLo := false, false
 			switch {
-			case cv > cvMax:
+			case cv > cvMax || limHi:
 				cv, satHi = cvMax, true
-			case cv < cvMin:
+			case cv < cvMin || limLo:
 				cv, satLo = cvMin, true
 			}
 

@@ -1,0 +1,60 @@
+// Server-renders a kit component in node, for the tests that compare what a
+// symbol draws. esbuild bundles it with a two-hook Svelte plugin (no test
+// runner, no DOM: the same approach as tests/harness.ts).
+import { build, transform } from 'esbuild';
+import { compile, compileModule } from 'svelte/compiler';
+import { readFile, mkdir } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+const svelte = {
+	name: 'svelte-ssr',
+	setup(b) {
+		b.onLoad({ filter: /\.svelte$/ }, async (a) => ({
+			contents: compile(await readFile(a.path, 'utf8'), { generate: 'server', filename: a.path }).js.code,
+			loader: 'js',
+			resolveDir: dirname(a.path)
+		}));
+		b.onLoad({ filter: /\.svelte\.ts$/ }, async (a) => {
+			const js = (await transform(await readFile(a.path, 'utf8'), { loader: 'ts' })).code;
+			return { contents: compileModule(js, { generate: 'server', filename: a.path }).js.code, loader: 'js', resolveDir: dirname(a.path) };
+		});
+		b.onResolve({ filter: /\.svelte\.js$/ }, (a) => ({ path: resolve(a.resolveDir, a.path.replace(/\.js$/, '.ts')) }));
+	}
+};
+
+/** render(component)(props) is the component's server-rendered markup. */
+export async function renderer(component) {
+	const out = resolve(root, '.svelte-kit/tests', `render-${component}.mjs`);
+	await mkdir(dirname(out), { recursive: true });
+	await build({
+		stdin: {
+			contents: `import { render } from 'svelte/server';
+import C from './src/lib/components/${component}.svelte';
+export default (props) => render(C, { props }).body;
+export { resolveOptions, setStyle } from './src/lib/style.ts';`,
+			resolveDir: root
+		},
+		bundle: true,
+		format: 'esm',
+		platform: 'node',
+		plugins: [svelte],
+		external: ['svelte', 'svelte/*'],
+		outfile: out,
+		logLevel: 'warning'
+	});
+	const mod = await import(pathToFileURL(out).href);
+	return Object.assign(mod.default, { resolveOptions: mod.resolveOptions, setStyle: mod.setStyle });
+}
+
+/** Markup with what differs from run to run, and a role's fallback colour,
+ * taken out: `var(--s1, #3987e5)` and `var(--s1)` draw the same in the kit. */
+export function normalize(html) {
+	return html
+		.replace(/pmp[a-z0-9]{1,6}-/g, 'pmpX-')
+		.replace(/svelte-[a-z0-9]+/g, 'svelte-X')
+		.replace(/<!--[^>]*-->/g, '')
+		.replace(/(var\(--[a-z0-9-]+), #[0-9a-f]+\)/gi, '$1)');
+}

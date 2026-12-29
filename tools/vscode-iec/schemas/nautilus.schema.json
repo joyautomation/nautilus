@@ -33,6 +33,11 @@
         }
       ]
     },
+    "style": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The style file (style.yaml): the fonts, sizes, colours and symbol options this project set, for the whole project (global), per asset type (types) or per plant id (equipment). naut check judges it and naut hmi build puts it in the screens. See the styling guide."
+    },
     "requirements": {
       "type": "string",
       "minLength": 1,

@@ -50,7 +50,7 @@ type simRow struct {
 }
 
 var simKeys = []simRow{
-	{"", simKeep, "name dialect server pwa tasks tag-files tags wirings instances wiring-files tag-meta plant io-list requirements docs devices device-commands audit auth alarms alarm-files substitutes target check"},
+	{"", simKeep, "name dialect server pwa tasks tag-files tags wirings instances wiring-files tag-meta plant style io-list requirements docs devices device-commands audit auth alarms alarm-files substitutes target check"},
 	{"", simDriver, "driver drivers"},
 	{"", simChannel, "channels"},
 	{"", simState, "retain"},

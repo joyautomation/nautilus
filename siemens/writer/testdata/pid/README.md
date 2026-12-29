@@ -18,5 +18,7 @@ Compiled 0 errors on TIA V21 through tiad on tia1, no CPU contact,
 2026-11-25 UTC, in the order Tags, Clock, PID, Loop, Main, Main_DB, OB.
 Its 4 warnings ("The sign or the accuracy of the value may be lost") are
 the REAL tags that read an LREAL output (`Valve`, `Pump`, `Held`) and
-`Loop`'s REAL `Out`. The bench trace compare is in
-docs/design/siemens-ide.md, "PID (D2, #1301)".
+`Loop`'s REAL `Out`. For #1709 only `pid.scl` changed: it was compiled
+again on its own, inside the bench harness, 0 errors and 0 warnings on TIA
+V21, 2026-12-29 UTC; the other files of this golden were not. Both bench
+trace compares are in docs/design/siemens-ide.md, "PID (D2, #1301)".

@@ -1,6 +1,7 @@
 package st
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
@@ -18,9 +19,10 @@ import (
 // VAR_GLOBAL) with DT bound, so each scan is exactly DT seconds.
 //
 // One convention matters for the hand computations: the block's first scan
-// in AUTO (power-up counts as coming from MANUAL) does not integrate — the
-// bumpless-transfer rule uses the integral as it stands on that scan — so
-// ∫error·dt starts accumulating on the second scan.
+// counts as coming from MANUAL, so it preloads the integral with what makes
+// P+I+D equal CV_MAN and does not integrate. A test whose subject is not
+// that start binds CV_MAN to the first scan's P, so ∫error·dt starts at 0
+// and accumulates from the second scan.
 
 type pidRig struct {
 	t     *testing.T
@@ -106,6 +108,7 @@ func TestPIDZeroGainsDisable(t *testing.T) {
 		r2.set("ki", 0.5)
 		r2.set("sp", 50)
 		r2.set("pv", 40)
+		r2.set("cvMan", 20) // the first scan's P
 		for i := 1; i <= 3; i++ {
 			r2.scan()
 		}
@@ -215,7 +218,8 @@ func TestPIDResetZeroesIntegral(t *testing.T) {
 	r.set("kp", 1)
 	r.set("ki", 1)
 	r.set("sp", 10)
-	r.set("pv", 0) // error 10
+	r.set("pv", 0)     // error 10
+	r.set("cvMan", 10) // the first scan's P
 	for i := 1; i <= 5; i++ {
 		r.scan()
 	}
@@ -246,6 +250,7 @@ func TestPIDDiagnosticTerms(t *testing.T) {
 		if direct {
 			sign = -1
 		}
+		r.set("cvMan", sign*20) // the first scan's P: the integral starts at 0
 		type want struct{ pv, err, p, i, d float64 }
 		// Hand computation (reverse acting; direct flips every sign):
 		//   scan 1  PV 40  error 10  P 20  I 0 (first AUTO scan)        d 0
@@ -338,7 +343,8 @@ func TestPIDAntiWindupLowRail(t *testing.T) {
 	r.set("cvMin", 0)
 	r.set("cvMax", 100)
 	r.set("sp", 0)
-	r.set("pv", 1000) // unreachable: saturates low forever
+	r.set("pv", 1000)     // unreachable: saturates low forever
+	r.set("cvMan", -1000) // past CV_MIN: on the rail from the start
 	var iTerm float64
 	for i := 1; i <= 60; i++ {
 		r.scan()
@@ -352,11 +358,11 @@ func TestPIDAntiWindupLowRail(t *testing.T) {
 		iTerm = r.get("iTermOut")
 	}
 	// The error reverses (PV now 20 below SP): CV comes straight off the
-	// floor. A wound-up integral (60 s × −1000 × 0.5) would hold it at 0.
+	// floor, by P and the integral that held P+I on it. A wound-up integral (60 s × −1000 × 0.5) would hold it at 0.
 	r.set("pv", -20)
 	r.scan()
 	if cv := r.get("cvOut"); cv < 19 {
-		t.Fatalf("CV = %.3f after the error reversed, want it off the floor at once (~20)", cv)
+		t.Fatalf("CV = %.3f after the error reversed, want it off the floor at once", cv)
 	}
 	if r.getB("satLoOut") {
 		t.Fatal("SAT_LO still TRUE after CV left the floor")
@@ -372,11 +378,334 @@ func TestPIDBoundDTOverridesClock(t *testing.T) {
 	r.set("ki", 1)
 	r.set("dt", 0.5)
 	r.set("sp", 10)
-	r.set("pv", 0) // error 10
+	r.set("pv", 0)     // error 10
+	r.set("cvMan", 10) // the first scan's P
 	r.scan()
 	r.scan()
 	r.nowMs += 2000 // an irregular gap on the clock: DT still rules
 	r.scan()
 	r.scan()
 	r.expect(4, "iTermOut", 10*0.5*3) // three integrating scans of 0.5 s
+}
+
+// FN-162: the block's first call starts CV at CV_MAN although AUTO is
+// already TRUE (#1709), as one scan in MANUAL first does, and integrates
+// from the next call.
+func TestPIDFirstCallInAutoStartsAtCVMan(t *testing.T) {
+	// The issue's loop: P 10 and a 30..60 range.
+	start := func(t *testing.T) *pidRig {
+		r := newPIDRig(t)
+		r.set("kp", 0.5)
+		r.set("ki", 0.1)
+		r.set("sp", 80)
+		r.set("pv", 60) // error 20: P 10, one integrating scan adds 0.5·0.1·20 = 1
+		r.set("cvMin", 30)
+		r.set("cvMax", 60)
+		return r
+	}
+	t.Run("starts there and moves at once", func(t *testing.T) {
+		r := start(t)
+		r.set("cvMan", 35)
+		for i := 1; i <= 20; i++ {
+			r.scan()
+			r.expect(i, "cvOut", 35+float64(i-1))
+			r.expect(i, "pTermOut", 10)
+		}
+	})
+	t.Run("direct acting, derivative on", func(t *testing.T) {
+		r := start(t)
+		r.setB("direct", true)
+		r.set("pv", 100) // error 20 again
+		r.set("kd", 10)
+		r.set("cvMan", 35)
+		r.scan()
+		r.expect(1, "cvOut", 35)
+		r.expect(1, "iTermOut", 25)
+	})
+	t.Run("the same as one scan in MANUAL first", func(t *testing.T) {
+		auto, manual := start(t), start(t)
+		auto.set("cvMan", 42)
+		manual.set("cvMan", 42)
+		manual.setB("auto", false)
+		manual.scan()
+		manual.setB("auto", true)
+		manual.set("cvMan", 0) // no longer read
+		for i := 1; i <= 10; i++ {
+			auto.scan()
+			manual.scan()
+			auto.expect(i, "cvOut", manual.get("cvOut"))
+		}
+	})
+	t.Run("only the first call reads it", func(t *testing.T) {
+		r := start(t)
+		r.set("cvMan", 35)
+		r.scan()
+		r.set("cvMan", 55)
+		r.scan()
+		r.expect(2, "cvOut", 36)
+	})
+	t.Run("CV_MAN unbound is 0", func(t *testing.T) {
+		r := start(t)
+		r.set("cvMin", 0)
+		for i := 1; i <= 11; i++ {
+			r.scan()
+			r.expect(i, "cvOut", float64(i-1)) // P (10) reached after 1/KI = 10 s
+		}
+	})
+	// CV_MAN outside the range starts on the rail with no windup: CV leaves
+	// it on the first scan the error asks for that.
+	t.Run("CV_MAN below CV_MIN", func(t *testing.T) {
+		r := start(t) // CV_MAN unbound, 0
+		for i := 1; i <= 20; i++ {
+			r.scan()
+			r.expect(i, "cvOut", 30+float64(i-1))
+			if hi, lo := r.getB("satHiOut"), r.getB("satLoOut"); hi || lo != (i == 1) {
+				t.Fatalf("scan %d: SAT_HI=%v SAT_LO=%v", i, hi, lo)
+			}
+		}
+	})
+	t.Run("CV_MAN above CV_MAX", func(t *testing.T) {
+		r := start(t)
+		r.set("cvMan", 75)
+		for i := 1; i <= 5; i++ {
+			r.scan()
+			r.expect(i, "cvOut", 60)
+			r.expect(i, "iTermOut", 50)
+			if hi, lo := r.getB("satHiOut"), r.getB("satLoOut"); !hi || lo {
+				t.Fatalf("scan %d: SAT_HI=%v SAT_LO=%v", i, hi, lo)
+			}
+		}
+		r.set("sp", 50) // error -10: P -5, one step -0.5
+		r.scan()
+		r.expect(6, "cvOut", -5+50-0.5)
+	})
+	t.Run("CV_MAN outside the default 0..100 and swapped limits", func(t *testing.T) {
+		for _, c := range []struct{ min, max, man, want float64 }{
+			{0, 0, 150, 100}, {0, 0, -50, 0}, {60, 30, 75, 60}, {60, 30, 0, 30},
+		} {
+			r := start(t)
+			r.set("cvMin", c.min)
+			r.set("cvMax", c.max)
+			r.set("cvMan", c.man)
+			r.scan()
+			r.expect(1, "cvOut", c.want)
+			r.expect(1, "iTermOut", c.want-10)
+		}
+	})
+	t.Run("RESET and KI = 0 with CV_MAN outside the range", func(t *testing.T) {
+		for _, man := range []float64{75, 0} {
+			for _, reset := range []bool{true, false} {
+				r := start(t)
+				r.set("sp", 140) // error 80: P 40, inside 30..60
+				r.set("cvMan", man)
+				r.setB("reset", reset)
+				if !reset {
+					r.set("ki", 0)
+				}
+				r.scan()
+				r.expect(1, "cvOut", 40)
+				if r.getB("satHiOut") || r.getB("satLoOut") {
+					t.Fatalf("CV_MAN %g reset %v: SAT with CV off the rail", man, reset)
+				}
+			}
+		}
+	})
+	t.Run("KI = 0 has no integral to preload", func(t *testing.T) {
+		r := start(t)
+		r.set("ki", 0)
+		r.set("cvMin", 0)
+		r.set("cvMan", 35)
+		r.scan()
+		r.expect(1, "cvOut", 10)
+	})
+	t.Run("RESET on the first call starts at P", func(t *testing.T) {
+		r := start(t)
+		r.set("cvMin", 0)
+		r.set("cvMan", 35)
+		r.setB("reset", true)
+		r.scan()
+		r.expect(1, "cvOut", 10)
+	})
+}
+
+// FN-128: a step that would cross a rail stops exactly on it, from a CV
+// short of it, and the SAT output says so; dropping the step would leave CV
+// short of the rail for as long as the error lasts (#1709).
+func TestPIDAntiWindupStepLandsOnRail(t *testing.T) {
+	for _, c := range []struct {
+		name                   string
+		direct                 bool
+		ki, sp, cvMan          float64
+		want                   []float64 // CV, scan by scan
+		sat                    int       // the first scan at the rail
+		wantI                  float64   // I_TERM on the rail
+		reversed, wantReversed float64   // SP then, and CV on that scan
+	}{
+		// KP 2, error ±60: P ±120, a step ±60. The first scan preloads
+		// I = CV_MAN - P; from 0 the second step would reach 120.
+		{name: "ceiling", ki: 0.5, sp: 60, cvMan: 0, want: []float64{0, 60, 100, 100, 100}, sat: 3, wantI: 100 - 120, reversed: -10, wantReversed: 0},
+		{name: "floor", ki: 0.5, sp: -60, cvMan: 100, want: []float64{100, 40, 0, 0, 0}, sat: 3, wantI: 120, reversed: 10, wantReversed: 100},
+		{name: "ceiling, direct acting", direct: true, ki: 0.5, sp: -60, cvMan: 0, want: []float64{0, 60, 100, 100, 100}, sat: 3, wantI: 100 - 120, reversed: 10, wantReversed: 0},
+		// One step wider than the whole range.
+		{name: "ceiling in one step", ki: 5, sp: 60, cvMan: 0, want: []float64{0, 100, 100}, sat: 2, wantI: 100 - 120, reversed: -1, wantReversed: 0},
+		{name: "floor in one step", ki: 5, sp: -60, cvMan: 100, want: []float64{100, 0, 0}, sat: 2, wantI: 120, reversed: 1, wantReversed: 100},
+		// Control: a step that ends short of the rail is taken whole.
+		{name: "no rail in reach", ki: 0.05, sp: 60, cvMan: 0, want: []float64{0, 6, 12, 18}, sat: 99, wantI: 18 - 120, reversed: 60, wantReversed: 24},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newPIDRig(t)
+			r.setB("direct", c.direct)
+			r.set("kp", 2)
+			r.set("ki", c.ki)
+			r.set("cvMin", 0)
+			r.set("cvMax", 100)
+			r.set("sp", c.sp)
+			r.set("cvMan", c.cvMan)
+			low := c.cvMan == 100
+			for i, w := range c.want {
+				r.scan()
+				r.expect(i+1, "cvOut", w)
+				at := i+1 >= c.sat
+				if hi, lo := r.getB("satHiOut"), r.getB("satLoOut"); hi != (at && !low) || lo != (at && low) {
+					t.Fatalf("scan %d: SAT_HI=%v SAT_LO=%v at CV %g", i+1, hi, lo, w)
+				}
+			}
+			r.expect(len(c.want), "iTermOut", c.wantI)
+			r.set("sp", c.reversed)
+			r.scan()
+			r.expect(len(c.want)+1, "cvOut", c.wantReversed)
+		})
+	}
+
+	// With the derivative on, the integral still lands P+I+D on the rail:
+	// PV ramps by 1 a scan against the error, so D is not 0.
+	for _, sign := range []float64{1, -1} {
+		r := newPIDRig(t)
+		r.set("kp", 2)
+		r.set("ki", 0.5)
+		r.set("kd", 10)
+		r.set("cvMin", 0)
+		r.set("cvMax", 100)
+		r.set("cvMan", 50-sign*50) // the far rail
+		r.set("sp", sign*60)
+		for i := 1; i <= 6; i++ {
+			r.set("pv", sign*float64(i-1))
+			r.scan()
+		}
+		if d := r.get("dTermOut"); d*sign >= 0 {
+			t.Fatalf("premise: D_TERM = %g works against the error", d)
+		}
+		rail := 50 + sign*50
+		r.expect(6, "cvOut", rail)
+		if sum := r.get("pTermOut") + r.get("iTermOut") + r.get("dTermOut"); math.Abs(sum-rail) > 1e-9 {
+			t.Fatalf("P+I+D = %.9f on the rail, want exactly %g", sum, rail)
+		}
+	}
+
+	// P alone past the rail: the integral stays as it was, neither wound up
+	// nor unwound, so CV comes back to where it was with the error.
+	for _, sign := range []float64{1, -1} {
+		r := newPIDRig(t)
+		r.set("kp", 2)
+		r.set("ki", 0.5)
+		r.set("cvMin", 0)
+		r.set("cvMax", 100)
+		r.set("cvMan", 50)
+		r.scan() // error 0: I_TERM 50
+		r.set("sp", sign*200)
+		for i := 2; i <= 5; i++ {
+			r.scan()
+			r.expect(i, "cvOut", 50+sign*50)
+			r.expect(i, "iTermOut", 50)
+		}
+		r.set("sp", 0)
+		r.scan()
+		r.expect(6, "cvOut", 50)
+	}
+
+	// RESET zeroes the integral on a scan whose step would cross the rail:
+	// CV is P alone, not held at the rail.
+	r := newPIDRig(t)
+	r.set("kp", 1)
+	r.set("ki", 2)
+	r.set("cvMin", 0)
+	r.set("cvMax", 100)
+	r.set("sp", 60)
+	r.scan()
+	r.setB("reset", true)
+	r.scan()
+	r.expect(2, "cvOut", 60)
+	if r.getB("satHiOut") {
+		t.Fatal("SAT_HI on a RESET scan with CV off the rail")
+	}
+}
+
+// FN-127: a CV_MAN past a limit in MANUAL winds nothing up. CV is on that
+// limit in MANUAL, and after the switch to AUTO it leaves the limit on the
+// first step that calls for it (#1709).
+func TestPIDManualPastLimitLeavesNoWindup(t *testing.T) {
+	for _, direct := range []bool{false, true} {
+		for _, c := range []struct {
+			name         string
+			cvMan        float64
+			err          float64 // the error that takes CV off the limit
+			rail, wantCV float64
+		}{
+			{"above CV_MAX", 75, -10, 60, 59},
+			{"below CV_MIN", 0, 10, 30, 31},
+		} {
+			t.Run(fmt.Sprintf("%s, direct %v", c.name, direct), func(t *testing.T) {
+				r := newPIDRig(t)
+				r.setB("direct", direct)
+				r.set("kp", 0.5)
+				r.set("ki", 0.2) // one step: 0.5 x 0.2 x 10 = 1
+				r.set("cvMin", 30)
+				r.set("cvMax", 60)
+				r.set("cvMan", c.cvMan)
+				sp := 50 + c.err
+				if direct {
+					sp = 50 - c.err
+				}
+				r.set("sp", sp)
+				r.set("pv", 50)
+				r.setB("auto", false)
+				for i := 1; i <= 3; i++ {
+					r.scan()
+					r.expect(i, "cvOut", c.rail)
+					if hi, lo := r.getB("satHiOut"), r.getB("satLoOut"); hi != (c.err < 0) || lo != (c.err > 0) {
+						t.Fatalf("scan %d: SAT_HI=%v SAT_LO=%v", i, hi, lo)
+					}
+				}
+				r.setB("auto", true)
+				r.scan() // the switch itself does not integrate
+				r.expect(4, "cvOut", c.rail)
+				r.scan()
+				r.expect(5, "cvOut", c.wantCV)
+				r.expect(5, "iTermOut", c.wantCV-0.5*c.err)
+			})
+		}
+	}
+}
+
+// A hot takeover copies the block's whole state, the flag that marks the
+// first call included: a loop running in AUTO goes on from its own integral
+// on the new leader and does not start over at CV_MAN.
+func TestPIDHotTakeoverIsNotAFirstCall(t *testing.T) {
+	r := newPIDRig(t)
+	r.set("kp", 0.5)
+	r.set("ki", 0.2)
+	r.set("sp", 10) // error 10: one step adds 1
+	r.set("cvMan", 40)
+	for i := 1; i <= 6; i++ {
+		r.scan()
+	}
+	r.expect(6, "cvOut", 45)
+	leaves := ir.FlattenInto(nil, r.frame)
+	r.frame = ir.NewFrame(r.prog)
+	if err := ir.ApplyLeaves(r.frame, leaves); err != nil {
+		t.Fatal(err)
+	}
+	ir.RebaseFrame(r.frame, 5000)
+	r.scan()
+	r.expect(7, "cvOut", 46)
 }
