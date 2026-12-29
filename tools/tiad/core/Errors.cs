@@ -34,6 +34,10 @@ namespace Tiad
         // DeviceUnverified refuses an online call to a pinned CPU whose
         // identity tiad cannot read, so the pin cannot be checked.
         public const string DeviceUnverified = "device_unverified";
+        // CertificateNotCompared refuses an operation whose pinned
+        // certificate was compared with nothing (PinGate, #2218). A
+        // download refused with it loaded nothing.
+        public const string CertificateNotCompared = "certificate_not_compared";
         // CpuMismatch refuses an apply whose spec does not fit the
         // project's CPU (name, order, firmware) or whose kept devices
         // collide with the spec. Its data holds the project's cpu.

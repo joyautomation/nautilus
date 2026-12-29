@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/joyautomation/nautilus/siemens/tiad"
+	"github.com/joyautomation/nautilus/siemens/tiad/tiadtest"
 )
 
 // show runs naut siemens show with args, through the real flag parser.
@@ -189,11 +190,20 @@ func TestSiemensShowOnlineTrustsThePinnedCertificate(t *testing.T) {
 			t.Fatalf("%v: %v:\n%s", tc.args, err, out.String())
 		}
 	}
-	out, code := r.show("--online", "--trust-certificate", strings.ToUpper(pin[:2])+":"+pin[2:], "naut_main")
-	if code != 0 || !strings.Contains(out, "TIA Portal is online to the CPU at "+deployCPU) {
+	// The project holds another certificate and TIA asks nothing (#2218):
+	// refused, offline again, and the session show opened is closed.
+	other := strings.Repeat("aa55", 16)
+	r.fake.SetCertificate(tiadtest.CertificateScript{Project: other})
+	out, code := r.show("--online", "--trust-certificate", pin, "naut_main")
+	if code != 1 || !strings.Contains(out, "compared with nothing") || !strings.Contains(out, "or without --trust-certificate") || len(r.sessions()) != 0 {
+		t.Fatalf("a pin compared with nothing: exit %d, %d sessions:\n%s", code, len(r.sessions()), out)
+	}
+	r.fake.SetCertificate(tiadtest.CertificateScript{Presented: pin})
+	out, code = r.show("--online", "--trust-certificate", strings.ToUpper(pin[:2])+":"+pin[2:], "naut_main")
+	if code != 0 || !strings.Contains(out, "TIA Portal is online to the CPU at "+deployCPU) || !strings.Contains(out, "CPU certificate: compared, the CPU showed exactly the pinned "+pin) {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
-	if got := r.fake.OnlinePins(); !slices.Equal(got, []string{pin}) {
-		t.Fatalf("pins sent %v, want [%s]", got, pin)
+	if got := r.fake.OnlinePins(); !slices.Equal(got, []string{pin, pin}) {
+		t.Fatalf("pins sent %v, want [%s] twice", got, pin)
 	}
 }

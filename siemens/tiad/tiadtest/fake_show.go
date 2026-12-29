@@ -91,8 +91,7 @@ func (f *Fake) OnlineEvents() []string {
 }
 
 // OnlinePins is the trustCertificate of every go-online call that went
-// online, normalized ("" for none), in order: the fake models no
-// certificate, so it keeps what it was sent.
+// online, normalized ("" for none), in order.
 func (f *Fake) OnlinePins() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -100,7 +99,7 @@ func (f *Fake) OnlinePins() []string {
 }
 
 // goOnline is POST /v1/sessions/{id}/online: the agent's Online. The fake
-// does not model credentials or certificates going online.
+// does not model credentials going online.
 func (f *Fake) goOnline(r *http.Request) (any, *failure) {
 	if !f.UI {
 		return nil, fail(http.StatusBadRequest, tiad.KindBadRequest, "%s", OnlineNeedsUI)
@@ -116,8 +115,7 @@ func (f *Fake) goOnline(r *http.Request) (any, *failure) {
 	if fl := checkDeviceAttestation(req.DeviceAttestation); fl != nil {
 		return nil, fl
 	}
-	// The pin's form, as tiad checks it (#2177); this fake's CPU presents
-	// no certificate, so a well-formed pin is not compared.
+	// The pin's form, as tiad checks it (#2177).
 	pin, err := tiad.NormalizeCertificatePin(req.TrustCertificate)
 	if err != nil {
 		return nil, fail(http.StatusBadRequest, tiad.KindBadRequest, "online: trustCertificate %v", err)
@@ -144,9 +142,16 @@ func (f *Fake) goOnline(r *http.Request) (any, *failure) {
 	if _, fl := f.checkDevicePin(addr, "online", req.DeviceAttestation); fl != nil {
 		return nil, fl
 	}
+	if why := f.pinRefusal(addr, pin); why != "" {
+		return nil, fail(http.StatusBadRequest, tiad.KindBadRequest, "online: %s", why)
+	}
 	switch s.heldOnline {
 	case addr:
-		return tiad.OnlineResult{Online: true, Address: addr, State: "Online"}, nil
+		how, unheld := f.heldPin(addr, pin)
+		if unheld != "" {
+			return nil, notCompared("online: " + unheld + "; the project is still online, as it was before this call")
+		}
+		return tiad.OnlineResult{Online: true, Address: addr, State: "Online", CertificateCheck: how}, nil
 	case "":
 	default:
 		return nil, fail(http.StatusConflict, tiad.KindBusy, "the session is held online to %s, not %s: take it offline first", s.heldOnline, addr)
@@ -154,8 +159,18 @@ func (f *Fake) goOnline(r *http.Request) (any, *failure) {
 	if f.blindTrust != nil {
 		return nil, fail(http.StatusBadRequest, tiad.KindBadRequest, "%s; nothing went online", loginBlocked(f.blindTrust))
 	}
+	how, asked, unheld := f.askCertificate(addr, pin)
+	if asked != "" {
+		return nil, fail(http.StatusInternalServerError, tiad.KindOperationFailed, "TIA: %s", asked)
+	}
 	s.heldOnline = addr
 	f.online = append(f.online, "online "+addr)
 	f.onlinePins = append(f.onlinePins, pin)
-	return tiad.OnlineResult{Online: true, Address: addr, State: "Online"}, nil
+	if unheld != "" {
+		if _, fl := f.releaseOnline(s); fl != nil {
+			return nil, notCompared("online: " + unheld + "; taking the project offline again failed (" + f.ReleaseOnlineFails + "), so it is STILL ONLINE: take it offline or close the session")
+		}
+		return nil, notCompared("online: " + unheld + "; the project was taken offline again")
+	}
+	return tiad.OnlineResult{Online: true, Address: addr, State: "Online", CertificateCheck: how}, nil
 }

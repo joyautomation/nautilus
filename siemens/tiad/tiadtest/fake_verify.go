@@ -181,12 +181,24 @@ func (f *Fake) verifyDeploy(r *http.Request) (any, *failure) {
 	if _, fl := f.checkDevicePin(address, "verify", req.DeviceAttestation); fl != nil {
 		return nil, fl
 	}
+	pin := certificatePin(req.TrustCertificate)
+	if why := f.pinRefusal(address, pin); why != "" {
+		return nil, fail(http.StatusBadRequest, tiad.KindBadRequest, "verify: %s", why)
+	}
+	how, asked, unheld := f.askCertificate(address, pin)
+	if asked != "" {
+		return nil, fail(http.StatusInternalServerError, tiad.KindOperationFailed, "TIA: %s", asked)
+	}
 	password := onlinePassword(req.Secrets)
 	why, loggedOn := f.login(address, password, f.blindTrust)
 	if why != "" {
 		f.forgetFailedCompare(address)
 		return nil, fail(http.StatusInternalServerError, tiad.KindOperationFailed, "TIA: %s", why)
 	}
+	if unheld != "" {
+		return nil, notCompared("verify: " + unheld)
+	}
+	res.CertificateCheck = how
 	equal := f.loadedArchive[address] == sha
 	f.noteCompare(address, password, loggedOn, equal)
 	res.BlindTrust = f.blindTrust

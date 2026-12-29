@@ -162,6 +162,28 @@ branch head on the lead's OK of that exact sha, close the PR unmerged, keep
 the branch. v0.23.1 left the vote protocol's wire version at 9, so a pair
 of v0.23.0 and v0.23.1 controllers upgrades one at a time.
 
+#2218: the first release where tiad refuses a pinned CPU certificate it
+compared with nothing. The release notes' "Upgrading" section says:
+
+- **`naut siemens deploy` and `naut siemens show --online` refuse a
+  `--trust-certificate` that was compared with nothing** (#2218). Before,
+  when TIA Portal asked no certificate question, any value went through and
+  the output listed it as trusted. Now the agent compares it with the
+  certificate the TIA project holds for the CPU. A script that always
+  passes the CPU's own certificate keeps working. One that passes an old
+  value is refused at TIA's first check, before the load, with the
+  project's certificate in the message: check that it is the CPU's and pass
+  it, or leave the flag out. (If TIA asks no check at all, the load runs
+  and the deploy ends as outcome unknown.) A hardware load can give the CPU
+  a new certificate. If the agent trusted the old one since it started,
+  restart the agent before pinning the new one; the message says so.
+- **Reinstall tiad with this release's `naut`.** `naut` refuses to send
+  `--trust-certificate` to an older agent, which would not check it. An
+  older `naut` with a new tiad reports such a refusal as an unknown
+  outcome.
+
+Remove this paragraph after that release.
+
 ## Guard rails
 
 The extension's channel logic lives in two scripts that every workflow

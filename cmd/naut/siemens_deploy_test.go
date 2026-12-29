@@ -638,6 +638,8 @@ func TestSiemensDeployPinsTheCertificateForItsVerify(t *testing.T) {
 		t.Fatalf("the first deploy: exit %d:\n%s", code, out)
 	}
 	const pin = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
+	// TIA asks nothing: the project holds the CPU's certificate.
+	r.fake.SetCertificate(tiadtest.CertificateScript{Project: pin})
 	base, downloads := len(r.fake.Verifies()), len(r.downloads())
 	// A pin that is not a SHA-256 is refused before anything runs (#2177
 	// review B1).
@@ -656,8 +658,8 @@ func TestSiemensDeployPinsTheCertificateForItsVerify(t *testing.T) {
 	for i := 0; i < len(pin); i += 2 {
 		colons = append(colons, strings.ToUpper(pin[i:i+2]))
 	}
-	if out, code := r.run("", false, "--download", "--yes", "--allow-stop", "--reset-data", "--trust-certificate", strings.Join(colons, ":")); code != 0 {
-		t.Fatalf("the pinned deploy: exit %d:\n%s", code, out)
+	if out, code := r.run("", false, "--download", "--yes", "--allow-stop", "--reset-data", "--trust-certificate", strings.Join(colons, ":")); code != 0 || strings.Count(out, "which is exactly the pinned "+pin) != 2 {
+		t.Fatalf("the pinned deploy: exit %d, want the verify's and the download's certificate line:\n%s", code, out)
 	}
 	if out, code := r.run("", false, "--download", "--yes", "--allow-stop", "--reset-data"); code != 0 {
 		t.Fatalf("the third deploy: exit %d:\n%s", code, out)
@@ -668,6 +670,72 @@ func TestSiemensDeployPinsTheCertificateForItsVerify(t *testing.T) {
 	}
 	if d := r.downloads(); len(d) != 3 || d[1].Request.Decisions.TrustCertificate != pin {
 		t.Fatalf("downloads: %+v", d)
+	}
+}
+
+// TestSiemensDeployRefusesAPinComparedWithNothing (#2218): the bench's
+// stale --trust-certificate. The verify refuses it before anything is
+// imported or loaded, and so does the download when no verify runs first;
+// naut says what to do, and does it: the CPU's own pin, or none, deploys.
+func TestSiemensDeployRefusesAPinComparedWithNothing(t *testing.T) {
+	const (
+		cpu   = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
+		stale = "aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55"
+	)
+	r := newDeployRig(t)
+	r.fake.SetQuestions([]tiad.Question{{ID: tiad.QuestionStopCPU, Message: "stop the CPU"}})
+	r.fake.SetCertificate(tiadtest.CertificateScript{Project: cpu})
+	hw := []string{"--hardware", "--attest-hardware=as intended", "--cpu-access-control=disabled"}
+	deploy := func(args ...string) (string, int) {
+		return r.run("", false, append([]string{"--download", "--yes", "--allow-stop", "--reset-data"}, args...)...)
+	}
+	refused := func(what, out string, code int, says ...string) {
+		t.Helper()
+		for _, s := range append(says, "compared with nothing", "holds the certificate SHA-256 "+cpu, "or without --trust-certificate") {
+			if code != 1 || !strings.Contains(out, s) {
+				t.Fatalf("%s: exit %d, want 1 and %q:\n%s", what, code, s, out)
+			}
+		}
+		if strings.Contains(out, "CPU certificate: compared") || strings.Contains(out, "is exactly the pinned") {
+			t.Fatalf("%s claims the pin was compared:\n%s", what, out)
+		}
+	}
+	// No deploy record: no verify, so the download itself refuses.
+	out, code := deploy(append(hw, "--trust-certificate", stale)...)
+	refused("the first deploy", out, code, "refused; nothing was loaded")
+	if n := len(r.downloads()); n != 0 {
+		t.Fatalf("%d loads", n)
+	}
+	if out, code := deploy(hw...); code != 0 || strings.Contains(out, "CPU certificate:") {
+		t.Fatalf("without a pin: exit %d:\n%s", code, out)
+	}
+	out, code = deploy("--trust-certificate", stale)
+	refused("the second deploy", out, code, "verify of the last deploy")
+	if n := len(r.downloads()); n != 1 {
+		t.Fatalf("%d loads, want the one without a pin", n)
+	}
+	if out, code := deploy("--trust-certificate", cpu); code != 0 {
+		t.Fatalf("the CPU's own pin: exit %d:\n%s", code, out)
+	}
+}
+
+// TestSiemensPinNeedsAnAgentThatComparesIt (#2218): an agent older than
+// that takes any pin silently, so naut sends it none.
+func TestSiemensPinNeedsAnAgentThatComparesIt(t *testing.T) {
+	const pin = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
+	r := newDeployRig(t)
+	r.deployed()
+	r.fake.SetCertificate(tiadtest.CertificateScript{Project: pin})
+	r.fake.OldCertificateCheck = true
+	verifies, loads := len(r.fake.Verifies()), len(r.downloads())
+	out, code := r.run("", false, "--download", "--yes", "--trust-certificate", pin)
+	if code != 1 || !strings.Contains(out, oldCertificateMessage) || len(r.fake.Verifies()) != verifies || len(r.downloads()) != loads {
+		t.Fatalf("deploy: exit %d:\n%s", code, out)
+	}
+	r.fake.UI = true
+	out, code = r.show("--online", "--trust-certificate", pin, "naut_main")
+	if code != 1 || !strings.Contains(out, oldCertificateMessage) || len(r.fake.OnlineEvents()) != 0 {
+		t.Fatalf("show: exit %d:\n%s", code, out)
 	}
 }
 

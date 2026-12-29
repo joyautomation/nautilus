@@ -272,6 +272,10 @@ namespace Tiad
                 }
                 finally
                 {
+                    // The compare after it is done: unless nothing was
+                    // loaded, the CPU may have the project's certificate
+                    // now, not the one trusted.
+                    if (req.Hardware && run.IntentWritten && DeployStatus.Of(run.Kind) != DeployStatus.NotLoaded) pinnedTrusts.HardwareLoaded(req.Address);
                     // The outcome line, on every end once the intent line
                     // was written: a record with no outcome means the agent
                     // died during the download.
@@ -494,6 +498,10 @@ namespace Tiad
             bool relaxed = req.Decisions.ResetData != true;
             string gateMiss = "", gateBaseline = "";
             bool layoutRefused = false;
+            // The pinned certificate's gate (#2218), made just before TIA's
+            // download, and pinMiss: why it cancelled the download.
+            PinGate pinGate = null;
+            string pinMiss = null;
             // answer runs once per check TIA asks, in TIA's order. Each is
             // answered on its own, only from the request; the first one
             // not answered yes cancels the download there, and from then
@@ -503,6 +511,19 @@ namespace Tiad
                 calls++;
                 var q = q0 == null ? new Question { Id = QuestionIds.Other } : q0.Copy();
                 askedQs.Add(q);
+                // TIA is online by its first check, so its certificate
+                // question, if any, is past: a pin compared with nothing
+                // cancels here, before anything is answered or loaded. A
+                // certificate check compares the pin itself (Resolve).
+                if (!cancelled && pinMiss == null && q.Id != QuestionIds.Certificate && pinGate != null)
+                {
+                    pinMiss = pinGate.Refusal(use);
+                    if (pinMiss != null)
+                    {
+                        cancelled = true;
+                        return null;
+                    }
+                }
                 if (cancelled || req.DryRun)
                 {
                     cancelled = true;
@@ -538,6 +559,8 @@ namespace Tiad
                     cancelled = true;
                     return null;
                 }
+                // A certificate check resolved: TIA showed the pinned one.
+                if (q.Id == QuestionIds.Certificate && use != null) use.TrustedPinned(req.Decisions.TrustCertificate);
                 Answer a = DownloadRule.Answers(one, req.Decisions)[0];
                 // Recorded when given, before TIA's side writes it: a write
                 // that then fails over-reports, which is the safe side.
@@ -633,6 +656,7 @@ namespace Tiad
                         // The request's pinned certificate answers TIA's TLS
                         // question going online (#2177), as it answers the
                         // pre-download one.
+                        pinGate = PinGateFor(t, s, req.Address, req.Decisions.TrustCertificate);
                         use = new LoginUse(LoginFor(t, req.Secrets.FullAccessPassword, ranWith, req.Address, "download"), "download", req.Address, req.Decisions.TrustCertificate);
                         // The evidence as it stands now, in this instance,
                         // before anything of this download reaches TIA.
@@ -740,7 +764,19 @@ namespace Tiad
                 outcome = Kinds.OutcomeUnknown;
                 throw Unknown("TIA's side neither asked a check nor loaded", acting);
             }
+            if (pinMiss != null)
+            {
+                if (acting.Count > 0)
+                {
+                    outcome = Kinds.OutcomeUnknown;
+                    throw Unknown(pinMiss, acting);
+                }
+                throw PinGate.Refused(pinMiss + "; nothing was loaded");
+            }
+            string pinCheck = pinGate == null ? "" : pinGate.How(use);
+            AuditCheck("download", req.Address, pinCheck);
             var o = new Obj();
+            if (pinCheck != "") o["certificateCheck"] = pinCheck;
             if (req.DryRun)
             {
                 outcome = "dry-run";
@@ -805,9 +841,11 @@ namespace Tiad
             var diffs = new List<Difference>();
             bool equal = false;
             OnlineCompare cmp;
+            // Not used: the reply says what this download held the pin against.
+            string comparePin;
             try
             {
-                cmp = OnSession(s, delegate(ITia t) { return CompareOnline(t, s, req.Address, req.Secrets.FullAccessPassword, blindTrust, "download compare", req.Decisions.TrustCertificate, diffs, out equal); });
+                cmp = OnSession(s, delegate(ITia t) { return CompareOnline(t, s, req.Address, req.Secrets.FullAccessPassword, blindTrust, "download compare", req.Decisions.TrustCertificate, diffs, out equal, out comparePin); });
             }
             catch (TiadException e)
             {
@@ -951,11 +989,12 @@ namespace Tiad
                 {
                     BlindTrust bt = blindTrust;
                     rode = bt;
+                    string noPin;
                     if (bt != null)
                     {
                         Log.Line("audit compare session={0} project={1} address={2} blindTrust={3}", s.Id, Json.Quote(s.Project), Json.Quote(address), BlindTrust.Audit(bt));
                     }
-                    OnlineCompare oc = CompareOnline(t, s, address, password, bt, "compare", "", diffs, out equal);
+                    OnlineCompare oc = CompareOnline(t, s, address, password, bt, "compare", "", diffs, out equal, out noPin);
                     if (wantBaseline && baselineWhy == null)
                     {
                         if (!equal) baselineWhy = "the compare found the project not equal to the CPU";

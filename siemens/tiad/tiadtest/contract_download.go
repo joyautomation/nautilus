@@ -74,8 +74,10 @@ var ResolveCases = []struct {
 	{"reinit naming nothing, with the consent and the stop", []tiad.Question{{ID: tiad.QuestionReinitialize}}, tiad.Decisions{ResetData: tiad.Yes(), StopCPU: tiad.Yes()}, false, false, "", ""},
 	// Its yes is StopPlcAndReinitialize: never without the stop's consent.
 	{"reinit with the consent, no stop", []tiad.Question{qReinit}, tiad.Decisions{ResetData: tiad.Yes(), StopCPU: tiad.No()}, false, false, "reinitialize", ""},
-	{"cert matches, any case", []tiad.Question{qCert}, tiad.Decisions{ResetData: tiad.Yes(), TrustCertificate: "ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34"}, false, false, "", ""},
+	// Before any case that trusts a certificate: the TIA instance keeps
+	// that trust, and refuses another pin outright from then on.
 	{"cert differs", []tiad.Question{qCert}, tiad.Decisions{ResetData: tiad.Yes(), TrustCertificate: "FFEE0011FFEE0011FFEE0011FFEE0011FFEE0011FFEE0011FFEE0011FFEE0011"}, false, false, "", "certificate"},
+	{"cert matches, any case", []tiad.Question{qCert}, tiad.Decisions{ResetData: tiad.Yes(), TrustCertificate: "ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34"}, false, false, "", ""},
 	{"cert unanswered", []tiad.Question{qCert}, tiad.Decisions{ResetData: tiad.Yes()}, false, false, "certificate", ""},
 	{"password from secret", []tiad.Question{{ID: tiad.QuestionPassword}}, tiad.Decisions{ResetData: tiad.Yes()}, true, false, "", ""},
 	{"password missing", []tiad.Question{{ID: tiad.QuestionPassword}}, tiad.Decisions{ResetData: tiad.Yes()}, false, false, "password", ""},
@@ -93,7 +95,9 @@ var ResolveCases = []struct {
 	// Start-after answered no changes nothing, so a refusal after it is
 	// still clean.
 	{"start-after no first, then a refusal", []tiad.Question{{ID: tiad.QuestionStartAfter}, {ID: tiad.QuestionOverwrite}}, tiad.Decisions{ResetData: tiad.Yes(), StartAfter: tiad.No()}, false, false, "overwrite", ""},
-	{"all answered", []tiad.Question{qStop, qReinit, {ID: tiad.QuestionOverwrite}, {ID: tiad.QuestionStartAfter}, qCert, {ID: tiad.QuestionPassword}},
+	// The certificate first: a pin compared with nothing by then cancels
+	// (#2218, contractPinCompared).
+	{"all answered", []tiad.Question{qCert, qStop, qReinit, {ID: tiad.QuestionOverwrite}, {ID: tiad.QuestionStartAfter}, {ID: tiad.QuestionPassword}},
 		tiad.Decisions{StopCPU: tiad.Yes(), ResetData: tiad.Yes(), Overwrite: tiad.Yes(), StartAfter: tiad.Yes(), TrustCertificate: "AB12CD34AB12CD34AB12CD34AB12CD34AB12CD34AB12CD34AB12CD34AB12CD34"}, true, false, "", ""},
 }
 

@@ -196,6 +196,7 @@ namespace Tiad
             {
                 case Kinds.DecisionRequired:
                 case Kinds.Declined:
+                case Kinds.CertificateNotCompared:
                 case Kinds.OperationFailed:
                     return NotLoaded;
             }

@@ -62,6 +62,12 @@ const (
 	// KindNotCompiled refuses a download of a project changed since its
 	// last full compile; nothing reached TIA.
 	KindNotCompiled = "not_compiled"
+	// KindCertificateNotCompared refuses an operation whose pinned CPU
+	// certificate (trustCertificate) was compared with nothing: TIA asked
+	// no certificate question, no earlier operation compared it, and it is
+	// not the TIA project's own (#2218). A download refused with it loaded
+	// nothing.
+	KindCertificateNotCompared = "certificate_not_compared"
 	// KindOutcomeUnknown: a download may have loaded the CPU, or not
 	// (TIA failed once the download was decided, or TIA's side broke the
 	// contract). The session stays open; compare on it before anything
@@ -350,7 +356,25 @@ type Health struct {
 	// (TIAD_UI=1): it can then show a block in TIA's editor
 	// (Session.Show), and it refuses every download.
 	UI bool `json:"ui"`
+	// CertificateCheck is whether the agent refuses a pinned certificate
+	// it compared with nothing and says in its replies what it compared it
+	// with (#2218). An older agent takes such a pin silently.
+	CertificateCheck bool `json:"certificateCheck"`
 }
+
+// What a pinned CPU certificate (trustCertificate) was compared with: the
+// CertificateCheck of a reply, "" when the request pinned none (#2218).
+const (
+	// CertificateCompared: TIA showed exactly it in this operation.
+	CertificateCompared = "compared"
+	// CertificateComparedEarlier: TIA showed exactly it to an earlier
+	// operation in the agent's TIA instance, with no hardware load since,
+	// and asked nothing now.
+	CertificateComparedEarlier = "compared-earlier"
+	// CertificateComparedProject: TIA asked nothing, as the TIA project
+	// holds the CPU's certificate, and the project's is exactly the pin.
+	CertificateComparedProject = "compared-project"
+)
 
 func (c *Client) Health(ctx context.Context) (Health, error) {
 	var h Health
@@ -1291,6 +1315,9 @@ type OnlineResult struct {
 	// held online to, "" when it was not.
 	Address string `json:"address"`
 	State   string `json:"state,omitempty"`
+	// CertificateCheck is what the request's TrustCertificate was compared
+	// with (CertificateCompared, ...), "" when it pinned none.
+	CertificateCheck string `json:"certificateCheck,omitempty"`
 }
 
 // Online holds the session's project online to its CPU in TIA Portal's

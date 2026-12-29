@@ -166,6 +166,10 @@ namespace Tiad
             o["sessions"] = sessions.Count;
             o["targets"] = cfg.Targets.ToArray();
             o["ui"] = cfg.Ui;
+            // This agent refuses a pinned certificate it compared with
+            // nothing, and its replies say what it was compared with
+            // (certificateCheck, #2218).
+            o["certificateCheck"] = true;
             return o;
         }
 

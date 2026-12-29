@@ -195,6 +195,10 @@ func siemensShow(ctx context.Context, o siemensShowOptions) int {
 		fail("the agent runs TIA Portal without its window, so there is no editor to show %s in: reinstall it with install-tiad.ps1 -Ui (TIAD_UI=1). Such an agent refuses every download; reinstall without -Ui to deploy again. Nothing was opened", o.block)
 		return 1
 	}
+	if o.trustCertificate != "" && !h.CertificateCheck {
+		fail("%s; nothing was opened", oldCertificateMessage)
+		return 1
+	}
 
 	opened := false
 	if open == nil {
@@ -227,6 +231,9 @@ func siemensShow(ctx context.Context, o siemensShowOptions) int {
 		on, err := open.Online(ctx, tiad.OnlineRequest{Online: true, Secrets: sec, DeviceAttestation: o.attest, TrustCertificate: o.trustCertificate})
 		if err != nil {
 			fail("going online: %s", tiadMessage(err))
+			if h := certificateHint(err); h != "" {
+				fail("  %s", h)
+			}
 			if opened {
 				if cerr := open.Close(context.Background()); cerr != nil {
 					fail("closing session %s: %v (close it: DELETE /v1/sessions/%s)", open.ID, cerr, open.ID)
@@ -235,6 +242,9 @@ func siemensShow(ctx context.Context, o siemensShowOptions) int {
 			return 1
 		}
 		say("TIA Portal is online to the CPU at %s (%s): its project tree shows TIA's own online/offline compare", on.Address, on.State)
+		if o.trustCertificate != "" {
+			say("  %s", certificateLine(on.CertificateCheck, o.trustCertificate))
+		}
 	}
 	r, err := open.Show(ctx, o.block)
 	if err != nil {

@@ -52,6 +52,9 @@ type Fake struct {
 	// side with this message: the project stays held online, and a close
 	// fails, leaving the session (the agent's broken close).
 	ReleaseOnlineFails string
+	// OldCertificateCheck makes health say what an agent older than #2218
+	// says: nothing of a pinned certificate's check.
+	OldCertificateCheck bool
 	// VerifyCloseError makes a verify fail to close its session: the
 	// session is kept and the reply's closeError says so (the verdict
 	// stands), as the agent's does when TIA is busy closing it.
@@ -181,11 +184,13 @@ type Fake struct {
 	next      int
 	downloads []Download
 	// verifies are the verify requests, secrets left out, in order.
-	verifies   []tiad.VerifyRequest
-	shown      []string
-	online     []string          // "online <address>" / "offline <address>", in order
-	onlinePins []string          // each go-online's trustCertificate, normalized (OnlinePins)
-	loaded     map[string]string // CPU address → session that last downloaded
+	verifies    []tiad.VerifyRequest
+	shown       []string
+	online      []string // "online <address>" / "offline <address>", in order
+	certificate CertificateScript
+	certTrusts  map[string]certTrust
+	onlinePins  []string          // each go-online's trustCertificate, normalized (OnlinePins)
+	loaded      map[string]string // CPU address → session that last downloaded
 	// saved is what a saved project holds besides its file: its CPU, the
 	// devices besides it and its protection, restored when it is opened.
 	saved  map[string]savedProject
@@ -894,7 +899,7 @@ func cleanPath(p string) (string, *failure) {
 // --- handlers -----------------------------------------------------------------
 
 func (f *Fake) health(*http.Request) (any, *failure) {
-	return tiad.Health{Version: "fake", TIA: "V21", Openness: "V21", Sessions: len(f.sessions), Targets: f.Targets, UI: f.UI}, nil
+	return tiad.Health{Version: "fake", TIA: "V21", Openness: "V21", Sessions: len(f.sessions), Targets: f.Targets, UI: f.UI, CertificateCheck: !f.OldCertificateCheck}, nil
 }
 
 func (f *Fake) probe(*http.Request) (any, *failure) {
@@ -1256,6 +1261,7 @@ func (f *Fake) retireIfTrusted() {
 	}
 	f.tlsTrusted = false
 	f.blindTrust = nil
+	clear(f.certTrusts)
 	// A new instance keeps no logon, and the agent's evidence goes.
 	clear(f.keptLogons)
 	clear(f.instanceLogons)
@@ -1875,6 +1881,9 @@ func (f *Fake) download(r *http.Request) (any, *failure) {
 		return nil, fail(http.StatusConflict, tiad.KindBusy, "CPU %s belongs to session %s: one CPU, one project; close that session first", req.Address, holder)
 	}
 	f.claims[req.Address] = s.id
+	if why := f.pinRefusal(req.Address, certificatePin(req.Decisions.TrustCertificate)); why != "" {
+		return nil, fail(http.StatusBadRequest, tiad.KindBadRequest, "%s", why)
+	}
 	// The data layout gate (#1341): before the record, so a refusal
 	// records nothing.
 	layout, layoutNow := f.readLayout(s, req.Address, req.Hardware)
@@ -1906,6 +1915,13 @@ func (f *Fake) download(r *http.Request) (any, *failure) {
 	res, fl := f.downloadTIA(s, req, attested, accessControlKept, reset, everyBlock, layout.Baseline, &acting, &given)
 	if run == nil {
 		return res, fl
+	}
+	// Unless nothing was loaded, a hardware load may have given the CPU the
+	// project's certificate.
+	mayLoad := fl == nil || tiad.DeployStatusOf(fl.kind) != tiad.DeployNotLoaded
+	if had, ok := f.certTrusts[req.Address]; ok && req.Hardware && mayLoad {
+		had.stale = true
+		f.certTrusts[req.Address] = had
 	}
 	return f.recordOutcome(run, s, req, res, fl, acting, given)
 }
@@ -1953,7 +1969,7 @@ func (f *Fake) downloadTIA(s *session, req tiad.DownloadRequest, attested *tiad.
 	loadedNow := false
 	defer func() {
 		*actingOut, *givenOut = acting, given
-		clean := len(acting) == 0 && (fl == nil || fl.kind == tiad.KindDecisionRequired || fl.kind == tiad.KindDeclined)
+		clean := len(acting) == 0 && (fl == nil || fl.kind == tiad.KindDecisionRequired || fl.kind == tiad.KindDeclined || fl.kind == tiad.KindCertificateNotCompared)
 		if !loadedNow && !clean {
 			delete(f.instanceLogons, req.Address)
 		}
@@ -1963,6 +1979,11 @@ func (f *Fake) downloadTIA(s *session, req tiad.DownloadRequest, attested *tiad.
 	// for the user-management check. With credentialsAfterChecks it asks
 	// them only after the checks.
 	loggedOn := false
+	pin := certificatePin(req.Decisions.TrustCertificate)
+	pinCheck, certAsked, unheld := f.askCertificate(req.Address, pin)
+	if certAsked != "" {
+		return nil, outcomeUnknown("TIA: "+certAsked, nil)
+	}
 	if !f.credentialsAfterChecks {
 		why, lo := f.login(req.Address, pw, f.blindTrust)
 		if why != "" {
@@ -1976,6 +1997,12 @@ func (f *Fake) downloadTIA(s *session, req tiad.DownloadRequest, attested *tiad.
 			q.ID = tiad.QuestionOther
 		}
 		asked = append(asked, q)
+		// TIA is online by its first check: a pin compared with nothing
+		// cancels here, before anything is answered or loaded. TIA's own
+		// certificate check compares it (Resolve).
+		if unheld != "" && q.ID != tiad.QuestionCertificate {
+			return nil, notCompared(unheld + "; nothing was loaded")
+		}
 		if req.DryRun {
 			dq := append([]tiad.Question{}, asked...)
 			if req.Hardware {
@@ -1984,7 +2011,7 @@ func (f *Fake) downloadTIA(s *session, req tiad.DownloadRequest, attested *tiad.
 			if len(s.kept) > 0 {
 				dq = append(dq, tiad.KeptQuestion(s.kept))
 			}
-			return tiad.DownloadResult{DryRun: true, Provisional: true, QuestionsIncomplete: true, Questions: dq, KeptDevices: keptList(s.kept), BlindTrust: f.blindTrust}, nil
+			return tiad.DownloadResult{DryRun: true, Provisional: true, QuestionsIncomplete: true, Questions: dq, KeptDevices: keptList(s.kept), BlindTrust: f.blindTrust, CertificateCheck: pinCheck}, nil
 		}
 		// The RUN backstop (#1341): without the consent, a stop, a
 		// reinitialize or a load of every block is a gate miss, never
@@ -2003,6 +2030,13 @@ func (f *Fake) downloadTIA(s *session, req tiad.DownloadRequest, attested *tiad.
 		}
 		unanswered, declined := tiad.Resolve([]tiad.Question{q}, req.Decisions, haveProtection, haveConfigurationPassword, accessControlKept, now)
 		if len(unanswered) == 0 && len(declined) == 0 {
+			if q.ID == tiad.QuestionCertificate {
+				pinCheck, unheld = tiad.CertificateCompared, ""
+				if f.certTrusts == nil {
+					f.certTrusts = map[string]certTrust{}
+				}
+				f.certTrusts[req.Address] = certTrust{fingerprint: pin}
+			}
 			// Acting by what the answer writes: start-after no and
 			// user-management keep change nothing.
 			yes, choice := true, ""
@@ -2107,6 +2141,12 @@ func (f *Fake) downloadTIA(s *session, req tiad.DownloadRequest, attested *tiad.
 	if why != "" {
 		return nil, outcomeUnknown("TIA reported the download loaded, but the compare right after it failed (TIA: "+why+")", acting)
 	}
+	// The compare is a go-online of its own, and TIA asks nothing now. A pin
+	// still compared with nothing (TIA asked no check to cancel at) refuses
+	// it, and the load is in doubt.
+	if _, unheld := f.heldPin(req.Address, pin); unheld != "" {
+		return nil, outcomeUnknown("TIA reported the download loaded, but the compare right after it failed (download compare: "+unheld+")", acting)
+	}
 	f.noteCompare(req.Address, pw, cmpLoggedOn, f.CompareResult == nil || f.CompareResult.Equal)
 	if f.CompareResult != nil && !f.CompareResult.Equal {
 		var names []string
@@ -2129,7 +2169,7 @@ func (f *Fake) downloadTIA(s *session, req tiad.DownloadRequest, attested *tiad.
 		s.turnOnLoaded = true
 		delete(f.turnOnPending, s.project)
 	}
-	res := tiad.DownloadResult{Downloaded: true, Questions: asked, State: said, StateSource: source, KeptDevices: keptList(s.kept), CompareEqual: true, BlindTrust: f.blindTrust}
+	res := tiad.DownloadResult{Downloaded: true, Questions: asked, State: said, StateSource: source, KeptDevices: keptList(s.kept), CompareEqual: true, BlindTrust: f.blindTrust, CertificateCheck: pinCheck}
 	// As the agent's equal compare names them: every program block the
 	// project holds, each seen identical ("Main [OB1]").
 	for _, b := range s.projectBlocks() {
@@ -2458,6 +2498,10 @@ func (f *Fake) recordBlindTrust(call, session, address string, trusted []string)
 		return
 	}
 	clear(f.instanceLogons)
+	for a, had := range f.certTrusts {
+		had.stale = true
+		f.certTrusts[a] = had
+	}
 	if f.blindTrust != nil {
 		return
 	}

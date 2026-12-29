@@ -77,6 +77,7 @@ namespace Tiad
                 }
                 if (!Target(address)) throw new TiadException(403, Kinds.TargetRefused, address + " is not in TIAD_TARGETS");
                 CheckDevicePin(s, address, "online", att);
+                string pinCheck = "";
                 string state = OnSession(s, delegate(ITia t)
                 {
                     // A pin other than the certificate this instance already
@@ -84,11 +85,18 @@ namespace Tiad
                     // held already or not.
                     string kept = pinnedTrusts.Refusal(t, address, pin);
                     if (kept != null) throw TiadException.BadRequest("online: {0}", kept);
+                    PinGate gate = PinGateFor(t, s, address, pin);
+                    string unheld;
                     if (s.HeldOnline == address)
                     {
-                        // Already online: TIA asks nothing now, so a pin
-                        // given is not compared, and the audit says so.
+                        // Already online: TIA asks nothing now. A pin that
+                        // holds against nothing (PinGate) is refused, and
+                        // the project stays online as it was.
                         if (pin != "") Log.Line("{0}", CertificatePin.NotCompared("online", address, pin, pinnedTrusts.Recorded(t, address)));
+                        unheld = gate.Refusal(null);
+                        if (unheld != null) throw PinGate.Refused("online: " + unheld + "; the project is still online, as it was before this call");
+                        pinCheck = gate.How(null);
+                        AuditCheck("online", address, pinCheck);
                         return "Online";
                     }
                     if (s.HeldOnline != "") throw new TiadException(409, Kinds.Busy, "the session is held online to " + s.HeldOnline + ", not " + address + ": take it offline first");
@@ -106,12 +114,30 @@ namespace Tiad
                         pinnedTrusts.After(t, address, use);
                     }
                     s.HeldOnline = address;
+                    unheld = gate.Refusal(use);
+                    if (unheld != null)
+                    {
+                        // Held until the release returned, as above.
+                        try
+                        {
+                            t.ReleaseOnline(s.Handle);
+                        }
+                        catch (TiaException e)
+                        {
+                            throw PinGate.Refused("online: " + unheld + "; taking the project offline again failed (" + e.Message + "), so it is STILL ONLINE: take it offline or close the session");
+                        }
+                        s.HeldOnline = "";
+                        throw PinGate.Refused("online: " + unheld + "; the project was taken offline again");
+                    }
+                    pinCheck = gate.How(use);
+                    AuditCheck("online", address, pinCheck);
                     return st;
                 });
                 Log.Line("audit online session={0} project={1} address={2} online state={3}", s.Id, Json.Quote(s.Project), Json.Quote(address), state);
                 o["online"] = true;
                 o["address"] = address;
                 o["state"] = state;
+                if (pinCheck != "") o["certificateCheck"] = pinCheck;
                 return o;
             });
         }

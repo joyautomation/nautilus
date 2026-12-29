@@ -305,6 +305,7 @@ namespace Tiad.Fake
         bool fingerprintAsksTls, fingerprintAsksPasswordOnly;
         List<string> onlineCertificate = new List<string>(), onlineCertificateAfter = new List<string>();
         bool onlineCertificateAsksAlways;
+        string projectCertificate = "", projectCertificateFails = "";
         List<KeyValuePair<string, string>> fingerprintItems = new List<KeyValuePair<string, string>>();
         bool fingerprintNoItems;
         string cannotApply = "";
@@ -503,6 +504,19 @@ namespace Tiad.Fake
                     return new List<string>(onlineCertificate);
                 }
             }
+        }
+
+        // ProjectCertificate is the certificate the project holds for its
+        // CPU (ITia.ProjectCertificate), "" for none; ProjectCertificateFails
+        // makes reading it fail with that text (#2218).
+        public string ProjectCertificate
+        {
+            get { lock (mu) return projectCertificate; }
+        }
+
+        public string ProjectCertificateFails
+        {
+            get { lock (mu) return projectCertificateFails; }
         }
 
         // OnlineCertificateAsksAlways makes every go-online ask, even after
@@ -1024,6 +1038,7 @@ namespace Tiad.Fake
             List<string> onCert = r.Strs("onlineCertificate");
             List<string> onCertAfter = r.Strs("onlineCertificateAfter");
             bool onCertAlways = r.Bool("onlineCertificateAsksAlways");
+            string projCert = r.Str("projectCertificate"), projCertFails = r.Str("projectCertificateFails");
             bool fpAsksPw = r.Bool("fingerprintAsksPasswordOnly");
             var fpItems = new List<KeyValuePair<string, string>>();
             foreach (var x in r.Children("fingerprintItems")) fpItems.Add(new KeyValuePair<string, string>(x.Str("identifier"), x.Str("value")));
@@ -1100,6 +1115,8 @@ namespace Tiad.Fake
                 onlineCertificate = onCert;
                 onlineCertificateAfter = onCertAfter;
                 onlineCertificateAsksAlways = onCertAlways;
+                projectCertificate = projCert;
+                projectCertificateFails = projCertFails;
                 fingerprintAsksPasswordOnly = fpAsksPw;
                 fingerprintItems = fpItems;
                 fingerprintNoItems = fpNone;
@@ -2659,6 +2676,13 @@ namespace Tiad.Fake
             script.Enter("ProjectCpuAddress");
             var p = (FakeProject)project;
             return p.Cpu == null ? "" : p.CpuAddress;
+        }
+
+        public string ProjectCertificate(object project)
+        {
+            script.Enter("ProjectCertificate");
+            if (script.ProjectCertificateFails != "") throw new TiaException(script.ProjectCertificateFails);
+            return script.ProjectCertificate;
         }
 
         public ProjectCpu ReadCpu(object project)

@@ -1039,6 +1039,7 @@ func waitLog(t *testing.T, p *tiadtest.Process, want string) string {
 func TestAgentAuditsEveryDownload(t *testing.T) {
 	p, s := downloadReady(t)
 	p.SetQuestions(t, []tiad.Question{{ID: tiad.QuestionStopCPU, Message: "TIA text\nmust not be logged"}, {ID: tiad.QuestionPassword}, {ID: tiad.QuestionConfigurationPassword}})
+	p.SetCertificate(t, tiadtest.CertificateScript{Project: pinnedCert})
 	req := tiad.DownloadRequest{Address: "192.0.2.10", Software: true, Announced: true,
 		Decisions: tiad.Decisions{StopCPU: tiad.Yes(), ResetData: tiad.Yes(), StartAfter: tiad.No(), TrustCertificate: "0F:1E:2D:3C:4B:5A:69:78:87:96:A5:B4:C3:D2:E1:F0:0F:1E:2D:3C:4B:5A:69:78:87:96:A5:B4:C3:D2:E1:F0"},
 		Secrets:   &tiad.Secrets{Protection: "audit-must-not-leak", ConfigurationPassword: "Audit-must-not-leak-2", FullAccessPassword: tiadtest.BenchFullAccessPassword}}
@@ -1046,6 +1047,9 @@ func TestAgentAuditsEveryDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := waitLog(t, p, "outcome=loaded state=STOP (tia-message)")
+	if want := `audit certificate-check call=download address="192.0.2.10" check=compared-project`; !strings.Contains(log, want) {
+		t.Errorf("the log lacks %q", want)
+	}
 	line := ""
 	for _, l := range strings.Split(log, "\n") {
 		if strings.Contains(l, "audit download") && strings.Contains(l, "outcome=loaded") {
