@@ -40,6 +40,8 @@ finds the two sides agree again (then the same values set later show again). It 
 
 ### Fixed
 
+- The Function Block Diagram's network frames hold their feedback wires, which could run past the
+  right, left or bottom edge (in the editor and in exported diagrams).
 - A Logix project with a block that keeps a rung as Logix text (`@logix verbatim`, from an import
   that could not carry it) can be pushed, downloaded and compared from the editor again. It failed
   with "nautilus cannot run it, or write it for any target but Logix" though the target was Logix.

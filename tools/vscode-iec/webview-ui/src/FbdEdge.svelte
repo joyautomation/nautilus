@@ -6,6 +6,7 @@
 	import { getBezierPath, type EdgeProps } from '@xyflow/svelte';
 	import { postOp } from './vscodeApi';
 	import { diag } from './diagState.svelte';
+	import { backwardRoute } from './wireRoute';
 
 	let {
 		sourceX,
@@ -52,27 +53,7 @@
 			});
 			return p;
 		}
-		const lane = d.lane ?? 0;
-		const ox = sourceX + 14 + lane * 6;
-		const ix = endX - 14 - lane * 6;
-		// Drop the horizontal run just below whatever it would actually cross:
-		// start under the lower endpoint and push past each intersected node
-		// until the line is clear. Nodes it doesn't touch never matter, so
-		// lanes stay tight to their own logic instead of diving under the
-		// whole sheet.
-		const lo = Math.min(ix, ox);
-		const hi = Math.max(ix, ox);
-		let ly = Math.max(sourceY, targetY) + 18 + lane * 10;
-		for (let guard = 0; guard < 50; guard++) {
-			let pushed = false;
-			for (const r of diag.rects.values()) {
-				if (r.x < hi && r.x + r.w > lo && ly >= r.y - 6 && ly <= r.y + r.h + 6) {
-					ly = r.y + r.h + 10 + lane * 6;
-					pushed = true;
-				}
-			}
-			if (!pushed) break;
-		}
+		const { ox, ix, ly } = backwardRoute(sourceX, sourceY, endX, targetY, d.lane ?? 0, diag.rects.values());
 		return `M ${sourceX} ${sourceY} L ${ox} ${sourceY} L ${ox} ${ly} L ${ix} ${ly} L ${ix} ${targetY} L ${endX} ${targetY}`;
 	});
 
