@@ -172,6 +172,9 @@ type Driver struct {
 	gap      int
 	log      *slog.Logger
 	dial     func(ctx context.Context, addr string) (net.Conn, error)
+	// openLine, when set, makes every link a Modbus RTU serial line
+	// (rtu.go) instead of TCP. Tests set it; no config reaches it yet.
+	openLine func(ctx context.Context, addr string) (serialLine, error)
 
 	classRates  map[string]time.Duration
 	assignments []classAssignment

@@ -75,7 +75,7 @@ type hostLink struct {
 
 	mu      sync.Mutex
 	members map[*source]bool
-	conn    *tcpConn
+	conn    transport
 	epoch   uint64        // bumped when a connection ends
 	lost    chan struct{} // closed when the current epoch's connection ends
 	// cause is what bystanders report when the epoch ended, as their
@@ -92,6 +92,9 @@ type hostLink struct {
 	// is told of when it joins.
 	spellFail bool
 	timedOut  map[uint8]time.Time // each unit's last non-blind timeout, this epoch
+	// line is a serial line's hold after a timeout. It is the link's, not
+	// the connection's: the device's late reply still comes after a reopen.
+	line lineHold
 
 	// The connection's clocks, copied at each turn's end, so a source's
 	// loop reads them without waiting for another's request in flight.
@@ -309,7 +312,7 @@ func (l *hostLink) connect(ctx context.Context, s *source) (*linkConn, error) {
 func (l *hostLink) dialOnce(timeout time.Duration) {
 	defer l.d.wg.Done()
 	ctx := l.d.linkCtx()
-	c, err := l.d.dialLink(ctx, l.addr, timeout)
+	c, err := l.d.dialTransport(ctx, l.addr, timeout, &l.line)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	close(l.dialing)
@@ -329,7 +332,7 @@ func (l *hostLink) dialOnce(timeout time.Duration) {
 		l.lost = make(chan struct{})
 		l.answered = false
 		l.spellFail = false
-		l.born, l.seen, l.lastSent = c.born, c.seen, c.last
+		l.lastSent, l.born, l.seen = c.clocks()
 	}
 }
 
@@ -446,7 +449,7 @@ var errGateWhileQueued = fmt.Errorf("%w (the write gate closed while it waited)"
 // outstanding, it waits that out holding the turn but reading the socket,
 // and gives the turn back to any read that arrives meanwhile. A write
 // whose ctx ends first returns errNotSent; a read, ctx.Err().
-func (l *hostLink) turn(ctx context.Context, h *linkConn, kind turnKind) (c *tcpConn, waited bool, err error) {
+func (l *hostLink) turn(ctx context.Context, h *linkConn, kind turnKind) (c transport, waited bool, err error) {
 	if by, ok := ctx.Value(queueByKey{}).(time.Time); ok {
 		// A press waits for the line at most until by: one sent later
 		// would fire late. The request itself keeps its own deadline.
@@ -591,9 +594,7 @@ func (l *hostLink) release(epoch uint64) {
 
 func (l *hostLink) releaseLocked() {
 	if c := l.conn; c != nil {
-		c.mu.Lock()
-		l.lastSent, l.born, l.seen = c.last, c.born, c.seen
-		c.mu.Unlock()
+		l.lastSent, l.born, l.seen = c.clocks()
 	}
 	l.busy = false
 	l.scheduleLocked()
@@ -702,17 +703,24 @@ func (l *hostLink) exclusive(ctx context.Context, h *linkConn, f func(conn) erro
 			return errGateWhileQueued
 		}
 	}
-	return f(turnConn{l: l, h: h, c: c})
+	by, _ := ctx.Value(queueByKey{}).(time.Time)
+	return f(turnConn{l: l, h: h, c: c, by: by})
 }
 
 // turnConn is a conn whose requests run inside a turn already held.
 type turnConn struct {
 	l *hostLink
 	h *linkConn
-	c *tcpConn
+	c transport
+	// by is the turn's withQueueBy bound (zero: none), carried into its
+	// requests: a serial line's hold is waited out there, not in the turn.
+	by time.Time
 }
 
 func (t turnConn) Request(ctx context.Context, unit uint8, fc byte, pdu []byte) ([]byte, error) {
+	if !t.by.IsZero() {
+		ctx = withQueueBy(ctx, t.by)
+	}
 	data, err := t.l.do(ctx, t.h, t.c, unit, fc, pdu)
 	if errors.Is(err, errNotStarted) {
 		err = errNotSent // a read inside a write turn: the write was not sent either
@@ -721,7 +729,7 @@ func (t turnConn) Request(ctx context.Context, unit uint8, fc byte, pdu []byte) 
 }
 
 // do sends one request on c (the turn held) and gives the verdict.
-func (l *hostLink) do(ctx context.Context, h *linkConn, c *tcpConn, unit uint8, fc byte, pdu []byte) ([]byte, error) {
+func (l *hostLink) do(ctx context.Context, h *linkConn, c transport, unit uint8, fc byte, pdu []byte) ([]byte, error) {
 	data, err := c.request(ctx, unit, fc, pdu, h.s.cfg.Timeout)
 	if errors.Is(err, errNotStarted) {
 		// Its context ended before it went out: nothing was sent, the
@@ -747,7 +755,7 @@ func (l *hostLink) do(ctx context.Context, h *linkConn, c *tcpConn, unit uint8, 
 //     sends has timed out (not blind) since the last frame of any kind
 //     arrived on it;
 //   - anything else (a reset, EOF, a desync) fails the link.
-func (l *hostLink) verdict(ctx context.Context, h *linkConn, c *tcpConn, unit uint8, err error) error {
+func (l *hostLink) verdict(ctx context.Context, h *linkConn, c transport, unit uint8, err error) error {
 	var exc ExceptionError
 	switch {
 	case err == nil, errors.As(err, &exc) && !gatewayNoAnswer(err):
@@ -851,12 +859,12 @@ func (h *linkConn) checkIdle() error {
 
 // redialQuiet replaces c, which the device closed while idle, holding the
 // turn. A redial that fails fails the link (an outage, as before).
-func (l *hostLink) redialQuiet(h *linkConn, c *tcpConn) error {
+func (l *hostLink) redialQuiet(h *linkConn, c transport) error {
 	_ = c.Close()
 	l.mu.Lock()
 	timeout := l.dialTimeoutLocked()
 	l.mu.Unlock()
-	nc, err := l.d.dialLink(l.d.linkCtx(), l.addr, timeout)
+	nc, err := l.d.dialTransport(l.d.linkCtx(), l.addr, timeout, &l.line)
 	if err != nil {
 		err = fmt.Errorf("reconnect after an idle close: %w", err)
 		l.fail(h.epoch, h.s, err, nil)
@@ -870,7 +878,7 @@ func (l *hostLink) redialQuiet(h *linkConn, c *tcpConn) error {
 	}
 	l.conn = nc
 	clear(l.timedOut) // timeouts on the old connection say nothing of the new one's
-	l.born, l.seen, l.lastSent = nc.born, nc.seen, nc.last
+	l.lastSent, l.born, l.seen = nc.clocks()
 	l.d.log.Debug("modbus: device closed an idle connection; reconnected", "addr", l.addr, "source", h.s.cfg.ID)
 	return nil
 }
@@ -919,6 +927,24 @@ func (d *Driver) dialLink(ctx context.Context, addr string, timeout time.Duratio
 		_ = setUserTimeout(tc, userTimeout(timeout))
 	}
 	return newTCPConn(nc, timeout), nil
+}
+
+// dialTransport opens a link's connection: the serial line with RTU framing
+// when the driver has an opener for one, else TCP (dialLink). An error
+// comes back with a nil transport, never a nil pointer inside one.
+func (d *Driver) dialTransport(ctx context.Context, addr string, timeout time.Duration, hold *lineHold) (transport, error) {
+	if d.openLine != nil {
+		ln, err := d.openLine(ctx, addr)
+		if err != nil {
+			return nil, err
+		}
+		return newRTUConn(ln, timeout, hold), nil
+	}
+	c, err := d.dialLink(ctx, addr, timeout)
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
 // userTimeout is how long unacknowledged data may sit on a link before the
