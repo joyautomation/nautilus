@@ -1,0 +1,346 @@
+package main
+
+import (
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// newMinimal is `naut new --template minimal` in a temporary directory.
+func newMinimal(t *testing.T) string {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	if code := quietly(func() int { return runNew([]string{"plant", "--template", "minimal"}) }); code != 0 {
+		t.Fatalf("naut new: exit %d", code)
+	}
+	dir, err := filepath.Abs("plant")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func readProjectFile(t *testing.T, dir, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func writeProjectFile(t *testing.T, dir, name, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func addPump(t *testing.T, dir string, args ...string) (string, int) {
+	t.Helper()
+	return capture(t, func() int { return runEquipment(append([]string{"add", "Pump", dir}, args...)) })
+}
+
+func checkAndTest(t *testing.T, dir string) (check string, checkCode int, test string, testCode int) {
+	t.Helper()
+	check, checkCode = capture(t, func() int { return runCheck([]string{"-render=false", dir}) })
+	test, testCode = capture(t, func() int { return runTest([]string{dir}) })
+	return
+}
+
+// A new project with a pump added passes check and its own test, which
+// starts the pump, trips it and sees the alarm, with nothing edited by hand.
+func TestEquipmentAddPump(t *testing.T) {
+	dir := newMinimal(t)
+	before := readProjectFile(t, dir, "nautilus.yaml")
+	out, code := addPump(t, dir)
+	if code != 0 {
+		t.Fatalf("add: exit %d\n%s", code, out)
+	}
+	after := readProjectFile(t, dir, "nautilus.yaml")
+	// every line that was there still is, in order
+	rest := after
+	for _, line := range strings.Split(before, "\n") {
+		i := strings.Index(rest, line+"\n")
+		if line != "" && i < 0 {
+			t.Fatalf("the manifest lost or moved %q\n%s", line, after)
+		}
+		if i >= 0 {
+			rest = rest[i+len(line)+1:]
+		}
+	}
+	for _, want := range []string{"nautilus.yaml: { name: P101, role: state, type: Pump }", "nautilus.yaml: alarms: {}", "added p101_test.yaml"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("add did not say %q\n%s", want, out)
+		}
+	}
+	check, cc, test, tc := checkAndTest(t, dir)
+	if cc != 0 || strings.Contains(check, "warning:") {
+		t.Errorf("check: exit %d\n%s", cc, check)
+	}
+	if tc != 0 || !strings.Contains(test, "P101 starts, trips and alarms") {
+		t.Errorf("test: exit %d\n%s", tc, test)
+	}
+
+	// without the type's alarm the test has nothing to see
+	asset := readProjectFile(t, dir, "asset-types/Pump.asset.yaml")
+	head, _, ok := strings.Cut(asset, "alarms:\n")
+	if !ok {
+		t.Fatal("the asset type declares no alarms")
+	}
+	writeProjectFile(t, dir, "asset-types/Pump.asset.yaml", head)
+	if _, _, test, tc := checkAndTest(t, dir); tc == 0 {
+		t.Errorf("the test passes with no alarm rule\n%s", test)
+	}
+}
+
+func TestEquipmentAddSecondAndRefusals(t *testing.T) {
+	dir := newMinimal(t)
+	if out, code := addPump(t, dir); code != 0 {
+		t.Fatalf("add: %d\n%s", code, out)
+	}
+	// the project's edit of a shared file stays
+	lib := readProjectFile(t, dir, "lib/Pump.st") + "(* ours *)\n"
+	writeProjectFile(t, dir, "lib/Pump.st", lib)
+	out, code := addPump(t, dir)
+	if code != 0 || !strings.Contains(out, "added p102.st") || !strings.Contains(out, "kept your lib/Pump.st") {
+		t.Fatalf("second add: exit %d\n%s", code, out)
+	}
+	if readProjectFile(t, dir, "lib/Pump.st") != lib {
+		t.Error("add replaced a file")
+	}
+	if check, cc, test, tc := checkAndTest(t, dir); cc != 0 || tc != 0 {
+		t.Errorf("two pumps: check %d, test %d\n%s\n%s", cc, tc, check, test)
+	}
+
+	manifest := readProjectFile(t, dir, "nautilus.yaml")
+	plantFile := readProjectFile(t, dir, "plant.yaml")
+	for _, args := range [][]string{{"--id", "P101"}, {"--id", "p102"}, {"--id", "Setpoint"}, {"--id", "../x"}, {"--id", "1P"}} {
+		if out, code := addPump(t, dir, args...); code == 0 {
+			t.Errorf("%v was taken\n%s", args, out)
+		}
+	}
+	if readProjectFile(t, dir, "nautilus.yaml") != manifest {
+		t.Error("a refused add changed the manifest")
+	}
+	if readProjectFile(t, dir, "plant.yaml") != plantFile {
+		t.Error("a refused add changed the plant file")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "setpoint.st")); err == nil {
+		t.Error("a refused add wrote files")
+	}
+}
+
+// A manifest a command cannot add a line to is left alone and the rows are
+// printed for the person to add.
+func TestEquipmentAddFlowManifest(t *testing.T) {
+	dir := newMinimal(t)
+	m := strings.Replace(readProjectFile(t, dir, "nautilus.yaml"), "tasks:\n  - program: program.st\n    scan: 100ms\n", "tasks: [{ program: program.st, scan: 100ms }]\n", 1)
+	writeProjectFile(t, dir, "nautilus.yaml", m)
+	var out string
+	stderr, code := captureStderr(t, func() int {
+		var c int
+		out, c = addPump(t, dir)
+		return c
+	})
+	if code != 1 || readProjectFile(t, dir, "nautilus.yaml") != m {
+		t.Fatalf("exit %d, and the manifest must be unchanged\n%s\n%s", code, out, stderr)
+	}
+	for _, want := range []string{"not a block list", "name: P101, role: state, type: Pump", "alarms: {}", "plant: plant.yaml"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("no %q in\n%s", want, stderr)
+		}
+	}
+}
+
+// Asset-type alarms with no alarms: section raise nothing, and check says so
+// until the section is there or the file says why not.
+func TestCheckPlantNoAlarmsSection(t *testing.T) {
+	dir := newMinimal(t)
+	if out, code := addPump(t, dir); code != 0 {
+		t.Fatalf("add: %d\n%s", code, out)
+	}
+	m := strings.Replace(readProjectFile(t, dir, "nautilus.yaml"), "alarms: {}\n", "", 1)
+	writeProjectFile(t, dir, "nautilus.yaml", m)
+	check := func() string {
+		out, code := capture(t, func() int { return runCheck([]string{"-render=false", dir}) })
+		if code != 0 {
+			t.Fatalf("check: exit %d\n%s", code, out)
+		}
+		return out
+	}
+	if out := check(); !strings.Contains(out, "plant/no-alarms") || !strings.Contains(out, "Pump.asset.yaml") {
+		t.Errorf("no warning\n%s", out)
+	}
+	writeProjectFile(t, dir, "nautilus.yaml", m+"check: { disable: [plant/no-alarms] }\n")
+	if out := check(); strings.Contains(out, "raised") {
+		t.Errorf("check.disable did not silence it\n%s", out)
+	}
+	writeProjectFile(t, dir, "nautilus.yaml", m)
+	asset := readProjectFile(t, dir, "asset-types/Pump.asset.yaml")
+	writeProjectFile(t, dir, "asset-types/Pump.asset.yaml", "# (* @allow plant/no-alarms: a bench, nobody to alarm *)\n"+asset)
+	if out := check(); strings.Contains(out, "warning:") {
+		t.Errorf("@allow did not silence it\n%s", out)
+	}
+}
+
+// snapshotFiles is every file of the project, by path.
+func snapshotFiles(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		out[filepath.ToSlash(rel)] = readProjectFile(t, dir, rel)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// An add that cannot finish writes nothing, so the same id works once the
+// reason is gone.
+func TestEquipmentAddAllOrNothing(t *testing.T) {
+	const flow, block = "tasks: [{ program: program.st, scan: 100ms }]\n", "tasks:\n  - program: program.st\n    scan: 100ms\n"
+	for name, c := range map[string]struct {
+		file, body string // written first; "" body: the manifest's tasks in flow style
+		args       []string
+		want       string
+	}{
+		"flow manifest":         {want: "not a block list"},
+		"alarms: null":          {file: "nautilus.yaml", body: "+alarms: ~\n", want: "cannot fill"},
+		"a type of the name":    {file: "lib/ours.st", body: "TYPE\n  Pump : STRUCT\n    Hours : REAL;\n  END_STRUCT;\nEND_TYPE\n", want: "would not compile"},
+		"id is the block":       {args: []string{"--id", "pumpcontrol"}, want: "keyword or a name"},
+		"id is the type":        {args: []string{"--id", "PUMP"}, want: "keyword or a name"},
+		"id is a keyword":       {args: []string{"--id", "retain"}, want: "keyword or a name"},
+		"broken before the add": {file: "program.st", body: "PROGRAM Main\nnope := 1;\nEND_PROGRAM\n", want: "fix that first"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := newMinimal(t)
+			m := readProjectFile(t, dir, "nautilus.yaml")
+			if c.file != "" {
+				if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(c.file)), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				body := c.body
+				if more, ok := strings.CutPrefix(body, "+"); ok {
+					body = m + more
+				}
+				writeProjectFile(t, dir, c.file, body)
+			} else if c.args == nil {
+				writeProjectFile(t, dir, "nautilus.yaml", strings.Replace(m, block, flow, 1))
+			}
+			before := snapshotFiles(t, dir)
+			var out string
+			stderr, code := captureStderr(t, func() int {
+				var code int
+				out, code = addPump(t, dir, c.args...)
+				return code
+			})
+			if code != 1 || !strings.Contains(stderr, c.want) {
+				t.Fatalf("exit %d, want %q\n%s\n%s", code, c.want, out, stderr)
+			}
+			if after := snapshotFiles(t, dir); !maps.Equal(before, after) {
+				t.Fatalf("a refused add changed the project: %d files, then %d", len(before), len(after))
+			}
+			if name == "flow manifest" {
+				writeProjectFile(t, dir, "nautilus.yaml", m)
+				if out, code := addPump(t, dir, "--id", "P101"); code != 0 {
+					t.Fatalf("the same id after the fix: exit %d\n%s", code, out)
+				}
+			}
+		})
+	}
+}
+
+// The project's asset type in other letters stays the only one.
+func TestEquipmentAddKeepsAssetType(t *testing.T) {
+	dir := newMinimal(t)
+	if err := os.Mkdir(filepath.Join(dir, "asset-types"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeProjectFile(t, dir, "asset-types/pump.asset.yaml", "type: pump\nreadings: [{ tag: \"{tag}.Amps\" }]\n")
+	out, code := addPump(t, dir)
+	if code != 0 || !strings.Contains(out, "kept your asset-types/pump.asset.yaml") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if _, ok := snapshotFiles(t, dir)["asset-types/Pump.asset.yaml"]; ok {
+		t.Error("a second asset type was added")
+	}
+	if check, code := capture(t, func() int { return runCheck([]string{"-render=false", dir}) }); code != 0 {
+		t.Errorf("check: exit %d\n%s", code, check)
+	}
+}
+
+// alarms: and plant: with no value are filled, not repeated.
+func TestEquipmentAddBareKeys(t *testing.T) {
+	dir := newMinimal(t)
+	writeProjectFile(t, dir, "nautilus.yaml", readProjectFile(t, dir, "nautilus.yaml")+"alarms: # later\nplant:\n")
+	if out, code := addPump(t, dir); code != 0 {
+		t.Fatalf("add: exit %d\n%s", code, out)
+	}
+	m := readProjectFile(t, dir, "nautilus.yaml")
+	if !strings.Contains(m, "\nalarms: {} # later\nplant: plant.yaml\n") {
+		t.Errorf("manifest\n%s", m)
+	}
+	if check, cc, test, tc := checkAndTest(t, dir); cc != 0 || tc != 0 {
+		t.Errorf("check %d, test %d\n%s\n%s", cc, tc, check, test)
+	}
+}
+
+// A plant file that is there takes the row, keeping its mode and the rest.
+func TestEquipmentAddKeepsPlantFile(t *testing.T) {
+	dir := newMinimal(t)
+	const ours = "# ours\nequipment:\n  - { id: Sump, tag: Setpoint } # keep\n"
+	writeProjectFile(t, dir, "plant.yaml", ours)
+	if err := os.Chmod(filepath.Join(dir, "plant.yaml"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	writeProjectFile(t, dir, "nautilus.yaml", readProjectFile(t, dir, "nautilus.yaml")+"plant: plant.yaml\n")
+	if out, code := addPump(t, dir); code != 0 {
+		t.Fatalf("add: exit %d\n%s", code, out)
+	}
+	got := readProjectFile(t, dir, "plant.yaml")
+	if !strings.HasPrefix(got, ours) || !strings.Contains(got, "id: P101, type: Pump") {
+		t.Errorf("plant file\n%s", got)
+	}
+	if st, err := os.Stat(filepath.Join(dir, "plant.yaml")); err != nil || st.Mode().Perm() != 0o640 {
+		t.Errorf("mode %v, %v", st.Mode(), err)
+	}
+}
+
+// A held Start or Reset acts once: it neither restarts a tripped pump when
+// the trip clears nor keeps clearing a fail-to-run.
+func TestEquipmentAddHeldButtons(t *testing.T) {
+	dir := newMinimal(t)
+	if out, code := addPump(t, dir); code != 0 {
+		t.Fatalf("add: exit %d\n%s", code, out)
+	}
+	writeProjectFile(t, dir, "held_test.yaml", `tests:
+  - name: held start
+    steps:
+      - given: { P101.Start: true }
+        advance: 2s
+        expect: { P101.Running: true }
+      - given: { P101.Tripped: true }
+        advance: 1s
+      - given: { P101.Tripped: false }
+        advance: 2s
+        expect: { P101.RunCmd: false, P101.Running: false }
+  - name: held reset
+    suspend: [ P101_sim ]
+    steps:
+      - given: { P101.Auto: true, P101.AutoRun: true, P101.Reset: true }
+        advance: 12s
+        expect: { P101.FailToRun: true, P101.RunCmd: false }
+`)
+	if out, code := capture(t, func() int { return runTest([]string{dir}) }); code != 0 || !strings.Contains(out, "held reset") {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+}

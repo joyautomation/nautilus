@@ -40,7 +40,7 @@ export const DEMO_PROPS: Record<string, Record<string, unknown>> = {
 export const BIND_HINTS: Record<string, string[]> = {
 	Tank: ['levelPct'],
 	Heater: ['powerPct'],
-	Pump: ['running', 'speedPct'],
+	Pump: ['running', 'speedPct', 'fault'],
 	Valve: ['openPct'],
 	Gauge: ['value', 'setpoint'],
 	Sparkline: [],

@@ -2,6 +2,7 @@ package project
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"sort"
@@ -35,7 +36,7 @@ var builtinPorts = map[string][]string{
 // width, height, look and write, which <Mimic> hands every one). A bind or
 // a prop it doesn't take shows nothing.
 var builtinProps = map[string][]string{
-	"Tank": {"levelPct", "scale", "shape", "marks", "ranges", "marksSide", "alarm", "hatchAt"}, "Pump": {"running", "speedPct"}, "Valve": {"openPct"},
+	"Tank": {"levelPct", "scale", "shape", "marks", "ranges", "marksSide", "alarm", "hatchAt"}, "Pump": {"running", "speedPct", "fault"}, "Valve": {"openPct"},
 	"Heater": {"powerPct"}, "Gauge": {"value", "min", "max", "unit", "color", "setpoint", "decimals", "sweep", "gap", "thickness"},
 	"Sparkline":     {"values", "color", "yMin", "yMax", "endIndex", "windowSize", "compact"},
 	"CommandButton": {"tag", "kind", "pulseMs", "held", "disabled", "disabledReason"},
@@ -129,10 +130,14 @@ type pipeEnd struct {
 // are unique; each pipe end names equipment that's there, at a port it has
 // (the kit's, or its {Name}.component.json's).
 //
+// A control may write a member of a tag (P101.Start): rt gives the tags'
+// types, and the path is checked to be one the tag API can write. With no
+// runtime (nil) such a write is an error, which says noRuntime.
+//
 // strict is false for a manifest other than the project's own (-m line.yaml):
 // a screen is drawn for the project's nautilus.yaml, and a second manifest
 // may leave tags it binds out on purpose, so those are warnings there.
-func (p *Project) CheckMimics(fsys fs.FS, strict bool) ([]MimicReport, []string, []string) {
+func (p *Project) CheckMimics(fsys fs.FS, rt *runtime.Runtime, strict bool, noRuntime ...error) ([]MimicReport, []string, []string) {
 	tags := map[string]runtime.TagDef{}
 	for _, d := range p.Runtime.Tags {
 		tags[d.Name] = d
@@ -172,6 +177,35 @@ func (p *Project) CheckMimics(fsys fs.FS, strict bool) ([]MimicReport, []string,
 				used = append(used, t)
 			}
 			return d, ok
+		}
+		// written is declared for a control's target, which may be a member
+		// of a tag. why says what is wrong with the path, "" when the tag
+		// itself isn't declared.
+		written := func(t string) (d runtime.TagDef, ok bool, why string) {
+			if d, ok = declared(t); ok {
+				return d, true, ""
+			}
+			i := strings.IndexAny(t, ".[")
+			if i <= 0 {
+				return d, false, ""
+			}
+			if d, ok = declared(t[:i]); !ok {
+				return d, false, ""
+			}
+			if rt == nil {
+				say("cannot check %s: %v", t, errors.Join(noRuntime...))
+				return d, true, ""
+			}
+			why = p.writeProblem(rt, t)
+			return d, why == "", why
+		}
+		// missing is the error for a target that isn't there.
+		missing := func(who, t, why string) {
+			if why != "" {
+				say("%s writes %s: %s", who, t, why)
+				return
+			}
+			say("%s writes %s, which the project doesn't declare%s", who, t, nearest(t, tags))
 		}
 		tag := func(where, name string) {
 			root := strings.TrimPrefix(strings.TrimSpace(name), "!")
@@ -296,8 +330,8 @@ func (p *Project) CheckMimics(fsys fs.FS, strict bool) ([]MimicReport, []string,
 					t, _ := m["tag"].(string)
 					if t == "" {
 						say("%s's item %d has no tag", where, i+1)
-					} else if d, ok := declared(t); !ok {
-						say("%s's item %d writes %s, which the project doesn't declare%s", where, i+1, t, nearest(t, tags))
+					} else if d, ok, why := written(t); !ok {
+						missing(fmt.Sprintf("%s's item %d", where, i+1), t, why)
 					} else if d.Role == runtime.RoleInput {
 						warns = append(warns, fmt.Sprintf("%s: %s's item %d writes %s, an input: the tag API refuses a write to an input a driver owns", f, where, i+1, t))
 					}
@@ -348,8 +382,8 @@ func (p *Project) CheckMimics(fsys fs.FS, strict bool) ([]MimicReport, []string,
 				t, _ := eq.Props["tag"].(string)
 				if t == "" {
 					say("%s is a %s with no tag to write (props.tag)", where, eq.Component)
-				} else if d, ok := declared(t); !ok {
-					say("%s writes %s, which the project doesn't declare%s", where, t, nearest(t, tags))
+				} else if d, ok, why := written(t); !ok {
+					missing(where, t, why)
 				} else if d.Role == runtime.RoleInput {
 					warns = append(warns, fmt.Sprintf("%s: %s writes %s, an input: the tag API refuses a write to an input a driver owns", f, where, t))
 				}
@@ -484,8 +518,8 @@ func (p *Project) CheckMimics(fsys fs.FS, strict bool) ([]MimicReport, []string,
 			writes := func(kind string, i int, t string) {
 				if t == "" {
 					say("%s's %s %d has no tag", where, kind, i+1)
-				} else if d, ok := declared(t); !ok {
-					say("%s's %s %d writes %s, which the project doesn't declare%s", where, kind, i+1, t, nearest(t, tags))
+				} else if d, ok, why := written(t); !ok {
+					missing(fmt.Sprintf("%s's %s %d", where, kind, i+1), t, why)
 				} else if d.Role == runtime.RoleInput {
 					warns = append(warns, fmt.Sprintf("%s: %s's %s %d writes %s, an input: the tag API refuses a write to an input a driver owns", f, where, kind, i+1, t))
 				}

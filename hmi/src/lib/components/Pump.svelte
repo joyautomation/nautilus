@@ -11,6 +11,7 @@
 	let {
 		running = false,
 		speedPct = 0,
+		fault = false,
 		label = '',
 		width = 120,
 		height,
@@ -19,6 +20,8 @@
 	}: {
 		running?: boolean;
 		speedPct?: number;
+		/** Tripped or failed: the casing takes the fault colour. */
+		fault?: boolean;
 		label?: string;
 		width?: number;
 		height?: number;
@@ -32,7 +35,7 @@
 
 	// active = running fast enough to show as live (drives the color);
 	// animate = actually spin/pulse (suppressed under reduced motion).
-	let active = $derived(running && speedPct > 2);
+	let active = $derived(running && !fault && speedPct > 2);
 	let animate = $derived(active && !motion.reduced && options.spin !== false);
 	// 100% speed → 0.5s/rev; slower speed → proportionally slower. Speed is
 	// quantized to 5% steps so feedback noise doesn't restart the animation.
@@ -50,7 +53,9 @@
 	let solid = $derived(
 		options['running-as'] === 'state colour' ? 'var(--eq-state-run, #0ca30c)' : 'var(--ink-2, #c3c2b7)'
 	);
-	let casing = $derived(real ? `url(#${uid}-steel)` : running ? solid : body);
+	let casing = $derived(
+		real ? `url(#${uid}-steel)` : fault ? 'var(--eq-state-fault, #d03b3b)' : running ? solid : body
+	);
 	// the casing's line, in canvas units at the natural size
 	let outline = $derived((options['outline-width'] as number | undefined) ?? 3);
 	let thin = $derived(Math.max(1, (k * outline) / 3));
@@ -61,7 +66,7 @@
 	let font = $derived(Math.max(8, 12 * k));
 </script>
 
-<svg viewBox="0 0 {box.w} {box.h}" width={box.w} height={box.h} role="img" aria-label={`Pump ${label}: ${running ? 'running' : 'stopped'}`}>
+<svg viewBox="0 0 {box.w} {box.h}" width={box.w} height={box.h} role="img" aria-label={`Pump ${label}: ${fault ? 'faulted' : running ? 'running' : 'stopped'}`}>
 	{#if real}
 		<defs>
 			<radialGradient id="{uid}-steel" cx="0.35" cy="0.3" r="0.8">
@@ -124,8 +129,8 @@
 	<!-- status lamp: colour for a normal state is the realistic look's,
 	     not ISA-101's (there the solid casing says "running") -->
 	{#if real}
-		<circle cx={cx + 39 * k} cy={cy - 34 * k} r={6 * k} fill={running ? 'var(--good, #0ca30c)' : '#3a3d40'} stroke="#2e3134">
-			{#if running && !motion.reduced}<animate attributeName="opacity" values="1;0.6;1" dur="1.6s" repeatCount="indefinite" />{/if}
+		<circle cx={cx + 39 * k} cy={cy - 34 * k} r={6 * k} fill={fault ? 'var(--eq-state-fault, #d03b3b)' : running ? 'var(--good, #0ca30c)' : '#3a3d40'} stroke="#2e3134">
+			{#if running && !fault && !motion.reduced}<animate attributeName="opacity" values="1;0.6;1" dur="1.6s" repeatCount="indefinite" />{/if}
 		</circle>
 	{/if}
 

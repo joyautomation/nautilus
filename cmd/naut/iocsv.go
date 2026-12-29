@@ -149,7 +149,7 @@ func ioImport(args []string, stdout, stderr io.Writer) int {
 	// The result must load: the manifest decodes, checks and resolves the
 	// list as it does at deploy (IO001..IO009; an at: naming no module is
 	// IO002). Nothing is written unless it does.
-	if _, err := project.ReadManifest(overlayFS{base: os.DirFS(*dir), name: rel, data: res.Out}, *manifest); err != nil {
+	if _, err := project.ReadManifest(overlayFS{base: os.DirFS(*dir), files: map[string][]byte{rel: res.Out}}, *manifest); err != nil {
 		fmt.Fprintf(stderr, "naut io import: the merged list does not load, so %s is unchanged:\n%v\n", rel, err)
 		return 1
 	}

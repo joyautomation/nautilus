@@ -42,7 +42,7 @@ tags:
 	if err != nil {
 		t.Fatal(err)
 	}
-	reports, errs, warns := p.CheckMimics(fsys, true)
+	reports, errs, warns := p.CheckMimics(fsys, nil, true)
 	all := strings.Join(errs, "\n")
 	for _, want := range []string{
 		"equipment F1's busy binds !F1_Busy, which the project doesn't declare",
@@ -82,7 +82,7 @@ func TestCheckMimicsAgainstAnotherManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, errs, warns := p.CheckMimics(fsys, false)
+	_, errs, warns := p.CheckMimics(fsys, nil, false)
 	if len(errs) != 0 || len(warns) != 1 || !strings.Contains(warns[0], "this manifest doesn't declare") {
 		t.Errorf("errs = %q, warns = %q", errs, warns)
 	}
@@ -116,7 +116,7 @@ tags:
 	if err != nil {
 		t.Fatal(err)
 	}
-	reports, errs, warns := p.CheckMimics(fsys, true)
+	reports, errs, warns := p.CheckMimics(fsys, nil, true)
 	all := strings.Join(errs, "\n")
 	// FilterCell has no examples: said once, however many copies
 	if len(warns) != 1 || !strings.Contains(warns[0], `FilterCell has no examples: give its FilterCell.component.json "examples"`) {
@@ -162,7 +162,7 @@ tags:
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, errs, warns := p.CheckMimics(fsys, true)
+	_, errs, warns := p.CheckMimics(fsys, nil, true)
 	all := strings.Join(errs, "\n")
 	for _, want := range []string{
 		"equipment S1's item 2 writes kd, which the project doesn't declare",
@@ -197,13 +197,13 @@ tags:
 		"screen.mimic.json": file(`{"canvas":{"width":2000,"height":1200},"equipment":[
 			{"id":"V1","component":"Valve","x":0,"y":0,"openPct":50,"bind":{"open":"XV101_ZSO"}},
 			{"id":"V2","component":"Valve","x":0,"y":0,"props":{"openPct":50}},
-			{"id":"P1","component":"Pump","x":0,"y":0,"label":"Pump","bind":{"running":"P101_Run"},"props":{"fault":false}}]}`),
+			{"id":"P1","component":"Pump","x":0,"y":0,"label":"Pump","bind":{"running":"P101_Run"},"props":{"flow":false}}]}`),
 	}
 	p, err := Load(fsys, ManifestName)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, errs, warns := p.CheckMimics(fsys, true)
+	_, errs, warns := p.CheckMimics(fsys, nil, true)
 	if len(errs) != 0 {
 		t.Errorf("errors: %v", errs)
 	}
@@ -212,7 +212,7 @@ tags:
 		`equipment V1 has "openPct", which equipment doesn't have`,
 		`put it in "props": {"openPct": 50}`,
 		"equipment V1's bind has open, which Valve doesn't take, so it shows nothing (Valve takes openPct)",
-		"equipment P1's props has fault, which Pump doesn't take",
+		"equipment P1's props has flow, which Pump doesn't take",
 	} {
 		if !strings.Contains(all, want) {
 			t.Errorf("no warning %q in:\n%s", want, all)
@@ -252,7 +252,7 @@ tags:
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, errs, warns := p.CheckMimics(fsys, true)
+	_, errs, warns := p.CheckMimics(fsys, nil, true)
 	all := strings.Join(errs, "\n")
 	for _, want := range []string{
 		"equipment P1's panel's reading 2 binds Flw, which the project doesn't declare",
@@ -297,7 +297,7 @@ tags:
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, errs, warns := p.CheckMimics(fsys, true)
+	_, errs, warns := p.CheckMimics(fsys, nil, true)
 	all := strings.Join(errs, "\n")
 	for _, want := range []string{
 		"equipment T1's mark 3 binds LagOnSp, which the project doesn't declare",
@@ -348,7 +348,7 @@ tags:
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, errs, warns := p.CheckMimics(fsys, true)
+	_, errs, warns := p.CheckMimics(fsys, nil, true)
 	all := strings.Join(errs, "\n")
 	for _, want := range []string{
 		`equipment T1's mark 2 has alarm "under"; it is true, "high" or "low"`,
@@ -392,7 +392,7 @@ func TestCheckMimicsRoutedPipes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, errs, _ := p.CheckMimics(fsys, true)
+	_, errs, _ := p.CheckMimics(fsys, nil, true)
 	all := strings.Join(errs, "\n")
 	for _, want := range []string{
 		`pipe notauto ends on pipe HDR, which only a routed pipe can ("routing": "auto")`,
@@ -421,7 +421,7 @@ func TestMimicEquipmentMayNameItsPlant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, errs, warns := p.CheckMimics(fsys, true)
+	_, errs, warns := p.CheckMimics(fsys, nil, true)
 	if all := strings.Join(append(errs, warns...), "\n"); strings.Contains(all, "plant") {
 		t.Errorf("plant is an equipment key: %s", all)
 	}

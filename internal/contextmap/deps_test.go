@@ -205,6 +205,11 @@ func rules(u universe) []rule {
 			why:  "the style file and option lists are a published language like the plant model: the CLI reads them and hands in the plant ids, asset types and components",
 		},
 		{
+			from: []string{"internal/eqtemplate"},
+			to:   u.allBut(),
+			why:  "the equipment templates are embedded files: the CLI copies them into a project, and they are read there like any other file",
+		},
+		{
 			from: u.allBut("cmd"),
 			to:   []string{"internal/hmistyle", "internal/eqtemplate"},
 			why:  "only the CLI reads a style file or ships equipment templates: the manifest holds only the path, the HMI build is handed JSON, and the playground links neither",
@@ -459,16 +464,17 @@ var (
 		module + "/auth/users",         // the user store (argon2, blake2b)
 		"golang.org/x/crypto/argon2",
 		"golang.org/x/crypto/blake2b",
-		module + "/notes",             // operator notes store
-		module + "/oplog",             // the replicated operator log (notes, shift log, alarm intent); the playground keeps those local: server/oplog_js.go
-		module + "/internal/xlsxtab",  // xlsx for the I/O list (naut io export/import): the CLI's, never the playground's
-		module + "/checkout",          // the I/O checkout (#719): controller-only, mounted by cmd/naut
-		module + "/internal/report",   // naut report (#1600): the CLI's, never the playground's
-		module + "/siemens/live",      // the siemens field driver (#1500); the playground simulates it (project_js.go)
-		module + "/siemens/webapi",    // ... and its Web API client
-		module + "/siemens/scl",       // the SCL reader (naut siemens pull): the CLI's
-		module + "/siemens/importer",  // ... and the way back into ST
-		module + "/internal/hmistyle", // the style file's rules (naut check, naut hmi build): the CLI's
+		module + "/notes",               // operator notes store
+		module + "/oplog",               // the replicated operator log (notes, shift log, alarm intent); the playground keeps those local: server/oplog_js.go
+		module + "/internal/xlsxtab",    // xlsx for the I/O list (naut io export/import): the CLI's, never the playground's
+		module + "/checkout",            // the I/O checkout (#719): controller-only, mounted by cmd/naut
+		module + "/internal/report",     // naut report (#1600): the CLI's, never the playground's
+		module + "/siemens/live",        // the siemens field driver (#1500); the playground simulates it (project_js.go)
+		module + "/siemens/webapi",      // ... and its Web API client
+		module + "/siemens/scl",         // the SCL reader (naut siemens pull): the CLI's
+		module + "/siemens/importer",    // ... and the way back into ST
+		module + "/internal/hmistyle",   // the style file's rules (naut check, naut hmi build): the CLI's
+		module + "/internal/eqtemplate", // naut equipment add's files: the CLI's
 		"html/template",
 		"github.com/lib/pq", // the Postgres driver
 		"database/sql",

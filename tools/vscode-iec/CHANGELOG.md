@@ -12,6 +12,7 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Added
 
+- The mimic editor's Pump takes `fault`, the input the new `naut equipment add Pump` template binds.
 - **nautilus: Open Style Page**: the whole project's fonts, text size, spacing, corners and
   colours beside a board of the symbols in each state, dark and light, with what `naut check` says
   about `style.yaml`. Also opened from the mimic editor's Style section.
@@ -39,6 +40,8 @@ finds the two sides agree again (then the same values set later show again). It 
 
 ### Fixed
 
+- The Function Block Diagram's network frames hold their feedback wires, which could run past the
+  right, left or bottom edge (in the editor and in exported diagrams).
 - A Logix project with a block that keeps a rung as Logix text (`@logix verbatim`, from an import
   that could not carry it) can be pushed, downloaded and compared from the editor again. It failed
   with "nautilus cannot run it, or write it for any target but Logix" though the target was Logix.

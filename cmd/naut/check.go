@@ -1484,7 +1484,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 			bound[ir.NameKey(name)] = true
 		}
 	}
-	mreports, merrs, mwarns := proj.CheckMimics(project.DirFS(dir), manifestName == project.ManifestName)
+	mreports, merrs, mwarns := proj.CheckMimics(project.DirFS(dir), rt, manifestName == project.ManifestName)
 	for _, r := range mreports {
 		for _, name := range r.Tags {
 			bound[ir.NameKey(name)] = true
@@ -1723,6 +1723,18 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		for _, m := range pwarns {
 			warns++
 			dw(loc.file, "plant/warning", m)
+		}
+		for _, typ := range prep.NoAlarms {
+			file, allowed, notes := assetTypeAlarmAllow(dir, manifestName, typ)
+			for _, n := range notes {
+				warns++
+				emit(Diag{File: file, Line: n.Line, Col: n.Col, Sev: sevWarning, ID: n.Rule, Msg: n.Message, ShowID: true})
+			}
+			if allowed {
+				continue
+			}
+			warns++
+			emit(Diag{File: file, Sev: sevWarning, ID: "plant/no-alarms", ShowID: true, Msg: fmt.Sprintf("asset type %s declares alarms and the manifest has no alarms: section, so none is raised: add `alarms: {}` to %s", typ, filepath.Base(loc.file))})
 		}
 		say("%s: plant: %s, %d %s, %s, %s\n", loc.file, plural(prep.Areas, "area"), prep.Equipment, map[bool]string{true: "piece of equipment", false: "pieces of equipment"}[prep.Equipment == 1], plural(prep.Flows, "flow"), plural(prep.Types, "asset type"))
 	}
