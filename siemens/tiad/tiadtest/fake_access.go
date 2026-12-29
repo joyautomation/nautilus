@@ -638,7 +638,7 @@ func WebRoleName(user string) string { return "nautilus web " + user }
 
 // webRights maps a spec's web rights to the CPU's runtime rights
 // (WebUsers.Rights).
-var webRights = map[string]string{"read": "WebReadTags", "write": "WebWriteTags", "mode": "WebChangeOperatingMode", "diagnostics": "WebAllowDiagnostics"}
+var webRights = map[string]string{"read": "WebReadTags", "write": "WebWriteTags", "mode": "WebChangeOperatingMode", "diagnostics": "WebAllowDiagnostics", "syslog": "WebReadSyslog"}
 
 // webIDs is the runtime rights u's role holds, sorted (WebUsers.Ids).
 func webIDs(u tiad.WebUser) []string {

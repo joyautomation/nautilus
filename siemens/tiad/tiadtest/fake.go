@@ -1762,6 +1762,9 @@ func (f *Fake) download(r *http.Request) (any, *failure) {
 	if f.UI {
 		return nil, fail(http.StatusBadRequest, tiad.KindBadRequest, "%s", UIRefusesDownload)
 	}
+	if fl := f.heldOnlineRefuses(s, "download"); fl != nil {
+		return nil, fl
+	}
 	if !contains(f.Targets, req.Address) {
 		return nil, fail(http.StatusForbidden, tiad.KindTargetRefused, "%s is not in TIAD_TARGETS", req.Address)
 	}
@@ -2247,7 +2250,7 @@ func (f *Fake) compare(r *http.Request) (any, *failure) {
 	if fl != nil {
 		return nil, fl
 	}
-	if fl := heldOnlineRefuses(s, "compare"); fl != nil {
+	if fl := f.heldOnlineRefuses(s, "compare"); fl != nil {
 		return nil, fl
 	}
 	var req tiad.CompareRequest
@@ -2364,7 +2367,7 @@ func (f *Fake) upload(r *http.Request) (any, *failure) {
 	if fl != nil {
 		return nil, fl
 	}
-	if fl := heldOnlineRefuses(s, "upload"); fl != nil {
+	if fl := f.heldOnlineRefuses(s, "upload"); fl != nil {
 		return nil, fl
 	}
 	var req tiad.UploadRequest
@@ -2374,8 +2377,24 @@ func (f *Fake) upload(r *http.Request) (any, *failure) {
 	if s.station == nil || !contains(f.Targets, s.station.CPU.Address) {
 		return nil, fail(http.StatusForbidden, tiad.KindTargetRefused, "the project's CPU is not in TIAD_TARGETS")
 	}
-	// The fake's CPU asks no TLS question for an upload, so nothing in
-	// this call trusted blindly.
+	pinned, err := tiad.NormalizeCertificatePin(req.TrustCertificate)
+	if err != nil {
+		return nil, fail(http.StatusBadRequest, tiad.KindBadRequest, "upload: trustCertificate %v", err)
+	}
+	if pinned != "" && req.TrustUnverifiedCertificate {
+		return nil, fail(http.StatusBadRequest, tiad.KindBadRequest, "upload: trustCertificate and trustUnverifiedCertificate exclude each other: one trusts exactly the pinned certificate, the other any")
+	}
+	check, fl := f.uploadCertificate(s, s.station.CPU.Address, onlinePassword(req.Secrets), pinned)
+	if fl != nil {
+		return nil, fl
+	}
+	// The upload's own TLS question shows no certificate, so no pin
+	// answers it. The fake does not model trusting it blindly (tiad-fake
+	// does).
+	if f.certificate.Presented != "" && !f.tlsTrusted && !req.TrustUnverifiedCertificate {
+		s.compiled, s.unclean = false, true
+		return nil, fail(http.StatusInternalServerError, tiad.KindOperationFailed, "TIA: %s", onlineRefused(s.station.CPU.Address, "trust the TLS certificate of PLC_1"))
+	}
 	if why := f.askLogin(s.station.CPU.Address, onlinePassword(req.Secrets), f.blindTrust); why != "" {
 		return nil, fail(http.StatusInternalServerError, tiad.KindOperationFailed, "TIA: %s", why)
 	}
@@ -2422,7 +2441,7 @@ func (f *Fake) upload(r *http.Request) (any, *failure) {
 	read := f.device()
 	address := s.station.CPU.Address
 	pin := tiad.PinFirstTrust
-	pinned, ok := f.pins[address]
+	held, ok := f.pins[address]
 	if err := read.Validate(); err != nil {
 		what := "nothing was pinned"
 		if ok {
@@ -2431,10 +2450,12 @@ func (f *Fake) upload(r *http.Request) (any, *failure) {
 		return nil, fail(http.StatusConflict, tiad.KindDeviceUnverified,
 			"the upload from %s went through, but the CPU's identity could not be read from it (%v), so %s; do not download from this session", address, err, what)
 	}
-	if !ok {
+	if !ok && check != "" {
+		pin = tiad.PinNone
+	} else if !ok {
 		f.pins[address] = read
-	} else if diff := tiad.DeviceMismatch(pinned, read); diff != "" {
-		return nil, deviceChanged(address, pinned, read, diff,
+	} else if diff := tiad.DeviceMismatch(held, read); diff != "" {
+		return nil, deviceChanged(address, held, read, diff,
 			"The pin stands; the session's project now holds that CPU's program: do not download from it.")
 	} else {
 		pin = tiad.PinMatched
@@ -2444,13 +2465,11 @@ func (f *Fake) upload(r *http.Request) (any, *failure) {
 	// what it runs: it compares equal while that load stands.
 	s.uploadedFrom = address
 	s.restored, s.changed = f.loadedArchive[address], false
-	// The fake's CPU asks no TLS question going online for an upload, so
-	// nothing is trusted (the C# fake's uploadAsksTls models one).
 	if f.UploadCPUError != "" {
 		// The agent's upload that could not read the project's CPU.
-		return tiad.UploadResult{TrustedBlindly: []string{}, Device: read, Pin: pin, CPUError: f.UploadCPUError, RemovedAccess: removed, BlindTrust: f.blindTrust}, nil
+		return tiad.UploadResult{TrustedBlindly: []string{}, Device: read, Pin: pin, CertificateCheck: check, CPUError: f.UploadCPUError, RemovedAccess: removed, BlindTrust: f.blindTrust}, nil
 	}
-	return tiad.UploadResult{TrustedBlindly: []string{}, Device: read, Pin: pin, CPU: *s.cpu, RemovedAccess: removed, BlindTrust: f.blindTrust}, nil
+	return tiad.UploadResult{TrustedBlindly: []string{}, Device: read, Pin: pin, CertificateCheck: check, CPU: *s.cpu, RemovedAccess: removed, BlindTrust: f.blindTrust}, nil
 }
 
 // FingerprintScript scripts the fake CPU's fingerprint reads.
@@ -2535,7 +2554,7 @@ func (f *Fake) readFingerprint(r *http.Request) (any, *failure) {
 	if fl != nil {
 		return nil, fl
 	}
-	if fl := heldOnlineRefuses(s, "read the fingerprint"); fl != nil {
+	if fl := f.heldOnlineRefuses(s, "read the fingerprint"); fl != nil {
 		return nil, fl
 	}
 	var req tiad.FingerprintRequest

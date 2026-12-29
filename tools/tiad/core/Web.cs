@@ -203,6 +203,7 @@ namespace Tiad
             { "write", "WebWriteTags" },
             { "mode", "WebChangeOperatingMode" },
             { "diagnostics", "WebAllowDiagnostics" },
+            { "syslog", "WebReadSyslog" },
         };
 
         // Ids is the runtime rights u's role holds, sorted.

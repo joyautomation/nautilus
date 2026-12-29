@@ -156,7 +156,7 @@ var StationCases = []struct {
 	{"local slot negative", func(s *tiad.Station) { s.Modules[0].Slot = -1 }, "modules[0].slot -1"},
 	{"local order empty", func(s *tiad.Station) { s.Modules[0].Order = "" }, "modules[0].order is empty"},
 	{"negative start", func(s *tiad.Station) { s.Modules[0].InputStart = intp(-1) }, "modules[0].inputStart -1 is negative"},
-	{"unknown right", func(s *tiad.Station) { s.WebServer.Users[0].Rights = []string{"admin"} }, `webServer.users[0]: unknown right "admin" (one of read, write, mode, diagnostics)`},
+	{"unknown right", func(s *tiad.Station) { s.WebServer.Users[0].Rights = []string{"admin"} }, `webServer.users[0]: unknown right "admin" (one of read, write, mode, diagnostics, syslog)`},
 	{"web user unnamed", func(s *tiad.Station) { s.WebServer.Users[0].Name = "" }, "webServer.users[0].name is empty"},
 	{"web user twice", func(s *tiad.Station) {
 		s.WebServer.Users = append(s.WebServer.Users, s.WebServer.Users[0])

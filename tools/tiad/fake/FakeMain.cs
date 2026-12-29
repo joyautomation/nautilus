@@ -2527,7 +2527,6 @@ namespace Tiad.Fake
         // It refuses a block the project does not hold there, as
         // Openness finds none.
         // HoldOnline records the hold: the fake has nothing to show online.
-        // It does not model credentials or certificates going online.
         public string HoldOnline(object project, string address, LoginUse use)
         {
             script.Enter("HoldOnline");
@@ -2537,6 +2536,7 @@ namespace Tiad.Fake
             // TIA's go-online TLS question, as for a download or a compare
             // (#2177): answered by the operation's pinned certificate.
             AskOnlineTls(address, use);
+            AskLogin(address, use, new List<string>());
             if (script.HoldOnlineFails != "") throw new TiaException(script.HoldOnlineFails);
             p.HeldOnline = address;
             script.OnlineEvent("online " + address);
@@ -2604,13 +2604,18 @@ namespace Tiad.Fake
             return outp;
         }
 
-        public List<string> Upload(object project, string address, bool trustUnverifiedCertificate, OnlineLogin login)
+        public List<string> Upload(object project, string address, bool trustUnverifiedCertificate, LoginUse use)
         {
             script.Enter("Upload");
             var trusted = new List<string>();
-            var use = new LoginUse(login, "upload", address);
-            // As tiad.Openness answers TIA's TLS question going online.
-            if (script.UploadAsksTls) AskTls(address, trustUnverifiedCertificate, trusted, use);
+            // As tiad.Openness answers TIA's TLS question going online. It
+            // shows no certificate, whatever the CPU presents to a
+            // go-online (bench, 2026-12-28).
+            if (script.UploadAsksTls || script.OnlineCertificate.Count > 0)
+            {
+                if (trustUnverifiedCertificate) AskTls(address, true, trusted, use);
+                else if (!tlsTrusted || script.OnlineCertificateAsksAlways) AnswerOnlineTls(address, use, new List<string>(), new List<string>());
+            }
             AskLogin(address, use, new List<string>());
             var up = (FakeProject)project;
             up.Changed = true;
@@ -2726,7 +2731,11 @@ namespace Tiad.Fake
             List<string> presented = script.OnlineCertificate;
             if (presented.Count == 0) return;
             if (tlsTrusted && !script.OnlineCertificateAsksAlways) return;
-            List<string> after = script.OnlineCertificateAfter;
+            AnswerOnlineTls(address, use, presented, script.OnlineCertificateAfter);
+        }
+
+        void AnswerOnlineTls(string address, LoginUse use, List<string> presented, List<string> after)
+        {
             var rec = new OnlineRecord { Use = use };
             int reads = 0;
             bool selected = false;

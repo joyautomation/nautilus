@@ -54,6 +54,9 @@ target:
             rights: [read, write, mode]
 ```
 
+- `rights` of a web user are any of `read`, `write`, `mode`, `diagnostics`
+  and `syslog` (read the CPU's security log). A user holds only the ones
+  listed.
 - `agent` is where tiad listens. `NAUTILUS_TIAD_URL` or `--agent` override
   it. Without any of them, the default is `http://127.0.0.1:8190`.
 - `block-prefix` goes in front of every block, DB and tag table nautilus
@@ -191,7 +194,9 @@ project comes from. It is never guessed:
   usually what you have.
 - `--adopt last-deploy`: the archive of the CPU's last deploy record.
 - `--adopt upload`: an upload of the CPU's program. It is read-only, but it
-  reaches the CPU even without `--download`. The first upload from a CPU
+  reaches the CPU even without `--download`. With `--trust-certificate`
+  (which goes with `--download`) the upload trusts only that certificate,
+  and the CPU gets no device pin. Without it, the first upload from a CPU
   pins its identity (order number and firmware), and every later online
   call to it is checked against that pin. tiad cannot read a CPU's
   identity online yet, so until it can, those calls (`--download`,

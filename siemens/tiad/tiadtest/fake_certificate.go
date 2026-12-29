@@ -14,6 +14,7 @@ type CertificateScript struct {
 	// download, a verify or a held online, until the agent's TIA instance
 	// trusted one. "" asks nothing: TIA trusts the CPU's certificate
 	// already.
+	// An upload's own question shows no certificate.
 	Presented string
 	// Project is the certificate the TIA project holds for the CPU, "" for
 	// none; ProjectFails makes reading it fail inside TIA's side.
@@ -101,6 +102,56 @@ func (f *Fake) heldPin(address, pin string) (how, unheld string) {
 		unread = "the project holds none"
 	}
 	return "", why + ", and tiad could not read the certificate the TIA project holds for this CPU (" + unread + "). Check the CPU's certificate, then pin none to go on with the one TIA trusts"
+}
+
+// UploadProjectOnly is why the agent refuses an upload whose pin only the
+// project's own certificate vouches for: a bad request.
+const UploadProjectOnly = "the TIA project's own certificate for this CPU is the pinned one, so TIA asked no certificate question going online. An upload replaces the project's station, and that certificate with it: TIA would then ask to trust one it does not show. Upload into a new project instead"
+
+// uploadCertificate is the agent's CheckUploadPin: the pin compared going
+// online, before anything in the project changes.
+func (f *Fake) uploadCertificate(s *session, address, password, pin string) (string, *failure) {
+	if pin == "" {
+		return "", nil
+	}
+	if why := f.pinRefusal(address, pin); why != "" {
+		return "", fail(http.StatusBadRequest, tiad.KindBadRequest, "upload: %s", why)
+	}
+	if how, _ := f.heldPin(address, pin); how == tiad.CertificateComparedEarlier {
+		return how, nil
+	}
+	how, asked, unheld := f.askCertificate(address, pin)
+	if asked != "" {
+		return "", fail(http.StatusInternalServerError, tiad.KindOperationFailed, "TIA: %s", asked)
+	}
+	refused := func(then string) *failure { return notCompared("upload: " + unheld + "; " + then) }
+	if how == tiad.CertificateComparedProject {
+		unheld = UploadProjectOnly
+		refused = func(then string) *failure {
+			return fail(http.StatusBadRequest, tiad.KindBadRequest, "upload: %s; %s", unheld, then)
+		}
+	}
+	if _, asks := f.logins[address]; unheld != "" && asks && !(f.keepsLogon && f.keptLogons[address]) {
+		delete(f.instanceLogons, address)
+		return "", refused("no password was sent and nothing was uploaded")
+	}
+	if why := f.askLogin(address, password, f.blindTrust); why != "" {
+		return "", fail(http.StatusInternalServerError, tiad.KindOperationFailed, "TIA: %s", why)
+	}
+	s.heldOnline = address
+	f.online = append(f.online, "online "+address)
+	f.onlinePins = append(f.onlinePins, pin)
+	if _, fl := f.releaseOnline(s); fl != nil {
+		still := "taking the project offline again after the certificate check failed (" + f.ReleaseOnlineFails + "), so it is STILL ONLINE: close the session; nothing was uploaded"
+		if unheld != "" {
+			return "", refused(still)
+		}
+		return "", fail(http.StatusInternalServerError, tiad.KindOperationFailed, "TIA: upload: %s", still)
+	}
+	if unheld != "" {
+		return "", refused("the project was taken offline again and nothing was uploaded")
+	}
+	return how, nil
 }
 
 func notCompared(why string) *failure {

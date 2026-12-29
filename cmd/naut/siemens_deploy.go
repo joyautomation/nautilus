@@ -134,13 +134,16 @@ to keep from. Name where it comes from; it is never guessed:
   --adopt upload       an upload of the CPU's program (read-only, it
                        reaches the CPU even without --download);
                        --trust-unverified-certificate answers the
-                       upload's TLS question trusted, blindly
+                       upload's TLS question trusted, blindly; with
+                       --download --trust-certificate, the upload trusts
+                       only that certificate, and makes no device pin
 --adopt is for a first deploy: once a deploy downloaded an adopted
 project, later deploys build on it, and --adopt is refused. Foreign blocks
 and devices stay as found.
 
-A CPU the agent holds a device pin for (an --adopt upload pins it) is
-checked against the pin before every online call. The agent cannot read a
+A CPU the agent holds a device pin for (an --adopt upload without
+--trust-certificate pins it) is checked against the pin before every
+online call. The agent cannot read a
 CPU's identity online yet (#789), so until it can, those calls need:
 ` + deviceAttestUsage + `
 Other flags:
@@ -338,6 +341,8 @@ func (o siemensDeployOptions) flagsError() error {
 	case o.trustCertificate != "" && !validPin(o.trustCertificate):
 		_, err := tiad.NormalizeCertificatePin(o.trustCertificate)
 		return fmt.Errorf("--trust-certificate %q %v", o.trustCertificate, err)
+	case o.trustUnverified && o.trustCertificate != "":
+		return errors.New("--trust-certificate and --trust-unverified-certificate exclude each other: one trusts exactly that certificate, the other any")
 	case o.trustUnverified && o.adopt != adoptUpload:
 		return errors.New("--trust-unverified-certificate goes with --adopt upload: no other step of a deploy trusts a certificate blindly")
 	case o.allowStop && !o.resetData:
@@ -863,7 +868,7 @@ func (d *siemensDeployer) adopt(ctx context.Context, name string, st tiad.Statio
 		}
 		req := tiad.UploadRequest{TrustUnverifiedCertificate: o.trustUnverified}
 		if !o.trustUnverified {
-			req.Secrets = online
+			req.Secrets, req.TrustCertificate = online, o.trustCertificate
 		}
 		ur, err := up.UploadWith(ctx, req)
 		if err == nil {
@@ -877,6 +882,9 @@ func (d *siemensDeployer) adopt(ctx context.Context, name string, st tiad.Statio
 			d.say("  trusted blindly (--trust-unverified-certificate): %s", q)
 		}
 		d.say("  CPU %s %s %s (device pin: %s)", ur.CPU.Name, ur.Device.Order, ur.Device.Firmware, ur.Pin)
+		if req.TrustCertificate != "" {
+			d.say("  %s", certificateLine(ur.CertificateCheck, req.TrustCertificate))
+		}
 		if ur.Pin == tiad.PinFirstTrust {
 			d.say("  the agent pinned this CPU's identity: every later online call to it checks the pin, and while the agent cannot read a CPU's identity online (#789) that takes --attest-order and --attest-firmware, read off the CPU itself")
 		}

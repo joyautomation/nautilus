@@ -220,6 +220,7 @@ namespace Tiad.Test
                 T("CertificatePinNormalize", CertificatePinNormalize),
                 T("PinnedTrustsRecord", PinnedTrustsRecord),
                 T("PinGateRules", PinGateRules),
+                T("PasswordOnlyOncePinned", PasswordOnlyOncePinned),
                 T("LoginFor", LoginFor),
                 T("LoginDecides", LoginDecides),
                 T("LoginOncePerOperation", LoginOncePerOperation),
@@ -1751,6 +1752,25 @@ namespace Tiad.Test
             p.After(inst, "192.0.2.11", quiet);
             Eq(p.Recorded(inst, "192.0.2.11"), "", "not compared: nothing recorded");
             Contains(CertificatePin.NotCompared("verify", "192.0.2.11", PinB, ""), "answer=not-compared why=\"pin not compared: TIA asked no certificate question", "the not-compared audit line");
+        }
+
+        // An upload's certificate check: while the pin holds against
+        // nothing, credentials are answered no; once the CPU presented the
+        // pinned certificate, they go.
+        static void PasswordOnlyOncePinned()
+        {
+            var types = new List<string> { LoginUse.ProjectUser };
+            var use = new LoginUse(OnlineLogin.For("pw", null), "upload certificate check", "192.0.2.10", PinA);
+            use.PasswordOnlyOncePinned("compared with nothing");
+            True(!use.RefusedUnheld, "nothing asked yet");
+            Eq(use.Decide(true, types), "password not sent: compared with nothing", "no question asked: no password");
+            True(use.RefusedUnheld && !use.LoggedOn, "it says so");
+            use = new LoginUse(OnlineLogin.For("pw", null), "upload certificate check", "192.0.2.10", PinA);
+            use.PasswordOnlyOncePinned("compared with nothing");
+            use.TlsAsked();
+            use.TrustedPinned(PinA);
+            Eq(use.Decide(true, types), null, "the pinned certificate shown: the password goes");
+            True(!use.RefusedUnheld, "not refused");
         }
 
         // #2218: a pin holds only against what TIA presented now, or earlier

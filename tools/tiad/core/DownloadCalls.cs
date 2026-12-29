@@ -299,6 +299,7 @@ namespace Tiad
             // or a modal dialog in the visible Portal could change or stall
             // a load, dry runs included.
             if (cfg.Ui) throw TiadException.BadRequest("{0}", UiRefusesDownload);
+            HeldOnlineRefuses(s, "download");
             if (!Target(req.Address))
             {
                 throw new TiadException(403, Kinds.TargetRefused, req.Address + " is not in TIAD_TARGETS");
@@ -1096,6 +1097,12 @@ namespace Tiad
                 // An explicit, per-call opt-in, only here: trust the CPU's
                 // TLS certificate blindly for this read-only upload.
                 bool trust = r.Bool("trustUnverifiedCertificate");
+                // trustCertificate pins the CPU's certificate, as a
+                // verify's does: compared before the upload (CheckUploadPin).
+                string pinWhy;
+                string certificate = CertificatePin.Normalize(r.Str("trustCertificate"), out pinWhy);
+                if (pinWhy != null) throw TiadException.BadRequest("upload: trustCertificate {0}", pinWhy);
+                if (trust && certificate != "") throw TiadException.BadRequest("upload: trustCertificate and trustUnverifiedCertificate exclude each other: one trusts exactly the pinned certificate, the other any");
                 string password = OnlinePassword(r);
                 r.Done();
                 string address = s.Address;
@@ -1103,6 +1110,7 @@ namespace Tiad
                 {
                     throw new TiadException(403, Kinds.TargetRefused, "the project's CPU is not in TIAD_TARGETS");
                 }
+                string pinCheck = "";
                 DeviceIdentity read = null;
                 ProjectCpu cpu = null;
                 string cpuWhy = null;
@@ -1115,6 +1123,9 @@ namespace Tiad
                     // An upload replaces devices, not users: users an apply
                     // left part-way stay that way.
                     if (s.UsersUnclean) throw CpuReuse.Unclean("an upload");
+                    // Before anything in the project changes: a refused
+                    // pin leaves the session as it was.
+                    pinCheck = CheckUploadPin(t, s, address, password, certificate);
                     // The CPU's program replaces the project's: it no
                     // longer matches its spec, and it must take a spec and
                     // compile again before anything is downloaded. Until
@@ -1131,7 +1142,21 @@ namespace Tiad
                         removed = t.RemoveAccess(s.Handle, s.Made);
                         s.Made = new AccessMade();
                     }
-                    List<string> tr = TrustingCall("upload", s, address, trust, delegate { return t.Upload(s.Handle, address, trust, LoginFor(t, password, blindTrust, address, "upload")); });
+                    List<string> tr = TrustingCall("upload", s, address, trust, delegate
+                    {
+                        // TIA shows no certificate in an upload's own
+                        // question, so a pin answers it no: TIA must ride
+                        // on the trust CheckUploadPin compared.
+                        var use = new LoginUse(LoginFor(t, password, blindTrust, address, "upload"), "upload", address, certificate);
+                        try
+                        {
+                            return t.Upload(s.Handle, address, trust, use);
+                        }
+                        finally
+                        {
+                            pinnedTrusts.After(t, address, use);
+                        }
+                    });
                     RecordBlindTrust("upload", s, address, tr);
                     upTrust = blindTrust;
                     // The project is replaced now: a failed identity read
@@ -1171,7 +1196,7 @@ namespace Tiad
                 // The session stays unclean until the CPU is known to be the
                 // pinned one: a refused identity leaves a project nobody
                 // may take over, save or reuse.
-                string pin = PinUpload(s, address, read, trust);
+                string pin = PinUpload(s, address, read, trust, pinCheck);
                 OnSession(s, delegate(ITia t)
                 {
                     s.Unclean = false;
@@ -1185,6 +1210,7 @@ namespace Tiad
                 o["blindTrust"] = upTrust == null ? null : upTrust.ToJson();
                 o["device"] = read.ToJson();
                 o["pin"] = pin;
+                if (pinCheck != "") o["certificateCheck"] = pinCheck;
                 // What a spec that reuses this CPU must name (section 3.3).
                 o["cpu"] = cpu == null ? null : cpu.ToJson();
                 if (cpuWhy != null) o["cpuError"] = cpuWhy;
@@ -1193,6 +1219,78 @@ namespace Tiad
                 if (removed.Count > 0) o["removedAccess"] = removed.ToArray();
                 return o;
             });
+        }
+
+        // UploadProjectOnly is why an upload refuses a pin that only the
+        // project's own certificate vouches for (the Go fake's constant).
+        public const string UploadProjectOnly = "the TIA project's own certificate for this CPU is the pinned one, so TIA asked no certificate question going online. An upload replaces the project's station, and that certificate with it: TIA would then ask to trust one it does not show. Upload into a new project instead";
+
+        // CheckUploadPin compares an upload's pinned certificate before the
+        // upload, and returns what it was compared with (PinGate; "" for no
+        // pin). TIA's question inside an upload shows no certificate (bench
+        // 1510SP, TIA V21, 2026-12-28), but going online does: so the
+        // project goes online with the pin and offline again, and the
+        // upload, in the same TIA instance, rides on that trust. A pin
+        // compared earlier in the instance needs no second look. Only a
+        // certificate the CPU presented counts, not the project's own (same
+        // bench: TIA drops that trust with the station). It runs on the TIA
+        // thread and changes nothing in the project, and no password goes
+        // out before the pin held.
+        string CheckUploadPin(ITia t, Session s, string address, string password, string pin)
+        {
+            const string call = "upload certificate check";
+            if (pin == "") return "";
+            string kept = pinnedTrusts.Refusal(t, address, pin);
+            if (kept != null) throw TiadException.BadRequest("upload: {0}", kept);
+            PinGate gate = PinGateFor(t, s, address, pin);
+            string check = gate.How(null);
+            if (check != PinGate.Earlier)
+            {
+                string unheld = gate.Refusal(null);
+                bool project = unheld == null;
+                if (project) unheld = UploadProjectOnly;
+                Func<string, TiadException> refused = delegate(string then)
+                {
+                    string why = "upload: " + unheld + "; " + then;
+                    return project ? TiadException.BadRequest("{0}", why) : PinGate.Refused(why);
+                };
+                var use = new LoginUse(LoginFor(t, password, blindTrust, address, call), call, address, pin);
+                use.PasswordOnlyOncePinned(unheld);
+                try
+                {
+                    t.HoldOnline(s.Handle, address, use);
+                }
+                catch (TiaException)
+                {
+                    // Not online. TIA asked credentials and no certificate
+                    // question: the pin is what is wrong, not the logon.
+                    if (use.RefusedUnheld) throw refused("no password was sent and nothing was uploaded");
+                    throw;
+                }
+                finally
+                {
+                    pinnedTrusts.After(t, address, use);
+                }
+                check = gate.How(use);
+                bool held = check == PinGate.Compared;
+                // Held until the release returned, as Online does: a close
+                // then releases it again.
+                s.HeldOnline = address;
+                try
+                {
+                    t.ReleaseOnline(s.Handle);
+                }
+                catch (TiaException e)
+                {
+                    string still = "taking the project offline again after the certificate check failed (" + e.Message + "), so it is STILL ONLINE: close the session; nothing was uploaded";
+                    if (!held) throw refused(still);
+                    throw new TiaException("upload: " + still, e);
+                }
+                s.HeldOnline = "";
+                if (!held) throw refused("the project was taken offline again and nothing was uploaded");
+            }
+            AuditCheck("upload", address, check);
+            return check;
         }
 
         // MarkTurnOnPending marks the session's project turn-on pending

@@ -3453,7 +3453,8 @@
               "read",
               "write",
               "mode",
-              "diagnostics"
+              "diagnostics",
+              "syslog"
             ]
           }
         }

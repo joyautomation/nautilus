@@ -62,7 +62,8 @@ type WebServer struct {
 }
 
 // WebUser is one web server user and its rights: "read", "write", "mode"
-// (change the operating mode), "diagnostics".
+// (change the operating mode), "diagnostics", "syslog" (read the CPU's
+// security log). None implies another.
 type WebUser struct {
 	Name   string   `json:"name"`
 	Rights []string `json:"rights"`
@@ -268,7 +269,7 @@ func (s Station) Validate() error {
 			seen[strings.ToLower(u.Name)] = true
 			for _, r := range u.Rights {
 				if !knownRight[r] {
-					bad("webServer.users[%d]: unknown right %q (one of read, write, mode, diagnostics)", i, r)
+					bad("webServer.users[%d]: unknown right %q (one of read, write, mode, diagnostics, syslog)", i, r)
 				}
 			}
 		}

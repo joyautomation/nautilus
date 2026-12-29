@@ -376,7 +376,7 @@ namespace Tiad
         // trustUnverifiedCertificate, the request's explicit opt-in, a TLS
         // certificate question is answered trusted, blindly; Upload returns
         // the questions it so answered (empty when none was asked).
-        List<string> Upload(object project, string address, bool trustUnverifiedCertificate, OnlineLogin login);
+        List<string> Upload(object project, string address, bool trustUnverifiedCertificate, LoginUse use);
 
         // ReadFingerprint goes online, read-only, from the project's CPU
         // to address, reads what TIA's fingerprint service reports for it,

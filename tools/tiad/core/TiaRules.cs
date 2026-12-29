@@ -1258,8 +1258,8 @@ namespace Tiad
         // pin is the SHA-256 of the one CPU certificate the operation may
         // trust going online (#2177, CertificatePin), "" for none.
         readonly string pin;
-        bool answered, refused, trusted, asked, refusedAll, tlsAsked;
-        string pinned = "";
+        bool answered, refused, trusted, asked, refusedAll, tlsAsked, unheldAsked;
+        string pinned = "", unheld;
 
         public LoginUse(OnlineLogin login, string call, string address) : this(login, call, address, null, "")
         {
@@ -1316,6 +1316,21 @@ namespace Tiad
         public string Pinned
         {
             get { lock (mu) return pinned; }
+        }
+
+        // PasswordOnlyOncePinned answers credentials no with why until a
+        // handler of this operation answered the pinned certificate
+        // Trusted: nothing else the pin may hold against counts for this
+        // operation (CheckUploadPin). RefusedUnheld is true once it
+        // answered a credentials question no.
+        public void PasswordOnlyOncePinned(string why)
+        {
+            lock (mu) unheld = why;
+        }
+
+        public bool RefusedUnheld
+        {
+            get { lock (mu) return unheldAsked; }
         }
 
         // Refusing is the LoginUse of an operation that never logs on: every
@@ -1445,6 +1460,11 @@ namespace Tiad
                 }
                 if (answered) return AskedAgain;
                 if (refused) return RefusedBefore;
+                if (unheld != null && pinned == "")
+                {
+                    unheldAsked = true;
+                    return "password not sent: " + unheld;
+                }
                 if (login == null) return NoPassword;
                 if (login.Blocked != null) return login.Blocked;
                 if (trusted) return TrustedHere;

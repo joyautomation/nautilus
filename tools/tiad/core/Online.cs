@@ -24,9 +24,16 @@ namespace Tiad
         }
 
         // HeldOnlineRefuses refuses call on a session held online: TIA's
-        // window shows it online, and one connection is all tiad holds.
-        static void HeldOnlineRefuses(Session s, string call)
+        // window shows it online, and one connection is all tiad holds. An
+        // agent without the window holds one only when an upload's
+        // certificate check could not go offline again (CheckUploadPin): it
+        // takes no online call, so the way out is a close.
+        void HeldOnlineRefuses(Session s, string call)
         {
+            if (s.HeldOnline != "" && !cfg.Ui)
+            {
+                throw new TiadException(409, Kinds.Busy, "the session is still online to " + s.HeldOnline + ", since tiad could not take it offline after an upload's certificate check: close the session (which takes it offline), then " + call + " in a new one");
+            }
             if (s.HeldOnline != "")
             {
                 throw new TiadException(409, Kinds.Busy, "the session is held online to " + s.HeldOnline + " in TIA's window: take it offline first (POST /v1/sessions/" + s.Id + "/online {\"online\": false}), then " + call);

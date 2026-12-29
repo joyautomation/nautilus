@@ -136,7 +136,9 @@ the TIA project is not saved. The steps:
    - `--adopt upload`: an upload of the CPU's program into a project of
      the deploy's (read-only, but it reaches the CPU even without
      `--download`; `--trust-unverified-certificate` answers the upload's
-     TLS question trusted, blindly). The project the upload goes into
+     TLS question trusted, blindly; with `--trust-certificate`, the
+     upload trusts only that certificate and makes no device pin, §3.8).
+     The project the upload goes into
      holds only the spec's CPU, unprotected and keeping access control,
      since the upload replaces its station.
 
@@ -930,6 +932,9 @@ The rules for applying a spec:
     never failing the apply.
   - The agent logs every runtime right the CPU offers, the project's
     users with their roles and the anonymous user's state, once a run.
+  - `syslog` (`WebReadSyslog`) lets a web user read the CPU's security
+    log over the Web API. No other right implies it, and nothing grants
+    it unless the spec lists it.
   - Proven offline on the TIA machine (2026-11-22, through the agent, no
     CPU contact): a new 1510SP FW 3.1 station with `fullAccessUser`, the
     server on and two web users (`read`; all four rights) compiles with 0
@@ -1278,7 +1283,7 @@ The client checks each path and the agent checks again.
 | `POST /v1/sessions/{id}/compare` | `{secrets?: {fullAccessPassword}, deviceAttestation?: {by, order, firmware}}` (§3.9, §3.8) → `{equal, differences: [{object, state}], blindTrust}`. An online compare. `blindTrust` is the TIA instance's (§3.8), or `null`. A project opened as found, with no spec applied yet (an adopted one), compares with its own CPU at the address the project holds; still only a target. `address` is the CPU compared with, which naut checks is the deploy's |
 | `POST /v1/sessions/{id}/fingerprint` | `{trustUnverifiedCertificate?, secrets?: {fullAccessPassword}, deviceAttestation?}` → `{address, items: [{identifier, value}], trustedBlindly, blindTrust}`. TIA's fingerprint of the session's CPU, read online and read-only (§3.8). It never logs on: `secrets` are accepted and not used, and a CPU with access control on is refused `409 fingerprint_unavailable`, naming verify (#1336) |
 | `POST /v1/sessions/{id}/export` | `{dir, blocks: "scl" or "xml" or "", tagTables, hardware, gsdml}` → `{files: [path]}` (P6 for `gsdml`) |
-| `POST /v1/sessions/{id}/upload` | `{trustUnverifiedCertificate?, secrets?: {fullAccessPassword}}` → `{trustedBlindly, blindTrust, device, pin, cpu: {name, order, firmware}, removedAccess?: [string]}`. CPU into the session's project, for bringing a legacy CPU's program into nautilus (S2a: works). Pins the CPU's identity on first use, or checks it (§3.8). `cpu` is what a spec must name to keep the uploaded CPU. `removedAccess` names the user and role this session had made, removed first (§3.3, `cpu.accessControl`) |
+| `POST /v1/sessions/{id}/upload` | `{trustUnverifiedCertificate?, trustCertificate?, secrets?: {fullAccessPassword}}` → `{trustedBlindly, blindTrust, device, pin, certificateCheck?, cpu: {name, order, firmware}, removedAccess?: [string]}`. `trustCertificate` pins the CPU's certificate, compared before the upload (§3.5); it excludes `trustUnverifiedCertificate`, and such an upload makes no device pin (`pin: "none"`). CPU into the session's project, for bringing a legacy CPU's program into nautilus (S2a: works). Pins the CPU's identity on first use, or checks it (§3.8). `cpu` is what a spec must name to keep the uploaded CPU. `removedAccess` names the user and role this session had made, removed first (§3.3, `cpu.accessControl`) |
 | `POST /v1/sessions/{id}/save` | `{archive?}` → `{path}`. Refused (`unclean_session`) after an apply or upload failed part-way |
 | `POST /v1/sessions/{id}/online` | `{online, secrets?: {fullAccessPassword}, deviceAttestation?, trustCertificate?}` → `{online, address, state?, certificateCheck?}`. Holds the session's project online to its CPU (`OnlineProvider.GoOnline`) and keeps it online, so TIA's window shows the CPU's state and its own online/offline compare; `{online: false}` takes it offline (`address` is then the CPU it was held to, `""` if none). Refused (`bad_request`) unless the agent runs with `TIAD_UI=1`. The CPU is the spec's (or, for a project opened as found, the project's own), a target, pin checked; TIA's questions are answered as a compare's (§3.9), with no blind trust; `trustCertificate` pins the CPU's certificate for the go-online TLS question as a verify's does (#2177): exactly that SHA-256 is trusted, another kept trust in the TIA instance refuses before going online (also on a session held online already, where TIA asks nothing); a pin compared with nothing is `certificate_not_compared` (§3.5, #2218), after which a new go-online is taken offline again and one held already stays online, a trust TIA gave is recorded even when going online then fails, and no pin trusts none. It loads, compares and writes nothing. While held online, compare, fingerprint and upload on the session are `busy`; a close goes offline first, and an offline step that fails keeps the project held (the close fails and keeps the session, to be closed again), so no close drops a live connection unasked. tiad's question handler stays attached while held, so a question TIA asks then (say, from something a person starts in the window) gets tiad's answer, never a dialog. A second `{online: true}` to the same CPU changes nothing |
 | `POST /v1/sessions/{id}/show` | `{block}` → `{block, type, number, group}`. Opens the program block named `block` (compared without case) in TIA Portal's editor, with Openness's `ShowInEditor`. Refused (`bad_request`) unless the agent runs with `TIAD_UI=1`, before TIA is asked anything; a block the project lacks is `not_found`. It changes nothing in the project. `group` is the block's group path (`""` for the root) |
@@ -1919,6 +1924,24 @@ behaviour. So, until then:
     the compare after it refuses and the outcome is unknown. A verify and
     an online refuse after going online: the logon may have reached the
     CPU by then, over the TLS connection TIA itself trusted.
+  - **An upload's pin is compared before the upload.** Inside an upload TIA
+    asks to trust the CPU but shows no certificate, so a pin could match
+    nothing there; going online from the project, it shows it (bench
+    1510SP, TIA V21, 2026-12-28). So an upload with `trustCertificate`
+    first takes the project online with the pin and offline again, by the
+    rules above, and then uploads in the same TIA instance, which rides on
+    that trust. A pin compared earlier in the instance needs no second
+    look. The check comes before anything in the project changes: a pin
+    that does not hold leaves the session as it was, and no password is
+    sent before it held. Only `compared` and `compared-earlier` count. The
+    project's own certificate does not: an upload deletes the project's
+    station, TIA drops that trust with it, and then asks to trust a
+    certificate it does not show (same bench). That is a `bad_request`
+    that says to upload into a new project. When the CPU asks credentials, one upload may answer
+    them twice, once in the check and once in the upload. An upload that
+    asks to trust a certificate all the same is answered no. A project that
+    cannot be taken offline after the check uploads nothing and stays held
+    until the session is closed; the session refuses downloads until then.
   - `other` (the check's own text).
 - **A real download** answers each question only from `decisions`.
   - The first check the request does not answer fails the call with
@@ -2300,7 +2323,13 @@ is trusted as found and what was found is pinned.
 **The device pin (built).** The first upload from a CPU pins its identity
 per address: its **order number and firmware**, read from the station the
 upload brought into the project. The response says `pin: "first-trust"`,
-and the audit line names the fields the pin holds. From then on:
+and the audit line names the fields the pin holds.
+
+An upload that pinned the CPU's certificate (`trustCertificate`) makes no
+device pin and says `pin: "none"`: the certificate already says which CPU
+it is, and a read-only call must not make every later one need a device
+attestation. An existing device pin is still checked. An upload without a
+pinned certificate makes the device pin as before. Once a CPU has one:
 
 - every upload must report the same identity (`pin: "matched"`);
 - every compare and download, a dry run included, first reads the CPU's

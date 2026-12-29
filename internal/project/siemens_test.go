@@ -159,6 +159,31 @@ func TestSiemensSchemaMatchesLoader(t *testing.T) {
 	}
 }
 
+// The editor offers exactly the web user rights the loader takes.
+func TestSiemensSchemaWebRights(t *testing.T) {
+	var user struct {
+		Rights struct {
+			Items struct {
+				Enum []string `json:"enum"`
+			} `json:"items"`
+		} `json:"rights"`
+	}
+	raw, err := json.Marshal(loadSchema(t).Definitions["siemens-web-user"].Properties)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &user); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{}
+	for _, r := range user.Rights.Items.Enum {
+		want[r] = true
+	}
+	if !reflect.DeepEqual(want, station.KnownRights) {
+		t.Errorf("the schema offers %v, the loader takes %v; update %s", want, station.KnownRights, schemaPath)
+	}
+}
+
 func TestSiemensBlockPrefixRules(t *testing.T) {
 	str := func(s string) *string { return &s }
 	if got := (*SiemensTarget)(nil).Prefix(); got != DefaultSiemensBlockPrefix || DefaultSiemensBlockPrefix != "naut_" {
