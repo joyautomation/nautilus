@@ -4,31 +4,21 @@
 // the result beside the editor and in the Problems panel, and sends nothing
 // to the controller. The pure half is logixCompareLogic.ts.
 
-import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { cliCommand, cliExecOptions } from "./cli";
 import { errorAwareChannel } from "./errorPopup";
 import { declaresLogixTarget, SAVE_AND_PLAN, unsavedInProject } from "./logixDeployLogic";
 import { compareDocument, diffArgs, diffHasReport, DiffReport, headline, hookFail, hookOk, HookResult, parseDiff, problems, uploadArgs } from "./logixCompareLogic";
+import { tokenDeps } from "./logixToken";
+import { runNaut } from "./logixRun";
+import { withAgentToken } from "./logixTokenLogic";
 import { projectDirFor } from "./projectFiles";
 import { notifyError, notifyInfo, notifyWarning } from "./testHooks";
 
 /** An upload takes about 40 s; a big project far longer. */
 const UPLOAD_TIMEOUT_MS = 15 * 60_000;
-
-type Ran = { code: number | undefined; stdout: string; stderr: string };
-
-function run(args: string[], cwd: string, timeoutMs: number): Promise<Ran> {
-  return new Promise((resolve) => {
-    execFile(cliCommand(), args, cliExecOptions({ cwd, timeoutMs }), (err, stdout, stderr) => {
-      const code = err ? (typeof (err as { code?: unknown }).code === "number" ? ((err as { code: number }).code) : undefined) : 0;
-      resolve({ code, stdout: String(stdout ?? ""), stderr: String(stderr ?? err?.message ?? "") });
-    });
-  });
-}
 
 function activeFileUri(): vscode.Uri | undefined {
   const doc = vscode.window.activeTextEditor?.document;
@@ -78,12 +68,16 @@ export class LogixCompare implements vscode.Disposable {
       return await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "nautilus: reading the Logix controller…" }, async () => {
         const upload = path.join(tmp, "controller.L5X");
         this.out.appendLine(`$ naut ${uploadArgs(dir.fsPath, upload).join(" ")}`);
-        const up = await run(uploadArgs(dir.fsPath, upload), dir.fsPath, UPLOAD_TIMEOUT_MS);
+        const up = await withAgentToken(
+          tokenDeps(),
+          (env) => runNaut(uploadArgs(dir.fsPath, upload), dir.fsPath, UPLOAD_TIMEOUT_MS, env),
+          (r) => r.refused
+        );
         if (up.code !== 0) {
           this.out.appendLine(up.stderr);
           return fail(`nautilus: could not read the controller — ${up.stderr.trim().split("\n").pop() || "naut logix upload failed"}`);
         }
-        const cmp = await run(diffArgs(dir.fsPath, upload), dir.fsPath, 120_000);
+        const cmp = await runNaut(diffArgs(dir.fsPath, upload), dir.fsPath, 120_000);
         if (!diffHasReport(cmp.code)) {
           this.out.appendLine(cmp.stderr);
           return fail(`nautilus: the comparison failed — ${cmp.stderr.trim().split("\n").pop() || "naut logix diff failed"}`);

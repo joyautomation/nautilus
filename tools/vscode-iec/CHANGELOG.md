@@ -12,6 +12,11 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Added
 
+- A Logix agent that wants a token now asks for it: compare, pull, plan, online edit and
+  download prompt once, keep it in VS Code's secret storage by the agent's URL and reuse it. No
+  more starting VS Code with `NAUTILUS_LOGIXD_TOKEN` set (which still wins when it is). A deploy
+  restarts `naut logix serve` with the token; a push or
+  download is then yours to run again. **nautilus: Forget Logix Agent Token** removes it.
 - The mimic editor's Pump takes `fault`, the input the new `naut equipment add Pump` template binds.
 - **nautilus: Open Style Page**: the whole project's fonts, text size, spacing, corners and
   colours beside a board of the symbols in each state, dark and light, with what `naut check` says

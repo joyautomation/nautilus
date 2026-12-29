@@ -27,6 +27,7 @@ import { LiveValuesView } from "./liveValuesView";
 import { fireTransition, setActiveStep } from "./sfcCommands";
 import { OnlineEdit } from "./onlineEdit";
 import { LogixDeploy } from "./logixDeploy";
+import { initLogixToken } from "./logixToken";
 import { broadcastSyncState, FbdEditorProvider, FbdPreview } from "./fbdPreview";
 import { LdEditorProvider, LdPreview } from "./ldPreview";
 import { registerLogixView } from "./logixView";
@@ -131,6 +132,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   if (!IS_WEB) registerProblemReport(context);
   // Where the origins the user lets their token go to are remembered.
   initApiAuth(context);
+  // The Logix agent token, asked for when an agent wants one.
+  if (!IS_WEB) initLogixToken(context);
   // Real-machine features (a test harness writing files, installing the
   // CLI, Logix, compiling user components) stay out of the web build, the
   // browser playground: platform.ts.
