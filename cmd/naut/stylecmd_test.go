@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -159,5 +160,63 @@ func TestCheckStyleColourDefault(t *testing.T) {
 		if got := strings.Contains(out, "Pump.component.json: options: body: default"); code != 0 || got != warns {
 			t.Errorf("%s: exit %d, warned %v, want %v\n%s", def, code, got, warns, out)
 		}
+	}
+}
+
+// The editor's facts are the build's data without the values, and answer
+// for an empty style file and a broken one.
+func TestHMIStyleFacts(t *testing.T) {
+	list := `{"options":[{"id":"gloss","ui":"switch","default":false}]}`
+	for name, style := range map[string]string{
+		"values and a font": "global: { font: brand.woff2 }\ntypes: { Pump: { spin: false } }\n",
+		"empty":             "",
+		"broken":            "globl: {}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			simTree(t, dir, styleProject(style, map[string]string{"Mixer.component.json": list, "brand.woff2": "wOF2"}))
+			out, code := capture(t, func() int { return runHMI([]string{"style", "--json", dir}) })
+			var got map[string]any
+			if err := json.Unmarshal([]byte(out), &got); code != 0 || err != nil {
+				t.Fatalf("exit %d, %v\n%s", code, err, out)
+			}
+			plant, _ := got["plant"].(map[string]any)
+			comps, _ := got["components"].(map[string]any)
+			if got["style"] != "style.yaml" || plant["p101"] != "Pump" || comps["Mixer"] == nil {
+				t.Errorf("facts: %s", out)
+			}
+			for _, k := range []string{"global", "types", "equipment"} {
+				if _, ok := got[k]; ok {
+					t.Errorf("a value layer %q is in the facts", k)
+				}
+			}
+			if name == "broken" {
+				if p, _ := got["problems"].([]any); len(p) == 0 {
+					t.Errorf("no problem reported: %s", out)
+				}
+				return
+			}
+			proj, err := project.Load(os.DirFS(dir), project.ManifestName)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := styleData(proj, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var built map[string]any
+			if err := json.Unmarshal(raw, &built); err != nil {
+				t.Fatal(err)
+			}
+			for _, k := range []string{"plant", "components", "fonts"} {
+				want, ok := built[k]
+				if !ok {
+					want = map[string]any{}
+				}
+				if !reflect.DeepEqual(got[k], want) {
+					t.Errorf("%s: facts %v, the build gets %v", k, got[k], want)
+				}
+			}
+		})
 	}
 }

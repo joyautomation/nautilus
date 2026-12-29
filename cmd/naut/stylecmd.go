@@ -190,23 +190,38 @@ func styleData(proj *project.Project, dir string) (json.RawMessage, error) {
 		Plant      map[string]string            `json:"plant,omitempty"`
 		Components map[string][]hmistyle.Option `json:"components,omitempty"`
 		Fonts      map[string]string            `json:"fonts,omitempty"`
-	}{Style: ps.style, Plant: map[string]string{}, Components: ps.own, Fonts: map[string]string{}}
-	if pl := proj.Plant; pl != nil {
-		for _, e := range pl.Equipment {
-			if t := pl.Type(e.Type); t != nil {
-				data.Plant[strings.ToLower(e.ID)] = t.Type
-			}
-		}
-	}
+	}{Style: ps.style, Plant: plantTypes(proj), Components: ps.own, Fonts: map[string]string{}}
 	for _, f := range ps.style.FontFiles() {
-		raw, err := readFont(dir, f)
+		url, err := fontURL(dir, f)
 		if err != nil {
 			return nil, fmt.Errorf("%s: font %s: %w", proj.Style, f, err)
 		}
-		mime := "font/" + strings.TrimPrefix(strings.ToLower(path.Ext(f)), ".")
-		data.Fonts[f] = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(raw)
+		data.Fonts[f] = url
 	}
 	return json.Marshal(data)
+}
+
+// plantTypes is each plant id's asset type, by the id in lower case.
+func plantTypes(proj *project.Project) map[string]string {
+	out := map[string]string{}
+	if pl := proj.Plant; pl != nil {
+		for _, e := range pl.Equipment {
+			if t := pl.Type(e.Type); t != nil {
+				out[strings.ToLower(e.ID)] = t.Type
+			}
+		}
+	}
+	return out
+}
+
+// fontURL is a project's font file as the data URL a page carries.
+func fontURL(dir, f string) (string, error) {
+	raw, err := readFont(dir, f)
+	if err != nil {
+		return "", err
+	}
+	mime := "font/" + strings.TrimPrefix(strings.ToLower(path.Ext(f)), ".")
+	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(raw), nil
 }
 
 // checkStyle is naut check's pass over the style file and the option lists.

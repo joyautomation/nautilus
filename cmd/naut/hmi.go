@@ -336,6 +336,7 @@ func printBuildWarnings(w io.Writer, prefix string, warnings []string) {
 
 const hmiUsage = `usage: naut hmi build [-o dir] [project]
        naut hmi scheme [-update] [-area id] [project]   (a process scheme from plant.yaml)
+       naut hmi style [--json] [project]                  (what an editor needs to draw with style.yaml)
 
 Build the project's operator screen the way naut run serves it, with no
 Node and no npm, and say what's wrong with it: the app server.hmi names (a
@@ -350,6 +351,9 @@ carries: ` + "svelte, @joyautomation/nautilus-hmi, @joyautomation/nautilus-hmi-3
 func runHMI(args []string) int {
 	if len(args) > 0 && args[0] == "scheme" {
 		return runHMIScheme(args[1:])
+	}
+	if len(args) > 0 && args[0] == "style" {
+		return runHMIStyle(args[1:])
 	}
 	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
 		fmt.Print(hmiUsage)
