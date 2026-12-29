@@ -3,6 +3,7 @@
 	// the canvas, and the context props panel. Document state arrives from
 	// the extension host (mimicDoc / mimicError / mimicTags messages); every
 	// gesture goes back as an op.
+	import { setStyleMessage } from './styleState.svelte';
 	import ShortcutHelp from '../ShortcutHelp.svelte';
 	import { MIMIC_SHORTCUTS, hintLine } from '../shortcuts';
 	import { announceReady, ed, postOp, reopenAsText, setSnapToGrid, toggleLive, writeResult } from './mimicState.svelte';
@@ -55,6 +56,8 @@
 				setUserComponentStatus({ building: m.building });
 			} else if (m?.type === 'mimicConfig') {
 				ed.snapToGrid = m.snapToGrid ?? true;
+			} else if (m?.type === 'mimicStyle') {
+				setStyleMessage(m as Parameters<typeof setStyleMessage>[0]);
 			} else if (m?.type === 'writeResult' && typeof m.id === 'number') {
 				writeResult(m.id, m.error ?? null);
 			}

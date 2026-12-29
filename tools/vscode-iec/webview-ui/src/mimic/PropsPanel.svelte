@@ -2,6 +2,7 @@
 	// Context props panel: the selected thing's fields, committed per change
 	// (blur/Enter) as ops. Nothing selected = document settings. Optional
 	// fields clear with an empty value (patch null deletes the key).
+	import StyleSection from './StyleSection.svelte';
 	import { makeGetPort, resolvePipeEndpoints, type GetPort, type MimicEquipment, type MimicPipeAnchor } from '@joyautomation/nautilus-hmi';
 	import BindEditor from './BindEditor.svelte';
 	import { resolvePorts } from './ports';
@@ -393,6 +394,9 @@
 					onchange={(e) => commitProps(e.currentTarget.value, 'eq')}
 				></textarea>
 			</div>
+		{/key}
+		{#key eq.id}
+			<StyleSection {eq} onlink={(plant) => patchEq({ plant })} />
 		{/key}
 		<button class="del" onclick={deleteSel}>Delete {eq.id}</button>
 	{:else if pipe && (sel?.kind === 'pipe' || sel?.kind === 'end')}

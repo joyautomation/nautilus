@@ -46,6 +46,10 @@ const ROLE_HEX: Record<'dark' | 'light', Record<string, string>> = roleFile;
 /** The colour roles a value can name (internal/hmistyle reads the same table). */
 export const STYLE_ROLES = Object.keys(ROLE_HEX.dark);
 
+/** The roles that mean something on a screen: only an option marked `state`
+ *  may take one (internal/hmistyle stateRoles). */
+export const STATE_ROLES = ['good', 'warn', 'serious', 'crit'];
+
 export const KIT_OPTIONS: Record<string, StyleOption[]> = {
 	Pump: pumpFile.options as StyleOption[]
 };
@@ -91,6 +95,41 @@ function take(o: StyleOption, v: unknown): unknown {
 	return undefined;
 }
 
+/** An option's own default. A list may give a colour as one bare hex, which
+ *  a value in style.yaml can't. */
+function takeDefault(o: StyleOption): unknown {
+	const v = o.default;
+	if (o.ui === 'colour' && typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)) return v;
+	return take(o, v);
+}
+
+/** Where a drawn value came from. */
+export type OptionSource = 'default' | 'global' | 'type' | 'equipment';
+
+function resolve(data: StyleData, component: string, plant?: string) {
+	const list = data.components?.[component] ?? KIT_OPTIONS[component];
+	if (!list?.length) return undefined;
+	const type = plant ? find(data.plant, plant) : undefined;
+	const layers: [OptionSource, Record<string, unknown> | undefined][] = [
+		['global', data.global],
+		['type', type ? find(data.types, type) : undefined],
+		['equipment', plant ? find(data.equipment, plant) : undefined]
+	];
+	const values: Record<string, unknown> = {};
+	const sources: Record<string, OptionSource> = {};
+	for (const o of list) {
+		let value = takeDefault(o);
+		let source: OptionSource = 'default';
+		for (const [from, layer] of layers) {
+			const v = layer && Object.hasOwn(layer, o.id) ? take(o, layer[o.id]) : undefined;
+			if (v !== undefined) [value, source] = [v, from];
+		}
+		values[o.id] = value;
+		sources[o.id] = source;
+	}
+	return { values, sources };
+}
+
 /**
  * The values one piece of equipment draws with: the kit's default, then
  * `global`, then `types` (its asset type), then `equipment` (its plant id),
@@ -102,24 +141,16 @@ export function resolveOptions(
 	component: string,
 	plant?: string
 ): Record<string, unknown> | undefined {
-	const list = data.components?.[component] ?? KIT_OPTIONS[component];
-	if (!list?.length) return undefined;
-	const type = plant ? find(data.plant, plant) : undefined;
-	const layers = [
-		data.global,
-		type ? find(data.types, type) : undefined,
-		plant ? find(data.equipment, plant) : undefined
-	];
-	const out: Record<string, unknown> = {};
-	for (const o of list) {
-		let value = take(o, o.default);
-		for (const layer of layers) {
-			const v = layer && Object.hasOwn(layer, o.id) ? take(o, layer[o.id]) : undefined;
-			if (v !== undefined) value = v;
-		}
-		out[o.id] = value;
-	}
-	return out;
+	return resolve(data, component, plant)?.values;
+}
+
+/** Which level each of resolveOptions()'s values came from, for an editor. */
+export function optionSources(
+	data: StyleData,
+	component: string,
+	plant?: string
+): Record<string, OptionSource> | undefined {
+	return resolve(data, component, plant)?.sources;
 }
 
 const SYSTEM_FONT = "system-ui, -apple-system, 'Segoe UI', sans-serif";
@@ -136,8 +167,10 @@ const TYPE_SCALE: [string, number][] = [
 ];
 
 /** The whole-project values as CSS over the theme's tokens; '' when the
- *  project set none of them. */
-export function globalCss(data: StyleData): string {
+ *  project set none of them. With a `scope` selector they apply to that
+ *  element and what is in it only (an editor's canvas), its theme the
+ *  element's own data-theme. A @font-face can't be scoped. */
+export function globalCss(data: StyleData, scope?: string): string {
 	const set: Record<string, unknown> = {};
 	for (const o of PROJECT_OPTIONS) {
 		const v = data.global?.[o.id];
@@ -184,14 +217,28 @@ export function globalCss(data: StyleData): string {
 			}
 		}
 	}
+	// what the root worked out from a token is worked out again on the scope
+	if (scope) {
+		if (set.font !== undefined) root.push('font-family: var(--font);');
+		if (spacing !== undefined)
+			for (const n of [1, 2, 3, 4, 6, 8]) root.push(`--space-${n}: calc(var(--space-unit) * ${n});`);
+	}
 	const block = (selector: string, lines: string[]) => (lines.length ? `${selector} { ${lines.join(' ')} }` : '');
 	return [
 		...faces,
-		block(':root', root),
+		block(scope ?? ':root', root),
 		// palette.css declares the roles on any [data-theme] element, so
 		// the project's colours go on the same ones; light after dark
-		block(":root, :root[data-theme='dark'], [data-theme='dark']", themed.dark),
-		block(":root[data-theme='light'], [data-theme='light']", themed.light)
+		block(
+			scope ? `${scope}, ${scope} [data-theme='dark']` : ":root, :root[data-theme='dark'], [data-theme='dark']",
+			themed.dark
+		),
+		block(
+			scope
+				? `${scope}[data-theme='light'], ${scope} [data-theme='light']`
+				: ":root[data-theme='light'], [data-theme='light']",
+			themed.light
+		)
 	]
 		.filter(Boolean)
 		.join('\n');
