@@ -162,10 +162,11 @@ release notes' "Upgrading" section says both, separately:
   started at the proportional term alone. This changes what a loop in
   automatic does after a restart, a redeploy or a cold takeover. **Bind
   `CV_MAN` to a safe starting output in every PID that can start in AUTO.**
-  Unbound it is 0, so such a loop now starts at 0 (or `CV_MIN`) and at a
-  steady error takes about `1/KI` seconds to reach what the proportional
-  term gave it at once before. With `KI = 0` nothing changes: the loop
-  still starts at the proportional term.
+  Unbound it is 0, so such a loop now starts at 0 (or at `CV_MIN` when that
+  is higher) and at a steady error takes up to about `1/KI` seconds to
+  reach what the proportional term gave it at once before. A `CV_MAN`
+  outside `CV_MIN`..`CV_MAX` starts the loop on the nearer limit. With
+  `KI = 0` nothing changes: the loop still starts at the proportional term.
 - **A PID now reaches `CV_MIN` and `CV_MAX` while the error asks for them**
   (#1709). Before, it dropped an integration step that would have crossed
   the limit, so `CV` could stop up to one step (`KP x KI x error x dt`)

@@ -451,13 +451,62 @@ func TestPIDFirstCallInAutoStartsAtCVMan(t *testing.T) {
 			r.expect(i, "cvOut", float64(i-1)) // P (10) reached after 1/KI = 10 s
 		}
 	})
-	t.Run("clamped", func(t *testing.T) {
+	// CV_MAN outside the range starts on the rail with no windup: CV leaves
+	// it on the first scan the error asks for that.
+	t.Run("CV_MAN below CV_MIN", func(t *testing.T) {
+		r := start(t) // CV_MAN unbound, 0
+		for i := 1; i <= 20; i++ {
+			r.scan()
+			r.expect(i, "cvOut", 30+float64(i-1))
+			if hi, lo := r.getB("satHiOut"), r.getB("satLoOut"); hi || lo != (i == 1) {
+				t.Fatalf("scan %d: SAT_HI=%v SAT_LO=%v", i, hi, lo)
+			}
+		}
+	})
+	t.Run("CV_MAN above CV_MAX", func(t *testing.T) {
 		r := start(t)
 		r.set("cvMan", 75)
+		for i := 1; i <= 5; i++ {
+			r.scan()
+			r.expect(i, "cvOut", 60)
+			r.expect(i, "iTermOut", 50)
+			if hi, lo := r.getB("satHiOut"), r.getB("satLoOut"); !hi || lo {
+				t.Fatalf("scan %d: SAT_HI=%v SAT_LO=%v", i, hi, lo)
+			}
+		}
+		r.set("sp", 50) // error -10: P -5, one step -0.5
 		r.scan()
-		r.expect(1, "cvOut", 60)
-		if !r.getB("satHiOut") {
-			t.Fatal("SAT_HI is FALSE with CV_MAN above CV_MAX")
+		r.expect(6, "cvOut", -5+50-0.5)
+	})
+	t.Run("CV_MAN outside the default 0..100 and swapped limits", func(t *testing.T) {
+		for _, c := range []struct{ min, max, man, want float64 }{
+			{0, 0, 150, 100}, {0, 0, -50, 0}, {60, 30, 75, 60}, {60, 30, 0, 30},
+		} {
+			r := start(t)
+			r.set("cvMin", c.min)
+			r.set("cvMax", c.max)
+			r.set("cvMan", c.man)
+			r.scan()
+			r.expect(1, "cvOut", c.want)
+			r.expect(1, "iTermOut", c.want-10)
+		}
+	})
+	t.Run("RESET and KI = 0 with CV_MAN outside the range", func(t *testing.T) {
+		for _, man := range []float64{75, 0} {
+			for _, reset := range []bool{true, false} {
+				r := start(t)
+				r.set("sp", 140) // error 80: P 40, inside 30..60
+				r.set("cvMan", man)
+				r.setB("reset", reset)
+				if !reset {
+					r.set("ki", 0)
+				}
+				r.scan()
+				r.expect(1, "cvOut", 40)
+				if r.getB("satHiOut") || r.getB("satLoOut") {
+					t.Fatalf("CV_MAN %g reset %v: SAT with CV off the rail", man, reset)
+				}
+			}
 		}
 	})
 	t.Run("KI = 0 has no integral to preload", func(t *testing.T) {

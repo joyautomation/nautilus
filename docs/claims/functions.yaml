@@ -1714,15 +1714,18 @@ claims:
     claim: >-
       The first call after a start works like a switch from manual to
       automatic even with AUTO already TRUE: CV starts at CV_MAN and the loop
-      integrates from there. Unbound CV_MAN is 0; with KI = 0 CV goes straight
-      to P_TERM.
+      integrates from there. A CV_MAN outside CV_MIN..CV_MAX starts it on the
+      nearer limit, without windup. Unbound CV_MAN is 0; with KI = 0 CV goes
+      straight to P_TERM.
     source: "#pid-closed-loop-control"
     tests:
       - go ./lang/st TestPIDFirstCallInAutoStartsAtCVMan
     note: >-
       The first call equals CV_MAN and the next ones ramp by KP x KI x error x
-      dt, reverse and direct acting, the same as after one scan in manual. An
-      unbound CV_MAN reaches P_TERM after 1/KI seconds at a steady error.
+      dt, reverse and direct acting, the same as after one scan in manual with
+      CV_MAN inside the limits. An unbound CV_MAN reaches P_TERM after 1/KI
+      seconds at a steady error. With CV_MAN past a limit, CV leaves the limit
+      on the first scan the error asks for that.
 
   - id: FN-128
     claim: >-

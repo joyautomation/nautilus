@@ -51,6 +51,7 @@ VERSION : 0.1
       t_candidate : LREAL;
       t_unclamped : LREAL;
       t_before : LREAL;
+      t_target : LREAL;
       t_limHi : BOOL;
       t_limLo : BOOL;
       t_iTerm : LREAL;
@@ -119,12 +120,23 @@ BEGIN
 	// that P+I+D equals CV_MAN (bumpless); AUTO then integrates, except on
 	// the first scan after MANUAL and while the unclamped CV is past a limit
 	// the error pushes towards; a step that would cross the limit stops on it.
+	// A first call in AUTO with CV_MAN past a limit starts on that limit.
 	#t_integral := #_integral;
 	#t_limHi := FALSE;
 	#t_limLo := FALSE;
 	IF NOT #AUTO OR NOT #_havePrev THEN
 	    IF #KP <> 0.0 AND #KI <> 0.0 THEN
-	        #t_integral := (#CV_MAN - #t_pTerm - #t_dTerm) / (#KP * #KI);
+	        #t_target := #CV_MAN;
+	        IF #AUTO THEN
+	            IF #t_target > #t_cvMax THEN
+	                #t_target := #t_cvMax;
+	                #t_limHi := TRUE;
+	            ELSIF #t_target < #t_cvMin THEN
+	                #t_target := #t_cvMin;
+	                #t_limLo := TRUE;
+	            END_IF;
+	        END_IF;
+	        #t_integral := (#t_target - #t_pTerm - #t_dTerm) / (#KP * #KI);
 	    ELSE
 	        #t_integral := 0.0;
 	    END_IF;

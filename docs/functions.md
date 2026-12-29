@@ -955,9 +955,12 @@ back-solved every scan so `P_TERM + I_TERM + D_TERM` already equals
 where `CV_MAN` left off instead of jumping. The first call after a start
 works the same way even with `AUTO` already `TRUE`: `CV` starts at
 `CV_MAN` and the loop integrates from there. So bind `CV_MAN` in a loop
-that can start in `AUTO`, to a safe starting output. Unbound it is 0:
-the loop starts at 0 (or `CV_MIN`) and at a steady error takes about
-`1/KI` seconds to reach what the proportional term asks for. With
+that can start in `AUTO`, to a safe starting output. Outside
+`CV_MIN`..`CV_MAX` the loop starts on the nearer limit and moves off it
+as soon as the error asks for that. Unbound, `CV_MAN` is 0: the loop
+starts at 0 (or at `CV_MIN` when that is higher) and at a steady error
+takes up to about `1/KI` seconds to reach what the proportional term
+asks for. With
 `KI = 0` there is no integral to hold `CV_MAN`, so `CV` goes straight to
 `P_TERM`, on the first call as on any switch to `AUTO`. Leaving `CV_MIN`/`CV_MAX` both
 unbound (they default to `0`) falls back to the IEC `0..100` range, since
