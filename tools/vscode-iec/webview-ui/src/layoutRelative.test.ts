@@ -1,7 +1,8 @@
 /// <reference types="node" />
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyNetworks, layout, storedLayout, type FbdModel } from './layout.ts';
+import { emptyNetworks, layout, pinOffset, storedLayout, type FbdModel } from './layout.ts';
+import { backwardRoute } from './wireRoute.ts';
 import { mergeDiff } from './diff.ts';
 
 // A relative layout (`(* @layout relative`): each network keeps its own
@@ -73,3 +74,49 @@ test('emptyNetworks: names the networks that hold nothing', () => {
 	assert.deepEqual([...emptyNetworks(frames, [{}])], [2, 3]); // no net = network 1
 	assert.deepEqual([...emptyNetworks(frames, [])], [1, 2, 3]);
 });
+
+// Feedback wires run past the blocks they join: below them, right of the
+// source and left of the target. The frame holds all of it, and the next
+// network starts under the grown frame.
+for (const relative of [true, false]) {
+	test(`a network's frame holds its feedback wires (${relative ? 'relative' : 'auto'} layout)`, () => {
+		const at = (x: number, y: number) => (relative ? { x, y } : {});
+		const m: FbdModel = {
+			name: 'P',
+			layoutRelative: relative,
+			networks: [{ number: 1 }, { number: 2 }],
+			nodes: [
+				{ id: 'b:X', kind: 'block', label: 'XOR', layer: 0, net: 1, inputs: ['IN1', 'IN2'], outputs: ['OUT'], ...at(10, 10) },
+				{ id: 'c:A', kind: 'coil', label: 'A_LONG_COMMAND_NAME', layer: 1, net: 1, ...at(400, 20) },
+				{ id: 'v:Y', kind: 'input', label: 'Y', layer: 0, net: 2, ...at(10, 10) },
+			],
+			edges: [
+				{ from: 'b:X', fromPin: 'OUT', to: 'c:A' },
+				{ from: 'c:A', to: 'b:X', toPin: 'IN2', feedback: true },
+				{ from: 'c:A', to: 'b:X', toPin: 'IN1', feedback: true, negated: true },
+			],
+		};
+		const { placed, frames, laneIdx } = layout(m);
+		const byId = new Map(placed.map((n) => [n.id, n]));
+		const [f1, f2] = frames;
+		assert.equal(laneIdx.size, 2);
+		for (const [e, lane] of laneIdx) {
+			const from = byId.get(e.from)!;
+			const to = byId.get(e.to)!;
+			const r = backwardRoute(
+				from.x + from.w,
+				from.y + pinOffset(from, e.fromPin ?? '', 'out'),
+				e.negated ? to.x - 9 : to.x,
+				to.y + pinOffset(to, e.toPin ?? '', 'in'),
+				lane,
+				placed.filter((n) => n.net === 1)
+			);
+			assert.ok(r.ix > f1.x, `lane ${lane} leaves the frame's left edge`);
+			assert.ok(r.ox < f1.x + f1.w, `lane ${lane} leaves the frame's right edge`);
+			assert.ok(r.ly < f1.y + f1.h, `lane ${lane} leaves the frame's bottom`);
+		}
+		assert.ok(f2.y > f1.y + f1.h, 'network 2 overlaps network 1');
+		assert.ok(byId.get('v:Y')!.y >= f2.top, 'network 2 did not move with its frame');
+		assert.equal(f2.x, f1.x);
+	});
+}

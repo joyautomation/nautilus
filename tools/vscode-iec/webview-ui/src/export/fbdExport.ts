@@ -6,6 +6,7 @@
 // between networks, never through one.
 
 import { layout, NET_HEAD_H, normalizeFbd, pinOffset, type FbdEdge, type FbdModel, type Placed } from '../layout.ts';
+import { backwardRoute } from '../wireRoute.ts';
 import { FAINT, INK, MUTED, Pen, SHADE, textWidth, mergeBlocks, type Block, type Diagram, type Seg } from './draw.ts';
 import type { LiveSnapshot } from './live.ts';
 
@@ -96,22 +97,7 @@ function drawEdge(
 		const off = 0.5 * (endX - sx);
 		d = [['M', sx, sy], ['C', sx + off, sy, endX - off, ty, endX, ty]];
 	} else {
-		const k = lane ?? 0;
-		const ox = sx + 14 + k * 6;
-		const ix = endX - 14 - k * 6;
-		const l = Math.min(ix, ox);
-		const r = Math.max(ix, ox);
-		let ly = Math.max(sy, ty) + 18 + k * 10;
-		for (let guard = 0; guard < 50; guard++) {
-			let pushed = false;
-			for (const b of rects) {
-				if (b.x < r && b.x + b.w > l && ly >= b.y - 6 && ly <= b.y + b.h + 6) {
-					ly = b.y + b.h + 10 + k * 6;
-					pushed = true;
-				}
-			}
-			if (!pushed) break;
-		}
+		const { ox, ix, ly } = backwardRoute(sx, sy, endX, ty, lane ?? 0, rects);
 		d = [['M', sx, sy], ['L', ox, sy], ['L', ox, ly], ['L', ix, ly], ['L', ix, ty], ['L', endX, ty]];
 		hi = Math.max(hi, ly);
 	}

@@ -44,6 +44,7 @@ export type FbdEdge = {
   status?: 'added' | 'removed' | 'changed' | 'same';
 };
 import type { FbCatalogType } from './suggest';
+import { backwardRoute } from './wireRoute.ts';
 
 export type VarDecl = {
 	name: string;
@@ -115,6 +116,8 @@ const COL_GAP = 72;
 const ROW_GAP = 16;
 const PAD = 24;
 const BAND_GAP = 44;
+// How far a network's frame stays outside the wires routed in it.
+const WIRE_PAD = 10;
 // A network band: its header strip, and the gap between two networks.
 export const NET_HEAD_H = 26;
 const NET_GAP = 28;
@@ -344,8 +347,57 @@ export function layout(model: FbdModel): {
       ...placed.filter((n) => (relative || !pinned.has(n.id)) && !n.ghost).map((n) => n.x + n.w + 14)
     );
     for (const f of frames) f.w = right - f.x;
+    holdWires(frames, placed, edges, laneIdx, (n) => relative || !pinned.has(n.id));
   }
   return { placed, edges, laneIdx, frames };
+}
+
+/** Grow the frames until they hold their backward wires too, which run past
+ * the blocks they join (wireRoute.ts). A frame that grows downward moves the
+ * networks below it. held says which nodes a frame holds: those move with
+ * it, and only their wires size it (a pinned node can sit anywhere). */
+function holdWires(
+  frames: NetFrame[],
+  placed: Placed[],
+  edges: FbdEdge[],
+  laneIdx: Map<FbdEdge, number>,
+  held: (n: Placed) => boolean
+): void {
+  let shift = 0;
+  let left = frames[0].x;
+  let right = frames[0].x + frames[0].w;
+  for (const f of frames) {
+    f.y += shift;
+    f.top += shift;
+    const members = placed.filter((n) => (n.net ?? 1) === f.number);
+    for (const n of members) if (held(n)) n.y += shift;
+    const byId = new Map(members.map((n) => [n.id, n]));
+    for (const e of edges) {
+      const lane = laneIdx.get(e);
+      const from = byId.get(e.from);
+      const to = byId.get(e.to);
+      if (lane === undefined || !from || !to || !held(from) || !held(to)) continue;
+      const route = backwardRoute(
+        from.x + from.w,
+        from.y + pinOffset(from, e.fromPin ?? '', 'out'),
+        e.negated ? to.x - 9 : to.x,
+        to.y + pinOffset(to, e.toPin ?? '', 'in'),
+        lane,
+        members
+      );
+      left = Math.min(left, route.ix - WIRE_PAD);
+      right = Math.max(right, route.ox + WIRE_PAD);
+      const grow = route.ly + WIRE_PAD - (f.y + f.h);
+      if (grow > 0) {
+        f.h += grow;
+        shift += grow;
+      }
+    }
+  }
+  for (const f of frames) {
+    f.x = left;
+    f.w = right - left;
+  }
 }
 
 function layoutBand(
