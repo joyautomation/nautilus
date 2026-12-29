@@ -248,7 +248,7 @@ func failedCommand(args []string) (c problem.Command, rest []string) {
 var (
 	nautCommands = wordSet(`lsp check docs run build deploy hmi test new agents eip logix siemens sparkplug modbus opcua
 		devices iolink optommp plcnext profinet snmp redfish prometheus tags scene notes checkout io camera alarms codesys
-		pull params compose historian witness redundancy audit users auth fbd ld sfc diagram version help report`)
+		pull params compose historian witness redundancy audit users auth fbd ld sfc diagram version help report equipment`)
 	nautSubcommands = wordSet(`add backup browse cert certs clear-duplicate commission contacts convert diag diff
 		disable download drift edit emulate enable escalation export failback failover force generate get grant
 		graph gsdml import import-csv info init install instances lint list live migrate model normalize oncall passwd
