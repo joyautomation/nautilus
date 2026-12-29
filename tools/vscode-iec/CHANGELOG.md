@@ -12,6 +12,9 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **nautilus: Open Style Page**: the whole project's fonts, text size, spacing, corners and
+  colours beside a board of the symbols in each state, dark and light, with what `naut check` says
+  about `style.yaml`. Also opened from the mimic editor's Style section.
 - The mimic editor draws symbols with the project's `style.yaml`, and its inspector has a **Style**
   section: change what a symbol lets you change, for this one or every one of its asset type, and
   reset a row. The change is written to `style.yaml`, keeping its comments; undo it there. Needs a

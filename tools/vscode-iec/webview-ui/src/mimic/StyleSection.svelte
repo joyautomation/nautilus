@@ -2,9 +2,10 @@
 	// The inspector's Style section: what this symbol lets the project change,
 	// written to style.yaml for this piece of equipment or for every one of
 	// its asset type. Each row says where its value comes from.
-	import { KIT_OPTIONS, STATE_ROLES, STYLE_KINDS, STYLE_ROLES, optionSources, resolveOptions } from '@joyautomation/nautilus-hmi';
+	import { KIT_OPTIONS, optionSources, resolveOptions } from '@joyautomation/nautilus-hmi';
 	import type { MimicEquipment, StyleOption } from '@joyautomation/nautilus-hmi';
-	import { editStyleValue, openStyleFile, style, valueAt } from './styleState.svelte';
+	import StyleRow from './StyleRow.svelte';
+	import { editStyleValue, openStyleFile, openStylePage, style, valueAt } from './styleState.svelte';
 
 	let { eq, onlink }: { eq: MimicEquipment; onlink: (plant: string | null) => void } = $props();
 
@@ -38,25 +39,6 @@
 		const level = from === 'type' ? { level: 'types' as const, name: type! } : from === 'equipment' ? { level: from, name: eq.plant! } : { level: from };
 		return valueAt({ ...level, id: o.id }) ?? o.default;
 	};
-	const roles = (o: StyleOption) => STYLE_ROLES.filter((r) => o.state || !STATE_ROLES.includes(r));
-	const pair = (v: unknown) => (typeof v === 'object' && v ? (v as { dark?: string; light?: string }) : undefined);
-	const HEX = /^#[0-9a-fA-F]{6}$/;
-	const colourChoice = (o: StyleOption) => {
-		const v = shown(o);
-		if (pair(v)) return 'custom';
-		return typeof v === 'string' && !HEX.test(v) ? v : '';
-	};
-	const hexOf = (o: StyleOption, theme: 'dark' | 'light') => {
-		const v = shown(o);
-		const h = typeof v === 'string' ? v : pair(v)?.[theme];
-		return h && HEX.test(h) ? h.toLowerCase() : '#808080';
-	};
-	function setRole(o: StyleOption, role: string) {
-		set(o, role === 'custom' ? { dark: hexOf(o, 'dark'), light: hexOf(o, 'light') } : role);
-	}
-	const setHex = (o: StyleOption, theme: 'dark' | 'light', hex: string) =>
-		set(o, { dark: hexOf(o, 'dark'), light: hexOf(o, 'light'), [theme]: hex });
-	const known = (ui: string) => (STYLE_KINDS as readonly string[]).includes(ui);
 </script>
 
 {#if options.length || style.problems.length}
@@ -99,43 +81,10 @@
 				>
 			</div>
 			{#each options as o (o.id)}
-				<div class="row" data-option={o.id}>
-					<div class="head">
-						<span class="name">{o.name ?? o.id}</span>
-						<span class="from">{from(o)}</span>
-						<button class="reset" title="Take this value out of style.yaml" disabled={off || raw(o) === undefined} onclick={() => set(o, undefined)}>reset</button>
-					</div>
-					{#if o.ui === 'slider'}
-						<div class="slider">
-							<input type="range" aria-label={o.name ?? o.id} min={o.min} max={o.max} step={o.step ?? 1} disabled={off} value={(raw(o) ?? values[o.id]) as number} onchange={(e) => set(o, Number(e.currentTarget.value))} />
-							<output>{raw(o) ?? values[o.id]}</output>
-						</div>
-					{:else if o.ui === 'switch'}
-						<input type="checkbox" aria-label={o.name ?? o.id} disabled={off} checked={(raw(o) ?? values[o.id]) === true} onchange={(e) => set(o, e.currentTarget.checked)} />
-					{:else if o.ui === 'choice'}
-						<select class="nx-input" aria-label={o.name ?? o.id} disabled={off} value={(raw(o) ?? values[o.id]) as string} onchange={(e) => set(o, e.currentTarget.value)}>
-							{#each o.of ?? [] as c (c)}<option value={c}>{c}</option>{/each}
-						</select>
-					{:else if o.ui === 'colour'}
-						<div class="colour">
-							<select class="nx-input" aria-label={o.name ?? o.id} disabled={off} value={colourChoice(o)} onchange={(e) => setRole(o, e.currentTarget.value)}>
-								{#if colourChoice(o) === ''}<option value="">as drawn</option>{/if}
-								{#each roles(o) as r (r)}<option value={r}>{r}</option>{/each}
-								<option value="custom">custom…</option>
-							</select>
-							{#if colourChoice(o) === 'custom'}
-								<label>dark <input type="color" disabled={off} value={hexOf(o, 'dark')} onchange={(e) => setHex(o, 'dark', e.currentTarget.value)} /></label>
-								<label>light <input type="color" disabled={off} value={hexOf(o, 'light')} onchange={(e) => setHex(o, 'light', e.currentTarget.value)} /></label>
-							{/if}
-						</div>
-					{/if}
-					{#if !known(o.ui)}
-						<p class="note">This version has no “{o.ui}” control: set it in style.yaml.</p>
-					{/if}
-				</div>
+				<StyleRow {o} set={raw(o)} shown={shown(o)} value={values[o.id]} from={from(o)} {off} onchange={(v) => set(o, v)} />
 			{/each}
 			{#if style.file}
-				<p class="note">Saved to {style.file}: undo there, or reset a row here. <button class="link" onclick={openStyleFile}>Open {style.file}</button></p>
+				<p class="note">Saved to {style.file}: undo there, or reset a row here. <button class="link" onclick={openStyleFile}>Open {style.file}</button> <button class="link" onclick={openStylePage}>Whole project…</button></p>
 			{/if}
 		{/if}
 	</section>
@@ -147,17 +96,8 @@
 	.note { margin: 0; font-size: 11px; color: var(--nx-muted); overflow-wrap: anywhere; }
 	.problem { color: var(--nx-ink); }
 	.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
-	.field > span, .from { font-size: 11px; color: var(--nx-muted); }
+	.field > span { font-size: 11px; color: var(--nx-muted); }
 	.scope { display: flex; flex-wrap: wrap; gap: 4px; }
 	.scope button.active { outline: 1px solid var(--vscode-focusBorder, #007fd4); }
-	.row { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-	.head { display: flex; align-items: baseline; gap: 6px; }
-	.name { font-size: 12px; color: var(--nx-ink); }
-	.from { flex: 1; }
-	.reset, .link { background: none; border: none; padding: 0; font-size: 11px; color: var(--vscode-textLink-foreground, #3794ff); cursor: pointer; }
-	.reset:disabled { visibility: hidden; }
-	.slider { display: flex; align-items: center; gap: 6px; }
-	.slider input { flex: 1; min-width: 0; }
-	.colour { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11px; color: var(--nx-muted); }
-	input[type='checkbox'] { align-self: flex-start; }
+	.link { background: none; border: none; padding: 0; font-size: 11px; color: var(--vscode-textLink-foreground, #3794ff); cursor: pointer; }
 </style>

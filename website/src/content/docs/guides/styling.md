@@ -75,6 +75,13 @@ A colour option in your own component's list may give its `default` as one `#rrg
 The extension asks `naut hmi style --json` for what it draws with (asset types, your components'
 option lists, fonts).
 
+## The style page
+
+**nautilus: Open Style Page**, or **Whole project…** in the Style section, shows the
+whole-project options beside the symbols that take options, in each state, dark and light. A change
+is written to `style.yaml` as it is in the editor. The page also lists what `naut check` says about
+the saved file.
+
 ## What naut check says
 
 - `style/warning`: an unknown option, asset type or equipment, a value of the
