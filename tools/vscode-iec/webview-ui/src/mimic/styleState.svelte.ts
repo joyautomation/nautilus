@@ -2,7 +2,8 @@
 // (styleFeed.ts) with the values read from the style file's current text.
 
 import { globalCss, resolveOptions, type StyleData } from '@joyautomation/nautilus-hmi';
-import { parseStyle, type StyleValues } from '@joyautomation/nautilus-hmi/config';
+import { editStyle, parseStyle, type StyleAt, type StyleValues } from '@joyautomation/nautilus-hmi/config';
+import { postToHost } from './mimicState.svelte';
 
 export const style = $state({
 	data: null as StyleData | null,
@@ -29,6 +30,34 @@ export function setStyleMessage(m: {
 		? { ...values, plant: m.facts.plant, components: m.facts.components, fonts: m.facts.fonts }
 		: null;
 }
+
+/** What the file has at one place, spelled however it spells the name. */
+export function valueAt(at: StyleAt): unknown {
+	const level = at.level === 'global' ? style.data?.global : style.data?.[at.level];
+	let map = level as Record<string, unknown> | undefined;
+	if (map && at.level !== 'global') {
+		const key = Object.keys(map).find((k) => k.toLowerCase() === at.name!.toLowerCase());
+		map = key === undefined ? undefined : (map[key] as Record<string, unknown>);
+	}
+	return map?.[at.id];
+}
+
+/** Writes one value (undefined takes it out). Drawn at once; the host
+ *  refuses it if the file moved on, and sends what it has instead. */
+export function editStyleValue(at: StyleAt, value: unknown): void {
+	const next = editStyle(style.text, at, value);
+	if (next === undefined) {
+		postToHost({ type: 'mimicError', msg: `${style.file} can't be edited here: fix it in the file first` });
+		return;
+	}
+	if (next === style.text) return;
+	postToHost({ type: 'styleEdit', base: style.text, text: next });
+	style.text = next;
+	values = parseStyle(next) ?? values;
+	if (style.data) style.data = { ...style.data, global: values.global, types: values.types, equipment: values.equipment };
+}
+
+export const openStyleFile = () => postToHost({ type: 'openStyle' });
 
 /** The `options` prop one piece of equipment draws with. */
 export function styledProps(component: string, plant: string | undefined): { options?: Record<string, unknown> } {

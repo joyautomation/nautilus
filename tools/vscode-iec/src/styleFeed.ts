@@ -5,7 +5,7 @@
 import { execFile } from "node:child_process";
 import * as vscode from "vscode";
 import { cliCommand, cliExecOptions } from "./cli";
-import { readFacts, StyleFacts } from "./styleFeedLogic";
+import { mayReplace, readFacts, StyleFacts } from "./styleFeedLogic";
 
 export interface StyleMessage {
   type: "mimicStyle";
@@ -33,7 +33,16 @@ async function manifestRoot(file: vscode.Uri): Promise<vscode.Uri | undefined> {
   return undefined;
 }
 
-export function feedStyle(mimic: vscode.Uri, post: (m: StyleMessage) => void): vscode.Disposable & { send(): void } {
+export interface StyleFeed extends vscode.Disposable {
+  send(): void;
+  /** Replaces the style file's text, if it still is `base`; saved unless it
+   *  held other unsaved changes. A file the manifest names that isn't there
+   *  yet is made. */
+  edit(base: string, next: string): void;
+  open(): void;
+}
+
+export function feedStyle(mimic: vscode.Uri, post: (m: StyleMessage) => void): StyleFeed {
   const subs: vscode.Disposable[] = [];
   let root: vscode.Uri | undefined;
   let last: { facts?: StyleFacts; problem?: string } = {};
@@ -96,7 +105,41 @@ export function feedStyle(mimic: vscode.Uri, post: (m: StyleMessage) => void): v
     })
   );
 
+  const apply = async (base: string, next: string) => {
+    const uri = styleUri();
+    if (!uri) return;
+    const change = new vscode.WorkspaceEdit();
+    let doc: vscode.TextDocument | undefined;
+    try {
+      doc = await vscode.workspace.openTextDocument(uri);
+    } catch {
+      change.createFile(uri, { ignoreIfExists: true });
+    }
+    if (!mayReplace(doc?.getText() ?? "", base)) {
+      void vscode.window.showWarningMessage(`nautilus: ${last.facts?.style} changed while you were editing it; try again.`);
+      await postNow();
+      return;
+    }
+    const wasDirty = doc?.isDirty ?? false;
+    if (doc) change.replace(uri, new vscode.Range(0, 0, doc.lineCount, 0), next);
+    else change.insert(uri, new vscode.Position(0, 0), next);
+    if (!(await vscode.workspace.applyEdit(change))) {
+      await postNow();
+      return;
+    }
+    if (!wasDirty) await (await vscode.workspace.openTextDocument(uri)).save();
+  };
+  // one at a time: the next is checked against what the last one wrote
+  let queue = Promise.resolve();
+
   return {
+    edit: (base, next) => {
+      queue = queue.then(() => apply(base, next)).catch((err) => void vscode.window.showWarningMessage("nautilus: " + String(err)));
+    },
+    open: () => {
+      const uri = styleUri();
+      if (uri) void vscode.commands.executeCommand("vscode.open", uri, vscode.ViewColumn.Beside);
+    },
     send: () => void ready.then(() => (last.facts || last.problem ? postNow() : undefined)),
     dispose: () => {
       disposed = true;

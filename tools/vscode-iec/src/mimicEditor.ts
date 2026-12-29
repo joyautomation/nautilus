@@ -295,6 +295,15 @@ export class MimicEditorProvider implements vscode.CustomTextEditorProvider {
           style.send();
           return;
         }
+        if (msg?.type === "styleEdit") {
+          const m = msg as { base?: unknown; text?: unknown };
+          if (typeof m.base === "string" && typeof m.text === "string") style.edit(m.base, m.text);
+          return;
+        }
+        if (msg?.type === "openStyle") {
+          style.open();
+          return;
+        }
         if (msg?.type === "mimicTrace") {
           logMimic("webview: " + String((msg as { msg?: unknown }).msg ?? ""));
           return;

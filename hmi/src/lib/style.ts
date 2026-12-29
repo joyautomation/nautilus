@@ -46,6 +46,10 @@ const ROLE_HEX: Record<'dark' | 'light', Record<string, string>> = roleFile;
 /** The colour roles a value can name (internal/hmistyle reads the same table). */
 export const STYLE_ROLES = Object.keys(ROLE_HEX.dark);
 
+/** The roles that mean something on a screen: only an option marked `state`
+ *  may take one (internal/hmistyle stateRoles). */
+export const STATE_ROLES = ['good', 'warn', 'serious', 'crit'];
+
 export const KIT_OPTIONS: Record<string, StyleOption[]> = {
 	Pump: pumpFile.options as StyleOption[]
 };

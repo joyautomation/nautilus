@@ -62,3 +62,75 @@ test('style values draw on the pump they are for, and colour the canvas only', a
 		assert.deepEqual(exceptions(ed), []);
 	});
 });
+
+const posted = (ed, type) =>
+	ed.b.eval(`JSON.stringify(window.__posted().filter((m) => m && m.type === '${type}'))`).then(JSON.parse);
+const click = async (ed, selector) => {
+	const [x, y] = JSON.parse(
+		await ed.b.eval(`(() => { const el = document.querySelector('${selector}'); el.scrollIntoView({ block: 'center' });
+			const r = el.getBoundingClientRect(); return JSON.stringify([r.x + r.width / 2, r.y + r.height / 2]); })()`)
+	);
+	await ed.b.click(x, y);
+	await sleepMs(80);
+};
+const select = async (ed, id) => {
+	const r = await ed.locate('equipment', id);
+	await ed.b.click(r.cx, r.cy);
+	await sleepMs(80);
+};
+
+test('one click in the Style section writes one value and keeps the file', async () => {
+	await withEditor(doc(), async (ed) => {
+		const file = '# the house style\nequipment:\n  P101: { body: s3 } # blue pump\n';
+		await send(ed, styled(file));
+		await select(ed, 'p1');
+		await click(ed, '[data-option="spin"] input');
+		const edits = await posted(ed, 'styleEdit');
+		assert.equal(edits.length, 1);
+		assert.equal(edits[0].base, file);
+		assert.equal(edits[0].text, '# the house style\nequipment:\n  P101: { body: s3, spin: false } # blue pump\n');
+
+		// reset takes it out again, from the text the first edit made
+		await click(ed, '[data-option="spin"] .reset');
+		const [, back] = await posted(ed, 'styleEdit');
+		assert.equal(back.base, edits[0].text);
+		assert.equal(back.text, file);
+		assert.deepEqual(exceptions(ed), []);
+	});
+});
+
+test('every kind of option has its control, and an unknown one a named row', async () => {
+	await withEditor(doc(), async (ed) => {
+		const list = [
+			{ id: 'a', ui: 'slider', min: 0, max: 5, default: 1 },
+			{ id: 'b', ui: 'colour', default: '#112233' },
+			{ id: 'c', ui: 'switch', default: true },
+			{ id: 'd', ui: 'choice', of: ['x', 'y'], default: 'x' },
+			{ id: 'e', ui: 'dial', name: 'Dial' }
+		];
+		const message = styled('');
+		message.facts.components = { Pump: list };
+		await send(ed, message);
+		await select(ed, 'p1');
+		const got = await ed.b.eval(`JSON.stringify([...document.querySelectorAll('[data-option]')].map((row) =>
+			[row.dataset.option, row.querySelector('input, select')?.type ?? row.querySelector('.note')?.textContent.trim()]))`);
+		assert.deepEqual(JSON.parse(got), [
+			['a', 'range'], ['b', 'select-one'], ['c', 'checkbox'], ['d', 'select-one'],
+			['e', 'This version has no “dial” control: set it in style.yaml.']
+		]);
+		assert.deepEqual(exceptions(ed), []);
+	});
+});
+
+test('equipment with no plant link can only be linked', async () => {
+	await withEditor(doc(), async (ed) => {
+		await send(ed, styled(''));
+		await select(ed, 'p2');
+		assert.equal(await ed.b.eval(`[...document.querySelectorAll('.style .row input, .style .row select')].every((el) => el.disabled)`), true);
+		await ed.b.eval(`(() => { const el = document.querySelector('[data-kind="equipment-plant"]'); el.value = 'p101'; el.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+		await sleepMs(80);
+		const [op] = await posted(ed, 'mimicOp');
+		assert.deepEqual(op.op, { type: 'updateEquipment', id: 'p2', patch: { plant: 'p101' } });
+		assert.deepEqual(exceptions(ed), []);
+	});
+});

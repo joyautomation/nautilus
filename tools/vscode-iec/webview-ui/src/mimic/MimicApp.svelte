@@ -57,7 +57,7 @@
 			} else if (m?.type === 'mimicConfig') {
 				ed.snapToGrid = m.snapToGrid ?? true;
 			} else if (m?.type === 'mimicStyle') {
-				setStyleMessage(m);
+				setStyleMessage(m as Parameters<typeof setStyleMessage>[0]);
 			} else if (m?.type === 'writeResult' && typeof m.id === 'number') {
 				writeResult(m.id, m.error ?? null);
 			}

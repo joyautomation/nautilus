@@ -24,3 +24,9 @@ export function readFacts(code: number | undefined, stdout: string, stderr: stri
   if (code === 2 && stderr.includes("usage: naut hmi")) return { problem: NEEDS_NEWER };
   return { problem: "Style: " + (stderr.trim().split("\n")[0] || "naut did not run") };
 }
+
+/** Whether a webview's new style text may replace the file: only if the file
+ *  still is the text the webview worked from. */
+export function mayReplace(current: string, base: string): boolean {
+  return current.replace(/\r\n/g, "\n") === base.replace(/\r\n/g, "\n");
+}
