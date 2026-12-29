@@ -12,7 +12,7 @@ import (
 
 // Each resolve esbuild does for a plugin reads every directory above the
 // packs again, so a build asks once for each name, however many files import
-// it. A count, not a time: how long one takes is the machine's.
+// it (the kit alone imports svelte many times). A count, not a time: how long one takes is the machine's.
 func TestABuildResolvesEachPackImportOnce(t *testing.T) {
 	var mu sync.Mutex
 	asked := map[string]int{}
@@ -25,10 +25,6 @@ func TestABuildResolvesEachPackImportOnce(t *testing.T) {
 
 	dir := t.TempDir()
 	write(t, dir, "screens/pumps.mimic.json", `{"name":"Pumps","equipment":[{"id":"P1","component":"Pump","x":10,"y":10}]}`)
-	// one build: two files of the project that import the same package
-	for _, f := range []string{"screens/A.svelte", "screens/B.svelte"} {
-		write(t, dir, f, "<script>\n  import { onMount } from 'svelte';\n  onMount(() => {});\n</script>\n<div></div>\n")
-	}
 	if _, err := Build(Options{Project: dir, Title: "g"}); err != nil {
 		t.Fatal(err)
 	}
