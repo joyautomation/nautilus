@@ -316,7 +316,7 @@ health") becomes **all drivers healthy**. ≈1 day; unblocks any second bus.
 |---|---|
 | `import --map devices.yaml [--out dir] [--tags-out tags/modbus.yaml] [--writable globs] [--plan]` | offline: a **device map** (register maps + scaling, one entry per device *type*; instances with host/unit-id) → `modbus_manifest.yaml` + `tags/modbus.yaml` (+ `modbus_types.st` for struct bindings). Byte-identical on re-run. `--plan` prints the block-read plan |
 | `browse --host \| --serial [--baud --parity --stopbits] --unit --table --from --count [--format]` | live poke: read a range, print raw + decoded in every format — the commissioning tool most stacks never ship |
-| `serve --manifest modbus_manifest.yaml [--listen :5020] [--source id] [--values tags.json] [--ramp]` | the in-repo slave: serves every source in a manifest as a Modbus TCP server (multi-unit-id on one port, or one port per source); values from a JSON file or built-in ramps — hardware-in-the-loop without hardware |
+| `serve --manifest modbus_manifest.yaml [--listen :5020 \| --serial --baud --parity --stopbits] [--source id] [--values tags.json] [--ramp]` | the in-repo slave: serves every source in a manifest as a Modbus TCP server (multi-unit-id on one port, or one port per source) or, with `--serial`, as RTU devices on a serial line; values from a JSON file or built-in ramps — hardware-in-the-loop without hardware |
 | `tags` | regenerate the tag file only (mirrors `eip tags`) |
 
 The device map is ordinary content when written for generic devices (a

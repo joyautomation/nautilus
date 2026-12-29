@@ -553,6 +553,8 @@ func runModbusServe(args []string) int {
 			}
 		}
 		*listen = "" // no TCP listener
+	} else if *listen == "" {
+		*listen = "127.0.0.1:0" // --listen "": any free port
 	}
 	srv, stop, err := startModbusServe(m, *listen, values, *ramp, os.Stdout)
 	if err != nil {
