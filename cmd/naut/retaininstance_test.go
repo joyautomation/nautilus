@@ -16,6 +16,9 @@ func TestCheckRetainGlobalInstance(t *testing.T) {
 	const timer = "FUNCTION_BLOCK Timer\nVAR_INPUT IN : BOOL; END_VAR\nVAR RETAIN\n  t : TON;\nEND_VAR\nt(IN := IN, PT := T#1s);\nEND_FUNCTION_BLOCK\n"
 	const allowed = "FUNCTION_BLOCK Hours\nVAR_INPUT IN : BOOL; END_VAR\n(* @allow retain/global-instance-unkept: counted from zero on purpose *)\nVAR RETAIN\n  total : DINT;\nEND_VAR\nIF IN THEN total := total + 1; END_IF;\nEND_FUNCTION_BLOCK\n"
 
+	const timers = "FUNCTION_BLOCK Timers\nVAR_INPUT IN : BOOL; END_VAR\nVAR RETAIN\n  ts : ARRAY[1..2] OF TON;\n  cs : ARRAY[1..2] OF CTU;\nEND_VAR\nts[1](IN := IN, PT := T#1s);\ncs[1](CU := IN);\nEND_FUNCTION_BLOCK\n"
+	const constant = "FUNCTION_BLOCK Fixed\nVAR_INPUT IN : BOOL; END_VAR\nVAR CONSTANT RETAIN\n  k : DINT := 1;\nEND_VAR\nVAR RETAIN\n  total : DINT;\nEND_VAR\ntotal := total + k;\nEND_FUNCTION_BLOCK\n"
+
 	project := func(manifest, lib, typ, tag, gvl string) map[string]string {
 		tags := "tags:\n  - { name: Go, role: state, type: BOOL }\n"
 		if tag != "-" {
@@ -40,6 +43,8 @@ func TestCheckRetainGlobalInstance(t *testing.T) {
 	}{
 		"not retained":      {files: project(store, hours, "Hours", "", ""), want: []string{"b.st:3:", id, "(H1)", "add `retain: true` to the tag"}},
 		"a block it holds":  {files: project(store, hours+nest, "Pump", "", ""), want: []string{"b.st:3:", id, "(H1)"}},
+		"past a constant":   {files: project(store, constant, "Fixed", "", ""), want: []string{"b.st:6:"}},
+		"arrays of blocks":  {files: project(store, timers, "Timers", "", ""), silent: true},
 		"retained tag":      {files: project(store, hours, "Hours", ", retain: true", ""), silent: true},
 		"VAR_GLOBAL RETAIN": {files: project(store, hours, "Hours", "-", "VAR_GLOBAL RETAIN\n  H1 : Hours;\nEND_VAR\n"), silent: true},
 		"no VAR RETAIN":     {files: project(store, plain, "Plain", "", ""), silent: true},

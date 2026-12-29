@@ -31,7 +31,7 @@ func checkRetainInstances(proj *project.Project, rt *runtime.Runtime, dir, manif
 	lost := map[string][]string{} // block name (folded) -> instance names
 	for _, name := range rt.GlobalInstances() {
 		kept := slices.ContainsFunc(proj.Runtime.Tags, func(d runtime.TagDef) bool {
-			return ir.SameName(d.Name, name) && (d.Retain || d.Role == runtime.RoleSetpoint)
+			return ir.SameName(d.Name, name) && d.Retain
 		})
 		v, err := rt.Tags().ReadGlobal(name)
 		if kept || err != nil || v.FB == nil || v.FB.Def.KeepsTime() {
@@ -65,7 +65,7 @@ func checkRetainInstances(proj *project.Project, rt *runtime.Runtime, dir, manif
 				block = strings.ToLower(toks[i+1].Literal)
 			case toks[i].Type == st.TokenEndFunctionBlock:
 				block = ""
-			case toks[i].Type == st.TokenRetain && i > 0 && len(lost[block]) > 0:
+			case toks[i].Type == st.TokenRetain && i > 0 && toks[i-1].Type != st.TokenConstant && len(lost[block]) > 0:
 				kw := toks[i-1]
 				names := lost[block]
 				delete(lost, block) // once, at the block's first
@@ -75,7 +75,7 @@ func checkRetainInstances(proj *project.Project, rt *runtime.Runtime, dir, manif
 				warns++
 				emit(Diag{File: filepath.Join(dir, filepath.FromSlash(f)), Line: kw.Line, Col: kw.Col, Sev: sevWarning, ID: "retain/global-instance-unkept", ShowID: true,
 					Msg: "VAR RETAIN is kept by nothing for " + plural(len(names), "global instance") + " (" + strings.Join(names, ", ") + ")" +
-						", which the project does not retain, so these variables start over on every restart; add `retain: true` to the tag (or declare it under VAR_GLOBAL RETAIN), which keeps every variable of the instance"})
+						", which the project does not retain, so these variables start over on every restart; add `retain: true` to the tag (or declare it under VAR_GLOBAL RETAIN), which keeps its variables (timers and PIDs still start over, and an array of blocks keeps only its blocks' VAR RETAIN)"})
 			}
 		}
 	}
@@ -114,9 +114,26 @@ func retainingBlocks(d *ir.FBDef, out map[string]bool) {
 		}
 	}
 	for _, s := range slices.Concat(d.Inputs, d.Outputs, d.Internals) { // an in-out holds nothing of its own
-		if s.Retain && !(s.Type != nil && s.Type.Kind == ir.TypeFB && s.Type.FB != nil && s.Type.FB.KeepsTime()) {
+		if s.Retain && keptWhole(s.Type) {
 			out[strings.ToLower(d.Name)] = true
 		}
 		walk(s.Type)
 	}
+}
+
+// keptWhole reports whether a retained variable of type t has anything saved
+// as it is: not a timer, and not an array of blocks, which keeps only what
+// its blocks declare VAR RETAIN (the walk above finds those).
+func keptWhole(t *ir.Type) bool {
+	switch {
+	case t == nil:
+		return false
+	case t.Kind == ir.TypeFB:
+		return t.FB != nil && !t.FB.KeepsTime()
+	case t.Kind == ir.TypeArray:
+		return t.Elem != nil && t.Elem.Kind != ir.TypeFB && keptWhole(t.Elem)
+	case t.Kind == ir.TypeStruct && t.Struct != nil:
+		return slices.ContainsFunc(t.Struct.Fields, func(f ir.StructField) bool { return keptWhole(f.Type) })
+	}
+	return true
 }
