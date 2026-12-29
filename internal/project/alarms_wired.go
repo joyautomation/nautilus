@@ -44,6 +44,9 @@ type wiredAlarmSet struct {
 	// subsets are the subset companions the alarms' enables name, by
 	// instance (memberEnables): composeWiring declares them.
 	subsets map[string][]runtime.OnlineSubset
+	// enable is each wired member's enable (memberEnables), for the alarms
+	// the asset types declare on them.
+	enable map[string]string
 }
 
 // wiredComm is one connection's comms-loss alarm.
@@ -70,7 +73,7 @@ func wiredAlarmsOf(set *wirebind.Set, m *Manifest, types map[string]*ir.Type) (*
 	if err != nil {
 		return nil, err
 	}
-	out.subsets = subsets
+	out.subsets, out.enable = subsets, enable
 
 	// Shared sessions: one alarm per driver, however many instances and
 	// wirings read it; the wirings' tunings must agree.
@@ -501,6 +504,7 @@ func (p *Project) composeAlarmSet(rt *runtime.Runtime) (alarmSet, error) {
 	if w := p.wiredAlarms; w != nil && len(w.rules) > 0 {
 		after = append(after, alarm.File{Path: "wiring:", Rules: w.rules})
 	}
+	after = append(after, p.plantAlarmRules()...)
 	defs, err := p.Alarms.alarmConfig().ComposeAfter(p.deviceAlarmFiles(), after, p.alarmTagInfo(rt))
 	if err != nil {
 		return alarmSet{}, err

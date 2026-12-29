@@ -142,6 +142,7 @@ mimics/warning
 opcua/anonymous-writes
 opcua/writable
 plant/error
+plant/no-alarms
 plant/warning
 project/global-instance-gap
 project/library-dir-program

@@ -1,0 +1,22 @@
+# [[.ID]] on the bench simulator: naut test
+tests:
+  - name: [[.ID]] starts, trips and alarms
+    steps:
+      - given: { [[.ID]].Start: true }
+        advance: 2s
+        expect: { [[.ID]].RunCmd: true, [[.ID]].Running: true, [[.ID]].Fault: false }
+      - given: { [[.ID]].Start: false, [[.ID]].Tripped: true }
+        advance: 2s
+        expect: { [[.ID]].RunCmd: false, [[.ID]].Running: false, [[.ID]].Fault: true }
+        alarms: { active: ["[[.ID]].Fault"] }
+
+  - name: [[.ID]] fails to run when no feedback comes back
+    suspend: [ [[.ID]]_sim ]
+    steps:
+      - given: { [[.ID]].Auto: true, [[.ID]].AutoRun: true }
+        advance: 6s
+        expect: { [[.ID]].FailToRun: true, [[.ID]].RunCmd: false }
+        alarms: { active: ["[[.ID]].Fault"] }
+      - given: { [[.ID]].AutoRun: false, [[.ID]].Reset: true }
+        advance: 1s
+        expect: { [[.ID]].FailToRun: false, [[.ID]].Fault: false }

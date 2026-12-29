@@ -89,7 +89,7 @@ The same document renders in a SvelteKit HMI through the
 | Component | Props to bind | Ports |
 |---|---|---|
 | `Tank` | `levelPct` (`shape`: `vessel`, `open` or `pit`; `hatchAt`: where a pit's access hatch sits across its slab, 0 to 1; `marks`: the levels that matter, `[{"label": "Lead on", "tag": "LeadOnSP"}, {"label": "High alarm", "value": 90, "alarm": true}]`, an arrow and its value at each on the vessel's left, or past its scale with `marksSide: "right"`; an `alarm` mark, `true`, `"high"` or `"low"`, is also a dotted line across the vessel and stays grey with a hollow arrow until the level reaches it; `ranges`: a pump's start and stop as one bracket beside the scale (right-hand marks stand beyond them), `[{"label": "Lead", "on": "LeadOnSP", "off": 30}]`, a number in % or a tag at each end, overlapping ranges in columns of their own; `alarm`: a condition that turns the liquid, otherwise a neutral grey, the alarm colour while it holds) | `top`, `left`, `right`, `bottom` |
-| `Pump` | `running`, `speedPct` | `in`, `out` |
+| `Pump` | `running`, `speedPct`, `fault` | `in`, `out` |
 | `Valve` | `openPct` | `in`, `out` |
 | `Heater` | `powerPct` | |
 | `Gauge` | `value`, `setpoint` | |
@@ -98,6 +98,35 @@ The same document renders in a SvelteKit HMI through the
 | `WriteToggle` | `value`; the tag it writes is the `tag` prop | |
 | `SetpointGroup` | `title`, `items` (`[{"tag": "Kp", "label": "Gain", "unit": "", "decimals": 2}]`), `columns`: it reads and writes the items' tags itself; give it a width, never a height | |
 | `OffPage` | `label` (where the line goes on another screen: `TO FILTER GALLERY`), `dir` (the way it points: `right`, `left`, `up`, `down`) | `top`, `left`, `right`, `bottom` |
+
+## A pump from a template
+
+```
+naut equipment add Pump
+```
+
+puts a working pump, P101, into the project: its data type and control block
+(`lib/Pump.st`: hand or auto, start and stop, fail to run), an asset type with
+its page and its fault alarm, a bench simulator and an acceptance test. It
+writes the pump's tag, tasks and plant row into `nautilus.yaml` and
+`plant.yaml`, leaving what was there as it was, and replaces no file. Run it
+again for P102, or name one with `--id`.
+
+`naut test` starts and trips the pump and expects the alarm. The copies are
+yours: change them. When a real pump is wired, take its simulator task out of
+`nautilus.yaml`.
+
+An asset type's `alarms:` names BOOL members that alarm on every equipment of
+the type:
+
+```yaml
+alarms:
+  - { member: Fault, name: "{tag} pump fault", priority: high }
+```
+
+The project needs an `alarms:` section for them to be raised; `naut check`
+warns when it has none. An alarm the manifest or the device wiring declares on
+the same member wins.
 
 ## Pipes and ports
 

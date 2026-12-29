@@ -268,6 +268,7 @@ var ManifestWarnings = map[string]bool{
 	"mimics/warning":                true,
 	"opcua/anonymous-writes":        true,
 	"opcua/writable":                true,
+	"plant/no-alarms":               true,
 	"plant/warning":                 true,
 	"redundancy/lease":              true,
 	"scenes/warning":                true,
@@ -2102,6 +2103,9 @@ func readManifest(fsys fs.FS, name string, noSheet bool) (*Manifest, error) {
 		}
 		pl, err := plant.Read(fsys, pf)
 		if err != nil {
+			return nil, fmt.Errorf("%s: plant: %w", name, err)
+		}
+		if err := validatePlantAlarms(pl); err != nil {
 			return nil, fmt.Errorf("%s: plant: %w", name, err)
 		}
 		m.plant = pl

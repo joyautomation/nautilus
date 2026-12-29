@@ -17,6 +17,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -196,7 +197,7 @@ func (e *manifestEdit) appendBlock(text string) {
 // check loads the edited text as the manifest, the rest of the project as
 // it is on disk.
 func (e *manifestEdit) check() (*project.Manifest, error) {
-	return project.ReadManifest(overlayFS{base: os.DirFS(e.dir), name: e.name, data: e.raw}, e.name)
+	return project.ReadManifest(overlayFS{base: os.DirFS(e.dir), files: map[string][]byte{e.name: e.raw}}, e.name)
 }
 
 // save checks the edited text and, only when it loads, replaces the file:
@@ -213,16 +214,25 @@ func (e *manifestEdit) save(took func(*project.Manifest) bool) (*project.Manifes
 	if !took(m) {
 		return nil, fmt.Errorf("the edit loads but does not say exactly what was meant (a name YAML reads otherwise, or text the file ends before?), so %s is unchanged", e.path)
 	}
-	st, err := os.Stat(e.path)
-	if err != nil {
+	if err := replaceFile(e.path, e.raw, e.orig); err != nil {
 		return nil, err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(e.path), ".nautilus-edit-*")
+	return m, nil
+}
+
+// replaceFile puts data in the place of the file at path, which was read as
+// orig: a temporary file beside it, synced, renamed over it, its mode kept.
+func replaceFile(path string, data, orig []byte) error {
+	st, err := os.Stat(path)
 	if err != nil {
-		return nil, err
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".nautilus-edit-*")
+	if err != nil {
+		return err
 	}
 	defer os.Remove(tmp.Name()) // gone after the rename; cleans up a failure
-	_, err = tmp.Write(e.raw)
+	_, err = tmp.Write(data)
 	if err == nil {
 		err = tmp.Chmod(st.Mode().Perm())
 	}
@@ -238,54 +248,104 @@ func (e *manifestEdit) save(took func(*project.Manifest) bool) (*project.Manifes
 	// No lock: a change made since the read (an editor's save) is not
 	// overwritten; the command is run again.
 	if err == nil {
-		if now, rerr := os.ReadFile(e.path); rerr != nil || !bytes.Equal(now, e.orig) {
-			err = fmt.Errorf("%s changed while the command ran, so it is left as it is now: run the command again", e.path)
+		if now, rerr := os.ReadFile(path); rerr != nil || !bytes.Equal(now, orig) {
+			err = fmt.Errorf("%s changed while the command ran, so it is left as it is now: run the command again", path)
 		}
 	}
 	if err == nil {
-		err = os.Rename(tmp.Name(), e.path)
+		err = os.Rename(tmp.Name(), path)
 	}
-	if err != nil {
-		return nil, err
-	}
-	return m, nil
+	return err
 }
 
-// overlayFS is base with one file's content replaced.
+// overlayFS is base with some files' content replaced, or added: what the
+// project would be once they are written.
 type overlayFS struct {
-	base iofs.FS
-	name string
-	data []byte
+	base  iofs.FS
+	files map[string][]byte // by slash path
 }
 
 func (o overlayFS) Open(name string) (iofs.File, error) {
-	if name == o.name {
-		return &memFile{Reader: bytes.NewReader(o.data), name: path.Base(name), size: int64(len(o.data))}, nil
+	if data, ok := o.files[name]; ok {
+		return &memFile{Reader: bytes.NewReader(data), name: path.Base(name), size: int64(len(data))}, nil
 	}
 	return o.base.Open(name)
 }
 
-// memFile is the overlay's one file, read from memory.
+func (o overlayFS) ReadFile(name string) ([]byte, error) {
+	if data, ok := o.files[name]; ok {
+		return append([]byte(nil), data...), nil
+	}
+	return iofs.ReadFile(o.base, name)
+}
+
+// Stat finds a folder an added file makes, which base does not have.
+func (o overlayFS) Stat(name string) (iofs.FileInfo, error) {
+	if data, ok := o.files[name]; ok {
+		return &memFile{name: path.Base(name), size: int64(len(data))}, nil
+	}
+	fi, err := iofs.Stat(o.base, name)
+	if errors.Is(err, iofs.ErrNotExist) {
+		for f := range o.files {
+			if strings.HasPrefix(f, name+"/") {
+				return &memFile{name: path.Base(name), dir: true}, nil
+			}
+		}
+	}
+	return fi, err
+}
+
+// ReadDir lists base's entries with the added files and their folders.
+func (o overlayFS) ReadDir(dir string) ([]iofs.DirEntry, error) {
+	out, err := iofs.ReadDir(o.base, dir)
+	have := map[string]bool{}
+	for _, d := range out {
+		have[d.Name()] = true
+	}
+	added := false
+	for name, data := range o.files {
+		rest, ok := name, true
+		if dir != "." {
+			rest, ok = strings.CutPrefix(name, dir+"/")
+		}
+		if !ok {
+			continue
+		}
+		added = true
+		first, _, deeper := strings.Cut(rest, "/")
+		if have[first] {
+			continue
+		}
+		have[first] = true
+		out = append(out, iofs.FileInfoToDirEntry(&memFile{name: first, size: int64(len(data)), dir: deeper}))
+	}
+	if err != nil && !(added && errors.Is(err, iofs.ErrNotExist)) {
+		return nil, err
+	}
+	slices.SortFunc(out, func(a, b iofs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	return out, nil
+}
+
+// memFile is one of the overlay's files, read from memory.
 type memFile struct {
 	*bytes.Reader
 	name string
 	size int64
+	dir  bool // a folder an added file makes: listed, never opened
 }
 
 func (f *memFile) Stat() (iofs.FileInfo, error) { return f, nil }
 func (f *memFile) Close() error                 { return nil }
 func (f *memFile) Name() string                 { return f.name }
 func (f *memFile) Size() int64                  { return f.size }
-func (f *memFile) Mode() iofs.FileMode          { return 0o644 }
 func (f *memFile) ModTime() time.Time           { return time.Time{} }
-func (f *memFile) IsDir() bool                  { return false }
+func (f *memFile) IsDir() bool                  { return f.dir }
 func (f *memFile) Sys() any                     { return nil }
-
-func (o overlayFS) ReadFile(name string) ([]byte, error) {
-	if name == o.name {
-		return append([]byte(nil), o.data...), nil
+func (f *memFile) Mode() iofs.FileMode {
+	if f.dir {
+		return iofs.ModeDir | 0o755
 	}
-	return iofs.ReadFile(o.base, name)
+	return 0o644
 }
 
 // errNoAuth is a command's refusal to create an auth: block as a side

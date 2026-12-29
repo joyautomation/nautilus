@@ -93,6 +93,7 @@ Usage:
                           manifest + tag file for the opcua driver),
                           browse (print its variables), tags (re-derive
                           the tag file, no server).
+  naut equipment add  Put a working piece of equipment (Pump) in a project.
   naut devices <cmd>  Virtual field devices (devices.yaml): up (serve each
                           on the real device's protocol and register map,
                           with simulators and a process model), check,
@@ -259,6 +260,8 @@ func main() {
 		os.Exit(runOPCUA(os.Args[2:]))
 	case "devices":
 		os.Exit(runDevices(os.Args[2:]))
+	case "equipment":
+		os.Exit(runEquipment(os.Args[2:]))
 	case "iolink":
 		os.Exit(runIOLink(os.Args[2:]))
 	case "optommp":

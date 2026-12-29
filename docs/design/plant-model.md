@@ -68,6 +68,24 @@ ports: { N1: in, N2: out }
 bind: { running: "{tag}.Running" }
 ```
 
+An asset type may also declare the alarms every equipment of it has, as
+`alarms:` (a BOOL `member` of the equipment's tag, with `name`, `priority`,
+`class`, `on-delay` and `notes`):
+
+```yaml
+alarms:
+  - { member: Fault, name: "{tag} pump fault", priority: high }
+```
+
+The manifest makes one rule per equipment from them, after its own rules and
+the device wiring's, so either wins on the same member, and a hand-written
+alarm on that member replaces it. On a wired member the alarm is held off
+while the connection is down (an expression over several connections that no
+wiring alarm names has no such hold). The project needs an `alarms:` section;
+`naut check` warns (`plant/no-alarms`) when it has none. Only tag-backed equipment raises them: a
+`device:` row's asset-type alarms are ignored. The equipment's tag
+must be a tag of its own, not a member of another.
+
 Equipment with a `device:` gets its page from the device's profile points
 (as slice 1 does), titled and placed by the plant; an asset type is optional
 for it.

@@ -97,6 +97,21 @@ type AssetType struct {
 	// Trend names the tags (templates) the page trends; empty takes the
 	// first numeric readings.
 	Trend []string `yaml:"trend"`
+	// Alarms are the conditions every equipment of the type alarms on. The
+	// plant model knows no alarm: these are the file's words, and the
+	// manifest makes the alarms and checks the priority and delay.
+	Alarms []TypeAlarm `yaml:"alarms"`
+}
+
+// TypeAlarm is one alarm of an asset type: a BOOL member of the equipment's
+// tag, true is the alarm.
+type TypeAlarm struct {
+	Member   string `yaml:"member"`
+	Name     string `yaml:"name"` // template: {tag}, {desc}, ...; default the rules'
+	Priority string `yaml:"priority"`
+	Class    string `yaml:"class"`
+	OnDelay  string `yaml:"on-delay"`
+	Notes    string `yaml:"notes"`
 }
 
 // Reading is a live value: a number with its unit, or a true/false as words.
@@ -411,6 +426,17 @@ func (t *AssetType) check() []string {
 	for _, x := range t.Toggles {
 		if x.Tag == "" || x.Label == "" {
 			out = append(out, where+": a toggle needs a tag and a label")
+		}
+	}
+	members := map[string]bool{}
+	for _, a := range t.Alarms {
+		switch k := strings.ToLower(a.Member); {
+		case !identRe.MatchString(a.Member):
+			out = append(out, fmt.Sprintf("%s: alarms: member %q is one member of the equipment's tag", where, a.Member))
+		case members[k]:
+			out = append(out, fmt.Sprintf("%s: alarms: member %s is alarmed twice", where, a.Member))
+		default:
+			members[k] = true
 		}
 	}
 	if len(t.Ports) > 0 && t.Component == "" {

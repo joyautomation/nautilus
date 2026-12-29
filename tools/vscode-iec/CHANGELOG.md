@@ -12,6 +12,7 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Added
 
+- The mimic editor's Pump takes `fault`, the input the new `naut equipment add Pump` template binds.
 - **nautilus: Open Style Page**: the whole project's fonts, text size, spacing, corners and
   colours beside a board of the symbols in each state, dark and light, with what `naut check` says
   about `style.yaml`. Also opened from the mimic editor's Style section.
