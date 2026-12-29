@@ -174,7 +174,8 @@ all three, separately:
   short of it and stay there. It now stops on the limit, and `SAT_HI` or
   `SAT_LO` is TRUE there. Loops with a slow scan and high gains see the
   difference most; an alarm on `SAT_HI` or `SAT_LO` can come on where it
-  did not before.
+  did not before. With `DT` unbound, one call after a long gap is one large
+  step, which now goes to the limit where it was dropped before.
 - **A loop switched from manual to automatic with `CV_MAN` outside
   `CV_MIN`..`CV_MAX` now leaves the limit as soon as the error asks for
   it** (#1709). Before, it first had to work off the difference between

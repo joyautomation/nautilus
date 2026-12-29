@@ -191,7 +191,7 @@ func TestPIDAntiWindupStaysClamped(t *testing.T) {
 	host.vals["dt"] = ir.RealVal(1.0)
 	host.vals["sp"] = ir.RealVal(1000.0) // unreachable setpoint -> permanent saturation
 	host.vals["pv"] = ir.RealVal(0.0)
-	host.vals["cvMan"] = ir.RealVal(1000.0) // the first scan's P: on the rail from the start
+	host.vals["cvMan"] = ir.RealVal(1000.0) // past CV_MAX: on the rail from the start
 
 	nowMs := int64(0)
 	var lastITerm float64

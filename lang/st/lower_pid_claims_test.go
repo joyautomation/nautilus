@@ -344,7 +344,7 @@ func TestPIDAntiWindupLowRail(t *testing.T) {
 	r.set("cvMax", 100)
 	r.set("sp", 0)
 	r.set("pv", 1000)     // unreachable: saturates low forever
-	r.set("cvMan", -1000) // the first scan's P: on the rail from the start
+	r.set("cvMan", -1000) // past CV_MIN: on the rail from the start
 	var iTerm float64
 	for i := 1; i <= 60; i++ {
 		r.scan()
@@ -358,11 +358,11 @@ func TestPIDAntiWindupLowRail(t *testing.T) {
 		iTerm = r.get("iTermOut")
 	}
 	// The error reverses (PV now 20 below SP): CV comes straight off the
-	// floor. A wound-up integral (60 s × −1000 × 0.5) would hold it at 0.
+	// floor, by P and the integral that held P+I on it. A wound-up integral (60 s × −1000 × 0.5) would hold it at 0.
 	r.set("pv", -20)
 	r.scan()
 	if cv := r.get("cvOut"); cv < 19 {
-		t.Fatalf("CV = %.3f after the error reversed, want it off the floor at once (~20)", cv)
+		t.Fatalf("CV = %.3f after the error reversed, want it off the floor at once", cv)
 	}
 	if r.getB("satLoOut") {
 		t.Fatal("SAT_LO still TRUE after CV left the floor")
@@ -685,4 +685,27 @@ func TestPIDManualPastLimitLeavesNoWindup(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A hot takeover copies the block's whole state, the flag that marks the
+// first call included: a loop running in AUTO goes on from its own integral
+// on the new leader and does not start over at CV_MAN.
+func TestPIDHotTakeoverIsNotAFirstCall(t *testing.T) {
+	r := newPIDRig(t)
+	r.set("kp", 0.5)
+	r.set("ki", 0.2)
+	r.set("sp", 10) // error 10: one step adds 1
+	r.set("cvMan", 40)
+	for i := 1; i <= 6; i++ {
+		r.scan()
+	}
+	r.expect(6, "cvOut", 45)
+	leaves := ir.FlattenInto(nil, r.frame)
+	r.frame = ir.NewFrame(r.prog)
+	if err := ir.ApplyLeaves(r.frame, leaves); err != nil {
+		t.Fatal(err)
+	}
+	ir.RebaseFrame(r.frame, 5000)
+	r.scan()
+	r.expect(7, "cvOut", 46)
 }
