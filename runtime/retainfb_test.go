@@ -585,10 +585,14 @@ next:
 func TestAStructsGoneMembersAreListed(t *testing.T) {
 	const lib = retainStructs + `
 
-TYPE Flat : STRUCT hours : DINT; END_STRUCT; END_TYPE`
+TYPE Flat : STRUCT hours : DINT; END_STRUCT; END_TYPE
+
+FUNCTION_BLOCK Holder
+VAR f : Flat; END_VAR
+END_FUNCTION_BLOCK`
 	const main = `PROGRAM Main
 VAR RETAIN kept : Unit; units : ARRAY[5..6] OF Unit; cards : ARRAY[1..2] OF Leaf; flat : Flat; END_VAR
-VAR plain : Unit; stripped : Flat; END_VAR
+VAR plain : Unit; stripped : Flat; holder : Holder; END_VAR
 END_PROGRAM`
 	old := map[string]any{"n": 5}
 	st := retain.State{Locals: map[string]map[string]any{"main": {
@@ -597,6 +601,7 @@ END_PROGRAM`
 		"units":    map[string]any{"5": map[string]any{"old": old}, "9": map[string]any{"pump": old}},
 		"cards":    map[string]any{"3": old},
 		"stripped": map[string]any{"old": old},
+		"holder":   map[string]any{"f": map[string]any{"old": old}},
 		"flat":     map[string]any{"hours": 1, "old": 1},
 	}}}
 	_, rt := restart(t, main, lib, st)
@@ -609,7 +614,7 @@ END_PROGRAM`
 		}
 	}
 	slices.Sort(gone)
-	want := []string{"cards[3]", "kept.old", "kept.spare[3]", "plain.old", "stripped.old", "units[5].old", "units[9]"}
+	want := []string{"cards[3]", "holder.f.old", "kept.old", "kept.spare[3]", "plain.old", "stripped.old", "units[5].old", "units[9]"}
 	if !slices.Equal(gone, want) {
 		t.Errorf("gone %v, want %v", gone, want)
 	}
