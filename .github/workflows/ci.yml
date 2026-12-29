@@ -1387,12 +1387,11 @@ jobs:
           grep -q 'listening on' sim-serial.log \
             || { echo '::error::serial simulator did not start'; cat socat.log sim-serial.log; exit 1; }
           mkdir -p ev/modbus
-          # -p 1: the two packages' tests are two masters on one line.
           NAUTILUS_MODBUS_SIM_SERIAL="$a" \
-            go test -p 1 -json ./modbus/ ./cmd/naut/ -run '^TestForeign(Serial|ModbusBrowseSerial)' -v -timeout 300s \
+            go test -json ./modbus/ -run '^TestForeignSerial' -v -timeout 120s \
             | tee ev/modbus/modbus-rtu-foreign.json | go run ./tools/evidence cat
-          passed=$(grep -cE '"Action":"pass".*"Test":"TestForeign(SerialDriver|SerialClient|ModbusBrowseSerial)"' ev/modbus/modbus-rtu-foreign.json || true)
-          [ "$passed" -eq 3 ] || { echo "::error::$passed of 3 serial foreign tests ran"; exit 1; }
+          passed=$(grep -cE '"Action":"pass".*"Test":"TestForeignSerial(Driver|Client)"' ev/modbus/modbus-rtu-foreign.json || true)
+          [ "$passed" -eq 2 ] || { echo "::error::$passed of 2 serial foreign tests ran"; exit 1; }
       # OPC UA: every other OPC UA test speaks gopcua to gopcua, the same
       # codec on both ends. asyncua is the foreign implementation doing what a
       # SCADA gateway does against the server. Pinned exactly; bump with

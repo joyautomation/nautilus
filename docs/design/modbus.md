@@ -393,7 +393,7 @@ to an I/O list (io-list.md §12).
    port, on go.bug.st/serial) over the RTU transport (`rtu.go`: framing, and a
    line held after a timeout, since RTU has no transaction id). Refused under
    `redundancy:` (no serial fence). `browse --serial` reads a port, and CI runs
-   it and the driver against pymodbus on a pty pair. Open: a serial server
+   the driver and its client against pymodbus on a pty pair. Open: a serial server
    (`serve` on a port), real RS-485 hardware.
 9. **Open: does `tag-classes:` glob on the nautilus name or the device
    address?** `eip` globs on the nautilus name; keep that.

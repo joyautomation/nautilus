@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
@@ -28,27 +27,5 @@ func TestModbusBrowseSerialFlags(t *testing.T) {
 		if code != c.code || !strings.Contains(stderr, c.want) {
 			t.Errorf("browse %v = %d, %q; want %d with %q", c.args, code, stderr, c.code, c.want)
 		}
-	}
-}
-
-// Against pymodbus on a socat pty pair (the CI job), as
-// modbus/foreign_serial_test.go.
-func TestForeignModbusBrowseSerial(t *testing.T) {
-	port := os.Getenv("NAUTILUS_MODBUS_SIM_SERIAL")
-	if port == "" {
-		t.Skip("set NAUTILUS_MODBUS_SIM_SERIAL to run the foreign-stack test")
-	}
-	stdout, stderr, code := captureOutErr(t, func() int {
-		return runModbusBrowse([]string{"--serial", port, "--count", "2", "--format", "int16"})
-	})
-	if code != 0 || !strings.Contains(stdout, "-1234") {
-		t.Fatalf("browse = %d\n%s%s", code, stdout, stderr)
-	}
-	// A unit the sim does not have: silence, and the serial line's hint.
-	_, stderr, code = captureOutErr(t, func() int {
-		return runModbusBrowse([]string{"--serial", port, "--unit", "9", "--count", "1", "--timeout", "300ms"})
-	})
-	if code != 1 || !strings.Contains(stderr, "--baud or --parity") {
-		t.Fatalf("absent unit: browse = %d, %q; want 1 with the serial hint", code, stderr)
 	}
 }

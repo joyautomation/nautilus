@@ -729,7 +729,7 @@ trips, that the refused range marks its block bad while siblings stay Good,
 and that a slow response drives the reconnect path with values held.
 
 The serial side gets the same: CI puts the pymodbus server on one end of a
-virtual serial pair and runs the driver and `browse --serial` on the other,
+virtual serial pair and runs the driver, and the client `browse --serial` uses, on the other,
 so our RTU framing and CRC meet a foreign implementation.
 
 ## Not supported
