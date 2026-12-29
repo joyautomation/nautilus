@@ -164,6 +164,9 @@ func Zero(t *Type) Value {
 		}
 		return Value{Kind: TypeStruct, Fld: f, Struct: t.Struct}
 	case TypeFB:
+		if t.FB == nil { // a shell: a block no program has compiled (st.Types)
+			return Value{Kind: TypeFB}
+		}
 		return Value{Kind: TypeFB, FB: NewFBInstance(t.FB)}
 	}
 	return Value{}
