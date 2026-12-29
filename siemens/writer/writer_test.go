@@ -85,6 +85,9 @@ func goldenInput(t *testing.T, fixture string, in Input) Output {
 			t.Errorf("%s differs from its golden (go test ./siemens/writer/ -update, then review the diff):\n%s", e.Name(), got[e.Name()])
 		}
 	}
+	if !*update {
+		pullSweep(t, fixture, in, out)
+	}
 	return out
 }
 

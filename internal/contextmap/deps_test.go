@@ -155,6 +155,11 @@ func rules(u universe) []rule {
 			why:  "the SCL reader is a leaf over the standard library: it judges the Siemens side as TIA has it, never through the writer it is compared with, and knows no nautilus model",
 		},
 		{
+			from: []string{"siemens/importer"},
+			to:   u.allBut("siemens/scl", "lang/st"),
+			why:  "the Siemens importer brings SCL back into ST: it knows the SCL reader and the ST lexer, and is handed the writer that proves its work, never importing it",
+		},
+		{
 			from: []string{"siemens/live"},
 			to:   u.allBut("io", "siemens/webapi"),
 			why:  "the Siemens live data path is a field driver (#1500): the Web API's values and the poller sit behind io.Driver and reach the CPU only through the Web API client; siemens/facade composes it for naut siemens serve, never the reverse",
@@ -467,6 +472,7 @@ var (
 		module + "/siemens/live",        // the siemens field driver (#1500); the playground simulates it (project_js.go)
 		module + "/siemens/webapi",      // ... and its Web API client
 		module + "/siemens/scl",         // the SCL reader (naut siemens pull): the CLI's
+		module + "/siemens/importer",    // ... and the way back into ST
 		module + "/internal/hmistyle",   // the style file's rules (naut check, naut hmi build): the CLI's
 		module + "/internal/eqtemplate", // naut equipment add's files: the CLI's
 		"html/template",

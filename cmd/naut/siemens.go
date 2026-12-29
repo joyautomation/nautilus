@@ -27,7 +27,7 @@ const siemensUsage = `naut siemens — a Siemens S7-1500 as a nautilus target (e
 Usage:
   naut siemens deploy [flags] [dir]         compile the project through tiad and download it
   naut siemens verify [flags] [dir]         compare the CPU with its last deploy (TIA's own compare)
-  naut siemens pull --check [dir]           say what changed on the CPU since its last deploy
+  naut siemens pull [--check] [dir]         bring a change made on the CPU back into the project; --check only says what changed
   naut siemens show <block> [dir]           open a block of the deployed program in TIA Portal's editor
   naut siemens serve --host <cpu> [flags]   serve the CPU on the nautilus runtime API
   naut siemens cert  --host <cpu>           print the CPU's certificate SHA-256, to pin

@@ -318,6 +318,58 @@ record. It exits 0 only when the CPU is equal, 1 when it is not or the
 compare could not say, and 2 on a usage or configuration error. tiad holds
 one project at a time, so close any open session first.
 
+### naut siemens pull
+
+```
+naut siemens pull --trust-certificate SHA256 [--json] [dir]
+```
+
+Brings a change someone made on the CPU, in TIA Portal, back into your ST.
+On the CPU it only reads. It compares each block with what the last deploy
+loaded and with your files, so it knows who changed it:
+
+| | |
+|---|---|
+| `SAME` | nothing to do |
+| `TAKEN` | only the CPU changed: the change is now in your `.st` file |
+| `KEPT` | only your project changed: your file stays as it is |
+| `STOPPED` | both changed, or the change is one a pull does not take |
+| `OUTSIDE` | not a nautilus block; it is named and not read |
+
+It is all or nothing. When one block is `STOPPED`, no file changes and the
+command exits 5.
+
+Only what changed is touched. The rest of the file stays as you wrote it,
+comments included, and a comment added on the CPU comes along. Before
+anything is written, the new ST is translated to SCL again and compared with
+the CPU's program. If the two are not the same, the pull stops.
+
+Some edits do the same as nautilus's code but are written another way. They
+are taken too, and the output names each one:
+
+- `n := n + 1` in plain integer arithmetic. nautilus wraps the result at the
+  type's size, so once you deploy, a result beyond the type may differ from
+  what the CPU gave before;
+- a timer's `Q` or `ET` read from the timer, below its call;
+- `x += 1.0`.
+
+A pull takes assignments, `IF`, `CASE`, constants anywhere in the program,
+timer outputs and comments. It does not take these yet, and stops:
+
+- a new or changed call, loop or instruction, other than its constants;
+- a variable, or a tag: it shows the lines to add to `nautilus.yaml`;
+- a block from your project's library, a ladder, a function block diagram or
+  a chart;
+- a block that is new on the CPU, or gone from it.
+
+It notes in `siemens-pulled.json` where the CPU and the project agree. Commit
+that file with the change. If you undo a pulled change in your files, the
+next pull keeps your version; to take the CPU's again, remove the block from
+that file. The next deploy still asks for `--accept-outside-changes`, because
+it compares the CPU with the last deploy. A pull does not start when the
+last deploy may not have finished loading; deploy again, or look with
+`--check`.
+
 ### naut siemens pull --check
 
 ```
@@ -347,8 +399,7 @@ constants, software and safety units, or technology objects. A block TIA
 will not export (know-how protected, or not consistent) fails the whole
 check. It exits 0 when the check ran, changes or not, 1 when it failed, 2 on a usage or configuration error
 and 5 when a block is `STOPPED`; `--json` gives each block's verdict.
-Writing a change back into the project is not built yet. tiad holds one
-project at a time, so close any open session first.
+tiad holds one project at a time, so close any open session first.
 
 ### naut siemens show
 
