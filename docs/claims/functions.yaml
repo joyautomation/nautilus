@@ -1699,27 +1699,47 @@ claims:
     claim: >-
       Manual mode (AUTO = FALSE): CV tracks CV_MAN and the integral is
       back-solved every scan so returning to AUTO is bumpless, with no jump
-      in CV.
+      in CV. A CV_MAN outside CV_MIN..CV_MAX leaves no windup: after the
+      switch CV moves off the limit as soon as the error asks for that.
     source: "#pid-closed-loop-control"
     tests:
       - go ./lang/st TestPIDManualToAutoBumpless
       - go ./lang/st TestPIDManualTracksMovingCVMan
+      - go ./lang/st TestPIDManualPastLimitLeavesNoWindup
     note: >-
       TestPIDManualTracksMovingCVMan moves CV_MAN, PV and SP on every manual
       scan: CV follows CV_MAN, P_TERM + I_TERM + D_TERM equals CV_MAN on each
       scan (back-solved every scan, not once on entering MANUAL), and the
       switch to AUTO continues from the last CV_MAN.
 
+  - id: FN-162
+    claim: >-
+      The first call after a start works like a switch from manual to
+      automatic even with AUTO already TRUE: CV starts at CV_MAN and the loop
+      integrates from there. A CV_MAN outside CV_MIN..CV_MAX starts it on the
+      nearer limit, without windup. Unbound CV_MAN is 0; with KI = 0 CV goes
+      straight to P_TERM.
+    source: "#pid-closed-loop-control"
+    tests:
+      - go ./lang/st TestPIDFirstCallInAutoStartsAtCVMan
+    note: >-
+      The first call equals CV_MAN and the next ones ramp by KP x KI x error x
+      dt, reverse and direct acting, the same as after one scan in manual. An unbound CV_MAN reaches P_TERM after 1/KI
+      seconds at a steady error. With CV_MAN past a limit, CV leaves the limit
+      on the first scan the error asks for that.
+
   - id: FN-128
     claim: >-
       Anti-windup is conditional integration: the integral does not
       accumulate when that would push the unclamped output further past a rail
-      it has reached, CV comes off the rail as soon as the error reverses,
+      it has reached, a step that would cross the rail stops exactly on it,
+      CV comes off the rail as soon as the error reverses,
       and SAT_HI / SAT_LO report the clamp.
     source: "#pid-closed-loop-control"
     tests:
       - go ./lang/st TestPIDAntiWindupStaysClamped
       - go ./lang/st TestPIDAntiWindupLowRail
+      - go ./lang/st TestPIDAntiWindupStepLandsOnRail
     note: >-
       Each rail is asserted: I_TERM frozen while clamped, SAT_HI / SAT_LO
       set, and CV off the rail on the scan the error reverses.

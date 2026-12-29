@@ -45,8 +45,8 @@ retain:
   a failover leader keeps its own copy, which is its seed if it has never
   led and what it last held as leader if it has. A program `VAR` that is
   not `RETAIN` starts from its declared value at every takeover. The PID
-  does not persist its integral; it warm-starts from live field values, the
-  way a real changeover does.
+  does not persist its integral: after a restart or a cold takeover, a loop
+  in `AUTO` starts at its `CV_MAN` and integrates from there.
 - **Keeping state the logic owns:** run hours, start counts and a lead/lag
   pointer are state, not setpoints, so mark them. A tag:
 

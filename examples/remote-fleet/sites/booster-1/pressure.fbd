@@ -30,7 +30,7 @@ FBD
   NETWORK 'PIC-1: discharge pressure to pump speed'
   pic : PID(AUTO := TRUE, PV := DischargePress, SP := PressureSP,
             KP := Kp, KI := Ki, KD := Kd,
-            CV_MIN := MinSpeedHz, CV_MAX := MaxSpeedHz,
+            CV_MAN := MinSpeedHz, CV_MIN := MinSpeedHz, CV_MAX := MaxSpeedHz,
             DIRECT := FALSE, DT := PressDtS)
   Pump1_SpeedCmd := pic.CV
 
