@@ -166,7 +166,8 @@ type rtuConn struct {
 	line    serialLine
 	timeout time.Duration
 	held    *lineHold
-	buf     []byte // bytes read and not yet used
+	gap     time.Duration // silence before a request
+	buf     []byte        // bytes read and not yet used
 
 	lastByte time.Time // when the line last carried a byte, either way
 	last     time.Time // when the last request went out (or the open)
@@ -177,7 +178,7 @@ type rtuConn struct {
 
 func newRTUConn(line serialLine, timeout time.Duration, held *lineHold) *rtuConn {
 	now := time.Now()
-	return &rtuConn{line: line, timeout: timeout, held: held, last: now, born: now, seen: now}
+	return &rtuConn{line: line, timeout: timeout, held: held, gap: rtuGap, last: now, born: now, seen: now}
 }
 
 func (c *rtuConn) Close() error { return c.line.Close() }
@@ -224,7 +225,7 @@ func (c *rtuConn) request(ctx context.Context, unit uint8, fc byte, pdu []byte, 
 		}
 	}
 
-	if wait := time.Until(c.lastByte.Add(rtuGap)); wait > 0 {
+	if wait := time.Until(c.lastByte.Add(c.gap)); wait > 0 {
 		time.Sleep(wait)
 	}
 	c.buf = c.buf[:0]

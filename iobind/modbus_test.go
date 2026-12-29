@@ -208,3 +208,16 @@ func TestVocabMatchesWirebind(t *testing.T) {
 		}
 	}
 }
+
+// A module is on a serial port as well as on an endpoint.
+func TestModbusModuleOnSerial(t *testing.T) {
+	src := "modules:\n  - { id: M, driver: modbus, serial: /dev/ttyUSB0, baud: 9600, unit-id: 2, groups: { DI: { channels: 2, table: discrete } } }\nsignals:\n  - { signal: A.Run, at: M.DI0 }\n"
+	set, probs := resolve(t, src, Env{Bind: true, Plant: plantOf("A"), Driver: modbusDriver})
+	if probs != "" {
+		t.Fatal(probs)
+	}
+	m, ps := set.ModbusManifest(all)
+	if len(ps) != 0 || len(m.Sources) != 1 || m.Sources[0].Serial != "/dev/ttyUSB0" || m.Sources[0].Baud != 9600 || m.Sources[0].Host != "" {
+		t.Fatalf("%v, %+v", ps, m.Sources)
+	}
+}

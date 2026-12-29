@@ -121,6 +121,30 @@
           "type": "integer",
           "minimum": 1,
           "description": "The most registers one read may span."
+        },
+        "serial": {
+          "type": "string",
+          "description": "The serial port of a Modbus RTU device, e.g. /dev/ttyUSB0 or COM3, instead of endpoint."
+        },
+        "baud": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Serial line speed; 19200 when unset."
+        },
+        "parity": {
+          "enum": [
+            "even",
+            "odd",
+            "none"
+          ],
+          "description": "Serial parity; even when unset."
+        },
+        "stop-bits": {
+          "enum": [
+            1,
+            2
+          ],
+          "description": "Serial stop bits; 1, or 2 with no parity, when unset."
         }
       }
     },

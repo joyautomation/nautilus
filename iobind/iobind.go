@@ -25,7 +25,7 @@ import (
 // the two together). A group takes the address columns but address, since
 // its channels' addresses come from base.
 var (
-	modbusModuleKeys = []string{"endpoint", "unit-id", "word-order", "byte-order", "timeout", "max-block"}
+	modbusModuleKeys = []string{"endpoint", "serial", "baud", "parity", "stop-bits", "unit-id", "word-order", "byte-order", "timeout", "max-block"}
 	modbusRowKeys    = []string{"table", "address", "format", "scan-class", "rewrite"}
 	modbusGroupKeys  = []string{"table", "format", "scan-class", "rewrite"}
 )
@@ -368,8 +368,9 @@ func (r *resolver) module(i int) {
 	if m.Rack() {
 		return // no driver binds a card: its rows' tags are aliases (§3.4)
 	}
-	if ep, ok := m.Keys["endpoint"]; !ok || fmt.Sprint(ep) == "" {
-		r.add(m.Line, "IO008", "module %s needs endpoint: (host or host:port): a Modbus module is one device on the network", m.ID)
+	set := func(k string) bool { v, ok := m.Keys[k]; return ok && fmt.Sprint(v) != "" }
+	if !set("endpoint") && !set("serial") {
+		r.add(m.Line, "IO008", "module %s needs endpoint: (host or host:port) or serial: (a serial port): a Modbus module is one device", m.ID)
 	}
 	for _, g := range m.Groups {
 		r.groupCols(m, &g)

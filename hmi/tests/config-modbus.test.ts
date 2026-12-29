@@ -61,6 +61,8 @@ describe('modbus points', () => {
 		const bad = parseModbus(T.replace('address: 3,', 'address: 70000,').replace('table: input', 'table: nope').replace('port: 1502', 'port: 99999').replace('host: 10.0.0.1', 'host: ""').replace('unitid: 1', 'unitid: 300'));
 		const msg = problems(bad, ['fast']).map((p) => p.message).join(' | ');
 		for (const s of ['needs a host', 'port must be', 'unit id must be', 'address must be', 'table must be one of']) expect(msg.includes(s)).toBe(true);
+		// A serial source has no host.
+		expect(problems(parseModbus(T.replace('host: 10.0.0.1', 'serial: /dev/ttyUSB0')), ['fast']).length).toBe(0);
 		const w = problems(parseModbus(T.replace('table: coil', 'table: discrete'))).map((p) => p.message).join();
 		expect(w.includes('only the holding and coil tables can be written')).toBe(true);
 		expect(problems(parseModbus(T.replace('source: P2, table: input', 'source: PX, table: input'))).map((p) => p.message).join().includes('names source PX')).toBe(true);

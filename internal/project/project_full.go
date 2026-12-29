@@ -383,6 +383,7 @@ func oneDriverPerModbusDevice(fsys fs.FS, named []nio.NamedDriver, configs []Dri
 		source string
 	}
 	seen := map[string]poller{}
+	ports := map[string]int{} // a serial port -> the driver that opens it
 	for i, nd := range named {
 		if i >= len(configs) || !strings.EqualFold(configs[i].Type, "modbus") {
 			continue
@@ -394,6 +395,13 @@ func oneDriverPerModbusDevice(fsys fs.FS, named []nio.NamedDriver, configs []Dri
 			return fmt.Errorf("driver %s: a modbus driver that does not report its sources (%T): the one-device check cannot see it", nd.Name, nd.Driver)
 		}
 		for _, src := range md.Manifest().Sources {
+			if src.Serial != "" {
+				// A serial port is opened by one holder, whatever the unit.
+				if at, held := ports[src.LinkName()]; held && at != i {
+					return fmt.Errorf("serial port %s is used by driver %s and driver %s: a port has one opener. Put the devices on it under one driver", src.LinkName(), named[at].Name, nd.Name)
+				}
+				ports[src.LinkName()] = i
+			}
 			dev := modbusDevice(src)
 			prev, dup := seen[dev]
 			if !dup {
@@ -501,6 +509,9 @@ func carry(o origin) string {
 // trailing dot, the port (502 when none), and the unit id. Two names for
 // one address (a host name and its IP) are not seen as one device.
 func modbusDevice(src modbus.Source) string {
+	if src.Serial != "" {
+		return fmt.Sprintf("serial %s unit %d", src.LinkName(), src.UnitID)
+	}
 	host, _, _ := modbus.SplitHost(src.Host) // a hand-written "[::1]" is the bare address
 	if a, err := netip.ParseAddr(host); err == nil {
 		host = a.Unmap().WithZone("").String()
@@ -629,6 +640,28 @@ func modbusManifest(fsys fs.FS, d DriverConfig) (modbus.Manifest, error) {
 		}
 	}
 	return mm, nil
+}
+
+// noSerialUnderRedundancy refuses a serial Modbus source in a redundant
+// project: a bus has one master, and unlike a socket a serial port cannot
+// be reset at the fence, so bytes still in the adapter go out after the send
+// deadline. A driver whose manifest does not load is left to its build.
+func noSerialUnderRedundancy(fsys fs.FS, configs []DriverConfig) error {
+	for _, c := range configs {
+		if !strings.EqualFold(c.Type, "modbus") {
+			continue
+		}
+		mm, err := modbusManifest(fsys, c)
+		if err != nil {
+			continue
+		}
+		for _, src := range mm.Sources {
+			if src.Serial != "" {
+				return fmt.Errorf("modbus source %s is on serial port %s, and redundancy: does not support serial sources: a serial bus has one master and its port cannot be fenced at a takeover. Poll it over Modbus TCP (a serial gateway), or remove redundancy:", src.ID, src.Serial)
+			}
+		}
+	}
+	return nil
 }
 
 func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
