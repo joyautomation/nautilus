@@ -99,6 +99,7 @@ namespace Tiad.Test
             True(!string.Join("|", notes.ToArray()).Contains(WebUsers.NoReadNote("op")), "op reads");
             Eq(WebUsers.Ids(WU("x", "mode", "diagnostics")).Count, 2, "mode, diagnostics");
             Eq(string.Join(",", WebUsers.Ids(WU("x", "mode", "diagnostics")).ToArray()), "WebAllowDiagnostics,WebChangeOperatingMode", "their ids");
+            Eq(string.Join(",", WebUsers.Ids(WU("x", "syslog")).ToArray()), "WebReadSyslog", "syslog's id");
         }
 
         // WebUsersRunExact: a found web user is made exact: extra rights on

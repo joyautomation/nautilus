@@ -2521,7 +2521,7 @@ namespace Tiad.Openness
             });
         }
 
-        public List<string> Upload(object project, string address, bool trustUnverifiedCertificate, OnlineLogin login)
+        public List<string> Upload(object project, string address, bool trustUnverifiedCertificate, LoginUse use)
         {
             return Tia(delegate
             {
@@ -2535,7 +2535,7 @@ namespace Tiad.Openness
                 foreach (HwDevice d in AllDevices(p)) d.Delete();
                 var ups = new UploadAsks();
                 UploadResult r;
-                var online = new OnlineAsks(sup.Configuration, Detached, trustUnverifiedCertificate, address, new LoginUse(login, "upload", address));
+                var online = new OnlineAsks(sup.Configuration, Detached, trustUnverifiedCertificate, address, use);
                 try
                 {
                     // TIA calls it from its own process: UploadAsks (core)

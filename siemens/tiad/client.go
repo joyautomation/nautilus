@@ -1147,6 +1147,14 @@ type UploadRequest struct {
 	// instance (BlindTrust). Only an upload and a fingerprint read take
 	// this option.
 	TrustUnverifiedCertificate bool `json:"trustUnverifiedCertificate,omitempty"`
+	// TrustCertificate pins the CPU's certificate by its SHA-256
+	// (NormalizeCertificatePin), as a verify's does. The agent compares it
+	// before the upload, going online and offline again, since TIA shows
+	// no certificate in the upload's own question; one it can compare with
+	// nothing is refused (KindCertificateNotCompared) with no password
+	// sent and the project as it was. Such an upload makes no device pin
+	// (PinNone). Never with TrustUnverifiedCertificate.
+	TrustCertificate string `json:"trustCertificate,omitempty"`
 	// Secrets answer TIA's credentials question (OnlineSecrets). Never
 	// with TrustUnverifiedCertificate: no password goes to a CPU trusted
 	// blindly.
@@ -1161,9 +1169,13 @@ type UploadResult struct {
 	// Device is the CPU's identity as the upload read it.
 	Device DeviceIdentity `json:"device"`
 	// Pin is PinFirstTrust when this upload pinned the CPU (no pin
-	// existed), or PinMatched. A different identity fails the upload
+	// existed), PinMatched, or PinNone when no pin existed and the
+	// request pinned a certificate. A different identity fails the upload
 	// with KindDeviceChanged and leaves the pin as it was.
 	Pin string `json:"pin"`
+	// CertificateCheck is what the request's TrustCertificate was compared
+	// with (CertificateCompared, ...), "" when it pinned none.
+	CertificateCheck string `json:"certificateCheck,omitempty"`
 	// CPU is the uploaded CPU as the project now holds it: a spec that
 	// names its name, order and firmware reuses it on the next apply. It
 	// is zero when the project's CPU could not be read, and CPUError says
@@ -1183,6 +1195,9 @@ type UploadResult struct {
 // UploadWith is Upload with options.
 func (s *Session) UploadWith(ctx context.Context, req UploadRequest) (UploadResult, error) {
 	var r UploadResult
+	if _, err := NormalizeCertificatePin(req.TrustCertificate); err != nil {
+		return r, &Error{Kind: KindBadRequest, Message: "upload: trustCertificate " + err.Error()}
+	}
 	_, err := s.c.doJSON(ctx, http.MethodPost, s.path("upload"), req, &r)
 	return r, err
 }

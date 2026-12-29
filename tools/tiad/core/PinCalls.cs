@@ -213,8 +213,12 @@ namespace Tiad
 
         // PinUpload checks what an upload read against the device pin, or
         // pins it when there is none: trust on first use. It returns
-        // "first-trust" or "matched".
-        string PinUpload(Session s, string address, DeviceIdentity read, bool trust)
+        // "first-trust" or "matched". An upload whose pinned certificate
+        // held (pinCheck, PinGate) makes no device pin and returns "none":
+        // the certificate says which CPU it is, and a read-only call then
+        // leaves later ones needing no device attestation. A pin that
+        // exists is checked all the same.
+        string PinUpload(Session s, string address, DeviceIdentity read, bool trust, string pinCheck)
         {
             string bad = read == null ? "TIA's side read no identity" : read.Validate();
             lock (pinsMu)
@@ -226,6 +230,12 @@ namespace Tiad
                     throw new TiadException(409, Kinds.DeviceUnverified,
                         "the upload from " + address + " went through, but the CPU's identity could not be read from it (" + bad + "), so " +
                         (pinned == null ? "nothing was pinned" : "the device pin was not checked") + "; do not download from this session");
+                }
+                if (pinned == null && pinCheck != "")
+                {
+                    Log.Line("audit pin none call=upload session={0} project={1} address={2} device={3} certificateCheck={4}",
+                        s.Id, Json.Quote(s.Project), Json.Quote(address), Json.Write(read.ToJson()), pinCheck);
+                    return "none";
                 }
                 if (pinned == null)
                 {

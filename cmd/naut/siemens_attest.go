@@ -18,7 +18,8 @@ const deviceAttestUsage = `  --attest-order ORDER --attest-firmware VERSION
                 (it cannot yet, #789): the agent compares them with the
                 pin and refuses any difference; the attestation is audited
                 and a download's record keeps it. A pin is made only by an
-                upload (--adopt upload) or by hand, never by these
+                upload (--adopt upload) without --trust-certificate, or by
+                hand, never by these
 `
 
 // deviceAttestFlags are --attest-order and --attest-firmware (#1325).

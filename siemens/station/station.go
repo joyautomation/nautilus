@@ -168,7 +168,7 @@ func (s Station) Problems() []Problem {
 			seen[strings.ToLower(u.Name)] = true
 			for _, r := range u.Rights {
 				if !KnownRights[r] {
-					bad(at+".rights", "unknown right %q (one of read, write, mode, diagnostics)", r)
+					bad(at+".rights", "unknown right %q (one of read, write, mode, diagnostics, syslog)", r)
 				}
 			}
 		}
@@ -287,7 +287,7 @@ func CheckWebUserName(n string) error {
 }
 
 // KnownRights are the web server rights a user may hold.
-var KnownRights = map[string]bool{"read": true, "write": true, "mode": true, "diagnostics": true}
+var KnownRights = map[string]bool{"read": true, "write": true, "mode": true, "diagnostics": true, "syslog": true}
 
 // The FW 3.1 configuration protection a station asks for
 // (siemens-ide.md §3.3).

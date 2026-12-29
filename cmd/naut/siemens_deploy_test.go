@@ -1538,6 +1538,20 @@ func TestSiemensDeployRefusesWhatANewProjectCannotDo(t *testing.T) {
 // project of the deploy's, which the download then builds on; the station
 // as the upload brought it (keep, keep) changes nothing.
 func TestSiemensDeployAdoptsAnUpload(t *testing.T) {
+	// --trust-certificate reaches the upload, which then leaves no device
+	// pin behind. (A stale one is refused by the verify before it.)
+	t.Run("PinnedCertificate", func(t *testing.T) {
+		cpu := strings.Repeat("ab", 32)
+		r := newDeployRig(t)
+		r.cpuRuns(false)
+		r.setStation(", access-control: keep, configuration-protection: keep")
+		r.fake.SetCertificate(tiadtest.CertificateScript{Project: cpu})
+		r.fake.SetQuestions([]tiad.Question{{ID: tiad.QuestionStopCPU, Message: "stop the CPU"}})
+		out, code := r.run("", false, "--download", "--yes", "--allow-stop", "--reset-data", "--adopt", "upload", "--trust-certificate", cpu)
+		if code != 0 || !strings.Contains(out, "(device pin: none)") || strings.Contains(out, "the agent pinned this CPU's identity") || len(r.downloads()) != 1 {
+			t.Fatalf("the CPU's certificate: exit %d:\n%s", code, out)
+		}
+	})
 	r := newDeployRig(t)
 	r.cpuRuns(false)
 	r.setStation(", access-control: keep, configuration-protection: keep")

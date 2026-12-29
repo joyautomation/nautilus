@@ -321,6 +321,7 @@ type Pin struct {
 const (
 	PinFirstTrust = "first-trust" // no pin yet: the upload's identity is now the pin
 	PinMatched    = "matched"     // the upload's identity matches the pin
+	PinNone       = "none"        // no pin, and none made: the request pinned the CPU's certificate
 )
 
 // Pins lists the agent's device pins, by address.

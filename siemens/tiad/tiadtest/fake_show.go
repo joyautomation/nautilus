@@ -98,8 +98,7 @@ func (f *Fake) OnlinePins() []string {
 	return append([]string(nil), f.onlinePins...)
 }
 
-// goOnline is POST /v1/sessions/{id}/online: the agent's Online. The fake
-// does not model credentials going online.
+// goOnline is POST /v1/sessions/{id}/online: the agent's Online.
 func (f *Fake) goOnline(r *http.Request) (any, *failure) {
 	if !f.UI {
 		return nil, fail(http.StatusBadRequest, tiad.KindBadRequest, "%s", OnlineNeedsUI)
@@ -162,6 +161,9 @@ func (f *Fake) goOnline(r *http.Request) (any, *failure) {
 	how, asked, unheld := f.askCertificate(addr, pin)
 	if asked != "" {
 		return nil, fail(http.StatusInternalServerError, tiad.KindOperationFailed, "TIA: %s", asked)
+	}
+	if why := f.askLogin(addr, onlinePassword(req.Secrets), nil); why != "" {
+		return nil, fail(http.StatusInternalServerError, tiad.KindOperationFailed, "TIA: %s", why)
 	}
 	s.heldOnline = addr
 	f.online = append(f.online, "online "+addr)

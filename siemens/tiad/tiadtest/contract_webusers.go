@@ -81,6 +81,30 @@ func contractWebUsers(t *testing.T, start Starter) {
 		}
 	})
 
+	// The syslog right is its own: only a user that asks for it holds it.
+	t.Run("Syslog", func(t *testing.T) {
+		a := start(t, Config{Targets: []string{benchCPU}})
+		c := a.Client()
+		installGSD(t, c)
+		four := tiad.WebUser{Name: "naut", Rights: []string{"read", "write", "mode", "diagnostics"}}
+		sec := webSecrets("naut", BenchWebPassword)
+		s, err := c.CreateProject(ctx, "web", webStation(four), sec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, step := range []struct {
+			user tiad.WebUser
+			want string
+		}{
+			{four, `the web user "naut" holds exactly the role "nautilus web naut", runtime rights WebAllowDiagnostics, WebChangeOperatingMode, WebReadTags, WebWriteTags`},
+			{tiad.WebUser{Name: "naut", Rights: []string{"read", "syslog"}}, `the web user "naut" holds exactly the role "nautilus web naut", runtime rights WebReadSyslog, WebReadTags`},
+		} {
+			if r, err := s.ApplyStation(ctx, webStation(step.user), sec); err != nil || !noteWith(r.Notes, step.want) {
+				t.Fatalf("rights %v: %q %v, want %q", step.user.Rights, r.Notes, err, step.want)
+			}
+		}
+	})
+
 	t.Run("Passwords", func(t *testing.T) {
 		a := start(t, Config{Targets: []string{benchCPU}})
 		c := a.Client()

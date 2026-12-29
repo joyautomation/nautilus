@@ -18,6 +18,10 @@ type CertificateScript struct {
 	// Project is the certificate the TIA project holds for the CPU, "" for
 	// none; ProjectFails makes reading it fail inside TIA's side.
 	Project, ProjectFails string
+	// UploadAsks makes an upload ask TLS trust even when going online asks
+	// nothing. An upload's question shows no certificate; a CPU that
+	// Presented one makes the upload ask too, until the instance trusts.
+	UploadAsks bool
 }
 
 // certTrust is the certificate the fake's TIA instance trusted as pinned
@@ -101,6 +105,45 @@ func (f *Fake) heldPin(address, pin string) (how, unheld string) {
 		unread = "the project holds none"
 	}
 	return "", why + ", and tiad could not read the certificate the TIA project holds for this CPU (" + unread + "). Check the CPU's certificate, then pin none to go on with the one TIA trusts"
+}
+
+// uploadCertificate is the agent's CheckUploadPin: the pin compared going
+// online, before anything in the project changes.
+func (f *Fake) uploadCertificate(s *session, address, password, pin string) (string, *failure) {
+	if pin == "" {
+		return "", nil
+	}
+	if why := f.pinRefusal(address, pin); why != "" {
+		return "", fail(http.StatusBadRequest, tiad.KindBadRequest, "upload: %s", why)
+	}
+	if how, _ := f.heldPin(address, pin); how == tiad.CertificateComparedEarlier {
+		return how, nil
+	}
+	how, asked, unheld := f.askCertificate(address, pin)
+	if asked != "" {
+		return "", fail(http.StatusInternalServerError, tiad.KindOperationFailed, "TIA: %s", asked)
+	}
+	if _, asks := f.logins[address]; unheld != "" && asks && !(f.keepsLogon && f.keptLogons[address]) {
+		delete(f.instanceLogons, address)
+		return "", notCompared("upload: " + unheld + "; no password was sent and nothing was uploaded")
+	}
+	if why := f.askLogin(address, password, f.blindTrust); why != "" {
+		return "", fail(http.StatusInternalServerError, tiad.KindOperationFailed, "TIA: %s", why)
+	}
+	s.heldOnline = address
+	f.online = append(f.online, "online "+address)
+	f.onlinePins = append(f.onlinePins, pin)
+	if _, fl := f.releaseOnline(s); fl != nil {
+		still := "taking the project offline again after the certificate check failed (" + f.ReleaseOnlineFails + "), so it is STILL ONLINE: close the session; nothing was uploaded"
+		if unheld != "" {
+			return "", notCompared("upload: " + unheld + "; " + still)
+		}
+		return "", fail(http.StatusInternalServerError, tiad.KindOperationFailed, "TIA: upload: %s", still)
+	}
+	if unheld != "" {
+		return "", notCompared("upload: " + unheld + "; the project was taken offline again and nothing was uploaded")
+	}
+	return how, nil
 }
 
 func notCompared(why string) *failure {

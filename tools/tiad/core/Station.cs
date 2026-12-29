@@ -398,7 +398,7 @@ namespace Tiad
                     {
                         if (!StationRules.KnownRights.Contains(r))
                         {
-                            errs.Add("webServer.users[" + I(i) + "]: unknown right " + Json.Quote(r) + " (one of read, write, mode, diagnostics)");
+                            errs.Add("webServer.users[" + I(i) + "]: unknown right " + Json.Quote(r) + " (one of read, write, mode, diagnostics, syslog)");
                         }
                     }
                 }
@@ -542,7 +542,7 @@ namespace Tiad
     {
         public static readonly HashSet<string> KnownRights = new HashSet<string>(StringComparer.Ordinal)
         {
-            "read", "write", "mode", "diagnostics",
+            "read", "write", "mode", "diagnostics", "syslog",
         };
 
         public const long MinUpdateTime = 16000000L; // 16ms in nanoseconds
