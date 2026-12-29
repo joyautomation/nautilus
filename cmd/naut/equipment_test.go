@@ -214,6 +214,7 @@ func TestEquipmentAddAllOrNothing(t *testing.T) {
 		want       string
 	}{
 		"flow manifest":         {want: "not a block list"},
+		"alarms: null":          {file: "nautilus.yaml", body: "+alarms: ~\n", want: "cannot fill"},
 		"a type of the name":    {file: "lib/ours.st", body: "TYPE\n  Pump : STRUCT\n    Hours : REAL;\n  END_STRUCT;\nEND_TYPE\n", want: "would not compile"},
 		"id is the block":       {args: []string{"--id", "pumpcontrol"}, want: "keyword or a name"},
 		"id is the type":        {args: []string{"--id", "PUMP"}, want: "keyword or a name"},
@@ -227,7 +228,11 @@ func TestEquipmentAddAllOrNothing(t *testing.T) {
 				if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(c.file)), 0o755); err != nil {
 					t.Fatal(err)
 				}
-				writeProjectFile(t, dir, c.file, c.body)
+				body := c.body
+				if more, ok := strings.CutPrefix(body, "+"); ok {
+					body = m + more
+				}
+				writeProjectFile(t, dir, c.file, body)
 			} else if c.args == nil {
 				writeProjectFile(t, dir, "nautilus.yaml", strings.Replace(m, block, flow, 1))
 			}

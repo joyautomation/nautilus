@@ -368,8 +368,12 @@ func planManifestRows(dir string, tpl eqtemplate.Template, id, plantFile string)
 	bare := map[string]bool{}
 	for key, value := range map[string]string{"plant": plantFile, "alarms": "{}"} {
 		k, v := child(doc.Content[0], key)
-		if k == nil || v.Kind != yaml.ScalarNode || v.Tag != "!!null" || v.Value != "" {
+		unset := key == "plant" && e.m.PlantFile == "" || key == "alarms" && e.m.Alarms == nil
+		if k == nil || !unset {
 			continue
+		}
+		if v.Kind != yaml.ScalarNode || v.Tag != "!!null" || v.Value != "" {
+			return nil, nil, nil, fmt.Errorf("%s: %s (line %d) has a value a command cannot fill: remove the line", e.name, key, k.Line)
 		}
 		if err := e.setAfterKey(k, value); err != nil {
 			return nil, nil, nil, err
