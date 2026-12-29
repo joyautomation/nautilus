@@ -233,6 +233,8 @@ type pullRig struct {
 	calls []string
 	// unnamed drops certificateCheck from the upload's reply.
 	unnamed bool
+	// doubt has the deploy record say nobody saw a load end.
+	doubt bool
 }
 
 const pullPin = "ab" + "cdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcd"
@@ -248,6 +250,14 @@ func newPullRig(t *testing.T, cpu map[string][]byte) *pullRig {
 		q.Body = io.NopCloser(bytes.NewReader(body))
 		if q.Method != http.MethodGet {
 			r.calls = append(r.calls, q.Method+" "+q.URL.Path+" "+string(body))
+		}
+		if r.doubt && strings.Contains(q.URL.Path, "/deploys") {
+			rec := httptest.NewRecorder()
+			r.fake.ServeHTTP(rec, q)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(rec.Code)
+			_, _ = w.Write(doubtful(rec.Body.Bytes()))
+			return
 		}
 		if !r.unnamed || !strings.HasSuffix(q.URL.Path, "/upload") {
 			r.fake.ServeHTTP(w, q)
@@ -405,7 +415,7 @@ func TestSiemensPullFlags(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"--trust-certificate", pullPin}, "pass --check"},
+		{nil, "--trust-certificate is required"},
 		{[]string{"--check"}, "--trust-certificate is required"},
 		{[]string{"--check", "--trust-certificate", "abc"}, "not a SHA-256"},
 		{[]string{"--check", "--trust-certificate", pullPin, "a", "b"}, "one project directory"},

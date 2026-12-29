@@ -7,37 +7,55 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/joyautomation/nautilus/internal/project"
+	"github.com/joyautomation/nautilus/siemens/importer"
 	"github.com/joyautomation/nautilus/siemens/tiad"
 )
 
-const siemensPullUsage = `naut siemens pull --check — what changed on the CPU since its last deploy?
+const siemensPullUsage = `naut siemens pull — bring a change made on the CPU back into the project
 
 Usage:
-  naut siemens pull --check --trust-certificate SHA256 [flags] [dir]
+  naut siemens pull [--check] --trust-certificate SHA256 [flags] [dir]
 
 Uploads the CPU's program into a scratch project on the agent and compares
 it, block by block, with TIA Portal's export of the project its last deploy
-loaded (the deploy record's archive, not your local files: what you have
-edited since does not count). Changed blocks are shown with a line diff.
-It reads only: nothing is loaded or changed on the CPU, and no project file
-or deploy project is written.
+loaded (the deploy record's archive), or with what the last pull took since.
+On the CPU it reads only: nothing is loaded or changed there.
+
+A block only the CPU changed is brought into the project's .st file: the
+statements that changed become ST, everything else in the file stays as it
+is, comments included. The new ST is then written to SCL again, and the pull
+goes ahead only when that is what the CPU has. An edit that is not written
+as nautilus writes it (n := n + 1, a timer's Q read from the timer, +=) is
+taken too, and said: the next deploy writes it nautilus's way.
+
+All or nothing: when a block is STOPPED no file changes. That is a block
+changed on both sides, or a change a pull does not take: a call, a loop or
+an instruction (only their constants), a declaration, a tag (the lines for
+nautilus.yaml are shown), a block of the project's library, a ladder,
+function block diagram or chart, a block that is new or gone.
+
+What was taken is noted in ` + siemensPulledName + `; commit it with the change.
+The next deploy still asks for --accept-outside-changes.
 
 Only blocks named with the block prefix (naut_) are compared; others are
 named when they differ. Running values do not count. Not covered: hardware,
 users, certificates, tag tables and their user constants, software and
 safety units, and technology objects. A block TIA will not export (know-how
-protected, not consistent) fails the whole check. Writing a change back into
-the project is not built yet, so --check is required.
+protected, not consistent) fails the whole pull.
 
 Flags:
+  --check       only say what changed on the CPU since the last deploy, with
+                a line diff; write nothing
   --trust-certificate SHA256  the CPU's communication certificate, compared
                               before the upload (required)
   --agent URL   tiad URL (default: $NAUTILUS_TIAD_URL, then
@@ -49,16 +67,18 @@ Secrets come from the environment (or NAME_FILE), never flags:
   NAUTILUS_SIEMENS_FULL_ACCESS_PASSWORD    the CPU user "nautilus", when the
                                            CPU asks credentials going online
 
-Verdicts: SAME, CHANGED, ADDED, OUTSIDE (not nautilus's block), STOPPED (a
-block of ours that could not be read).
+Verdicts: SAME, TAKEN (the CPU's change is in the project), KEPT (only the
+project changed), CHANGED (on the CPU, not taken), OUTSIDE (not nautilus's
+block), STOPPED. With --check: SAME, CHANGED, ADDED, OUTSIDE, and STOPPED
+for a block of ours that could not be read.
 
-Exit status: 0 the check ran (with or without changes), 1 it failed, 2 a
-usage or configuration error, 5 it ran and a block is STOPPED.
+Exit status: 0 done, 1 it failed, 2 a usage or configuration error, 5 a
+block is STOPPED and no file changed.
 `
 
 type siemensPullOptions struct {
 	dir, agentFlag, trustCertificate string
-	asJSON                           bool
+	asJSON, checkOnly                bool
 	getenv                           func(string) string
 	stdout, stderr                   io.Writer
 }
@@ -72,6 +92,7 @@ type siemensPullReport struct {
 	Deploy   string         `json:"deploy"`
 	Summary  map[string]int `json:"summary"`
 	Items    []pullItem     `json:"items"`
+	Files    []string       `json:"files,omitempty"` // the project files a pull changed
 	Warnings []string       `json:"warnings"`
 	Error    string         `json:"error,omitempty"`
 }
@@ -91,7 +112,7 @@ func parseSiemensPullFlags(o *siemensPullOptions, args []string, stderr io.Write
 	fs := flag.NewFlagSet("siemens pull", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprint(stderr, siemensPullUsage) }
-	check := fs.Bool("check", false, "report what changed on the CPU; write nothing")
+	fs.BoolVar(&o.checkOnly, "check", false, "report what changed on the CPU; write nothing")
 	fs.StringVar(&o.trustCertificate, "trust-certificate", "", "the CPU's communication certificate, SHA-256")
 	fs.StringVar(&o.agentFlag, "agent", "", "tiad URL")
 	fs.BoolVar(&o.asJSON, "json", false, "print one JSON object")
@@ -105,8 +126,6 @@ func parseSiemensPullFlags(o *siemensPullOptions, args []string, stderr io.Write
 	switch {
 	case fs.NArg() > 1:
 		return refuse("one project directory at most")
-	case !*check:
-		return refuse("writing a change into the project is not built yet: pass --check to see what changed")
 	case o.trustCertificate == "":
 		return refuse("--trust-certificate is required: the upload trusts only the CPU certificate you name")
 	case !validPin(o.trustCertificate):
@@ -119,7 +138,7 @@ func parseSiemensPullFlags(o *siemensPullOptions, args []string, stderr io.Write
 	return nil
 }
 
-// siemensPuller is one check's state.
+// siemensPuller is one run's state.
 type siemensPuller struct {
 	o      siemensPullOptions
 	client *tiad.Client
@@ -198,6 +217,17 @@ func siemensPull(ctx context.Context, o siemensPullOptions) int {
 		online = &tiad.OnlineSecrets{FullAccessPassword: password}
 	}
 
+	// The project first: one that does not write has nothing to compare.
+	var proj importer.Project
+	if !o.checkOnly {
+		if proj, err = siemensPullProject(o.dir); err == nil {
+			_, err = proj.Write(proj.Files)
+		}
+		if err != nil {
+			return p.finish(2, err)
+		}
+	}
+
 	// An agent from before #2218 takes a pin it compared with nothing.
 	h, err := p.client.Health(ctx)
 	if err != nil {
@@ -217,6 +247,11 @@ func siemensPull(ctx context.Context, o siemensPullOptions) int {
 	}
 	p.rep.Deploy = rec.ID
 	p.say("checking the CPU at %s against deploy %s (%s, %s)", address, rec.ID, rec.Status, rec.At)
+	if !o.checkOnly && (rec.Status != tiad.DeployLoaded || list.UnreadableLines > 0) {
+		// The CPU may then hold an older program than the archive, and a
+		// pull would take the newest deploy back out of the project.
+		return p.finish(1, fmt.Errorf("deploy %s is in doubt (status %s, %d journal line(s) the agent cannot read): a pull cannot tell an edit on the CPU from it; deploy again, or look with --check", rec.ID, rec.Status, list.UnreadableLines))
+	}
 	if rec.Status != tiad.DeployLoaded {
 		p.warn("deploy %s is in doubt: a change may be its unfinished load", rec.ID)
 	}
@@ -279,7 +314,11 @@ func siemensPull(ctx context.Context, o siemensPullOptions) int {
 		return p.finish(1, err)
 	}
 
-	p.rep.Items = compareSiemensExports(p.prefix, deployed, cpu)
+	if o.checkOnly {
+		p.rep.Items = compareSiemensExports(p.prefix, deployed, cpu)
+	} else if err := p.write(proj, deployed, cpu); err != nil {
+		return p.finish(1, err)
+	}
 	code := 0
 	for _, it := range p.rep.Items {
 		p.rep.Summary[strings.ToLower(it.Verdict)]++
@@ -291,6 +330,28 @@ func siemensPull(ctx context.Context, o siemensPullOptions) int {
 	return p.finish(code, nil)
 }
 
+// write brings what the CPU changed into the project's files, or stops.
+func (p *siemensPuller) write(proj importer.Project, deployed, cpu map[string][]byte) error {
+	had, err := readSiemensPulled(p.o.dir, p.rep.Deploy)
+	if err != nil {
+		return err
+	}
+	plan, err := planSiemensPull(proj, deployed, cpu, had)
+	if err != nil {
+		return err
+	}
+	p.rep.Items = plan.items
+	if plan.stopped() {
+		return nil
+	}
+	if err := plan.apply(p.o.dir, proj.Files); err != nil {
+		p.rep.Items = []pullItem{} // none of them holds
+		return err
+	}
+	p.rep.Files = slices.Sorted(maps.Keys(plan.files))
+	return nil
+}
+
 func (p *siemensPuller) print() {
 	for _, it := range p.rep.Items {
 		p.say("  %-7s %s %s", it.Verdict, it.Kind, it.Name)
@@ -300,6 +361,13 @@ func (p *siemensPuller) print() {
 	}
 	n := p.rep.Summary
 	switch {
+	case !p.o.checkOnly && n["stopped"] > 0:
+		p.say("STOPPED: %d block(s), see above; no file was changed", n["stopped"])
+	case !p.o.checkOnly && n["taken"] > 0:
+		p.say("TAKEN: %d block(s) from the CPU, into %s; %d kept, %d the same", n["taken"], strings.Join(p.rep.Files, ", "), n["kept"], n["same"])
+		p.say("  look at the change and commit it with %s; the next deploy still asks for --accept-outside-changes", siemensPulledName)
+	case !p.o.checkOnly:
+		p.say("SAME: the CPU has no change the project lacks; %d kept, %d the same, no file was changed", n["kept"], n["same"])
 	case n["stopped"] > 0:
 		p.say("STOPPED: %d block(s) could not be read; %d changed, %d new, %d outside nautilus's, %d the same", n["stopped"], n["changed"], n["added"], n["outside"], n["same"])
 	case n["changed"]+n["added"]+n["outside"] > 0:
@@ -307,7 +375,7 @@ func (p *siemensPuller) print() {
 	case n["same"] > 0:
 		p.say("SAME: the CPU's blocks are those of deploy %s", p.rep.Deploy)
 	}
-	if n["same"]+n["changed"]+n["added"]+n["stopped"] == 0 {
+	if n["same"]+n["changed"]+n["added"]+n["stopped"]+n["taken"]+n["kept"] == 0 {
 		p.warn("no block named %q... on either side: nothing of nautilus's was compared (has target.siemens.block-prefix changed since the deploy?)", p.prefix)
 	}
 	p.say("  not covered: hardware, users, certificates, running values, tag tables and user constants, software and safety units, technology objects")

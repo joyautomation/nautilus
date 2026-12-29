@@ -274,7 +274,54 @@ compares them with `siemens/scl`:
   hold (tag tables and user constants, software and safety units, technology
   objects), hardware, users and certificates. A block TIA refuses to export
   fails the whole check.
-- Writing a change into the project is not built.
+
+**Built (pull, writing the ST):** `naut siemens pull [--json] [dir]`
+(`cmd/naut/siemens_pull_write.go` and `siemens/importer`, slice 4). It reads
+the same two exports, plus what the writer makes of the project today, and
+brings what only the CPU changed into the project's `.st` files. On the CPU
+it reads only.
+
+- **Who changed a block:** the CPU's side is compared with the last deploy's
+  archive, the project's with what that archive holds. After a pull both are
+  compared with the hashes the pull left in `siemens-pulled.json`, until the
+  next deploy; so are they once a pull finds that both say the same. Only the CPU: `TAKEN`. Only the project: `KEPT`. Both, and not
+  to the same program: `STOPPED`. One block `STOPPED` and no file changes
+  (exit 5). A deploy whose load is in doubt is refused before the upload: the
+  CPU may still run the program before it.
+- **Merge:** the CPU's block is aligned with the writer's, statement by
+  statement, and only the smallest piece that differs is replaced: a
+  constant, a condition, a stored value, a statement, an arm. Which ST
+  statement a written line is of comes from the writer's own line map, asked
+  of the file with every statement on a line of its own. The rest of the file
+  stays byte for byte, and a comment that would go with a statement stops the
+  pull.
+- **Translate** (the first cut): tags and variables, constants, assignments,
+  `IF`, `CASE`, the 64-bit wrap of an integer store, conversions, the guarded
+  divisions, a timer's `Q` and `ET`, comments. Of a call or a loop only a
+  changed constant. Everything else stops the pull and names the line.
+- **Prove:** the new ST is written to SCL again, the whole project, and every
+  block must be what the CPU has; a block the CPU did not change must not
+  change either. Merge and translate are not trusted, only this is. The one
+  place that decides what is the same is `siemens/importer/same.go`, with its
+  list of forms that are taken although we write them otherwise, each said
+  in the output:
+  - `n := n + 1` without our 64-bit wrap: `+`, `-`, `*` only, every operand
+    of the target's own type. The low bits are then the same whichever way
+    it is computed; that the CPU keeps them on an overflow is not measured,
+    so the output says that a result beyond the type may differ;
+  - a timer's `Q` or `ET` read from the timer and not from its latch, only
+    below a call of it that runs in every scan of the block;
+  - `x += y`;
+  - comments, which the writer does not send.
+- **Not taken yet:** a declaration, a tag (`STOPPED`, with the lines for
+  `nautilus.yaml`), a block of the project's library (the writer does not say
+  which of its lines a block is from), a ladder, function block diagram or
+  chart, a block that is new or gone.
+- **The next deploy** still needs `--accept-outside-changes`: it compares the
+  CPU with the last deploy's archive (slice 5).
+- The tests edit every writer golden on the CPU's side, a statement at a time
+  and a constant at a time, with TIA V21's own exports of them, and pin how
+  many a pull takes (`siemens/writer/pull_test.go`).
 
 **Built (show, viewing only):** an agent started with `TIAD_UI=1`
 (`install-tiad.ps1 -Ui`) runs TIA Portal with its user interface on the

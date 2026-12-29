@@ -20,6 +20,8 @@ const (
 	siemensChanged = "CHANGED"
 	siemensAdded   = "ADDED"
 	siemensStopped = "STOPPED"
+	siemensTaken   = "TAKEN"
+	siemensKept    = "KEPT"
 	// siemensOutside is a block without the project's block prefix: named
 	// when it differs, never read and never pulled.
 	siemensOutside = "OUTSIDE"
