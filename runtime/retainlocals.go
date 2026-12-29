@@ -50,7 +50,7 @@ func retainedLocalsOf(prog *ir.Program, frame *ir.Frame) map[string]any {
 		var v any
 		ok := false
 		if retainedSlot(&s) {
-			v, ok = retainLocal(frame.Slots[i])
+			v, ok = retainLocal(frame.Slots[i], s.Type)
 		}
 		if !ok { // not RETAIN, or an array of blocks, which has no whole form
 			v, ok = retainedPart(frame.Slots[i], s.Type)
@@ -68,8 +68,23 @@ func retainedLocalsOf(prog *ir.Program, frame *ir.Frame) map[string]any {
 
 // retainLocal is a local's retained form, and whether it has one: a
 // scalar, a struct or array of scalars, or an FB instance (its visible
-// variables, recursively).
-func retainLocal(v ir.Value) (any, bool) {
+// variables, recursively). A struct that holds blocks is a mapping of its
+// members like an instance, and an array of such structs a mapping by
+// subscript; t is v's type, which gives an array its bounds.
+func retainLocal(v ir.Value, t *ir.Type) (any, bool) {
+	if wholeByMember(v) {
+		out := map[string]any{}
+		eachMember(v, t, func(key string, el ir.Value, et *ir.Type) {
+			e, ok := retainLocal(el, et)
+			if !ok { // an array of blocks: their RETAIN members
+				e, ok = retainedPart(el, et)
+			}
+			if ok {
+				out[key] = e
+			}
+		})
+		return out, true
+	}
 	if v.Kind == ir.TypeFB {
 		if v.FB == nil || v.FB.Def == nil || clockFB(v.FB.Def) {
 			return nil, false
@@ -79,7 +94,7 @@ func retainLocal(v ir.Value) (any, bool) {
 			if i >= len(v.FB.Slots) || inOutBlockPin(v.FB.Def, i) && !mutRuntime("inout_block_retained") {
 				continue // an in-out block pin holds no state of this instance's
 			}
-			e, ok := retainLocal(v.FB.Slots[i])
+			e, ok := retainLocal(v.FB.Slots[i], s.Type)
 			if !ok { // an array of blocks inside: their RETAIN members
 				e, ok = retainedPart(v.FB.Slots[i], s.Type)
 			}
@@ -121,7 +136,7 @@ func retainedPart(v ir.Value, t *ir.Type) (any, bool) {
 			var e any
 			ok := false
 			if s.Retain {
-				e, ok = retainLocal(v.FB.Slots[i])
+				e, ok = retainLocal(v.FB.Slots[i], s.Type)
 			}
 			if !ok {
 				e, ok = retainedPart(v.FB.Slots[i], s.Type)
@@ -130,12 +145,12 @@ func retainedPart(v ir.Value, t *ir.Type) (any, bool) {
 				out[s.Name] = e
 			}
 		}
-	case v.Kind == ir.TypeArray && keepsPart(t):
-		for i, el := range v.Arr {
-			if e, ok := retainedPart(el, t.Elem); ok {
-				out[strconv.Itoa(t.ArrLoBound+i)] = e
+	case (v.Kind == ir.TypeArray || v.Kind == ir.TypeStruct) && keepsPart(t):
+		eachMember(v, t, func(key string, el ir.Value, et *ir.Type) {
+			if e, ok := retainedPart(el, et); ok {
+				out[key] = e
 			}
-		}
+		})
 	}
 	return out, len(out) > 0
 }
@@ -148,6 +163,8 @@ func keepsPart(t *ir.Type) bool {
 		return false
 	case t.Kind == ir.TypeArray:
 		return keepsPart(t.Elem)
+	case t.Kind == ir.TypeStruct && t.Struct != nil:
+		return slices.ContainsFunc(t.Struct.Fields, func(f ir.StructField) bool { return keepsPart(f.Type) })
 	case t.Kind == ir.TypeFB && t.FB != nil:
 		for i, s := range t.FB.AllSlots() {
 			if !inOutBlockPin(t.FB, i) && !s.Constant && !s.Temp && (s.Retain || keepsPart(s.Type)) {
@@ -158,20 +175,93 @@ func keepsPart(t *ir.Type) bool {
 	return false
 }
 
-// holdsBlocks reports an array with block instances in it: it is restored
-// element by element (restorePart), never written whole.
+// holdsBlocks reports an array or struct with block instances in it: it is
+// restored member by member, never written whole.
 func holdsBlocks(v ir.Value) bool {
-	return v.Kind == ir.TypeArray && slices.ContainsFunc(v.Arr, func(e ir.Value) bool {
+	var in []ir.Value
+	switch v.Kind {
+	case ir.TypeArray:
+		in = v.Arr
+	case ir.TypeStruct:
+		in = v.Fld
+	}
+	return slices.ContainsFunc(in, func(e ir.Value) bool {
 		return e.Kind == ir.TypeFB || holdsBlocks(e)
 	})
 }
 
+// wholeByMember reports a struct that holds blocks, or an array of them:
+// what has a form of its own member by member. An array of blocks has none
+// (retainedPart).
+func wholeByMember(v ir.Value) bool {
+	switch v.Kind {
+	case ir.TypeStruct:
+		return v.Struct != nil && holdsBlocks(v)
+	case ir.TypeArray:
+		return slices.ContainsFunc(v.Arr, wholeByMember)
+	}
+	return false
+}
+
+// eachMember calls f with each field of a struct by name, or each element of
+// an array by subscript.
+func eachMember(v ir.Value, t *ir.Type, f func(key string, el ir.Value, et *ir.Type)) {
+	switch {
+	case v.Kind == ir.TypeStruct && v.Struct != nil:
+		for i, fd := range v.Struct.Fields {
+			if i < len(v.Fld) {
+				f(fd.Name, v.Fld[i], fd.Type)
+			}
+		}
+	case v.Kind == ir.TypeArray && t != nil:
+		for i, el := range v.Arr {
+			f(strconv.Itoa(t.ArrLoBound+i), el, t.Elem)
+		}
+	}
+}
+
 // restoreKept restores a variable kept whole.
 func restoreKept(cur ir.Value, t *ir.Type, raw any, what string) (ir.Value, []error) {
+	if wholeByMember(cur) {
+		return cur, restoreMembers(cur, t, raw, what, restoreKept)
+	}
 	if holdsBlocks(cur) {
 		return cur, restorePart(cur, t, raw, what)
 	}
 	return restoreLocal(cur, t, raw, what)
+}
+
+// restoreMembers restores into a struct or array, in place, each member raw
+// has a value for.
+func restoreMembers(cur ir.Value, t *ir.Type, raw any, what string,
+	restore func(ir.Value, *ir.Type, any, string) (ir.Value, []error),
+) []error {
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return []error{&refusedValue{name: what, typ: t, saved: raw, keeps: cur,
+			err: fmt.Errorf("retained %s: a value holding function blocks is kept as a mapping of its members", what)}}
+	}
+	var errs []error
+	switch {
+	case cur.Kind == ir.TypeStruct && cur.Struct != nil:
+		for i, fd := range cur.Struct.Fields {
+			if v, has := savedMember(m, fd.Name); has && i < len(cur.Fld) {
+				nv, err := restore(cur.Fld[i], fd.Type, v, what+"."+fd.Name)
+				errs = append(errs, err...)
+				cur.Fld[i] = nv
+			}
+		}
+	case cur.Kind == ir.TypeArray && t != nil:
+		for k, v := range m {
+			n, err := strconv.Atoi(k)
+			if i := n - t.ArrLoBound; err == nil && i >= 0 && i < len(cur.Arr) {
+				nv, errs2 := restore(cur.Arr[i], t.Elem, v, what+"["+k+"]")
+				errs = append(errs, errs2...)
+				cur.Arr[i] = nv
+			}
+		}
+	}
+	return errs
 }
 
 // restorePart restores into cur, in place, what retainedPart keeps of it.
@@ -203,13 +293,11 @@ func restorePart(cur ir.Value, t *ir.Type, raw any, what string) []error {
 				errs = append(errs, restorePart(cur.FB.Slots[i], s.Type, v, what+"."+s.Name)...)
 			}
 		}
-	case cur.Kind == ir.TypeArray && t != nil:
-		for k, v := range m {
-			n, err := strconv.Atoi(k)
-			if i := n - t.ArrLoBound; err == nil && i >= 0 && i < len(cur.Arr) {
-				errs = append(errs, restorePart(cur.Arr[i], t.Elem, v, what+"["+k+"]")...)
-			}
-		}
+	case cur.Kind == ir.TypeArray || cur.Kind == ir.TypeStruct:
+		return restoreMembers(cur, t, raw, what,
+			func(v ir.Value, vt *ir.Type, saved any, w string) (ir.Value, []error) {
+				return v, restorePart(v, vt, saved, w)
+			})
 	}
 	return errs
 }

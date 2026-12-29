@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -335,5 +336,123 @@ END_PROGRAM`
 	wantAt(t, locals, map[string]int64{"arr.0.n": 8, "kept.used": 4, "plain.used": 4})
 	if got := rt2.Stats().RetainRefused; len(got) != 0 {
 		t.Errorf("refused: %+v", got)
+	}
+}
+
+const retainStructs = retainBlocks + `
+
+TYPE
+  Unit : STRUCT
+    pump : Leaf;
+    spare : ARRAY[1..2] OF Leaf;
+    hours : DINT;
+    wait : TON;
+  END_STRUCT;
+END_TYPE
+
+// A block in a struct is stepped through a VAR_IN_OUT.
+FUNCTION_BLOCK Run
+VAR_IN_OUT b : Leaf; END_VAR
+b();
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK Skid
+VAR u : Unit; used : DINT; step : Run; END_VAR
+step(b := u.pump);
+u.hours := u.hours + 1;
+used := used + 1;
+END_FUNCTION_BLOCK`
+
+// A struct that holds blocks is kept like an instance: declared VAR RETAIN
+// (or inside an instance that is) every member, otherwise only what the
+// blocks in it declare VAR RETAIN.
+func TestAStructHoldingBlocks(t *testing.T) {
+	const main = `PROGRAM Main
+VAR RETAIN kept : Unit; units : ARRAY[5..6] OF Unit; skid : Skid; END_VAR
+VAR plain : Unit; step : Run; END_VAR
+step(b := kept.pump);
+step(b := kept.spare[2]);
+kept.hours := kept.hours + 1;
+step(b := units[6].pump);
+units[6].hours := units[6].hours + 1;
+skid();
+step(b := plain.pump);
+step(b := plain.spare[1]);
+plain.hours := plain.hours + 1;
+END_PROGRAM`
+	rt := blockRuntime(t, main, retainStructs, &memStore{})
+	for range 3 {
+		rt.Scan()
+	}
+	st := rt.retainState()
+	unit := func(n, hours int) string {
+		return fmt.Sprintf(`{"hours":%d,"pump":{"m":%d,"n":%d},"spare":{"1":{"n":0},"2":{"n":0}}}`, hours, n, n)
+	}
+	want := `{"main":{"kept":{"hours":3,"pump":{"m":3,"n":3},"spare":{"1":{"n":0},"2":{"n":3}}},` +
+		`"plain":{"pump":{"n":3},"spare":{"1":{"n":3},"2":{"n":0}}},` +
+		`"skid":{"step":{},"u":` + unit(3, 3) + `,"used":3},` +
+		`"units":{"5":` + unit(0, 0) + `,"6":` + unit(3, 3) + `}}}`
+	if got := localsJSON(t, st); got != want {
+		t.Fatalf("saved %s, want %s", got, want)
+	}
+	locals, rt2 := restart(t, main, retainStructs, st)
+	wantAt(t, locals, map[string]int64{
+		"kept.hours": 4, "kept.pump.n": 4, "kept.pump.m": 4, "kept.spare.1.n": 4, "kept.spare.1.m": 1,
+		"units.1.hours": 4, "units.1.pump.n": 4, "units.1.pump.m": 4,
+		"skid.used": 4, "skid.u.hours": 4, "skid.u.pump.m": 4,
+		"plain.hours": 1, "plain.pump.n": 4, "plain.pump.m": 1, "plain.spare.0.n": 4,
+	})
+	if got := rt2.Stats().RetainRefused; len(got) != 0 {
+		t.Errorf("refused: %+v", got)
+	}
+}
+
+// A saved member that is not the mapping a struct holding blocks is kept as
+// is refused, and the variable keeps its initial value.
+func TestAStructHoldingBlocksRefusesAnotherShape(t *testing.T) {
+	const main = `PROGRAM Main
+VAR RETAIN kept : Unit; END_VAR
+VAR step : Run; END_VAR
+step(b := kept.pump);
+END_PROGRAM`
+	st := retain.State{Locals: map[string]map[string]any{"main": {"kept": 7}}}
+	locals, rt := restart(t, main, retainStructs, st)
+	wantAt(t, locals, map[string]int64{"kept.pump.n": 1})
+	if got := rt.Stats().RetainRefused; len(got) != 1 {
+		t.Errorf("refused: %+v, want one row", got)
+	}
+}
+
+// The image a standby takes carries the blocks a struct holds as the saver
+// writes them.
+func TestAPairCarriesAStructHoldingBlocks(t *testing.T) {
+	const main = `PROGRAM Main
+VAR plain : Unit; step : Run; END_VAR
+VAR RETAIN kept : Unit; units : ARRAY[5..6] OF Unit; END_VAR
+step(b := plain.pump);
+step(b := kept.pump);
+step(b := units[6].pump);
+kept.hours := kept.hours + 1;
+END_PROGRAM`
+	clk := &imgClock{t: time.Unix(1_700_000_000, 0)}
+	o := hotOptions(clk, main, &memStore{}, nil)
+	o.Libraries = []string{retainStructs}
+	lead, err := New(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scanBoth(t, lead, clk, 3)
+	raw, err := lead.ImageRetain(takeOne(t, lead, clk))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var img retain.State
+	if err := json.Unmarshal(raw, &img); err != nil {
+		t.Fatal(err)
+	}
+	saved := localsJSON(t, viaJSON(t, lead.retainState()))
+	got := localsJSON(t, img)
+	if got != saved || !strings.Contains(got, `"plain":{"pump":{"n":`) || !strings.Contains(got, `"kept":{"hours":`) {
+		t.Fatalf("image carries %s, the saver %s", got, saved)
 	}
 }

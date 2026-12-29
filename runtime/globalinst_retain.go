@@ -57,7 +57,7 @@ func retainedInstance(v ir.Value) (any, bool) {
 	if v.Kind != ir.TypeFB {
 		return nil, false
 	}
-	return retainLocal(v)
+	return retainLocal(v, nil)
 }
 
 // resetInstances writes each global instance back to its seed: a cold
