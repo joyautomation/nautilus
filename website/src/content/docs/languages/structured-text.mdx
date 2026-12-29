@@ -218,10 +218,16 @@ CODESYS's do. A function block instance declared there keeps all its
 variables, so a `CTU` keeps its count and its edge memory and a count input
 held through the restart does not count again. A timer or a `PID` (`TON`,
 `TOF`, `TP`, `PID`) keeps time against the controller's clock, so one declared
-`RETAIN` starts over. So does a function block inside an array or a struct. A
-`CONSTANT` is always its declared value. A library's `VAR_GLOBAL RETAIN` keeps
-its globals the same way. Without a `retain:` section, `RETAIN` changes
-nothing.
+`RETAIN` starts over. A `CONSTANT` is always its declared value. A library's
+`VAR_GLOBAL RETAIN` keeps its globals the same way. Without a `retain:`
+section, `RETAIN` changes nothing.
+
+A function block's own `VAR RETAIN` is kept in every instance in a program,
+declared `RETAIN` or not: in one that is not, those variables alone survive,
+however deeply the block is nested. An array of blocks keeps only what the
+block declares `VAR RETAIN`, matched by subscript, even when the array is
+declared `VAR RETAIN`. This does not yet reach a global instance: retain the
+instance itself to keep it.
 
 ```iecst
 PROGRAM Pumps

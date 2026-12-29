@@ -196,6 +196,19 @@ branch head on the lead's OK of that exact sha, close the PR unmerged, keep
 the branch. v0.23.1 left the vote protocol's wire version at 9, so a pair
 of v0.23.0 and v0.23.1 controllers upgrades one at a time.
 
+fb-var-retain: the first release that keeps a function block's own `VAR
+RETAIN` in an instance declared without it. The release notes' "Upgrading"
+section says:
+
+- **A function block's `VAR RETAIN` variables now survive a restart,
+  redeploy or failover in every instance a program declares**, not only one
+  declared `VAR RETAIN`. Before, they started from their initial values. A
+  retain file written by an earlier naut loads as it is, and these variables
+  start from their initial values once. A block that counted on starting
+  over should declare the variable `VAR`. Global instances are unchanged.
+
+Remove this paragraph after that release.
+
 #2218: the first release where tiad refuses a pinned CPU certificate it
 compared with nothing. The release notes' "Upgrading" section says:
 
