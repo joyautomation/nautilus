@@ -128,6 +128,8 @@ test('a grown frame moves nothing in a layout with pinned nodes', () => {
 	const nodes: FbdModel['nodes'] = [
 		{ id: 'b:A', kind: 'block', label: 'AND', layer: 0, net: 1, inputs: ['IN1', 'IN2'], outputs: ['OUT'] },
 		{ id: 'c:B', kind: 'coil', label: 'B', layer: 1, net: 1 },
+		// dragged to where the wire drops: it pushes the wire further down
+		{ id: 'g:E', kind: 'block', label: 'E', ghost: true, layer: 0, net: 1, x: 24, y: 135, inputs: ['1', '2', '3', '4', '5', '6', '7', '8'] },
 		{ id: 'v:C', kind: 'input', label: 'C', layer: 0, net: 2, x: 24, y: 234 },
 		{ id: 'c:D', kind: 'coil', label: 'D', layer: 1, net: 2 },
 	];
@@ -136,12 +138,14 @@ test('a grown frame moves nothing in a layout with pinned nodes', () => {
 		name: 'P',
 		networks: [{ number: 1 }, { number: 2 }],
 		nodes,
-		edges: back ? [...wires, { from: 'c:B', to: 'b:A', toPin: 'IN2', feedback: true }] : wires,
+		edges: back
+			? [...wires, ...['IN1', 'IN2'].map((toPin) => ({ from: 'c:B', to: 'b:A', toPin, feedback: true, negated: true }))]
+			: wires,
 	});
 	const without = layout(m(false));
 	const held = layout(m(true));
-	// 24 is the room placeBand leaves for one lane: the frame's growth adds none
-	assert.equal(held.frames[1].y - without.frames[1].y, 24);
+	// 34 is the room placeBand leaves for two lanes: the frame's growth adds none
+	assert.equal(held.frames[1].y - without.frames[1].y, 34);
 	assert.ok(held.frames[0].y + held.frames[0].h < held.frames[1].y, 'frame 1 reaches into network 2');
 });
 
