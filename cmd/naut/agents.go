@@ -24,6 +24,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -510,7 +511,7 @@ func agentsWarnings(dir string) []string {
 	var w []string
 	switch as {
 	case agentsStale:
-		w = append(w, "AGENTS.md's nautilus guidance is older than this naut's — run naut agents to update it (notes outside the nautilus text are kept)")
+		w = append(w, agentsStaleWarning(dir))
 	case agentsConflict:
 		w = append(w, "AGENTS.md: "+why.Error()+" — move your own notes above or below the nautilus text, then run naut agents -force")
 	}
@@ -518,6 +519,103 @@ func agentsWarnings(dir string) []string {
 		w = append(w, "CLAUDE.md does not import AGENTS.md, so Claude Code does not read the nautilus guidance — run naut agents to add @AGENTS.md")
 	}
 	return w
+}
+
+// agentsStaleWarning says why a stale copy is stale. A block that is this
+// naut's text for another set of files is not old: the project has since
+// gained (or lost) a kind of file. Anything else is an older naut's text or
+// an edited one, which the file alone cannot tell apart.
+func agentsStaleWarning(dir string) string {
+	const kept = " (notes outside the nautilus text are kept)"
+	doc, _, err := readIfThere(filepath.Join(dir, agentsFileName))
+	if err == nil {
+		if _, _, body, found, err := agentsSpan(lf(doc)); found && err == nil {
+			now := agentsFeaturesFor(dir)
+			if was, ok := agentsFeaturesOfText(oneNewline(body), now.Target); ok {
+				what := "AGENTS.md's nautilus guidance does not match what the project now uses"
+				if gained := agentsGained(was, now); gained != "" {
+					what = "AGENTS.md's nautilus guidance does not cover " + gained + ", which the project now uses"
+				}
+				return what + " — run naut agents to update it" + kept
+			}
+		}
+	}
+	return "AGENTS.md's nautilus guidance is not what this naut writes (an older naut's, or edited) — run naut agents to replace it" + kept
+}
+
+// agentsFeaturesOfText finds the feature set this naut writes text for,
+// trying the manifest's target first and then the others.
+func agentsFeaturesOfText(text, target string) (agentsFeatures, bool) {
+	for _, t := range []string{target, "", "logix"} {
+		for bits := range 1 << 8 {
+			on := func(i int) bool { return bits&(1<<i) != 0 }
+			f := agentsFeatures{ST: on(0), LD: on(1), FBD: on(2), SFC: on(3),
+				Screens: on(4), Devices: on(5), IO: on(6), Reqs: on(7), Target: t}
+			if agentsText(f) == text {
+				return f, true
+			}
+		}
+	}
+	return agentsFeatures{}, false
+}
+
+// agentsGained names the sections now has and was did not.
+func agentsGained(was, now agentsFeatures) string {
+	var names []string
+	for _, s := range []struct {
+		name     string
+		was, now bool
+	}{
+		{"ST", was.ST, now.ST}, {"ladder", was.LD, now.LD}, {"FBD", was.FBD, now.FBD}, {"SFC", was.SFC, now.SFC},
+		{"screens", was.Screens, now.Screens}, {"devices", was.Devices, now.Devices},
+		{"the I/O list", was.IO, now.IO}, {"requirements", was.Reqs, now.Reqs},
+	} {
+		if s.now && !s.was {
+			names = append(names, s.name)
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
+// agentsFollow is for a naut command that adds files to a project: call it
+// before writing, and the func it returns after. When the new files change
+// what the guidance covers, the generated block is rewritten, but only if it
+// was exactly this naut's text for the project as it was: an edited, older
+// or unmarked copy is left alone, and naut check says so. Nothing outside
+// the block changes, and CLAUDE.md is not touched. A failure is reported on
+// w and does not fail the command, whose own files are already written.
+func agentsFollow(dir string) func(w io.Writer) {
+	ap := filepath.Join(dir, agentsFileName)
+	before := agentsFeaturesFor(dir)
+	owned := func(doc string) bool {
+		_, _, body, found, err := agentsSpan(lf(doc))
+		return found && err == nil && oneNewline(body) == agentsText(before)
+	}
+	doc, ok, err := readIfThere(ap)
+	if err != nil || !ok || !owned(doc) {
+		return func(io.Writer) {}
+	}
+	return func(w io.Writer) {
+		now := agentsFeaturesFor(dir)
+		doc, ok, err := readIfThere(ap)
+		if err != nil || !ok || !owned(doc) {
+			return
+		}
+		out, _, changed, err := agentsRender(now, doc, true, agentsRefuse)
+		if err == nil && changed {
+			err = os.WriteFile(ap, []byte(out), 0o644)
+		}
+		switch {
+		case err != nil:
+			fmt.Fprintf(w, "%s not updated: %v (run naut agents)\n", agentsFileName, err)
+		case changed:
+			what := ""
+			if gained := agentsGained(before, now); gained != "" {
+				what = ": " + gained + " guidance"
+			}
+			fmt.Fprintf(w, "updated %s%s\n", agentsFileName, what)
+		}
+	}
 }
 
 // agentsWrite brings a project's AGENTS.md and CLAUDE.md up to date and

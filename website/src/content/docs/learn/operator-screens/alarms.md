@@ -100,7 +100,7 @@ format):
 ```
 
 Run `naut check .` again: it also checks the screen, so it takes a few seconds
-longer and may print warnings. A warning that the `AGENTS.md` guidance is older
+longer and may print warnings. A warning about the `AGENTS.md` guidance,
 or that text on the *Diagnostics* page is small is about `naut` itself, not
 your project; ignore them. The line to look for is `0 with errors`.
 

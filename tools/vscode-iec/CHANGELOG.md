@@ -45,6 +45,9 @@ finds the two sides agree again (then the same values set later show again). It 
 
 ### Fixed
 
+- `naut hmi scheme`, `equipment add` and `devices add` bring an untouched `AGENTS.md` up to date when
+  their files add a section to it, and the warning about one no longer calls it "older than this
+  naut's" when it is not. Needs a naut newer than 0.24.1.
 - The Function Block Diagram's network frames hold their feedback wires, which could run past the
   right, left or bottom edge (in the editor and in exported diagrams).
 - **Compare Project with Logix Controller** works: it asked `naut logix upload` for the controller's

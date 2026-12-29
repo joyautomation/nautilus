@@ -106,7 +106,7 @@ line of the file:
 ```
 
 When a newer `naut` has newer guidance, `naut check` warns that the file is
-older than your `naut`, and `naut agents` replaces what is between the markers.
+not what your `naut` writes, and `naut agents` replaces what is between the markers.
 Anything above or below them is yours and is kept: tag naming conventions,
 which program owns which equipment, what a rung comment must say.
 
