@@ -315,7 +315,7 @@ health") becomes **all drivers healthy**. ≈1 day; unblocks any second bus.
 | Subcommand | Does |
 |---|---|
 | `import --map devices.yaml [--out dir] [--tags-out tags/modbus.yaml] [--writable globs] [--plan]` | offline: a **device map** (register maps + scaling, one entry per device *type*; instances with host/unit-id) → `modbus_manifest.yaml` + `tags/modbus.yaml` (+ `modbus_types.st` for struct bindings). Byte-identical on re-run. `--plan` prints the block-read plan |
-| `browse --host --unit --table --from --count [--format]` | live poke: read a range, print raw + decoded in every format — the commissioning tool most stacks never ship |
+| `browse --host \| --serial [--baud --parity --stopbits] --unit --table --from --count [--format]` | live poke: read a range, print raw + decoded in every format — the commissioning tool most stacks never ship |
 | `serve --manifest modbus_manifest.yaml [--listen :5020] [--source id] [--values tags.json] [--ramp]` | the in-repo slave: serves every source in a manifest as a Modbus TCP server (multi-unit-id on one port, or one port per source); values from a JSON file or built-in ramps — hardware-in-the-loop without hardware |
 | `tags` | regenerate the tag file only (mirrors `eip tags`) |
 
@@ -392,8 +392,9 @@ to an I/O list (io-list.md §12).
 8. **Modbus RTU / serial** — a source's `serial:` form (`serial.go`: the
    port, on go.bug.st/serial) over the RTU transport (`rtu.go`: framing, and a
    line held after a timeout, since RTU has no transaction id). Refused under
-   `redundancy:` (no serial fence). Open: `browse`/`serve` on a port, a foreign
-   RTU peer in CI, real RS-485 hardware.
+   `redundancy:` (no serial fence). `browse --serial` reads a port, and CI runs
+   the driver and its client against pymodbus on a pty pair. Open: a serial server
+   (`serve` on a port), real RS-485 hardware.
 9. **Open: does `tag-classes:` glob on the nautilus name or the device
    address?** `eip` globs on the nautilus name; keep that.
 10. **Open: block-typed bindings in the generator** — structs by default, or

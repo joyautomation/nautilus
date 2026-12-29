@@ -26,7 +26,7 @@ func simAddr(t *testing.T, env string) string {
 	t.Helper()
 	addr := os.Getenv(env)
 	if addr == "" {
-		t.Skipf("set %s=host:port (see scripts/modbus-sim.sh) to run the foreign-stack test", env)
+		t.Skipf("set %s to the simulator (see scripts/modbus-sim.sh and ci.yml) to run the foreign-stack test", env)
 	}
 	return addr
 }

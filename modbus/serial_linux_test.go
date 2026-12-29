@@ -144,3 +144,29 @@ func s9600(t *testing.T, b *bus) serialLine {
 	t.Cleanup(func() { _ = l.Close() })
 	return l
 }
+
+// DialSerial opens the port with the manifest's defaults and the source's
+// settings, and reads through it.
+func TestDialSerialReadsWithTheLineSettings(t *testing.T) {
+	b := newBus(t)
+	b.unit(3).SetHolding(0, 42)
+	port, _ := portName(t, b)
+	cl, err := DialSerial(context.Background(), Source{ID: "x", Serial: port, Baud: 9600, UnitID: 3}, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cl.Close()
+	r, err := cl.ReadRegisters(context.Background(), 3, TableHolding, 0, 1)
+	if err != nil || r[0] != 42 {
+		t.Fatalf("read %v, %v; want 42", r, err)
+	}
+	if got := termios(t, b).Cflag & unix.CBAUD; got != unix.B9600 {
+		t.Errorf("cflag %#o, want 9600 baud", got)
+	}
+	if got, want := cl.c.(*rtuConn).gap, frameGap(9600); got != want {
+		t.Errorf("frame gap %s, want %s", got, want)
+	}
+	if _, err := DialSerial(context.Background(), Source{ID: "x", Serial: port, Parity: "mark", UnitID: 3}, time.Second); err == nil {
+		t.Error("parity mark was accepted")
+	}
+}

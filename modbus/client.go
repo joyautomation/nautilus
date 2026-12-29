@@ -8,14 +8,18 @@ package modbus
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 )
 
-// Client is one Modbus TCP connection for tooling: strictly sequential
-// requests over a single socket, like the driver's per-source connection.
+// Client is one Modbus connection for tooling, over TCP or a serial line:
+// strictly sequential requests, like the driver's per-source connection.
 type Client struct {
-	c *tcpConn
+	c interface {
+		conn
+		Close() error
+	}
 }
 
 // Dial opens a Modbus TCP connection. timeout bounds the dial and each
@@ -25,6 +29,24 @@ func Dial(ctx context.Context, addr string, timeout time.Duration) (*Client, err
 	if err != nil {
 		return nil, err
 	}
+	return &Client{c: c}, nil
+}
+
+// DialSerial opens the serial port a serial source names, for Modbus RTU,
+// with the manifest's defaults for the line settings left zero. timeout
+// bounds each request; 0 means no per-request timeout. The unit id of s is
+// checked like a manifest's; each request names its own.
+func DialSerial(ctx context.Context, s Source, timeout time.Duration) (*Client, error) {
+	if errs := s.serialErrors(); len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+	l := s.line()
+	ln, err := openSerial(ctx, l)
+	if err != nil {
+		return nil, err
+	}
+	c := newRTUConn(ln, timeout, &lineHold{})
+	c.gap = l.gap
 	return &Client{c: c}, nil
 }
 
