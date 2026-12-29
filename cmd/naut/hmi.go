@@ -405,11 +405,11 @@ func runHMI(args []string) int {
 	// What naut check says about the screens' bindings, controls and pipes,
 	// at the same level (#1568: check named a binding to an undeclared tag,
 	// this said 0 warnings).
-	// The runtime gives the tags' types, for a written member; a program
-	// that doesn't compile leaves them unchecked, and each one warns.
+	// The runtime gives the tags' types, for a written member.
 	rt, err := runtime.New(proj.Runtime)
 	if err != nil {
-		rt = nil
+		fprintln(os.Stderr, "naut hmi build: cannot check what the screens write:", err)
+		return 1
 	}
 	_, merrs, mwarns := proj.CheckMimics(os.DirFS(dir), rt, true)
 	for _, m := range merrs {

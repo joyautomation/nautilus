@@ -54,8 +54,4 @@ func TestCheckMimicsWrittenPaths(t *testing.T) {
 		t.Errorf("%d errors, %q warnings, want 6 and none:\n%s", len(errs), warns, all)
 	}
 
-	_, errs, warns = p.CheckMimics(fsys, nil, true)
-	if len(errs) != 0 || len(warns) != len(targets) || !strings.Contains(warns[0], "writes P.Start, which is not checked") {
-		t.Errorf("with no runtime: errors %q, warnings %q", errs, warns)
-	}
 }

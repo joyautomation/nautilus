@@ -74,3 +74,21 @@ func TestHMIBuildRefusesAMisspeltWrittenMember(t *testing.T) {
 		}
 	}
 }
+
+// A program that doesn't compile gives no types to check a screen's writes
+// against, so the build fails and says why.
+func TestHMIBuildFailsWhenTheProgramDoesNotCompile(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, s string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("nautilus.yaml", "name: p\ntasks:\n  - program: main.st\n    scan: 100ms\n")
+	write("main.st", "PROGRAM main\nVAR x : REAL; END_VAR\nx := nosuch;\nEND_PROGRAM\n")
+	write("x.mimic.json", `{"canvas":{"width":800,"height":600}}`)
+	_, out, code := captureOutErr(t, func() int { return runHMI([]string{"build", dir}) })
+	if code != 1 || !strings.Contains(out, "cannot check what the screens write") || !strings.Contains(out, "nosuch") {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+}

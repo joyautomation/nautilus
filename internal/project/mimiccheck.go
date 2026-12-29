@@ -130,8 +130,7 @@ type pipeEnd struct {
 // (the kit's, or its {Name}.component.json's).
 //
 // A control may write a member of a tag (P101.Start): rt gives the tags'
-// types, and the path is checked to be one the tag API can write (nil: a
-// warning says it isn't checked).
+// types, and the path is checked to be one the tag API can write.
 //
 // strict is false for a manifest other than the project's own (-m line.yaml):
 // a screen is drawn for the project's nautilus.yaml, and a second manifest
@@ -190,10 +189,6 @@ func (p *Project) CheckMimics(fsys fs.FS, rt *runtime.Runtime, strict bool) ([]M
 			}
 			if d, ok = declared(t[:i]); !ok {
 				return d, false, ""
-			}
-			if rt == nil {
-				warns = append(warns, fmt.Sprintf("%s: a control writes %s, which is not checked: the program doesn't run here (naut check says why)", f, t))
-				return d, true, ""
 			}
 			why = p.writeProblem(rt, t)
 			return d, why == "", why
