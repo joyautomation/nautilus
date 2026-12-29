@@ -156,7 +156,10 @@ var (
 	// importSourceRe is where an imported file's first line says it is from: a
 	// file name after an import, the controller after a pull.
 	importSourceRe = regexp.MustCompile("(?m)^(\\(\\* @allow [^\n]*: imported from )[^\n]*( by `naut logix import`; )")
-	l5xDataRe      = regexp.MustCompile(`(?s)<Data\b.*?</Data>`)
+	// exportDateRe is when an export was made, on its root element: every
+	// upload has its own, and definitions.L5X carries it.
+	exportDateRe = regexp.MustCompile(`(<RSLogix5000Content\b[^>]*\sExportDate=")([^"]*)(")`)
+	l5xDataRe    = regexp.MustCompile(`(?s)<Data\b.*?</Data>`)
 )
 
 // pullShape is the SHA-256 of an imported file without the values a running
@@ -195,6 +198,16 @@ func sourceWords(b []byte) string {
 		return ""
 	}
 	return string(b[m[3]:m[4]])
+}
+
+// datedAs is the controller's text ctl with the export date cur has, so that
+// the date is never a change. ctl when either has none.
+func datedAs(ctl, cur []byte) []byte {
+	m := exportDateRe.FindSubmatch(cur)
+	if m == nil {
+		return ctl
+	}
+	return exportDateRe.ReplaceAll(ctl, []byte("${1}"+strings.ReplaceAll(string(m[2]), "$", "$$")+"${3}"))
 }
 
 // headedAs is the controller's text ctl under the first line the project knows

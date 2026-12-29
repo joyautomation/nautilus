@@ -375,6 +375,9 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 			was = rec.Files[name]
 		}
 		next.Files[name] = sumOf(ctl)
+		// ctl is compared under the date the project's file has; a file
+		// taken gets the upload's own.
+		dated := datedAs(ctl, cur)
 		if rec.deployed(name) {
 			// The project's own file, as a deploy left the two.
 			curSum := noProjectFile
@@ -382,7 +385,7 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 				curSum = sumOf(cur)
 			}
 			mine := curSum != rec.Project[name]
-			same := controllerSame(rec, name, ctl)
+			same := controllerSame(rec, name, dated)
 			// An import's own file is taken as any; a hand-written one
 			// only when it is asked for by name.
 			ours := rerr == nil && handWritten(rec, name, cur)
@@ -435,7 +438,7 @@ func pullUpdate(rep *pullReport, dir string, p *importer.Project, staged *projec
 		}
 		// The controller's text as the project has it, and recorded so where
 		// its file stays.
-		as := headedAs(ctl, cur, was, sources)
+		as := headedAs(dated, cur, was, sources)
 		switch {
 		case rerr != nil && was == "" && kind == "tags" && !namesTagFile(local, name):
 			// Written beside the manifest's own tags, it would declare each

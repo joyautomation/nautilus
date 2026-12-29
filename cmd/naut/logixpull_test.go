@@ -6,11 +6,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/joyautomation/nautilus/logix/deploy"
+	"github.com/joyautomation/nautilus/logix/importer"
 )
 
 // pullDoc is the export of controller Tank; side is Side's first rung.
@@ -530,5 +532,41 @@ func TestLogixPullAfterImportWithTheSourceLineGone(t *testing.T) {
 		if !pullSameTree(tree, after) {
 			t.Errorf("%s: the pull wrote a file", c.what)
 		}
+	}
+}
+
+// Every upload has its own export date, and definitions.L5X carries it beside
+// the tag values it keeps: a later date alone is no change.
+func TestLogixPullOfALaterExportIsSame(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	raw, err := os.ReadFile(keptUpload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "kept")
+	captureStdout(t, func() int { return runLogixImport([]string{"--project", dir, keptUpload}) })
+	defs := filepath.Join(dir, importer.DefinitionsFile)
+	if b, err := os.ReadFile(defs); err != nil || !bytes.Contains(b, []byte(` ExportDate="`)) {
+		t.Fatalf("no dated definitions file: %v", err)
+	}
+	later := regexp.MustCompile(` ExportDate="[^"]*"`).ReplaceAll(raw, []byte(` ExportDate="Tue Dec 29 09:00:00 2026"`))
+	if bytes.Equal(raw, later) {
+		t.Fatal("the upload has no export date to move")
+	}
+	tree := treeOf(t, dir)
+	p, code := pullFrom(t, dir, string(later))
+	if code != 0 || !p.OK {
+		t.Fatalf("exit %d %+v", code, p)
+	}
+	for _, it := range p.Items {
+		if it.Verdict != "SAME" {
+			t.Errorf("%s: %s %v, want SAME", it.Name, it.Verdict, it.Details)
+		}
+	}
+	after := treeOf(t, dir)
+	delete(tree, filepath.Join(dir, pullRecordName))
+	delete(after, filepath.Join(dir, pullRecordName))
+	if !pullSameTree(tree, after) {
+		t.Error("a later export date rewrote a project file")
 	}
 }
