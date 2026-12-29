@@ -160,6 +160,10 @@ func (p *Project) CheckMimics(fsys fs.FS, strict bool) ([]MimicReport, []string,
 			continue
 		}
 		say := func(format string, a ...any) { errs = append(errs, f+": "+fmt.Sprintf(format, a...)) }
+		// the screen scales by it: without one the page is blank
+		if m.Canvas.Width <= 0 || m.Canvas.Height <= 0 {
+			say("a mimic needs a top-level canvas with a width and height above 0: \"canvas\": {\"width\": 800, \"height\": 480}")
+		}
 		var used []string
 		// declared looks a tag up and counts it as the screen's.
 		declared := func(t string) (runtime.TagDef, bool) {

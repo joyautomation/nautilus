@@ -14,7 +14,7 @@ func TestCheckWarnsOfAPumpNoPipeMeets(t *testing.T) {
 		for name, text := range map[string]string{
 			"nautilus.yaml": "tasks:\n  - program: program.st\n" + disable,
 			"program.st":    "PROGRAM Main\nEND_PROGRAM\n",
-			"a.mimic.json": `{"equipment": [{"id": "T", "component": "Tank", "x": 0, "y": 0},
+			"a.mimic.json": `{"canvas": {"width": 800, "height": 700}, "equipment": [{"id": "T", "component": "Tank", "x": 0, "y": 0},
 				{"id": "P1", "component": "Pump", "x": 600, "y": 600}],
 				"pipes": [{"id": "l", "points": [[300, 100]], "from": {"equip": "T", "port": "right"}}]}`,
 		} {
