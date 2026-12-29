@@ -134,3 +134,14 @@ test('equipment with no plant link can only be linked', async () => {
 		assert.deepEqual(exceptions(ed), []);
 	});
 });
+
+test('an inherited colour shows in its row and seeds a custom pair', async () => {
+	await withEditor(doc(), async (ed) => {
+		const message = styled('types: { Pump: { b: s3 } }\n');
+		message.facts.components = { Pump: [{ id: 'b', ui: 'colour', default: '#112233' }] };
+		await send(ed, message);
+		await select(ed, 'p1');
+		assert.equal(await ed.b.eval(`document.querySelector('[data-option="b"] select').value`), 's3');
+		assert.deepEqual(exceptions(ed), []);
+	});
+});

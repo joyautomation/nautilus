@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { NEEDS_NEWER, mayReplace, readFacts } from "./styleFeedLogic";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { NEEDS_NEWER, confined, mayReplace, readFacts } from "./styleFeedLogic";
 
 test("facts are read from the command's output", () => {
   const got = readFacts(0, '{"style":"style.yaml","plant":{"p1":"Pump"},"components":{},"fonts":{}}\n', "");
@@ -19,4 +22,19 @@ test("an older naut is told apart from a broken project", () => {
 test("an edit made from text the file no longer has is refused", () => {
   assert.equal(mayReplace("a: 1\r\n", "a: 1\n"), true);
   assert.equal(mayReplace("a: 2\n", "a: 1\n"), false);
+});
+
+test("a style file outside the project is refused", (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "style-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const root = path.join(tmp, "p");
+  fs.mkdirSync(path.join(root, "look"), { recursive: true });
+  for (const ok of ["style.yaml", "look/style.yaml", "new/style.yaml"]) assert.equal(confined(root, ok), true, ok);
+  for (const bad of ["../x.yaml", "look/../../x.yaml", path.join(tmp, "x.yaml"), ""]) assert.equal(confined(root, bad), false, bad);
+  if (process.platform === "win32") return; // links need privileges there
+  fs.writeFileSync(path.join(tmp, "x.yaml"), "");
+  fs.symlinkSync(path.join(tmp, "x.yaml"), path.join(root, "link.yaml"));
+  fs.symlinkSync(path.join(tmp, "gone.yaml"), path.join(root, "dangling.yaml"));
+  fs.symlinkSync(tmp, path.join(root, "up"));
+  for (const bad of ["link.yaml", "dangling.yaml", "up/x.yaml", "up/new.yaml"]) assert.equal(confined(root, bad), false, bad);
 });

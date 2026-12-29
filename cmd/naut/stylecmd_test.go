@@ -220,3 +220,19 @@ func TestHMIStyleFacts(t *testing.T) {
 		})
 	}
 }
+
+// An editor writes to the name the facts give: none that leaves the project.
+func TestHMIStyleFactsRefusedPath(t *testing.T) {
+	files := styleProject("", nil)
+	files["nautilus.yaml"] = strings.Replace(files["nautilus.yaml"], "style: style.yaml", "style: ../outside.yaml", 1)
+	dir := t.TempDir()
+	simTree(t, dir, files)
+	out, code := capture(t, func() int { return runHMI([]string{"style", "--json", dir}) })
+	var got styleFacts
+	if err := json.Unmarshal([]byte(out), &got); code != 0 || err != nil {
+		t.Fatalf("exit %d, %v\n%s", code, err, out)
+	}
+	if got.Style != "" || !strings.Contains(strings.Join(got.Problems, "\n"), "outside the project") {
+		t.Errorf("facts: %s", out)
+	}
+}

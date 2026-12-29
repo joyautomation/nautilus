@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 
 	"github.com/joyautomation/nautilus/internal/hmistyle"
 	"github.com/joyautomation/nautilus/internal/project"
@@ -65,6 +67,10 @@ func readStyleFacts(proj *project.Project, dir string) styleFacts {
 	ps, err := readStyle(proj, dir)
 	if err != nil {
 		facts.Problems = append(facts.Problems, err.Error())
+		// an editor writes to this name: never one that leaves the project
+		if !fs.ValidPath(path.Clean(proj.Style)) {
+			facts.Style = ""
+		}
 		bare := *proj
 		bare.Style = ""
 		if ps, err = readStyle(&bare, dir); err != nil {

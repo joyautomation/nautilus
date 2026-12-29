@@ -5,7 +5,7 @@
 import { execFile } from "node:child_process";
 import * as vscode from "vscode";
 import { cliCommand, cliExecOptions } from "./cli";
-import { mayReplace, readFacts, StyleFacts } from "./styleFeedLogic";
+import { confined, mayReplace, readFacts, StyleFacts } from "./styleFeedLogic";
 
 export interface StyleMessage {
   type: "mimicStyle";
@@ -51,7 +51,11 @@ export function feedStyle(mimic: vscode.Uri, post: (m: StyleMessage) => void): S
   let factsTimer: NodeJS.Timeout | undefined;
   let textTimer: NodeJS.Timeout | undefined;
 
-  const styleUri = () => (root && last.facts?.style ? vscode.Uri.joinPath(root, last.facts.style) : undefined);
+  // asked at each use: a link can be put there after the facts were read
+  const styleUri = () =>
+    root && last.facts?.style && confined(root.fsPath, last.facts.style)
+      ? vscode.Uri.joinPath(root, last.facts.style)
+      : undefined;
 
   const text = async (): Promise<string> => {
     const uri = styleUri();
@@ -79,6 +83,10 @@ export function feedStyle(mimic: vscode.Uri, post: (m: StyleMessage) => void): S
     });
     // a slower, older run never overwrites a newer one
     if (mine !== seq || disposed) return;
+    if ("facts" in got && got.facts.style && !confined(root.fsPath, got.facts.style)) {
+      const problems = [...(got.facts.problems ?? []), `style: path "${got.facts.style}" is outside the project`];
+      got.facts = { ...got.facts, style: "", problems };
+    }
     last = got;
     await postNow();
   };

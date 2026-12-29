@@ -29,16 +29,25 @@
 
 	/** The value as the file has it at the level being edited, else what draws. */
 	const raw = (o: StyleOption) => (at ? valueAt({ ...at, id: o.id }) : undefined);
+	/** What the row shows, as style.yaml spells it: a colour's resolved value
+	 *  is CSS, so an inherited one is read from the level it came from. */
+	const shown = (o: StyleOption) => {
+		const own = raw(o);
+		const from = sources[o.id];
+		if (own !== undefined || !from || from === 'default') return own ?? o.default;
+		const level = from === 'type' ? { level: 'types' as const, name: type! } : from === 'equipment' ? { level: from, name: eq.plant! } : { level: from };
+		return valueAt({ ...level, id: o.id }) ?? o.default;
+	};
 	const roles = (o: StyleOption) => STYLE_ROLES.filter((r) => o.state || !STATE_ROLES.includes(r));
 	const pair = (v: unknown) => (typeof v === 'object' && v ? (v as { dark?: string; light?: string }) : undefined);
 	const HEX = /^#[0-9a-fA-F]{6}$/;
 	const colourChoice = (o: StyleOption) => {
-		const v = raw(o) ?? o.default;
+		const v = shown(o);
 		if (pair(v)) return 'custom';
 		return typeof v === 'string' && !HEX.test(v) ? v : '';
 	};
 	const hexOf = (o: StyleOption, theme: 'dark' | 'light') => {
-		const v = raw(o) ?? o.default;
+		const v = shown(o);
 		const h = typeof v === 'string' ? v : pair(v)?.[theme];
 		return h && HEX.test(h) ? h.toLowerCase() : '#808080';
 	};

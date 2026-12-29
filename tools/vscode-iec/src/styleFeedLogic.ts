@@ -1,6 +1,9 @@
 // What `naut hmi style --json` answered, for styleFeed.ts. No vscode here, so
 // node --test can load it.
 
+import * as fs from "node:fs";
+import * as path from "node:path";
+
 export interface StyleFacts {
   style: string;
   plant: Record<string, string>;
@@ -29,4 +32,26 @@ export function readFacts(code: number | undefined, stdout: string, stderr: stri
  *  still is the text the webview worked from. */
 export function mayReplace(current: string, base: string): boolean {
   return current.replace(/\r\n/g, "\n") === base.replace(/\r\n/g, "\n");
+}
+
+/** Whether the manifest's style: name stays in the project folder, links
+ *  followed: the editor reads and writes that file. */
+export function confined(root: string, style: string): boolean {
+  const parts = style.split(/[\\/]+/).filter((p) => p !== "" && p !== ".");
+  if (path.isAbsolute(style) || !parts.length || parts.includes("..")) return false;
+  try {
+    const top = fs.realpathSync(root);
+    let at = top;
+    for (const part of parts) {
+      at = path.join(at, part);
+      // nothing there yet: the file will be made under what was checked
+      if (!fs.lstatSync(at, { throwIfNoEntry: false })) return true;
+      // a link to nothing throws, and is refused
+      const rel = path.relative(top, fs.realpathSync(at));
+      if (rel.split(path.sep)[0] === ".." || path.isAbsolute(rel)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }

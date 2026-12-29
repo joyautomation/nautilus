@@ -73,8 +73,7 @@ export function editStyle(text: string, at: StyleAt, value: unknown): string | u
 			const chain = path.map((k) => (parent = (parent as Record<string, unknown>)[k]));
 			// climb while this key is the only one in its map
 			while (depth > 1 && Object.keys(chain[depth - 2] as object).length === 1) depth--;
-			if (depth === 1 && Object.keys(doc).length === 1) return withoutTopKey(text, path[0]);
-			return patch(text, [{ op: 'delete', path: path.slice(0, depth) }]);
+			return keepComments(text, patch(text, [{ op: 'delete', path: path.slice(0, depth) }]));
 		}
 		// what is missing below the deepest key there is goes in as one value
 		const nest = (from: number): Json =>
@@ -97,13 +96,18 @@ export function editStyle(text: string, at: StyleAt, value: unknown): string | u
 	}
 }
 
-/** The file without its only top-level key: patch() keeps a map non-empty. */
-function withoutTopKey(text: string, key: string): string {
-	const lines = text.split('\n');
-	const start = lines.findIndex((l) => l.startsWith(`${key}:`));
-	if (start < 0) return text;
-	let end = start + 1;
-	while (end < lines.length && /^[ \t]+\S/.test(lines[end])) end++;
-	lines.splice(start, end - start);
-	return lines.join('\n');
+/** `after` with the comment lines that went with what was removed. */
+function keepComments(before: string, after: string): string {
+	const a = before.split('\n');
+	const b = after.split('\n');
+	let head = 0;
+	while (head < a.length && head < b.length && a[head] === b[head]) head++;
+	let tail = 0;
+	while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+	const still = new Set(b.slice(head, b.length - tail));
+	const lost = a.slice(head, a.length - tail).filter((l) => l.trimStart().startsWith('#') && !still.has(l));
+	if (!lost.length) return after;
+	b.splice(head, 0, ...lost);
+	const out = b.join('\n');
+	return out.endsWith('\n') ? out : out + '\n';
 }

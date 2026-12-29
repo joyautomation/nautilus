@@ -57,4 +57,21 @@ describe('style file edits', () => {
 		expect(set('global: {', 'global', undefined, 's1')).toBe(undefined);
 		expect(set('- a\n', 'global', undefined, 's1')).toBe(undefined);
 	});
+	it('a reset keeps the comments of what it takes out', () => {
+		const reset = (text: string) => set(text, 'equipment', 'P101', undefined);
+		expect(reset('equipment:\n# note\n  P101: { body: s3 }\n')).toBe('# note\n');
+		expect(reset('equipment:\n  # keep me\n  P101: { body: s3 }\nglobal: {}\n')).toBe('  # keep me\nglobal: {}\n');
+		const two = 'equipment:\n  P101:\n    # why\n    body: s3\n  P102: { body: s1 }\n';
+		expect(reset(two)).toBe('equipment:\n    # why\n  P102: { body: s1 }\n');
+	});
+	it('resets the only section however it is written', () => {
+		expect(set('"equipment":\n  P101: { body: s3 }\n', 'equipment', 'P101', undefined)).toBe('');
+		expect(parseStyle(set('{ equipment: { P101: { body: s3 } } }\n', 'equipment', 'P101', undefined)!)!.equipment).toBe(undefined);
+	});
+	it('edits a plant id that is a number', () => {
+		const file = 'equipment:\n  101: { body: s3 }\n  102: { body: s3 }\n';
+		expect(set(file, 'equipment', '101', 's1')).toBe(file.replace('101: { body: s3 }', '101: { body: s1 }'));
+		expect(set(file, 'equipment', '101', undefined)).toBe('equipment:\n  102: { body: s3 }\n');
+		expect(parseStyle(editStyle(file, { level: 'equipment', name: '101', id: 'spin' }, false)!)!.equipment!['101']).toEqual({ body: 's3', spin: false });
+	});
 });
