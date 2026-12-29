@@ -187,6 +187,41 @@ func pullShape(name string, b []byte) string {
 	}))
 }
 
+// sourceWords are what an imported file's first line says it is from, "" for
+// a file with no such line.
+func sourceWords(b []byte) string {
+	m := importSourceRe.FindSubmatchIndex(b)
+	if m == nil {
+		return ""
+	}
+	return string(b[m[3]:m[4]])
+}
+
+// headedAs is the controller's text ctl under the first line the project knows
+// it by, so that the source named there is never a change: an import names the
+// export file, a pull the controller. That is the text that is cur, or else
+// the one the record has as was, with the words of cur's line or of another
+// file's (others: the line is a person's to delete, and a file too). ctl when
+// neither is.
+func headedAs(ctl, cur []byte, was string, others []string) []byte {
+	head := func(words string) []byte {
+		return importSourceRe.ReplaceAll(ctl, []byte("${1}"+strings.ReplaceAll(words, "$", "$$")+"${2}"))
+	}
+	own := sourceWords(cur)
+	if own != "" {
+		if as := head(own); bytes.Equal(as, cur) {
+			return as
+		}
+		others = append([]string{own}, others...)
+	}
+	for _, words := range others {
+		if as := head(words); sumOf(as) == was {
+			return as
+		}
+	}
+	return ctl
+}
+
 // tagsWithoutValues is a tag file with every init: taken out, its comments
 // and the style of its entries kept.
 func tagsWithoutValues(b []byte) ([]byte, bool) {
