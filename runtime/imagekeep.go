@@ -241,7 +241,8 @@ func (t *TaskImage) retainedLocals() map[string]any {
 
 func hasRetainedLocals(prog *ir.Program) bool {
 	for i := range prog.Slots {
-		if retainedSlot(&prog.Slots[i]) {
+		s := &prog.Slots[i]
+		if retainedSlot(s) || s.Kind == ir.VarLocal && !s.Temp && !s.Constant && keepsPart(s.Type) {
 			return true
 		}
 	}
