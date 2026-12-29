@@ -2,7 +2,7 @@
 // two naut calls it makes, and what their answer says. No vscode import, so
 // node:test runs it as is.
 //
-//   naut logix upload <project> -o <tmp.L5X>      reads the controller only
+//   naut logix upload -o <tmp.L5X> <project>      reads the controller only
 //   naut logix diff --project <project> --json --ignore-values <tmp.L5X>
 //
 // `diff` exits 0 (nothing changed), 1 (something CHANGED) or 3 (something is
@@ -22,7 +22,8 @@ export type DiffReport = {
 
 /** Arguments of the upload that reads the controller. */
 export function uploadArgs(projectDir: string, out: string): string[] {
-  return ["logix", "upload", projectDir, "-o", out];
+  // the flags first: naut stops reading them at the first other argument
+  return ["logix", "upload", "-o", out, projectDir];
 }
 
 /** Arguments of the comparison; the values are left out, which a running

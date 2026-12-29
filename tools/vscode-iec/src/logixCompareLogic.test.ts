@@ -15,7 +15,7 @@ const report = JSON.stringify({
 });
 
 test("the calls only read: an upload and a diff, never a deploy", () => {
-  assert.deepEqual(uploadArgs("/p", "/t/u.L5X"), ["logix", "upload", "/p", "-o", "/t/u.L5X"]);
+  assert.deepEqual(uploadArgs("/p", "/t/u.L5X"), ["logix", "upload", "-o", "/t/u.L5X", "/p"]);
   assert.deepEqual(diffArgs("/p", "/t/u.L5X"), ["logix", "diff", "--project", "/p", "--json", "--ignore-values", "/t/u.L5X"]);
   for (const a of [uploadArgs("/p", "x"), diffArgs("/p", "x")]) assert.ok(!a.some((s) => /deploy|push|download|--online|--yes/.test(s)));
 });
@@ -51,4 +51,15 @@ test("hook results are plain data an agent can read: the report, or why there is
   const { hookOk, hookFail } = await import("./logixCompareLogic");
   assert.deepEqual(JSON.parse(JSON.stringify(hookOk({ a: 1 }))), { ok: true, report: { a: 1 } });
   assert.deepEqual(JSON.parse(JSON.stringify(hookFail("nope"))), { ok: false, error: "nope" });
+});
+
+// naut's flags are Go's: they end at the first argument that is not one, and
+// what follows it is all positional. `logix upload <dir> -o x` printed usage.
+test("no flag follows a positional argument", () => {
+  const takesValue = new Set(["-o", "--project"]);
+  for (const args of [uploadArgs("/p", "/t/u.L5X"), diffArgs("/p", "/t/u.L5X")]) {
+    let i = 2; // past `logix <verb>`
+    while (i < args.length && args[i].startsWith("-")) i += takesValue.has(args[i]) ? 2 : 1;
+    assert.deepEqual(args.slice(i).filter((a) => a.startsWith("-")), [], args.join(" "));
+  }
 });

@@ -42,6 +42,8 @@ finds the two sides agree again (then the same values set later show again). It 
 
 - The Function Block Diagram's network frames hold their feedback wires, which could run past the
   right, left or bottom edge (in the editor and in exported diagrams).
+- **Compare Project with Logix Controller** works: it asked `naut logix upload` for the controller's
+  program in an order naut read as a usage error.
 - A Logix project with a block that keeps a rung as Logix text (`@logix verbatim`, from an import
   that could not carry it) can be pushed, downloaded and compared from the editor again. It failed
   with "nautilus cannot run it, or write it for any target but Logix" though the target was Logix.
