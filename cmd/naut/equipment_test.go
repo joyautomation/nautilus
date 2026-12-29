@@ -115,6 +115,7 @@ func TestEquipmentAddSecondAndRefusals(t *testing.T) {
 	}
 
 	manifest := readProjectFile(t, dir, "nautilus.yaml")
+	plantFile := readProjectFile(t, dir, "plant.yaml")
 	for _, args := range [][]string{{"--id", "P101"}, {"--id", "p102"}, {"--id", "Setpoint"}, {"--id", "../x"}, {"--id", "1P"}} {
 		if out, code := addPump(t, dir, args...); code == 0 {
 			t.Errorf("%v was taken\n%s", args, out)
@@ -122,6 +123,12 @@ func TestEquipmentAddSecondAndRefusals(t *testing.T) {
 	}
 	if readProjectFile(t, dir, "nautilus.yaml") != manifest {
 		t.Error("a refused add changed the manifest")
+	}
+	if readProjectFile(t, dir, "plant.yaml") != plantFile {
+		t.Error("a refused add changed the plant file")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "setpoint.st")); err == nil {
+		t.Error("a refused add wrote files")
 	}
 }
 
