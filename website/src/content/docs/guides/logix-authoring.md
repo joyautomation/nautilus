@@ -472,7 +472,8 @@ it.
 On the controller a `REAL` is 32 bits, not 64 as in nautilus, so a very small
 error over a scan stops moving a large integral. A restart (`S:FS`) starts
 the PID over, as in nautilus, and with `DT` unbound it measures the time
-with a timer of its own. The block is checked against nautilus's in
+with a timer of its own. A PID whose call is skipped on that first scan (inside
+an `IF`) keeps what it had. The block is checked against nautilus's in
 nautilus's VM; it has not yet been built in Studio 5000 or run on
 a controller. `PID` in an FBD program is not translated yet.
 
