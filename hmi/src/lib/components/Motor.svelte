@@ -78,7 +78,7 @@
 		<circle class="frame" cx="42" cy="40" r="28" fill={frame} stroke={edge} stroke-width={outline} />
 		<text x="42" y={speed ? 42 : 48} text-anchor="middle" font-size="22" font-weight="700" fill={ink}>M</text>
 		{#if speed}
-			<text class="speed" x="42" y="57" text-anchor="middle" font-size="12" fill={ink}>{percent}%</text>
+			<text class="speed" x="42" y="58" text-anchor="middle" font-size="14" fill={ink}>{percent}%</text>
 		{/if}
 
 		<!-- status lamp: colour for a normal state is the realistic look's,
