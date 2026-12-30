@@ -47,6 +47,26 @@ test("equivalent text alone is a match", () => {
   assert.match(headline("Tank", r), /matches the project/);
 });
 
+// `diff` exits 0 for these, so the items alone said "matches" (a TON preset).
+test("a block setting that differs is not a match", () => {
+  const r = parseDiff(
+    JSON.stringify({ schema: 1, ok: true, complete: true, summary: {}, items: [], settings: [{ name: "Fill.T.PRE", routine: "Fill/Main", upload: "5000", project: "10000" }] }),
+  );
+  if (typeof r === "string") throw new Error(r);
+  assert.equal(headline("Tank", r), "Tank differs from the project: 1 block setting.");
+  const doc = compareDocument("Tank", r);
+  assert.match(doc, /Fill\.T\.PRE: controller 5000, project 10000 \(routine Fill\/Main\)/);
+  assert.doesNotMatch(doc, /Nothing differs/);
+  assert.deepEqual(problems(r).map((p) => p.severity), ["info"]);
+});
+
+test("settings that could not be read are said, and the match is qualified", () => {
+  const r = parseDiff(JSON.stringify({ schema: 1, ok: true, complete: true, summary: {}, items: [], settings: [], settings_unread: ["Fill/Main: PT is not a literal"] }));
+  if (typeof r === "string") throw new Error(r);
+  assert.equal(headline("Tank", r), "Tank matches the project as far as it could be compared.");
+  assert.match(compareDocument("Tank", r), /Block settings not compared: Fill\/Main: PT is not a literal/);
+});
+
 test("hook results are plain data an agent can read: the report, or why there is none", async () => {
   const { hookOk, hookFail } = await import("./logixCompareLogic");
   assert.deepEqual(JSON.parse(JSON.stringify(hookOk({ a: 1 }))), { ok: true, report: { a: 1 } });

@@ -45,6 +45,10 @@ finds the two sides agree again (then the same values set later show again). It 
 
 ### Fixed
 
+- **Compare Project with Logix Controller** no longer says the controller matches when only a block
+  setting differs (a timer's preset): it counts and lists them, and says where settings could not be
+  read. A project with no `target.logix.comm-path` is told so instead of being shown `naut logix
+  upload`'s usage (needs a naut newer than 0.24.1).
 - `naut hmi scheme`, `equipment add` and `devices add` bring an untouched `AGENTS.md` up to date when
   their files add a section to it, and the warning about one no longer calls it "older than this
   naut's" when it is not. Needs a naut newer than 0.24.1.
