@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **The equipment panel shows struct members** (`P101.Auto`, `P101.SpeedSP`): the `<Mimic>` click panel and `<SetpointGroup>` looked them up as flat tag names, so a pump's Auto toggle was drawn faded with a dash (hard to read in the light theme, which `naut check` reported) and a member setpoint showed no value.
+
 ### Added
 
 - **`<Valve>` takes `fault` and `options`** (`open-as`, `body`, `outline-width`, `show-position`): a fault colours the body, and it draws as before without either. `naut equipment add Valve` is the template that uses them.
