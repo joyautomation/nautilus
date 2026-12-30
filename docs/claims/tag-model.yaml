@@ -199,8 +199,8 @@ claims:
     claim: >-
       GET /api/meta reports each tag's declared type beside its desc, plus an
       enumeration's members; program locals get the same entry under
-      locals; a struct lists members only where an enumeration sits
-      beneath; and the stream carries an enumerated value as its member
+      locals; a struct lists members only where an enumeration or a
+      TIME sits beneath; and the stream carries an enumerated value as its member
       name.
     source: "#a-tags-type"
     tests:

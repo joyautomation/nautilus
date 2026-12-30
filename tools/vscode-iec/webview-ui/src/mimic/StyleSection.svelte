@@ -12,6 +12,8 @@
 	const data = $derived(style.data);
 	const options = $derived<StyleOption[]>(data?.components?.[eq.component] ?? KIT_OPTIONS[eq.component] ?? []);
 	const type = $derived(eq.plant ? data?.plant?.[eq.plant.toLowerCase()] : undefined);
+	// the type this one is a kind of, whose values reach it
+	const base = $derived(type ? Object.entries(data?.bases ?? {}).find(([k]) => k.toLowerCase() === type.toLowerCase())?.[1] : undefined);
 	let wantEvery = $state(false);
 	const every = $derived(wantEvery && type !== undefined);
 	const at = $derived(
@@ -22,7 +24,7 @@
 	const FROM = { default: 'default', global: 'whole project', equipment: 'this one' } as const;
 	const from = (o: StyleOption) => {
 		const s = sources[o.id];
-		return s === 'type' ? `every ${type}` : s ? FROM[s] : '';
+		return s === 'type' ? `every ${type}` : s === 'base' ? `every ${base}` : s ? FROM[s] : '';
 	};
 	const off = $derived(!style.file || !at);
 	// the kit's symbol has to be copied into the project before it can change
@@ -38,7 +40,7 @@
 		const own = raw(o);
 		const from = sources[o.id];
 		if (own !== undefined || !from || from === 'default') return own ?? o.default;
-		const level = from === 'type' ? { level: 'types' as const, name: type! } : from === 'equipment' ? { level: from, name: eq.plant! } : { level: from };
+		const level = from === 'type' || from === 'base' ? { level: 'types' as const, name: (from === 'type' ? type : base)! } : from === 'equipment' ? { level: from, name: eq.plant! } : { level: from };
 		return valueAt({ ...level, id: o.id }) ?? o.default;
 	};
 </script>

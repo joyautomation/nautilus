@@ -5,7 +5,9 @@
 // A screen naut builds calls setStyle() once, before it mounts, with the
 // file as JSON and what it needs to read it (StyleData).
 
+import conveyorFile from './components/Conveyor.component.json';
 import motorFile from './components/Motor.component.json';
+import loopFile from './components/Loop.component.json';
 import pumpFile from './components/Pump.component.json';
 import tankFile from './components/Tank.component.json';
 import valveFile from './components/Valve.component.json';
@@ -35,6 +37,9 @@ export interface StyleData {
 	equipment?: Record<string, Record<string, unknown>>;
 	/** Each plant id's asset type. */
 	plant?: Record<string, string>;
+	/** Each asset type's base type, for a kind of another: the base's
+	 *  values reach the kind, under its own. */
+	bases?: Record<string, string>;
 	/** A project's own option lists, by component: each replaces the kit's. */
 	components?: Record<string, StyleOption[]>;
 	/** The font files the values name, as data URLs. */
@@ -54,7 +59,9 @@ export const STYLE_ROLES = Object.keys(ROLE_HEX.dark);
 export const STATE_ROLES = ['good', 'warn', 'serious', 'crit'];
 
 export const KIT_OPTIONS: Record<string, StyleOption[]> = {
+	Conveyor: conveyorFile.options as StyleOption[],
 	Motor: motorFile.options as StyleOption[],
+	Loop: loopFile.options as StyleOption[],
 	Pump: pumpFile.options as StyleOption[],
 	Tank: tankFile.options as StyleOption[],
 	Valve: valveFile.options as StyleOption[]
@@ -110,14 +117,16 @@ function takeDefault(o: StyleOption): unknown {
 }
 
 /** Where a drawn value came from. */
-export type OptionSource = 'default' | 'global' | 'type' | 'equipment';
+export type OptionSource = 'default' | 'global' | 'base' | 'type' | 'equipment';
 
 function resolve(data: StyleData, component: string, plant?: string) {
 	const list = data.components?.[component] ?? KIT_OPTIONS[component];
 	if (!list?.length) return undefined;
 	const type = plant ? find(data.plant, plant) : undefined;
+	const base = type ? find(data.bases, type) : undefined;
 	const layers: [OptionSource, Record<string, unknown> | undefined][] = [
 		['global', data.global],
+		['base', base ? find(data.types, base) : undefined],
 		['type', type ? find(data.types, type) : undefined],
 		['equipment', plant ? find(data.equipment, plant) : undefined]
 	];
@@ -138,7 +147,8 @@ function resolve(data: StyleData, component: string, plant?: string) {
 
 /**
  * The values one piece of equipment draws with: the kit's default, then
- * `global`, then `types` (its asset type), then `equipment` (its plant id),
+ * `global`, then `types` (its asset type's base, then the type itself), then
+ * `equipment` (its plant id),
  * the most specific winning option by option. Undefined when its component
  * has no options.
  */

@@ -26,15 +26,15 @@ const covered = stats.reduce((a, s) => a + s.covered, 0);
   frontmatter={{
     title: 'Verified',
     description:
-      'Every gesture the nautilus VS Code extension claims, with the test that proves it and a clip from the last green run.',
+      'The gestures the nautilus VS Code extension claims, with the tests that exercise them and clips from the last green runs.',
     tableOfContents: false,
     prev: false,
     next: false,
   }}
 >
   <p class="vf-lede">
-    Every gesture the VS Code extension claims, with the test that exercises it and a recording of
-    that test from the <strong>last green run</strong>. Nothing here is hand-picked: the site is
+    The gestures the VS Code extension claims, with the tests that exercise them and, for many, a
+    recording of the test from the <strong>last green run</strong>. Nothing here is hand-picked: the site is
     rebuilt from the latest successful rig and CI runs on <code>main</code>.
   </p>
 
@@ -56,8 +56,8 @@ const covered = stats.reduce((a, s) => a + s.covered, 0);
   {RUNTIME_LISTED && (
     <p>
       The runtime, languages and drivers have their own page:
-      <a href="/verified/runtime/">every claim the documentation makes about them</a>, with the
-      tests that prove it in the last green CI run.
+      <a href="/verified/runtime/">the claims listed from their documentation pages</a>, with the
+      tests that prove them in the last green CI run.
     </p>
   )}
 

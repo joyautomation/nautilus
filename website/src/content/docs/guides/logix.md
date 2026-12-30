@@ -10,7 +10,7 @@ watch live values and write setpoints from your editor.
 **Nothing about the runtime changes.** Logix stays the controller and the
 program of record; nautilus supplies the software engineering around it.
 (The other direction, writing the logic in nautilus and generating the
-Logix project from it, is [Authoring for Logix](/guides/logix-authoring/),
+Logix project from it, is [Authoring for Logix](/guides/logix-authoring-start/),
 which is experimental.)
 
 ## From an `.ACD` to live rungs, in three steps
@@ -251,6 +251,8 @@ the routine and writes nothing. Assemble or cancel the edit, then pull.
 
 #### Changed in Studio 5000
 
+*New after v0.24: v0.24 and earlier releases do not notice this. Pull by hand.*
+
 `naut logix serve --project` notices when the controller's logic is changed by anything but a
 deploy of the project: a rung edited online in Studio 5000, or a download from another computer.
 VS Code, with live values connected to it, then asks:
@@ -268,6 +270,8 @@ connection of its own, and writes nothing. What it cannot tell is in
 [the limits](/guides/logix-authoring/#what-it-does-not-do-yet).
 
 #### Presets changed on the controller
+
+*New after v0.24: v0.24 and earlier releases do not show this.*
 
 A timer's or counter's preset set from an HMI, or typed in Studio 5000, is a tag value: the
 change counters do not move for it, so the question above never comes. Serve compares the
@@ -453,7 +457,8 @@ time is in Logix Designer.
   startup and every user tag it can decode is served, except module I/O
   (`--tags` narrows it with globs such as `"Program:MainProgram.*"`).
   After a download or an online edit, from the editor or from Studio 5000,
-  it is browsed again, so new tags show by themselves, with no restart.
+  it is browsed again, so new tags show by themselves, with no restart
+  (new after v0.24: an earlier serve needs a restart).
   Controller-scope tags keep their names. A program-scope tag is served as
   `<Program>_<Tag>`, because two programs may each have a `Sts`.
 - **A name that is an IEC keyword** (`retain`, `of`, `to`) has a `_` after it

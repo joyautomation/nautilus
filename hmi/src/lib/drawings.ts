@@ -102,6 +102,29 @@ export function pumpGeometry(width: number, height: number | undefined): PumpGeo
 	};
 }
 
+export interface ConveyorGeometry {
+	w: number;
+	h: number;
+	k: number;
+	/** The chutes: `data-part="feed"` and `data-part="discharge"`. */
+	feed: PartRect;
+	discharge: PartRect;
+}
+
+/** Conveyor: drawn in a 160 x 90 space, scaled to the box and centred in it;
+ * `dir` `left` mirrors the chutes. */
+export function conveyorGeometry(width: number, height: number | undefined, dir?: string): ConveyorGeometry {
+	const { w, h } = fitBox(width, height, [160, 90]);
+	const k = Math.min(w / 160, h / 90);
+	const at = (x: number, y: number, pw: number, ph: number): PartRect => ({
+		x: (w - 160 * k) / 2 + (dir === 'left' ? 160 - x - pw : x) * k,
+		y: (h - 90 * k) / 2 + y * k,
+		w: pw * k,
+		h: ph * k
+	});
+	return { w, h, k, feed: at(14, 4, 32, 22), discharge: at(128, 58, 28, 14) };
+}
+
 /** The named parts of a built-in drawing at a box size, or undefined for a
  * component this module doesn't draw. `eq` supplies what changes the
  * layout besides size (a Tank's label and scale). */
@@ -119,6 +142,10 @@ export function builtinParts(
 		}
 		case 'Valve':
 			return { body: valveGeometry(box.w, box.h).body };
+		case 'Conveyor': {
+			const g = conveyorGeometry(box.w, box.h, eq.props?.dir as string | undefined);
+			return { feed: g.feed, discharge: g.discharge };
+		}
 		case 'Pump': {
 			const g = pumpGeometry(box.w, box.h);
 			return { suction: g.suction, discharge: g.discharge };

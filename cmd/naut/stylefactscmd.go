@@ -28,6 +28,7 @@ type styleFacts struct {
 	// Style is the manifest's style: path, "" when it names none.
 	Style      string                       `json:"style"`
 	Plant      map[string]string            `json:"plant"`
+	Bases      map[string]string            `json:"bases,omitempty"`
 	Components map[string][]hmistyle.Option `json:"components"`
 	Fonts      map[string]string            `json:"fonts"`
 	// Check is what naut check says about the values in the saved file.
@@ -65,7 +66,7 @@ func runHMIStyle(args []string) int {
 // readStyleFacts answers whatever state the style file is in: an editor
 // shows its rows while the file is being mended.
 func readStyleFacts(proj *project.Project, dir string) styleFacts {
-	facts := styleFacts{Style: proj.Style, Plant: plantTypes(proj),
+	facts := styleFacts{Style: proj.Style, Plant: plantTypes(proj), Bases: plantBases(proj),
 		Components: map[string][]hmistyle.Option{}, Fonts: map[string]string{}}
 	ps, err := readStyle(proj, dir)
 	if err != nil {

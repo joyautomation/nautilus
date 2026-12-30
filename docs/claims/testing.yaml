@@ -402,6 +402,11 @@ claims:
     tests:
       - go ./acceptance TestMemberLiteralsConvertByDeclaredType
       - go ./acceptance TestMemberGivenNotOfItsTypeIsAnError
+    partial: true
+    note: >-
+      Not asserted: that a mapping keeps the members it does not name (the
+      only whole-struct `given:` names every member), and an enumeration
+      member in `force:`.
   - id: TEST-034
     claim: >-
       `naut test --target logix` writes tag values to the running controller

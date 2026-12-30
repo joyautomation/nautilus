@@ -81,6 +81,10 @@ func ParseRef(s string) Ref {
 type AssetType struct {
 	Type  string `yaml:"type"`
 	Class string `yaml:"class"`
+	// Base is the asset type this one is a kind of: a style value for the
+	// base reaches it too (hmi/src/lib/style.ts). Nothing else is taken from
+	// the base, which need not have a file.
+	Base string `yaml:"base"`
 	// Component is the HMI component that draws this type on a process
 	// scheme ("Pump", "Tank": a kit component or the project's own); Ports
 	// maps a nozzle name to the component's port it meets; Bind maps the
@@ -94,6 +98,9 @@ type AssetType struct {
 	Setpoints []Setpoint        `yaml:"setpoints"`
 	Commands  []Command         `yaml:"commands"`
 	Toggles   []Toggle          `yaml:"toggles"`
+	// Loop names the tags of an analog control loop: the page and the panel
+	// draw them as a faceplate, with the mode switch.
+	Loop *LoopPanel `yaml:"loop"`
 	// Trend names the tags (templates) the page trends; empty takes the
 	// first numeric readings.
 	Trend []string `yaml:"trend"`
@@ -101,6 +108,19 @@ type AssetType struct {
 	// plant model knows no alarm: these are the file's words, and the
 	// manifest makes the alarms and checks the priority and delay.
 	Alarms []TypeAlarm `yaml:"alarms"`
+}
+
+// LoopPanel is an analog control loop's faceplate: the value, the setpoint,
+// the output, the manual output and the mode (0 manual, 1 auto, 2 cascade).
+type LoopPanel struct {
+	PV     string `yaml:"pv"`
+	SP     string `yaml:"sp"`
+	Out    string `yaml:"out"`
+	Manual string `yaml:"manual"`
+	Mode   string `yaml:"mode"`
+	Unit   string `yaml:"unit"` // of the value and setpoint
+	Lo     string `yaml:"lo"`   // the tags of the value's range; 0..100 without
+	Hi     string `yaml:"hi"`
 }
 
 // TypeAlarm is one alarm of an asset type: a BOOL member of the equipment's
@@ -236,6 +256,25 @@ func Read(fsys fs.FS, name string) (*Plant, error) {
 
 // Type is the asset type a name means, case aside.
 func (p *Plant) Type(name string) *AssetType { return p.Types[strings.ToLower(name)] }
+
+// Base is the asset type t takes its look from, "" for none. problem says
+// why a base: that t names is ignored: a base is one level only.
+func (p *Plant) Base(t *AssetType) (base, problem string) {
+	switch {
+	case t.Base == "":
+		return "", ""
+	case strings.EqualFold(t.Base, t.Type):
+		return "", fmt.Sprintf("asset type %s names itself as its base:, so base: is ignored", t.Type)
+	}
+	b := p.Type(t.Base)
+	if b == nil {
+		return t.Base, ""
+	}
+	if b.Base != "" {
+		return "", fmt.Sprintf("asset type %s has base: %s, which has a base: of its own, so %s's is ignored: name the kind's first base", t.Type, b.Type, t.Type)
+	}
+	return b.Type, ""
+}
 
 // Find is the equipment with the id, case aside.
 func (p *Plant) Find(id string) (Equipment, bool) {
@@ -384,6 +423,11 @@ func (t *AssetType) Templates() []string {
 	for _, s := range t.Trend {
 		add(s)
 	}
+	if l := t.Loop; l != nil {
+		for _, s := range []string{l.PV, l.SP, l.Out, l.Manual, l.Mode, l.Lo, l.Hi} {
+			add(s)
+		}
+	}
 	for _, k := range sortedKeys(t.Bind) {
 		add(t.Bind[k])
 	}
@@ -427,6 +471,9 @@ func (t *AssetType) check() []string {
 		if x.Tag == "" || x.Label == "" {
 			out = append(out, where+": a toggle needs a tag and a label")
 		}
+	}
+	if l := t.Loop; l != nil && (l.PV == "" || l.SP == "" || l.Out == "" || l.Manual == "" || l.Mode == "") {
+		out = append(out, where+": loop needs pv, sp, out, manual and mode")
 	}
 	members := map[string]bool{}
 	for _, a := range t.Alarms {

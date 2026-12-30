@@ -447,7 +447,8 @@ now written only by the program that calls it, so a program writing
 `unit`, and an enumeration's members, so a client can tell an enumerated
 value (which the stream carries as its member's name, `"Run"`) from a
 `STRING`. Program locals get the same entry under `locals`; a struct or
-function block lists `members` only where an enumeration sits beneath:
+function block lists `members` only where an enumeration or a `TIME` sits
+beneath:
 
 ```json
 "tags": {

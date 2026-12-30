@@ -79,13 +79,17 @@ Usage:
                           deploy a nautilus program to a Logix controller.
   naut codesys <cmd>  CODESYS projects exported as PLCopen XML: info (what an
                           export holds). Import is tracked in #713.
-  naut siemens <cmd>  Siemens S7-1500 (experimental): serve a running CPU on
-                          the runtime API over the PLC Web API; cert prints
-                          the CPU certificate's SHA-256 to pin.
+  naut siemens <cmd>  Siemens S7-1500 (experimental): deploy a project to
+                          the CPU, verify it, pull a change made on the CPU
+                          back into it, show a block in TIA Portal; serve a
+                          running CPU on the runtime API over the PLC Web
+                          API; cert (certificate SHA-256 to pin), diag
+                          (diagnostic buffer), import (CPU → manifest + tag
+                          file) and tags (re-derive the tag file).
   naut sparkplug <cmd> Sparkplug B host tools: import (listen to a group
                           and generate types + manifest + tag file), browse,
                           and tags (re-derive the tag file, no broker).
-  naut modbus <cmd>   Modbus TCP tools: import (device map → manifest +
+  naut modbus <cmd>   Modbus TCP and RTU tools: import (device map → manifest +
                           tag file, offline), browse (read a live register
                           range raw + decoded), serve (bench slave for a
                           manifest), tags (re-derive the tag file).
@@ -93,7 +97,7 @@ Usage:
                           manifest + tag file for the opcua driver),
                           browse (print its variables), tags (re-derive
                           the tag file, no server).
-  naut equipment add  Put a working piece of equipment (Motor, Pump, Tank, Valve) in a project.
+  naut equipment add  Put a working piece of equipment (Conveyor, Loop, Motor, Pump, Tank, Valve) in a project.
   naut devices <cmd>  Virtual field devices (devices.yaml): up (serve each
                           on the real device's protocol and register map,
                           with simulators and a process model), check,

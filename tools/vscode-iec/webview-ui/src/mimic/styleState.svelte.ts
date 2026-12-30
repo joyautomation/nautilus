@@ -30,7 +30,7 @@ export function setStyleMessage(m: {
 	style.problems = m.problem ? [m.problem] : (m.facts?.problems ?? []);
 	values = parseStyle(style.text) ?? values;
 	style.data = m.facts
-		? { ...values, plant: m.facts.plant, components: m.facts.components, fonts: m.facts.fonts }
+		? { ...values, plant: m.facts.plant, bases: m.facts.bases, components: m.facts.components, fonts: m.facts.fonts }
 		: null;
 }
 

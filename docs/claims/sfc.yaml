@@ -222,6 +222,10 @@ claims:
     tests:
       - go ./lang/sfc TestTranspileShape
       - go ./lang/sfc TestAssociationsOROnOneVariable
+    partial: true
+    note: >-
+      Not asserted: that a timed or pulse association holds TRUE on its own;
+      an N association is active in every window.
 
   - id: SFC-022
     claim: >-

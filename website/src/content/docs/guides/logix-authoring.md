@@ -1,5 +1,5 @@
 ---
-title: Authoring for Logix (experimental)
+title: "Authoring for Logix: reference (experimental)"
 description: Write Allen-Bradley logic in nautilus — ladder or structured text, in git, tested on the nautilus runtime — and deploy it to a ControlLogix or CompactLogix controller, with Studio 5000 running headless as compiler and loader.
 ---
 
@@ -16,6 +16,9 @@ a controller that matters.
 
 > **Keep the hardware. Ditch the IDE.**
 
+This is the reference. For the steps from a project to a running
+controller, start at [Authoring for Logix](/guides/logix-authoring-start/).
+
 The [Allen-Bradley Logix guide](/guides/logix/) keeps Logix as the program
 of record and builds the software engineering around it. This guide is the
 other direction: **nautilus is where the logic is written**, and the
@@ -31,55 +34,13 @@ controller runs what nautilus generated.
 
 ## What you need
 
-- `naut` on your machine, any OS.
-- For deploying: a [`logixd` agent](/guides/logix/#half-two-driving-a-project--the-logixd-agent)
-  on a Windows machine with a licensed Studio 5000 (v37 or later for
-  builds), and a controller it can reach through FactoryTalk Linx.
-- Nothing else for writing, checking and testing: those are pure Go.
+See [What you need](/guides/logix-authoring-start/#what-you-need) in the how-to.
 
 ## A project with a Logix target
 
 A Logix project is an ordinary nautilus project with a `target: logix`
-section in `nautilus.yaml`:
-
-```yaml
-name: demoline
-tasks:
-  - program: MainProgram.ld
-    scan: 100ms
-tags:
-  - { name: StartPB, role: input, init: false, desc: "P-101 start pushbutton" }
-  - { name: StopPB, role: input, init: false, desc: "P-101 stop pushbutton, NC" }
-  - { name: LevelPct, role: input, init: 0.0, unit: "%", desc: "T-101 level" }
-  - { name: HiLevelSP, role: setpoint, init: 85.0, unit: "%", desc: "LAH-101 setpoint" }
-  - { name: RunCmd, role: output, init: false, desc: "P-101 run command" }
-  - { name: HiLevelAlm, role: output, init: false, desc: "LAH-101 active" }
-target:
-  logix:
-    controller: DemoLine
-    processor: 1756-L85E
-    revision: "38.11"
-    comm-path: AB_ETH-1\10.0.0.5\Backplane\0   # how logixd reaches it
-    host: 10.0.0.5                              # live values, tests
-    side:
-      heartbeat: Nautilus_Scan                  # exact scan counts in tests
-```
-
-```iecst
-PROGRAM MainProgram
-VAR_EXTERNAL
-    StartPB, StopPB, RunCmd, HiLevelAlm : BOOL;
-    LevelPct, HiLevelSP : REAL;
-END_VAR
-LD
-  RUNG seal (* P-101 seal-in: Start latches the run command, Stop drops it *)
-    [ StartPB | RunCmd ] /StopPB ( RunCmd )
-
-  RUNG alarm (* LAH-101 when the level is at or above the setpoint *)
-    GE(LevelPct, HiLevelSP) ( HiLevelAlm )
-END_LD
-END_PROGRAM
-```
+section in `nautilus.yaml`
+([a complete example](/guides/logix-authoring-start/#1-start-a-project)).
 
 The manifest's tags that the program names become controller-scope Logix
 tags, with their initial values and descriptions. The `VAR_EXTERNAL` block
@@ -102,7 +63,7 @@ becomes a periodic Logix task at the task's scan rate, the program a Logix
 program, and the rungs its `MainRoutine`. `program`, `routine` and `task`
 under `target.logix` rename them.
 
-The other `target.logix` keys: `slot` (processor slot, default 0), `port`
+More `target.logix` keys: `slot` (processor slot, default 0), `port`
 (EtherNet/IP port, default 44818) and `agent` (the logixd URL;
 `NAUTILUS_LOGIXD_URL` overrides it). The logixd token is never in the
 manifest: set `NAUTILUS_LOGIXD_TOKEN`.
@@ -1425,21 +1386,13 @@ and an FBD routine, one after the other, each sent and verified in two to four m
 
 ## The loop
 
-```bash
-naut check                    # the target's rules, plus everything else
-naut test                     # scenarios on the nautilus runtime, virtual time
-naut logix deploy             # write, import and build through logixd
-naut logix deploy --online    # ...and online-edit the running program
-                              #    (needs target.logix.writes: allowed)
-naut logix deploy --download  # ...the download's plan: nothing sent
-naut logix deploy --download --yes --program-mode --confirm <controller> --plan <token>
-                              # ...and download it: stops the controller
-                              #    (needs target.logix.downloads: allowed)
-naut test --target logix      # the same scenarios on the controller, real time
-                              #    (needs target.logix.writes: allowed)
-naut logix serve --project .  # live values, set-value, online edit and download in VS Code
-                              #    (set-value needs target.logix.writes: allowed)
-```
+`naut check`, `naut test`, `naut logix deploy`, `naut test --target logix`,
+`naut logix serve`: the
+[how-to](/guides/logix-authoring-start/#2-check-and-test) has the commands
+in order. `--online` and `test --target logix` need
+`target.logix.writes: allowed`
+([Writes to a running controller](#writes-to-a-running-controller)). What a
+deploy and a controller test do:
 
 **`naut logix deploy`** writes the project as an L5X, has logixd import
 and build it, and then:
@@ -2416,7 +2369,8 @@ one of several before the plan and before the push.
   uploaded about half a minute before the controller stops. There is no
   warm download: it still stops the controller. An online edit keeps every
   value and does not stop anything, but cannot add tags.
-- **Serve notices changes by the controller's change counters.** It reads
+- **Serve notices changes by the controller's change counters.** (New after
+  v0.24: v0.24 and earlier releases do none of what follows.) It reads
   them every five seconds. After any download or online edit, from the
   editor, a terminal or Logix Designer, it reads the controller's tags
   again and shows the new ones by itself, and VS Code

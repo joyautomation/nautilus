@@ -4,7 +4,11 @@ description: Change fonts, colours and how a symbol is drawn with one file, styl
 ---
 
 The screens `naut` builds from your mimics and plant model can look like
-yours without code. Name a style file in the manifest:
+yours without code.
+
+*New after v0.24: v0.24 and earlier releases have no `style.yaml`.*
+
+Name a style file in the manifest:
 
 ```yaml
 style: style.yaml
@@ -25,6 +29,12 @@ A value applies to the whole project (`global`), to every piece of one asset
 type (`types`), or to one piece by its plant id (`equipment`). The most
 specific wins, option by option. A piece of equipment with no `plant:` in its
 drawing takes the `global` values only.
+
+An asset type that is a kind of another names it with `base:`, and takes its
+look: `types: Motor` reaches a contactor-started motor (`DOLMotor`) too, and
+`types: DOLMotor` wins over it. The order, option by option, is `global`, then
+`types` for the base, then `types` for the piece's own type, then `equipment`.
+A base is one level, and it needs no asset type file of its own.
 
 ## Colours
 
@@ -73,6 +83,15 @@ set for the whole project only, under `global`.
 | `outline-width` | 1 to 6 |
 | `show-speed` | `true` or `false`: whether the speed is written in it |
 
+## The Conveyor
+
+| Key | Values |
+|---|---|
+| `running-as` | `solid` or `state colour` (ISA-101 look) |
+| `body` | the colour of a stopped belt, and of the chutes and pulleys (ISA-101 look) |
+| `outline-width` | 1 to 6 |
+| `show-direction` | `true` or `false`: whether the belt has its arrow |
+
 ## The Tank
 
 | Key | Values |
@@ -81,8 +100,16 @@ set for the whole project only, under `global`.
 | `outline-width` | 1 to 6 |
 | `show-scale` | `true` or `false`: whether the 0 to 100 scale is drawn beside it |
 
-`body` and `outline-width` under `global` apply to the pump, the valve, the motor and the tank,
-and `running-as` to the pump and the motor.
+## The Loop
+
+| Key | Values |
+|---|---|
+| `body` | the colour of the bubble (ISA-101 look) |
+| `outline-width` | 1 to 6 |
+| `show-setpoint` | `true` or `false`: whether the setpoint is written in it |
+
+`body` and `outline-width` under `global` apply to the pump, the valve, the motor,
+the tank, the conveyor and the loop, and `running-as` to the pump, the motor and the conveyor.
 
 A component of your own lists its options in the `options` key of its
 `{Name}.component.json`, and gets them as one `options` prop.

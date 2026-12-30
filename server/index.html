@@ -832,10 +832,16 @@
       function startEdit(td, name) {
         if (editing) return;
         const current = valueAt(name);
+        // A TIME is edited as the literal it is shown as; one with a range as
+        // milliseconds, since the controller takes only a number there.
+        const isTime = tableModel().some((m) => m.write === name && m.type === "TIME");
+        const info = (meta && meta.tags && meta.tags[name]) || {};
+        const ranged = info.min !== undefined || info.max !== undefined;
+        const initial = isTime && !ranged ? fmtTime(current) : String(current ?? "");
         editing = name;
         const input = document.createElement("input");
         input.type = "text";
-        input.value = String(current ?? "");
+        input.value = initial;
         td.textContent = "";
         td.classList.add("editing");
         td.appendChild(input);
@@ -851,9 +857,16 @@
           td.classList.remove("editing");
           renderTable(true); // the editor emptied this cell; put the row back
           const n = Number(raw);
-          if (!commit || raw === "" || n === current) return;
-          if (Number.isFinite(n)) writeTag(name, n);
-          else failWrite(name, `"${raw}" is not a number`);
+          if (!commit || raw === "" || raw === initial || n === current) return;
+          // A TIME takes a literal, which the controller parses, or a
+          // number of milliseconds.
+          if (isTime && !ranged && /^t(ime)?#/i.test(raw)) writeTag(name, raw);
+          else if (Number.isFinite(n)) writeTag(name, n);
+          else {
+            const want = !isTime ? "a number" :
+              ranged ? "milliseconds: a TIME with a range takes a number" : "a time: write T#90s, T#1m30s or milliseconds";
+            failWrite(name, `"${raw}" is not ${want}`);
+          }
         };
         input.addEventListener("keydown", (e) => {
           if (e.key === "Enter") finish(true);
