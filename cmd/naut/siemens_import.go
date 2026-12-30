@@ -499,42 +499,54 @@ func writeGeneratedPair(path1 string, data1 []byte, path2 string, data2 []byte) 
 	return nil
 }
 
-// resolveTarget is the file a write to path lands on: path with every
-// symlink followed, including a link to a file that does not exist yet and
-// linked directories above it.
+// resolveTarget is the absolute path of the file a write to path lands on.
+// It walks the path as the OS does: a link is followed before a ".." after
+// it, and a link to something that does not exist yet is followed too.
 func resolveTarget(path string) (string, error) {
-	p := filepath.Clean(path)
-	for range 40 {
-		dir, rest := filepath.Dir(p), filepath.Base(p)
-		// Resolve the nearest directory that exists; the rest is to be made.
-		for {
-			r, err := filepath.EvalSymlinks(dir)
-			if err == nil {
-				dir = r
-				break
-			}
-			if filepath.Dir(dir) == dir {
-				break
-			}
-			dir, rest = filepath.Dir(dir), filepath.Join(filepath.Base(dir), rest)
+	abs := path
+	if !filepath.IsAbs(abs) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", err
 		}
-		p = filepath.Join(dir, rest)
-		dest, err := os.Readlink(p)
-		if err != nil { // not a link, or not there
-			return p, nil
-		}
-		if !filepath.IsAbs(dest) {
-			dest = filepath.Join(filepath.Dir(p), dest)
-		}
-		p = dest
+		abs = wd + string(filepath.Separator) + abs // Join would collapse ".." too early
 	}
-	return "", fmt.Errorf("%s: too many levels of symbolic links", path)
+	parts := func(p string) []string { return strings.Split(filepath.ToSlash(p), "/") }
+	vol := filepath.VolumeName(abs)
+	cur, todo, links := vol+string(filepath.Separator), parts(abs[len(vol):]), 0
+	for len(todo) > 0 {
+		c := todo[0]
+		todo = todo[1:]
+		switch c {
+		case "", ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+			continue
+		}
+		next := filepath.Join(cur, c)
+		dest, err := os.Readlink(next)
+		if err != nil { // not a link, or not there
+			cur = next
+			continue
+		}
+		if links++; links > 40 {
+			return "", fmt.Errorf("%s: too many levels of symbolic links", path)
+		}
+		if filepath.IsAbs(dest) {
+			v := filepath.VolumeName(dest)
+			cur, dest = v+string(filepath.Separator), dest[len(v):]
+		}
+		todo = append(parts(dest), todo...)
+	}
+	return cur, nil
 }
 
 // sameTarget reports whether two resolved paths are one file: the same
-// name, or two names (a hard link, another case) of an existing file.
+// name in any case (a case-blind filesystem has one file there, and there
+// may be none yet to ask), or two hard links to it.
 func sameTarget(a, b string) bool {
-	if a == b {
+	if strings.EqualFold(a, b) {
 		return true
 	}
 	ai, aerr := os.Stat(a)

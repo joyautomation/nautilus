@@ -270,14 +270,21 @@ func TestWriteGeneratedPairRefusesOneFile(t *testing.T) {
 		exists      bool
 		link        func(dir string) error
 		first, then string
+		relative    bool // first is given relative to the working directory
 	}{
-		"same name":          {first: "m", then: "m"},
-		"dot segments":       {first: "m", then: "sub/.././m"},
-		"link to it":         {exists: true, first: "m", then: "l", link: func(d string) error { return os.Symlink("m", filepath.Join(d, "l")) }},
-		"link before it is":  {first: "m", then: "l", link: func(d string) error { return os.Symlink("m", filepath.Join(d, "l")) }},
-		"linked directory":   {first: "m", then: "d/m", link: func(d string) error { return os.Symlink(".", filepath.Join(d, "d")) }},
-		"manifest is a link": {first: "l", then: "m", link: func(d string) error { return os.Symlink("m", filepath.Join(d, "l")) }},
-		"hard link":          {exists: true, first: "m", then: "h", link: func(d string) error { return os.Link(filepath.Join(d, "m"), filepath.Join(d, "h")) }},
+		"same name":             {first: "m", then: "m"},
+		"dot segments":          {first: "m", then: "sub/.././m"},
+		"link to it":            {exists: true, first: "m", then: "l", link: func(d string) error { return os.Symlink("m", filepath.Join(d, "l")) }},
+		"link before it is":     {first: "m", then: "l", link: func(d string) error { return os.Symlink("m", filepath.Join(d, "l")) }},
+		"linked directory":      {first: "m", then: "d/m", link: func(d string) error { return os.Symlink(".", filepath.Join(d, "d")) }},
+		"manifest is a link":    {first: "l", then: "m", link: func(d string) error { return os.Symlink("m", filepath.Join(d, "l")) }},
+		"relative and absolute": {first: "m", then: "m", relative: true},
+		"case only":             {first: "m", then: "M"},
+		".. after a link": {first: "x/m", then: "d/../m", link: func(d string) error {
+			return errors.Join(os.MkdirAll(filepath.Join(d, "x/y"), 0o755), os.Symlink("x/y", filepath.Join(d, "d")))
+		}},
+		"link to a directory to be made": {first: "real/m", then: "d/m", link: func(d string) error { return os.Symlink("real", filepath.Join(d, "d")) }},
+		"hard link":                      {exists: true, first: "m", then: "h", link: func(d string) error { return os.Link(filepath.Join(d, "m"), filepath.Join(d, "h")) }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -291,7 +298,12 @@ func TestWriteGeneratedPairRefusesOneFile(t *testing.T) {
 			}
 			before, _ := os.ReadDir(dir)
 			// Not filepath.Join, which would clean the spelling away.
-			err := writeGeneratedPair(dir+"/"+tc.first, []byte("a"), dir+"/"+tc.then, []byte("b"))
+			first := dir + "/" + tc.first
+			if tc.relative {
+				t.Chdir(dir)
+				first = tc.first
+			}
+			err := writeGeneratedPair(first, []byte("a"), dir+"/"+tc.then, []byte("b"))
 			if err == nil || !strings.Contains(err.Error(), "are the same file") {
 				t.Fatalf("err = %v", err)
 			}
@@ -343,6 +355,23 @@ func TestWriteGeneratedPairWritesThroughLinks(t *testing.T) {
 			}
 			check("a")
 		})
+	}
+}
+
+func TestWriteGeneratedPairWritesThroughALinkedTagFile(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "tags")
+	if err := os.Symlink("real", link); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeGeneratedPair(filepath.Join(dir, "m"), []byte("a"), link, []byte("b")); err != nil {
+		t.Fatal(err)
+	}
+	if dest, err := os.Readlink(link); dest != "real" {
+		t.Errorf("the link is gone: %q, %v", dest, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "real")); string(got) != "b" {
+		t.Errorf("target = %q, %v", got, err)
 	}
 }
 

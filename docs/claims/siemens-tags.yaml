@@ -436,3 +436,4 @@ claims:
     tests:
       - go ./cmd/naut TestWriteGeneratedPairRefusesOneFile
       - go ./cmd/naut TestWriteGeneratedPairWritesThroughLinks
+      - go ./cmd/naut TestWriteGeneratedPairWritesThroughALinkedTagFile
