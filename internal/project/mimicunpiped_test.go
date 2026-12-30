@@ -58,3 +58,22 @@ func TestCheckDisableTakesMimicUnpiped(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A pipe from a conveyor is traced from its chute's mouth, which `dir` moves.
+func TestUnpipedConveyorAnchor(t *testing.T) {
+	e := unpipedEquip{kind: "Conveyor", X: 100, Y: 50, Width: 320, Height: 90}
+	for _, c := range []struct {
+		dir, port string
+		want      [2]float64
+	}{
+		{"", "in", [2]float64{210, 54}},
+		{"", "out", [2]float64{322, 122}},
+		{"left", "in", [2]float64{310, 54}},
+		{"left", "out", [2]float64{198, 122}},
+	} {
+		e.Props.Dir = c.dir
+		if got := e.anchor(c.port); got != c.want {
+			t.Errorf("dir %q %s: %v, want %v", c.dir, c.port, got, c.want)
+		}
+	}
+}

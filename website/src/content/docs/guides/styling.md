@@ -78,7 +78,7 @@ set for the whole project only, under `global`.
 | Key | Values |
 |---|---|
 | `running-as` | `solid` or `state colour` (ISA-101 look) |
-| `body` | the colour of a stopped belt (ISA-101 look) |
+| `body` | the colour of a stopped belt, and of the chutes and pulleys (ISA-101 look) |
 | `outline-width` | 1 to 6 |
 | `show-direction` | `true` or `false`: whether the belt has its arrow |
 

@@ -40,4 +40,7 @@ assert.ok(part(conveyor({}), 'feed') < part(conveyor({}), 'discharge'), 'feeds o
 const back = conveyor({ dir: 'left' });
 assert.ok(part(back, 'feed') > part(back, 'discharge'), 'dir left feeds on the right');
 assert.match(arrow(back), /L 60 44/, 'the arrow points left');
+// the chutes are drawn where drawings.ts conveyorGeometry says (layout.test.ts)
+assert.match(conveyor({}), /data-part="feed" d="M 14 4 H 46 /);
+assert.match(conveyor({}), /data-part="discharge" d="M 134 58 H 150 L 156 72 H 128 Z/);
 console.log('conveyor style: ok');
