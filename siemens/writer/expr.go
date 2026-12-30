@@ -157,7 +157,11 @@ func (pw *progWriter) expr(e st.Expression, parent int) string {
 		}
 		return pw.widen(pw.typ(e), s)
 	}
-	pw.gap("siemens/expression", lineAt(e), gapOther, fmt.Sprintf("the expression %T", e), "")
+	what := fmt.Sprintf("the expression %T", e)
+	if _, ok := e.(*st.ArrayInit); ok {
+		what = arrayInitGap
+	}
+	pw.gap("siemens/expression", lineAt(e), gapOther, what, "")
 	return ""
 }
 

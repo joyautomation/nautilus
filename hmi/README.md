@@ -5,7 +5,7 @@ reusable Svelte 5 component library for building operator screens on top of any 
 
 It ships three things:
 
-1. **SCADA faceplates** — `Tank`, `Gauge`, `Trend`, `Pump`, `Valve`, `Pipe`, `StatusPill`,
+1. **SCADA faceplates** — `Tank`, `Gauge`, `Trend`, `Pump`, `PeristalticPump`, `Valve`, `Pipe`, `StatusPill`,
    `Sparkline`, `Histogram`, `NumberField`, plus `ThemeSwitch` / `MotionSwitch`. All are pure
    SVG/CSS, animate smoothly under streaming data, and are driven entirely by CSS custom
    properties (`var(--…)`) so they re-skin from the token layer.

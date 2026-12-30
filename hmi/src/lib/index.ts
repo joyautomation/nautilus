@@ -15,6 +15,7 @@ export type { ScaleBand } from './components/ScaleBar.svelte';
 export { default as Trend } from './components/Trend.svelte';
 export { default as TrendChart } from './components/TrendChart.svelte';
 export { default as Pump } from './components/Pump.svelte';
+export { default as PeristalticPump } from './components/PeristalticPump.svelte';
 export { default as Valve } from './components/Valve.svelte';
 export { default as Pipe } from './components/Pipe.svelte';
 export { setStyle, resolveOptions, optionSources, globalCss, STYLE_KINDS, STYLE_ROLES, STATE_ROLES, KIT_OPTIONS, PROJECT_OPTIONS } from './style.js';

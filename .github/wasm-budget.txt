@@ -64,7 +64,11 @@
 # this change; main was 1,779 under it). Moving the fallback to a native-only file
 # was tried and came out 926 bytes bigger gzipped (local). Set to CI + 1%
 # (naut-king OK, budget-only commit).
+# array initial values in declarations (#2280: [..], repeat counts, nested): the
+# parser, checker and lowering, all language core the playground runs; no new
+# packages (go list -deps): naut-wasm 5,130,159 in CI, +293 over the old limit;
+# set to CI + 1% (naut-king OK, budget-only commit).
 #
 # One line per module: <target under ./cmd> <bytes>.
-naut-wasm 5129866
+naut-wasm 5181460
 naut-wasm-hmi 3904322

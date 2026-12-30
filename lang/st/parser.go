@@ -2,6 +2,7 @@ package st
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -515,14 +516,59 @@ func (p *Parser) drainPending() (*VarDecl, bool) {
 
 // ─── Type expressions ───────────────────────────────────────────────────────
 
-// parseInitial reads a declaration's initial value: an expression, or a
-// structured initialization `(Name := value, ...)` — told apart from a
-// parenthesized expression by its `Name :=` head.
+// parseInitial reads a declaration's initial value: an expression, an
+// array initialization `[value, ...]`, or a structured initialization
+// `(Name := value, ...)` — told apart from a parenthesized expression by
+// its `Name :=` head.
 func (p *Parser) parseInitial() (Expression, error) {
+	if p.peek().Type == TokenLBracket {
+		return p.parseArrayInit()
+	}
 	if p.peek().Type == TokenLParen && p.peekAt(1).Type == TokenIdent && p.peekAt(2).Type == TokenAssign {
 		return p.parseStructInit()
 	}
 	return p.parseExpression()
+}
+
+func (p *Parser) parseArrayInit() (*ArrayInit, error) {
+	open := p.advance() // [
+	ai := &ArrayInit{Pos: tokPos(open)}
+	for {
+		item := ArrayItem{Count: 1}
+		repeat := p.peek().Type == TokenNumber && p.peekAt(1).Type == TokenLParen
+		if repeat {
+			t := p.advance()
+			n, err := strconv.Atoi(noUnderscores(t.Literal))
+			if err != nil || n < 1 {
+				return nil, fmt.Errorf("line %d:%d: a repeat count is a whole number of 1 or more, not %s", t.Line, t.Col, t.Literal)
+			}
+			item.Count = n
+			p.advance() // (
+		}
+		for {
+			v, err := p.parseInitial()
+			if err != nil {
+				return nil, err
+			}
+			item.Values = append(item.Values, v)
+			if !repeat || !p.match(TokenComma) {
+				break
+			}
+		}
+		if repeat {
+			if _, err := p.expect(TokenRParen); err != nil {
+				return nil, err
+			}
+		}
+		ai.Items = append(ai.Items, item)
+		if !p.match(TokenComma) || p.peek().Type == TokenRBracket {
+			break // a trailing comma before ] is allowed, as before )
+		}
+	}
+	if _, err := p.expect(TokenRBracket); err != nil {
+		return nil, err
+	}
+	return ai, nil
 }
 
 func (p *Parser) parseStructInit() (*StructInit, error) {

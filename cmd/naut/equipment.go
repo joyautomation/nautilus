@@ -69,7 +69,7 @@ func equipmentHelp() string {
 func runEquipmentAdd(args []string, w io.Writer) int {
 	fl := flag.NewFlagSet("equipment add", flag.ContinueOnError)
 	id := fl.String("id", "", "the equipment's id (default: the first free one, P101, M101, CV101, TK101, XV101 or FIC101)")
-	kind := fl.String("kind", "", "a kind of the template: Motor has dol, a contactor-started motor")
+	kind := fl.String("kind", "", "a kind of the template: Motor has dol, a contactor-started motor; Pump has peristaltic")
 	var pos []string
 	for rest := args; ; {
 		if err := fl.Parse(rest); err != nil {
@@ -142,6 +142,11 @@ func addEquipment(dir, name, kind, id string, w io.Writer) error {
 	free := func(id string) bool {
 		if used[strings.ToLower(id)] {
 			return false
+		}
+		for _, t := range tpl.Retained {
+			if used[strings.ToLower(id+"_"+t.Name)] {
+				return false
+			}
 		}
 		for _, f := range tpl.Instance(id) {
 			if _, err := os.Lstat(filepath.Join(dir, f.Path)); !errors.Is(err, fs.ErrNotExist) {
@@ -275,6 +280,9 @@ func addEquipment(dir, name, kind, id string, w io.Writer) error {
 		fmt.Fprintf(w, "%s: %s\n", project.ManifestName, a)
 	}
 	fmt.Fprintf(w, "%s is in the project: naut test runs it, naut run shows it.\n", id)
+	if len(tpl.Retained) > 0 && m.Retain == nil {
+		fmt.Fprintf(w, "%s_%s (tube wear) resets on restart until you add `retain: {}` to %s and `retain: true` to its tag. The section also keeps every setpoint and online edit across restarts.\n", id, tpl.Retained[0].Name, project.ManifestName)
+	}
 	return nil
 }
 
@@ -335,19 +343,34 @@ func ownFolders(dir, rel string) error {
 }
 
 // manifestRows are the manifest's new rows, by section.
-func manifestRows(tpl eqtemplate.Template, id string) (tasks []string, tag string) {
+// A tag is marked retain: true only where the project has a retain: section:
+// without one naut check refuses the mark, and add does not write the section
+// (it would also keep every setpoint and online edit).
+func manifestRows(tpl eqtemplate.Template, id string, store bool) (tasks, tags []string) {
 	low := strings.ToLower(id)
 	return []string{
 			fmt.Sprintf("{ program: %s.st, scan: 100ms }", low),
 			fmt.Sprintf("{ name: %s_sim, program: %s_sim.st, scan: 100ms }", id, low),
 		},
-		fmt.Sprintf("{ name: %s, role: state, type: %s }", id, tpl.Name)
+		equipmentTags(tpl, id, store)
+}
+
+func equipmentTags(tpl eqtemplate.Template, id string, store bool) []string {
+	tags := []string{fmt.Sprintf("{ name: %s, role: state, type: %s }", id, tpl.Name)}
+	for _, t := range tpl.Retained {
+		mark := ""
+		if store {
+			mark = ", retain: true"
+		}
+		tags = append(tags, fmt.Sprintf("{ name: %s_%s, role: state, type: %s%s }", id, t.Name, t.Type, mark))
+	}
+	return tags
 }
 
 // manifestRowsText is the rows as a person would paste them.
 func manifestRowsText(tpl eqtemplate.Template, id string, m *project.Manifest, plantFile string) string {
-	tasks, tag := manifestRows(tpl, id)
-	out := "tasks:\n  - " + strings.Join(tasks, "\n  - ") + "\ntags:\n  - " + tag + "\n"
+	tasks, tags := manifestRows(tpl, id, m.Retain != nil)
+	out := "tasks:\n  - " + strings.Join(tasks, "\n  - ") + "\ntags:\n  - " + strings.Join(tags, "\n  - ") + "\n"
 	if m.PlantFile == "" {
 		out += "plant: " + plantFile + "\n"
 	}
@@ -428,14 +451,14 @@ func planManifestRows(dir string, tpl eqtemplate.Template, id, plantFile string)
 		bare[key] = true
 		added = append(added, key+": "+value)
 	}
-	tasks, tag := manifestRows(tpl, id)
+	tasks, tags := manifestRows(tpl, id, e.m.Retain != nil)
 	if err := e.appendItems("tasks", tasks); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := e.appendItems("tags", []string{tag}); err != nil {
+	if err := e.appendItems("tags", tags); err != nil {
 		return nil, nil, nil, err
 	}
-	added = append(append(added, tasks...), tag)
+	added = append(append(added, tasks...), tags...)
 	if e.m.PlantFile == "" && !bare["plant"] {
 		e.appendBlock("plant: " + plantFile + "\n")
 		added = append(added, "plant: "+plantFile)
@@ -446,7 +469,7 @@ func planManifestRows(dir string, tpl eqtemplate.Template, id, plantFile string)
 	}
 	took = func(m *project.Manifest) bool {
 		return len(m.Tasks) == len(e.m.Tasks)+len(tasks) &&
-			len(m.Tags) == len(e.m.Tags)+1 &&
+			len(m.Tags) == len(e.m.Tags)+len(tags) &&
 			m.PlantFile != "" && m.Alarms != nil &&
 			sameBut(e.m, m, func(x *project.Manifest) { x.Tasks, x.Tags, x.PlantFile, x.Alarms = nil, nil, "", nil })
 	}

@@ -17,14 +17,15 @@ const kit = "../../hmi/src/lib/"
 // have naut check judge a style the screen does not draw.
 func TestKitCopiesMatch(t *testing.T) {
 	for mine, theirs := range map[string]string{
-		"lists/Conveyor.component.json": kit + "components/Conveyor.component.json",
-		"lists/Loop.component.json":     kit + "components/Loop.component.json",
-		"lists/Motor.component.json":    kit + "components/Motor.component.json",
-		"lists/Tank.component.json":     kit + "components/Tank.component.json",
-		"lists/Pump.component.json":     kit + "components/Pump.component.json",
-		"lists/Valve.component.json":    kit + "components/Valve.component.json",
-		"lists/project.options.json":    kit + "project.options.json",
-		"lists/roles.json":              kit + "roles.json",
+		"lists/Conveyor.component.json":        kit + "components/Conveyor.component.json",
+		"lists/Loop.component.json":            kit + "components/Loop.component.json",
+		"lists/Motor.component.json":           kit + "components/Motor.component.json",
+		"lists/Tank.component.json":            kit + "components/Tank.component.json",
+		"lists/Pump.component.json":            kit + "components/Pump.component.json",
+		"lists/PeristalticPump.component.json": kit + "components/PeristalticPump.component.json",
+		"lists/Valve.component.json":           kit + "components/Valve.component.json",
+		"lists/project.options.json":           kit + "project.options.json",
+		"lists/roles.json":                     kit + "roles.json",
 	} {
 		a, err := os.ReadFile(mine)
 		if err != nil {
