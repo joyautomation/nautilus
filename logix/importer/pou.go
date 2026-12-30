@@ -1093,9 +1093,9 @@ func literalTagWhy(name, where, what string) string {
 // lowerST declares what an ST routine refers to. The text is carried as
 // written but for the string instructions, a string's .LEN and the REAL
 // stored into an integer, which Logix spells otherwise (strings.go, each
-// a fixed table, never a guess): Logix ST and nautilus ST share the IEC
-// core, and the other dialect differences (TONR, the BOOL spellings) are
-// `naut check`'s to report line by line.
+// a fixed table, never a guess), and for timers (sttimer.go): Logix ST and
+// nautilus ST share the IEC core, and the other dialect differences (the
+// BOOL spellings) are `naut check`'s to report line by line.
 func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 	seen := map[string]bool{}
 	renames := map[string]string{} // by lower-cased name: Logix names ignore case
@@ -1149,17 +1149,19 @@ func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 	for k, to := range renames {
 		back[strings.ToLower(to)] = spelled[k]
 	}
-	text = rw.aoiPass(text, func(n string) string {
+	resolve := func(n string) string {
 		if o, ok := back[strings.ToLower(n)]; ok {
 			return o
 		}
 		return n
-	})
+	}
+	text = rw.aoiPass(text, resolve)
+	text, timed := rw.timerPass(text, resolve, p)
 	p.stText = text
 	p.total = strings.Count(r.Text, "\n") + 1
 	p.imported = p.total
-	p.complete = rw.notes(sc.owner) && !refused
-	im.proj.note(sc.owner, -1, "st-verbatim", "the ST routine is carried as written but for the string instructions, .LEN and a REAL stored into an integer (#1842); `naut check` reports what nautilus ST lacks")
+	p.complete = rw.notes(sc.owner) && !refused && timed
+	im.proj.note(sc.owner, -1, "st-verbatim", "the ST routine is carried as written but for timers, the string instructions, .LEN and a REAL stored into an integer (#1842); `naut check` reports what nautilus ST lacks")
 }
 
 // aoiScanGap says what the import would drop from an Add-On Instruction's
@@ -1206,7 +1208,7 @@ func (p *pou) stSource(text string) []byte {
 		fmt.Fprintf(&b, "(* %s *)\n", p.pragma)
 	}
 	fmt.Fprintf(&b, "%s %s\n", p.kind, p.name)
-	b.WriteString("(* Imported from the Logix ST routine by `naut logix import`: as written,\n   but for the string instructions, .LEN and a REAL stored into an integer.\n   Logix dialect — TONR, 1/0 for BOOL — is reported by `naut check`. *)\n")
+	b.WriteString("(* Imported from the Logix ST routine by `naut logix import`: as written,\n   but for timers, the string instructions, .LEN and a REAL stored into an\n   integer. Logix dialect — 1/0 for BOOL — is reported by `naut check`. *)\n")
 	if p.gap != "" {
 		fmt.Fprintf(&b, "(* Not carried: %s.\n   This program is NOT deployable until that logic is rewritten in nautilus. *)\n", safeComment(p.gap))
 	} else if !p.complete {
@@ -1327,7 +1329,9 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 		p.declare(decl{Name: f.name, Type: "TON", Section: "VAR_EXTERNAL"})
 		return true
 	}
-	if up == "TIMER" || up == "COUNTER" {
+	// An FBD_TIMER is a nautilus timer only where an ST routine's TONR or
+	// TOFR was folded into a call, which names the block (sttimer.go).
+	if up == "TIMER" || up == "COUNTER" || (up == "FBD_TIMER" && blockType != "") {
 		typ := blockType
 		if typ == "" {
 			typ = "TON"
