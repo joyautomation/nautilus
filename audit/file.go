@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -62,6 +64,7 @@ type FileJournal struct {
 	seq    uint64 // Seq of the last line written
 	broken error  // set when a failed write could not be undone: refuse until reopened
 	retSeq uint64 // Seq of the newest audit.retention entry this journal wrote, 0 before one
+	closed bool   // Close was called: the lock is gone, so nothing more is written
 }
 
 // OpenFile opens (creating) the journal in dir and continues its chain from
@@ -188,6 +191,10 @@ func lastLine(dir string, files []string, i int, data []byte) (string, uint64, e
 func (j *FileJournal) Record(e Entry) (Entry, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if j.closed {
+		refuseClosed(e)
+		return e, ErrClosed
+	}
 	if j.broken != nil {
 		return e, j.broken
 	}
@@ -233,6 +240,12 @@ func (j *FileJournal) RecordBatch(es []Entry) ([]Entry, error) {
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if j.closed {
+		for _, e := range es {
+			refuseClosed(e)
+		}
+		return es, ErrClosed
+	}
 	if j.broken != nil {
 		return es, j.broken
 	}
@@ -356,10 +369,23 @@ func (j *FileJournal) Head() (string, uint64) {
 // Dir is the journal's directory.
 func (j *FileJournal) Dir() string { return j.dir }
 
-// Close closes the current file.
+// ErrClosed is Record's answer once the journal is closed.
+var ErrClosed = errors.New("audit: the journal is closed")
+
+// refuseClosed names an entry that came after Close: it is in no file, so
+// the log is where it is still seen (some recorders drop Record's error).
+func refuseClosed(e Entry) {
+	slog.Error("audit: an entry came after the journal closed and is not in it",
+		"action", e.Action, "target", e.Target, "user", e.User, "result", e.Result, "detail", e.Detail)
+}
+
+// Close closes the current file and gives up the directory's lock. A
+// Record after it is refused (ErrClosed): another process may hold the
+// journal by then, and a second writer would fork its chain.
 func (j *FileJournal) Close() error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	j.closed = true
 	var err error
 	if j.f != nil {
 		err = j.f.Close()

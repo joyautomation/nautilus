@@ -403,7 +403,15 @@ func (s *Server) applyLogged(st *liveState, c liveChange, e oplog.Entry, stamp l
 	b := s.grantsLog.bus.Load()
 	mine := b != nil && e.Origin == (*b).Self()
 	st.save()
+	if mine && len(ended) == 0 {
+		return // nothing to journal here
+	}
+	written := s.grantsOwed.add(fmt.Sprintf("seq %d %s", e.Seq, key))
 	go func() {
+		defer written()
+		if s.grantsJournalHook != nil {
+			s.grantsJournalHook()
+		}
 		if !mine {
 			// the request was journalled where it was taken; here, that it
 			// reached this controller
@@ -422,6 +430,85 @@ func (s *Server) applyLogged(st *liveState, c liveChange, e oplog.Entry, stamp l
 		s.audit.record(audit.Entry{User: "system", Source: audit.SourceSystem, Action: "auth.grants-sessions-ended", Target: key,
 			Result: audit.ResultOK, Detail: map[string]any{"seq": e.Seq, "by": c.By, "sessions": list}})
 	}()
+}
+
+// grantsFlushWait bounds how long FlushAudit waits for the live role
+// changes' journal entries still being written: a stop never hangs on one.
+const grantsFlushWait = time.Second
+
+// owedEntries is the live role changes applied whose journal entries are
+// still being written, apart from the apply path (applyLogged). Not a
+// WaitGroup: a change can apply while a stop waits.
+type owedEntries struct {
+	mu   sync.Mutex
+	next uint64
+	what map[uint64]string // by number: which change, for the log line
+	idle chan struct{}     // closed when none is owed; nil with no waiter
+}
+
+// add counts one change's entries as owed until the func it returns is
+// called.
+func (o *owedEntries) add(what string) (written func()) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.what == nil {
+		o.what = map[uint64]string{}
+	}
+	o.next++
+	n := o.next
+	o.what[n] = what
+	return func() {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		delete(o.what, n)
+		if len(o.what) == 0 && o.idle != nil {
+			close(o.idle)
+			o.idle = nil
+		}
+	}
+}
+
+// wait waits up to d for none to be owed, and returns the changes that
+// still are.
+func (o *owedEntries) wait(d time.Duration) []string {
+	o.mu.Lock()
+	if len(o.what) == 0 {
+		o.mu.Unlock()
+		return nil
+	}
+	if o.idle == nil {
+		o.idle = make(chan struct{})
+	}
+	idle := o.idle
+	o.mu.Unlock()
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-idle:
+		return nil
+	case <-t.C:
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	left := make([]string, 0, len(o.what))
+	for _, w := range o.what {
+		left = append(left, w)
+	}
+	sort.Strings(left)
+	return left
+}
+
+// waitGrantsJournal waits, within grantsFlushWait, for the entries of the
+// live role changes applied so far to reach the audit seam. What does not
+// in time is named: its entries may be lost, the change itself holds.
+func (s *Server) waitGrantsJournal() {
+	if mutServer("grants_flush_unwaited") {
+		return
+	}
+	if left := s.grantsOwed.wait(grantsFlushWait); len(left) > 0 {
+		slog.Error("audit journal: stopping without the entries of live role changes this controller applied: they were not written in time; the changes hold, and the operator log carries them",
+			"waited", grantsFlushWait, "changes", left)
+	}
 }
 
 // saved waits until no save is owed (tests: before the directory goes).

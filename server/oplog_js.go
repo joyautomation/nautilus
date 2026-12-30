@@ -48,3 +48,8 @@ func (s *Server) shelveThroughLog(http.ResponseWriter, *http.Request, string, ti
 // alarm engine (outofservice.go), and these never run.
 func (s *Server) oosStartViaLog(http.ResponseWriter, *http.Request, oosRequest, time.Time, string) {}
 func (s *Server) inServiceViaLog(http.ResponseWriter, *http.Request, inServiceRequest, string)     {}
+
+// owedEntries is empty here: no log, so no live change to journal late.
+type owedEntries struct{}
+
+func (s *Server) waitGrantsJournal() {}
