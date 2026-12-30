@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/joyautomation/nautilus/internal/eqtemplate"
 )
 
 // newMinimal is `naut new --template minimal` in a temporary directory.
@@ -50,12 +52,24 @@ func checkAndTest(t *testing.T, dir string) (check string, checkCode int, test s
 	return
 }
 
-// A new project with a pump added passes check and its own test, which
-// starts the pump, trips it and sees the alarm, with nothing edited by hand.
-func TestEquipmentAddPump(t *testing.T) {
+// A new project with equipment added passes check and its own test, which
+// works it, faults it and sees the alarm, with nothing edited by hand.
+func TestEquipmentAddEachTemplate(t *testing.T) {
+	for _, c := range []struct{ typ, id, tested string }{
+		{"Pump", "P101", "P101 starts, trips and alarms"},
+		{"Valve", "XV101", "XV101 fails to open, closes and alarms"},
+	} {
+		t.Run(c.typ, func(t *testing.T) { addCheckAndBreakAlarm(t, c.typ, c.id, c.tested) })
+	}
+	if len(eqtemplate.Names()) != 2 {
+		t.Errorf("a template has no case here: %v", eqtemplate.Names())
+	}
+}
+
+func addCheckAndBreakAlarm(t *testing.T, typ, id, tested string) {
 	dir := newMinimal(t)
 	before := readProjectFile(t, dir, "nautilus.yaml")
-	out, code := addPump(t, dir)
+	out, code := capture(t, func() int { return runEquipment([]string{"add", typ, dir}) })
 	if code != 0 {
 		t.Fatalf("add: exit %d\n%s", code, out)
 	}
@@ -71,7 +85,7 @@ func TestEquipmentAddPump(t *testing.T) {
 			rest = rest[i+len(line)+1:]
 		}
 	}
-	for _, want := range []string{"nautilus.yaml: { name: P101, role: state, type: Pump }", "nautilus.yaml: alarms: {}", "added p101_test.yaml"} {
+	for _, want := range []string{"nautilus.yaml: { name: " + id + ", role: state, type: " + typ + " }", "nautilus.yaml: alarms: {}", "added " + strings.ToLower(id) + "_test.yaml"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("add did not say %q\n%s", want, out)
 		}
@@ -80,17 +94,17 @@ func TestEquipmentAddPump(t *testing.T) {
 	if cc != 0 || strings.Contains(check, "warning:") {
 		t.Errorf("check: exit %d\n%s", cc, check)
 	}
-	if tc != 0 || !strings.Contains(test, "P101 starts, trips and alarms") {
+	if tc != 0 || !strings.Contains(test, tested) {
 		t.Errorf("test: exit %d\n%s", tc, test)
 	}
 
 	// without the type's alarm the test has nothing to see
-	asset := readProjectFile(t, dir, "asset-types/Pump.asset.yaml")
+	asset := readProjectFile(t, dir, "asset-types/"+typ+".asset.yaml")
 	head, _, ok := strings.Cut(asset, "alarms:\n")
 	if !ok {
 		t.Fatal("the asset type declares no alarms")
 	}
-	writeProjectFile(t, dir, "asset-types/Pump.asset.yaml", head)
+	writeProjectFile(t, dir, "asset-types/"+typ+".asset.yaml", head)
 	if _, _, test, tc := checkAndTest(t, dir); tc == 0 {
 		t.Errorf("the test passes with no alarm rule\n%s", test)
 	}
@@ -343,4 +357,36 @@ func TestEquipmentAddHeldButtons(t *testing.T) {
 	if out, code := capture(t, func() int { return runTest([]string{dir}) }); code != 0 || !strings.Contains(out, "held reset") {
 		t.Errorf("exit %d\n%s", code, out)
 	}
+}
+
+// A valve's travel time is the project's to set, on its tag: a slow valve is
+// not alarmed before its time, and the default is ten seconds.
+func TestEquipmentValveTravelTime(t *testing.T) {
+	dir := newMinimal(t)
+	if out, code := capture(t, func() int { return runEquipment([]string{"add", "Valve", dir}) }); code != 0 {
+		t.Fatalf("add: exit %d\n%s", code, out)
+	}
+	stuck := func(before, after string) {
+		writeProjectFile(t, dir, "travel_test.yaml", `tests:
+  - name: a valve that never opens
+    suspend: [ XV101_sim ]
+    steps:
+      - given: { XV101.ClosedFb: true, XV101.Auto: true, XV101.AutoOpen: true }
+        advance: `+before+`
+        expect: { XV101.FailToOpen: false }
+      - advance: 2s
+        expect: { XV101.FailToOpen: `+after+` }
+`)
+		if out, code := capture(t, func() int { return runTest([]string{dir}) }); code != 0 {
+			t.Errorf("after %s: exit %d\n%s", before, code, out)
+		}
+	}
+	stuck("9s", "true")
+	manifest := readProjectFile(t, dir, "nautilus.yaml")
+	slow := strings.Replace(manifest, "type: Valve }", "type: Valve, init: { TravelTime: T#90s } }", 1)
+	if slow == manifest {
+		t.Fatalf("no valve tag to set\n%s", manifest)
+	}
+	writeProjectFile(t, dir, "nautilus.yaml", slow)
+	stuck("89s", "true")
 }

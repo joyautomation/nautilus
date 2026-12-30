@@ -55,6 +55,17 @@ set for the whole project only, under `global`.
 | `outline-width` | 1 to 6 |
 | `spin` | `true` or `false`: whether the impeller turns |
 
+## The Valve
+
+| Key | Values |
+|---|---|
+| `open-as` | `solid` or `state colour` |
+| `body` | the colour of a closed valve (ISA-101 look) |
+| `outline-width` | 1 to 6 |
+| `show-position` | `true` or `false`: whether the percentage is written under it |
+
+`body` and `outline-width` under `global` apply to the pump and the valve.
+
 A component of your own lists its options in the `options` key of its
 `{Name}.component.json`, and gets them as one `options` prop.
 
