@@ -58,6 +58,15 @@ function fragments(dir) {
     .sort();
 }
 
+// read returns a package's CHANGELOG. An Unreleased section there is notes the
+// join would not pick up (a hand-resolved merge conflict can bring one back).
+function read(dir) {
+  const file = join(dir, "CHANGELOG.md");
+  const log = readFileSync(file, "utf8");
+  if (/^## \[?Unreleased\]?/im.test(log)) fail(`${file} still has an Unreleased section: move it into ${dir}/changes/`);
+  return log;
+}
+
 // sections reads every fragment into { kind: [entry block, ...] }.
 function sections(dir, { kinds }) {
   const out = {};
@@ -89,6 +98,7 @@ if (first === "--check") {
   const dirs = [second, ...rest].filter(Boolean);
   for (const dir of dirs.length ? dirs : Object.keys(packages)) {
     if (!packages[dir]) fail(`no package "${dir}"`);
+    read(dir);
     sections(dir, packages[dir]);
   }
 } else {
@@ -96,8 +106,11 @@ if (first === "--check") {
   if (!pkg || !second || rest.length) fail(`usage: changelog-join.mjs <${Object.keys(packages).join("|")}> '<release heading>' | --check`);
   if (!pkg.heading.test(second)) fail(`heading "${second}" is not like "${pkg.example}"`);
   const file = join(first, "CHANGELOG.md");
-  const log = readFileSync(file, "utf8");
-  if (/^## \[?Unreleased\]?/im.test(log)) fail(`${file} still has an Unreleased section: move it into ${first}/changes/`);
+  const log = read(first);
+  // A second section for one version would split its notes, and the stable
+  // release notes would show only the first.
+  const version = second.match(/\d+\.\d+\.\d+/)[0];
+  if (new RegExp(`^## \\[?${version.replaceAll(".", "\\.")}(?![\\d.])`, "m").test(log)) fail(`${file} already has a ${version} section`);
   const at = log.search(/^## /m);
   if (at < 0) fail(`${file} has no "## " release heading to insert above`);
   const found = sections(first, pkg);

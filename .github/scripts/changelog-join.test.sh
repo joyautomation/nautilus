@@ -104,6 +104,27 @@ printf '### Fixed\n\n- good\n' >$ext/changes/good.md
 printf '# Changelog\n\n## [Unreleased]\n\n- x\n' >$ext/CHANGELOG.md
 out=$(node "$script" $ext "$h" 2>&1) && die "unreleased: joined"
 printf '%s' "$out" | grep -qF 'still has an Unreleased' || die "unreleased: $out"
+# the version already has a section, the newest or an older one
+refused dup-newest 'already has a 0.1.1 section' '## [0.1.1] - 2026-02-03'
+refused dup-older  'already has a 0.1.0 section' '## [0.1.0] - 2026-02-03'
+fresh dup-hmi
+printf '### Fixed\n\n- good\n' >hmi/changes/good.md
+cp hmi/CHANGELOG.md "$tmp/dup-hmi.log"
+out=$(node "$script" hmi '## 0.1.0 — 2026-02-03' 2>&1) && die "dup-hmi: joined"
+printf '%s' "$out" | grep -qF 'already has a 0.1.0 section' || die "dup-hmi: $out"
+cmp -s "$tmp/dup-hmi.log" hmi/CHANGELOG.md && [ -f hmi/changes/good.md ] || die "dup-hmi: the refused join wrote"
+# 0.1.1 is a prefix of 0.1.10, which is a new version
+fresh not-dup
+printf '## [0.1.10] - 2026-01-02\n' >>$ext/CHANGELOG.md
+printf '### Fixed\n\n- good\n' >$ext/changes/good.md
+node "$script" $ext '## [0.1.2] - 2026-02-03' >"$tmp/out" 2>&1 || die "not-dup: $(cat "$tmp/out")"
+sed -i 's/0\.1\.10/0.1.20/' $ext/CHANGELOG.md
+printf '### Fixed\n\n- good\n' >$ext/changes/good.md
+node "$script" $ext '## [0.1.3] - 2026-02-03' >"$tmp/out" 2>&1 || die "not-dup: $(cat "$tmp/out")"
+printf '## [0.1.40] - 2026-01-02\n' >>$ext/CHANGELOG.md
+printf '### Fixed\n\n- good\n' >$ext/changes/good.md
+node "$script" $ext '## [0.1.4] - 2026-02-03' >"$tmp/out" 2>&1 || die "longer version taken for 0.1.4: $(cat "$tmp/out")"
+
 fresh nothing
 out=$(node "$script" $ext "$h" 2>&1) && die "nothing: joined"
 printf '%s' "$out" | grep -qF 'nothing to release' || die "nothing: $out"
@@ -112,4 +133,8 @@ fresh check
 node "$script" --check >"$tmp/out" 2>&1 || die "check of no fragments: $(cat "$tmp/out")"
 echo '- x' >hmi/changes/bad.md
 node "$script" --check >"$tmp/out" 2>&1 && die "check passed a bad hmi fragment"
+rm hmi/changes/bad.md
+printf '# Changelog\n\n## Unreleased\n\n- x\n' >hmi/CHANGELOG.md
+out=$(node "$script" --check 2>&1) && die "check passed an Unreleased section"
+printf '%s' "$out" | grep -qF 'hmi/CHANGELOG.md still has an Unreleased' || die "check: $out"
 exit $fail

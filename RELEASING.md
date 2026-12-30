@@ -56,7 +56,8 @@ fragments included:
 A release preamble (the "Works with naut v0.24.x ..." paragraph) is not a
 fragment: write it by hand under the new heading, above the first `###`,
 after the join. Update the release branch from main right before merging it,
-so a fragment merged meanwhile is joined too.
+so a fragment merged meanwhile is joined too. The join refuses a version that
+already has a section, and CI refuses an `Unreleased` section.
 
 Otherwise don't add notes to `CHANGELOG.md` by hand. The stable and stable
 hotfix entries below are the exceptions: they are written, not joined.
