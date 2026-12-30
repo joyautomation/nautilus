@@ -80,8 +80,26 @@ END_LD
 END_PROGRAM
 ```
 
-The keys are explained in
-[A project with a Logix target](/guides/logix-authoring/#a-project-with-a-logix-target).
+and a first scenario in `demoline_test.yaml`:
+
+```yaml
+tests:
+  - name: start latches the run command, stop drops it
+    steps:
+      - given: { StartPB: true }
+        scans: 1
+        expect: { RunCmd: true }
+      - given: { StartPB: false }
+        scans: 1
+        expect: { RunCmd: true }
+      - given: { StopPB: true }
+        scans: 1
+        expect: { RunCmd: false }
+```
+
+`controller`, `processor` and `revision` name the controller you have;
+[A project with a Logix target](/guides/logix-authoring/#a-project-with-a-logix-target)
+says what the rest of the section does.
 
 ## 2. Check and test
 
@@ -103,11 +121,16 @@ export NAUTILUS_LOGIXD_URL=http://plc-box:8188
 export NAUTILUS_LOGIXD_TOKEN=...   # logixd.token on that machine
 ```
 
-Then build it on the agent:
+Then, for a project like the one above, build it on the agent (nothing
+goes to the controller):
 
 ```bash
 naut logix deploy             # write, import and build through logixd
 ```
+
+A project whose Logix program has several routines (many imports do)
+builds nothing here: it prints what an online edit would send
+([Online edit of one routine](/guides/logix-authoring/#online-edit-of-one-routine)).
 
 Anything that changes the controller has to be allowed in `nautilus.yaml`
 first. Both settings are refused by default:
@@ -122,7 +145,9 @@ first. Both settings are refused by default:
 - **Download**, which stops the controller, is two commands: the first
   prints the plan and sends nothing; the second needs
   [`target.logix.downloads: allowed`](/guides/logix-authoring/#downloads-confirmed-by-flags)
-  and the plan's token.
+  and the plan's token. A download confirmed this way also needs an
+  [`audit.path`](/guides/logix-authoring/#its-audit-entry) in the manifest,
+  a durable directory for its audit entry; without one it is refused.
 
   ```bash
   naut logix deploy --download
@@ -131,7 +156,9 @@ first. Both settings are refused by default:
 
   Read the [plan](/guides/logix-authoring/#the-downloads-plan-and-confirmation)
   and [what a download does with tag values](/guides/logix-authoring/#what-a-download-does-with-tag-values)
-  before you run the second one.
+  before you run the second one. The controller **stays in Program mode**
+  afterwards, its logic not running, unless the second command has
+  `--run-after`.
 
 ## 4. Watch it, and edit from VS Code
 

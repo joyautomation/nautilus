@@ -1389,7 +1389,10 @@ and an FBD routine, one after the other, each sent and verified in two to four m
 `naut check`, `naut test`, `naut logix deploy`, `naut test --target logix`,
 `naut logix serve`: the
 [how-to](/guides/logix-authoring-start/#2-check-and-test) has the commands
-in order. What each one does:
+in order. `--online` and `test --target logix` need
+`target.logix.writes: allowed`
+([Writes to a running controller](#writes-to-a-running-controller)). What a
+deploy and a controller test do:
 
 **`naut logix deploy`** writes the project as an L5X, has logixd import
 and build it, and then:
