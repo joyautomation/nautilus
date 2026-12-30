@@ -196,6 +196,25 @@ section when the pump is added. Without one they reset on restart until you add
 keeps every setpoint and online edit across restarts. The pump's own tag is
 not retained: it comes back stopped.
 
+```
+naut equipment add Pump --kind vfd
+```
+
+puts in a centrifugal pump on a variable-speed drive: the next free P id, of the
+type `VFDPump`, drawn with the `Pump` symbol. Beside the pump's start, stop and
+fail to run it has a speed setpoint and feedback, a minimum speed
+(`MinSpeedPct`, 30 %), and two trips that hold until Reset:
+
+- **low flow:** `Flow` under `MinFlow` for `LowFlowTime` (10 s) while running;
+- **high pressure:** `Pressure` over `MaxPressure` for 2 s while running.
+
+Low-flow and high-pressure trips are off until MinFlow / MaxPressure are set, so
+this pump has no dry-run protection yet. Set them with `init:` on the tag.
+`Flow` and `Pressure` come from your instruments, in your units. To control one
+of them, add a Loop and write its output to the pump's speed setpoint:
+`P101.SpeedSpPct := FIC101.OutPct;`. This is general engineering practice, not
+taken from a datasheet: check it against your pump's.
+
 The pumps and both motors added this way run on one shared block,
 `lib/EquipmentStartStop.st`. It is the project's copy: a change there changes
 all of them. A `lib/Pump.st` or `lib/Motor.st` that an earlier naut added is

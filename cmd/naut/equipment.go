@@ -69,7 +69,7 @@ func equipmentHelp() string {
 func runEquipmentAdd(args []string, w io.Writer) int {
 	fl := flag.NewFlagSet("equipment add", flag.ContinueOnError)
 	id := fl.String("id", "", "the equipment's id (default: the first free one, P101, M101, CV101, TK101, XV101 or FIC101)")
-	kind := fl.String("kind", "", "a kind of the template: Motor has dol, a contactor-started motor; Pump has peristaltic")
+	kind := fl.String("kind", "", "a kind of the template: Motor has dol, a contactor-started motor; Pump has peristaltic, and vfd, a centrifugal pump on a drive")
 	var pos []string
 	for rest := args; ; {
 		if err := fl.Parse(rest); err != nil {
@@ -280,6 +280,9 @@ func addEquipment(dir, name, kind, id string, w io.Writer) error {
 		fmt.Fprintf(w, "%s: %s\n", project.ManifestName, a)
 	}
 	fmt.Fprintf(w, "%s is in the project: naut test runs it, naut run shows it.\n", id)
+	if tpl.Note != "" {
+		fmt.Fprintln(w, tpl.Note)
+	}
 	if len(tpl.Retained) > 0 && m.Retain == nil {
 		fmt.Fprintf(w, "%s_%s (tube wear) resets on restart until you add `retain: {}` to %s and `retain: true` to its tag. The section also keeps every setpoint and online edit across restarts.\n", id, tpl.Retained[0].Name, project.ManifestName)
 	}

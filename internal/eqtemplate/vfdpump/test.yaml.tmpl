@@ -1,0 +1,51 @@
+# [[.ID]] on the bench simulator: naut test. Each test gives the settings it
+# relies on, so a pump with its own still passes.
+tests:
+  - name: [[.ID]] follows its speed, not below the minimum
+    steps:
+      - given: { [[.ID]].StartTime: T#5s, [[.ID]].MinSpeedPct: 30.0, [[.ID]].SpeedSpPct: 10.0, [[.ID]].MinFlow: 0.0, [[.ID]].MaxPressure: 0.0 }
+        advance: 1s
+        expect: { [[.ID]].SpeedCmdPct: 0.0 }
+      - given: { [[.ID]].Start: true }
+        advance: 15s
+        expect: { [[.ID]].Running: true, [[.ID]].SpeedCmdPct: 30.0, [[.ID]].SpeedPct: 30.0, [[.ID]].Fault: false }
+      - given: { [[.ID]].SpeedSpPct: 60.0 }
+        advance: 1s
+        expect: { [[.ID]].SpeedPct: 60.0 }
+
+  - name: [[.ID]] trips on low flow while running, and only then
+    steps:
+      - given: { [[.ID]].StartTime: T#5s, [[.ID]].SpeedSpPct: 50.0, [[.ID]].MinFlow: 80.0, [[.ID]].LowFlowTime: T#5s, [[.ID]].MaxPressure: 0.0 }
+        advance: 10s
+        expect: { [[.ID]].LowFlowTrip: false }
+      - given: { [[.ID]].Start: true }
+        advance: 3s
+        expect: { [[.ID]].Running: true, [[.ID]].LowFlowTrip: false }
+      - given: { [[.ID]].Start: false }
+        advance: 5s
+        expect: { [[.ID]].LowFlowTrip: true, [[.ID]].RunCmd: false, [[.ID]].Fault: true }
+        alarms: { active: ["[[.ID]].Fault"] }
+      - given: { [[.ID]].Reset: true }
+        advance: 1s
+        expect: { [[.ID]].LowFlowTrip: false, [[.ID]].Fault: false, [[.ID]].RunCmd: false }
+
+  - name: [[.ID]] trips on high pressure
+    steps:
+      - given: { [[.ID]].StartTime: T#5s, [[.ID]].SpeedSpPct: 50.0, [[.ID]].MinFlow: 0.0, [[.ID]].MaxPressure: 1.0, [[.ID]].Start: true }
+        advance: 5s
+        expect: { [[.ID]].HighPressTrip: true, [[.ID]].RunCmd: false, [[.ID]].Fault: true }
+        alarms: { active: ["[[.ID]].Fault"] }
+      - given: { [[.ID]].Start: false, [[.ID]].Reset: true }
+        advance: 1s
+        expect: { [[.ID]].HighPressTrip: false, [[.ID]].Fault: false }
+
+  - name: [[.ID]] fails to run, and Reset clears it
+    suspend: [ [[.ID]]_sim ]
+    steps:
+      - given: { [[.ID]].StartTime: T#5s, [[.ID]].Auto: true, [[.ID]].AutoRun: true }
+        advance: 7s
+        expect: { [[.ID]].FailToRun: true, [[.ID]].RunCmd: false }
+        alarms: { active: ["[[.ID]].Fault"] }
+      - given: { [[.ID]].AutoRun: false, [[.ID]].Reset: true }
+        advance: 1s
+        expect: { [[.ID]].FailToRun: false, [[.ID]].Fault: false }
