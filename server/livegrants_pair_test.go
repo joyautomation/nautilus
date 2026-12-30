@@ -440,6 +440,7 @@ func TestAReplacedLogHistoryNeverUndoesARevoke(t *testing.T) {
 
 	// at a start: a file written under an older history, and a replay of
 	// the new history's older grant
+	b.live.saved() // a save still owed would go over the file written here
 	writeLive(t, gp.dirs[1], &users.LiveGrants{Seq: 9, Hist: gp.hist(1) + 7, Users: map[string]users.LiveEntry{
 		"jsmith": {Grants: []users.LiveGrant{}, Base: toLive([]auth.Grant{{Role: auth.Operator, Areas: []string{"sp"}}}), Seq: 9, Hist: gp.hist(1) + 7},
 	}})
