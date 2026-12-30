@@ -167,10 +167,13 @@ END_PROGRAM
 
 // A declared start value a DINT of milliseconds cannot hold is refused.
 func TestTimeMemberDeclaredRange(t *testing.T) {
+	inner := "Inner : STRUCT A : TIME := T#1s; END_STRUCT; "
 	for _, decl := range []string{
 		"A : TIME := T#30d;", "A : TIME := -T#5s;",
+		// an outer type's override of a nested member
+		"In : Inner := (A := T#30d);", "In : Inner := (A := -T#5s);",
 	} {
-		lib := "TYPE Vlv : STRUCT " + decl + " Go : BOOL; END_STRUCT; END_TYPE\n"
+		lib := "TYPE " + inner + "Vlv : STRUCT " + decl + " Go : BOOL; END_STRUCT; END_TYPE\n"
 		o := timeMemberOpts
 		o.Libs = []string{lib}
 		_, diags, _ := writer.Write("PROGRAM Main\nVAR v : Vlv; END_VAR\nLD\n  RUNG a  v.Go ( v.Go )\nEND_LD\nEND_PROGRAM\n", o)

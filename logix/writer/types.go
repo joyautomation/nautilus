@@ -160,10 +160,6 @@ func (lw *lowered) resolveType(name string, line int, use string) (*udt, bool) {
 			good = false
 			continue
 		}
-		if m.Time && !lw.checkTimeStart(td.Name, f, m, fieldStart(u.Start, m.Key)) {
-			good = false
-			continue
-		}
 		m.Desc = src.TrailingComment(f.Pos.Line)
 		if src != nil {
 			if pf, has := lw.pragmaAt(src.Src(), f.Pos.Line); has {
@@ -189,6 +185,9 @@ func (lw *lowered) resolveType(name string, line int, use string) (*udt, bool) {
 			}
 		}
 		u.Members = append(u.Members, m)
+	}
+	if good && !lw.checkTimeStart(td.Name, "", u.Start, td.Pos.Line) {
+		good = false
 	}
 	if !good || len(u.Members) == 0 {
 		if len(u.Members) == 0 && good {
@@ -299,14 +298,36 @@ func (lw *lowered) udtMember(typeName string, f st.VarDecl) (udtMember, bool) {
 	return m, true
 }
 
-// checkTimeStart refuses a TIME member whose declared start value a DINT of
-// milliseconds does not hold, as a TIME variable's is refused (declInit).
-// An array member declares none: the language has no array initializer in a
-// STRUCT.
-func (lw *lowered) checkTimeStart(typeName string, f st.VarDecl, m udtMember, start ir.Value) bool {
-	if m.Dim == 0 && start.Kind == ir.TypeTime && (start.I < 0 || start.I > math.MaxInt32) {
-		lw.diag(ruleInit, f.Pos.Line, "", "type %s member %s: initial value folds to %d ms; Logix keeps a TIME in a DINT of milliseconds, 0 to about 24.8 days", typeName, f.Name, start.I)
-		return false
+// checkTimeStart refuses a type whose start value holds a TIME a DINT of
+// milliseconds does not, as a TIME variable's is refused (declInit). The
+// whole value is walked: an outer type may give a nested one's member its
+// own start value (In : Inner := (Travel := T#30d)).
+func (lw *lowered) checkTimeStart(typeName, path string, v ir.Value, line int) bool {
+	switch v.Kind {
+	case ir.TypeTime:
+		if v.I < 0 || v.I > math.MaxInt32 {
+			lw.diag(ruleInit, line, "", "type %s member %s: initial value folds to %d ms; Logix keeps a TIME in a DINT of milliseconds, 0 to about 24.8 days", typeName, path, v.I)
+			return false
+		}
+	case ir.TypeStruct:
+		if v.Struct == nil {
+			return true
+		}
+		for i, f := range v.Struct.Fields {
+			p := f.Name
+			if path != "" {
+				p = path + "." + p
+			}
+			if i < len(v.Fld) && !lw.checkTimeStart(typeName, p, v.Fld[i], line) {
+				return false
+			}
+		}
+	case ir.TypeArray:
+		for i, e := range v.Arr {
+			if !lw.checkTimeStart(typeName, fmt.Sprintf("%s[%d]", path, i), e, line) {
+				return false
+			}
+		}
 	}
 	return true
 }
