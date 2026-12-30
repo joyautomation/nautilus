@@ -162,8 +162,10 @@ reason. In a `+page.svelte`:
 <!-- (* @allow render/sideways: the trend table is scrolled on purpose *) -->
 ```
 
-In a `*.mimic.json`, which can't hold a comment, as a list; an entry with no
-reason is an error:
+The `<!-- -->` keeps it off the screen. A project with no `hmi/` app, where each
+mimic is a screen, says it in the `*.mimic.json` instead, which can't hold a
+comment, as a list; an entry with no reason is an error (with its own app, a
+mimic's `"allow"` is not read, and `check` says so):
 
 ```json
 { "allow": ["render/small-drawing: read on the wall display only"] }

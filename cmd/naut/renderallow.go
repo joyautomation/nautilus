@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/joyautomation/nautilus/internal/hmibuild"
 	"github.com/joyautomation/nautilus/internal/hmicheck"
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/lang/lint"
@@ -15,6 +17,31 @@ import (
 
 // renderWarningRule is every render/ warning at once.
 const renderWarningRule = "hmi/render-warning"
+
+// unreadMimicAllows warns of an "allow" in a mimic no screen reads it from: a
+// project with its own app draws a mimic inside its +page.svelte, and that
+// file is the screen's.
+func unreadMimicAllows(dir string, sources map[string]string) (warns int) {
+	for _, file := range sources {
+		if strings.HasSuffix(file, ".mimic.json") {
+			return 0 // the default app: each mimic is a screen
+		}
+	}
+	for _, m := range hmibuild.Mimics(dir) {
+		file := filepath.Join(dir, filepath.FromSlash(m))
+		raw, err := os.ReadFile(file)
+		var doc struct {
+			Allow json.RawMessage `json:"allow"`
+		}
+		if err != nil || json.Unmarshal(raw, &doc) != nil || doc.Allow == nil {
+			continue
+		}
+		warns++
+		emit(Diag{File: file, Sev: sevWarning, ID: lint.PragmaRule, ShowID: true,
+			Msg: `"allow" is not read in a project with its own hmi/ app, so it switches nothing off: put <!-- (* @allow render/...: why *) --> in the +page.svelte that draws this mimic`})
+	}
+	return warns
+}
 
 // pageAllowable is whether @allow in a screen's file can name id. Errors
 // are in neither list: nothing silences them.

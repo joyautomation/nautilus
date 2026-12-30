@@ -88,6 +88,16 @@ func TestRenderWarningsAreSilenceable(t *testing.T) {
 		}
 	}
 	chk.off = nil
+
+	// A mimic's "allow" is read where the mimic is a screen (the default app);
+	// an app's pages are its screens, so there it is said to do nothing.
+	if n := unreadMimicAllows(dir, map[string]string{"/": sources["/m"]}); n != 0 {
+		t.Errorf("default app: %d warnings", n)
+	}
+	// m, bad and str carry an "allow"; no does not
+	if n := unreadMimicAllows(dir, map[string]string{"/": sources["/"]}); n != 3 {
+		t.Errorf("app project: %d warnings, want 3", n)
+	}
 }
 
 // The same, through naut check and a browser: the ID is said, and check:
