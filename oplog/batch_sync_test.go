@@ -17,6 +17,7 @@ type syncSpy struct {
 	mu    sync.Mutex
 	hold  chan struct{} // non-nil: the next sync waits on it
 	fail  int           // syncs left to fail
+	slow  time.Duration // the next sync takes this much longer
 	onHit func()        // runs at a held or failed sync, under the node's mu
 }
 
@@ -27,12 +28,13 @@ func (s *syncSpy) opts(i int, o *Options) {
 	o.fileSync = func(f *os.File) error {
 		s.n.Add(1)
 		s.mu.Lock()
-		hold, fail, hit := s.hold, s.fail > 0, s.onHit
-		s.hold = nil
+		hold, fail, hit, slow := s.hold, s.fail > 0, s.onHit, s.slow
+		s.hold, s.slow = nil, 0
 		if fail {
 			s.fail--
 		}
 		s.mu.Unlock()
+		time.Sleep(slow)
 		if hit != nil && (hold != nil || fail) {
 			hit()
 		}
@@ -43,6 +45,23 @@ func (s *syncSpy) opts(i int, o *Options) {
 			return errors.New("injected sync failure")
 		}
 		return f.Sync()
+	}
+}
+
+// settleB heartbeats until B has committed all the leader has. A write
+// returns once A and one other hold it: a B slower than the fan-out's grace
+// is not told of the commit, or misses the entry, until the next request.
+func settleB(t *testing.T, tr *trio) {
+	t.Helper()
+	want := tr.nodes[0].Commit()
+	for range 40 {
+		if tr.nodes[1].Commit() == want {
+			return
+		}
+		tr.nodes[0].Heartbeat(tr.ctx())
+	}
+	if got := tr.nodes[1].Commit(); got != want {
+		t.Fatalf("B committed %d of the leader's %d", got, want)
 	}
 }
 
@@ -108,11 +127,19 @@ func TestNoAckBeforeTheBatchSync(t *testing.T) {
 	spy := &syncSpy{who: 1}
 	tr := newTrio(t, spy.opts)
 	mustSync(t, tr, 0)
+	// B's disk is slow for this one, so A and W commit it without B.
+	spy.mu.Lock()
+	spy.slow = 150 * time.Millisecond
+	spy.mu.Unlock()
 	if _, err := tr.propose(0, "before"); err != nil {
 		t.Fatal(err)
 	}
+	settleB(t, tr)
 	tr.setDown(2, true) // the write needs B
 	release := make(chan struct{})
+	// Also when the test fails: B's Close waits for the mu the held sync has.
+	letGo := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(letGo)
 	var commitAtSync, lastAtSync uint64
 	held := make(chan struct{})
 	spy.mu.Lock()
@@ -144,7 +171,7 @@ func TestNoAckBeforeTheBatchSync(t *testing.T) {
 		t.Fatalf("the write was acknowledged (%v) while B's sync was still running", err)
 	case <-time.After(200 * time.Millisecond):
 	}
-	close(release)
+	letGo()
 	if err := <-done; err != nil {
 		t.Fatalf("the write after B's sync: %v", err)
 	}
@@ -159,6 +186,7 @@ func TestFailedBatchSyncIsNotKept(t *testing.T) {
 	if _, err := tr.propose(0, "before"); err != nil {
 		t.Fatal(err)
 	}
+	settleB(t, tr)
 	tr.setDown(2, true)
 	before := tr.nodes[1].LastSeq()
 	st, _ := os.Stat(tr.logFile(1))

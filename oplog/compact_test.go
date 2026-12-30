@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -448,6 +449,8 @@ func TestTheLockIsFreeWhileTheRewriteSyncs(t *testing.T) {
 			}
 		}
 	})
+	letGo := sync.OnceFunc(func() { close(block) })
+	t.Cleanup(letGo) // also when the test fails: Close waits for the rewrite
 	mustSync(t, tr.trio, 0)
 	full := tr.fill(0, 30, 6)
 	if _, err := tr.nodes[0].proposeCompact(tr.ctx(), 20, toyKeep(full, 20, 0)); err != nil {
@@ -474,7 +477,7 @@ func TestTheLockIsFreeWhileTheRewriteSyncs(t *testing.T) {
 	if seq, _ := tr.holds(1, "WHILE"); seq == 0 {
 		t.Fatal("B did not take the write while its rewrite synced")
 	}
-	close(block)
+	letGo()
 	tr.record(0)
 	tr.settle()
 	tr.check(1, tr.expect(20, toyKeep(full, 20, 0)))
@@ -496,6 +499,8 @@ func TestARewriteOvertakenByAResetIsThrownAway(t *testing.T) {
 			}
 		}
 	})
+	letGo := sync.OnceFunc(func() { close(block) })
+	t.Cleanup(letGo) // also when the test fails: Close waits for the rewrite
 	mustSync(t, tr.trio, 0)
 	full := tr.fill(0, 30, 7)
 	if _, err := tr.nodes[0].proposeCompact(tr.ctx(), 20, toyKeep(full, 20, 0)); err != nil {
@@ -512,7 +517,7 @@ func TestARewriteOvertakenByAResetIsThrownAway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	close(block)
+	letGo()
 	time.Sleep(100 * time.Millisecond)
 	if es := w.After(0); len(es) != 0 {
 		t.Fatalf("W after its reset holds %d entries; want none (the old log's rewrite was thrown away)", len(es))
