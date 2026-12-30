@@ -91,7 +91,7 @@ people ask, and a camera that did not answer is not asked again for two seconds.
 | `GET /api/cameras/{id}/snapshot` | A still (`image/jpeg`, never cached). |
 | `GET /api/cameras/{id}/stream` | Live motion-JPEG (`multipart/x-mixed-replace`), for `virtual` and `mjpeg` cameras. |
 
-Under [`naut run --sim-only`](/guides/machine-output/#running-a-project-you-do-not-trust) no
+Under [`naut run --sim-only`](/guides/machine-output/#running-a-project-you-do-not-trust) (new after v0.24) no
 camera is reached: the list has `"off": true` and a `reason` for each, and the pictures answer 503.
 
 ## Who may view

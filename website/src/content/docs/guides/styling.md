@@ -4,7 +4,11 @@ description: Change fonts, colours and how a symbol is drawn with one file, styl
 ---
 
 The screens `naut` builds from your mimics and plant model can look like
-yours without code. Name a style file in the manifest:
+yours without code.
+
+*New after v0.24: v0.24 and earlier releases have no `style.yaml`.*
+
+Name a style file in the manifest:
 
 ```yaml
 style: style.yaml
