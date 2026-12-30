@@ -28,9 +28,8 @@ func TestTankLevelStationLogixSharesBase(t *testing.T) {
 	}
 }
 
-// On the Logix target there is no PID block, so the task needs a loop
-// written by hand: a solution that calls PID is refused, a hand-written
-// loop passes, and each known mistake fails the requirement it breaks.
+// On the Logix target a hand-written loop and the PID block both pass, and
+// each known mistake fails the requirement it breaks.
 func TestTankLevelStationLogixDiscriminates(t *testing.T) {
 	s := &Scorer{Naut: buildNaut(t)}
 	task, err := LoadTask("tasks/tank-level-station-logix")
@@ -52,8 +51,8 @@ func TestTankLevelStationLogixDiscriminates(t *testing.T) {
 		{"acting the wrong way", map[string]func(string) string{
 			"level.st": replaceOnce(t, "err := sp - LT101;", "err := LT101 - sp;"),
 		}, "R1.1 R1.2 R3.1"},
-		// The nautilus PID block does not exist on the Logix target: a
-		// solution that calls it is refused by the check, so it is not Good.
+		// The Logix writer writes nautilus's PID (NT_PID), so a solution
+		// that calls the block is as good as a hand-written loop.
 		{"calls the PID block", map[string]func(string) string{
 			"level.st": func(s string) string {
 				a := strings.Index(s, "err := sp - LT101;")
@@ -61,23 +60,10 @@ func TestTankLevelStationLogixDiscriminates(t *testing.T) {
 				s = s[:a] + "lic(AUTO := AutoSel, PV := LT101, SP := sp, KP := LevelKp, KI := LevelKi, CV_MAN := ManOut, CV_MIN := 0.0, CV_MAX := 100.0, DIRECT := FALSE);\ncv := lic.CV;\n" + s[b:]
 				return strings.Replace(s, "    err     : REAL;\n", "    lic     : PID;\n    err     : REAL;\n", 1)
 			},
-		}, "-"},
+		}, ""},
 	}
 	for _, c := range cases {
 		sc := scoreTankLevel(t, s, task, c.edit)
-		if c.want == "-" {
-			if sc.Verdict.Good || sc.Compiles || sc.Check.Errors == 0 {
-				t.Errorf("%s: PID call was not refused (good %v, compiles %v, check %+v)", c.name, sc.Verdict.Good, sc.Compiles, sc.Check)
-			}
-			refused := false
-			for _, d := range sc.Check.Diagnostics {
-				refused = refused || (d.Severity == "error" && d.ID == "logix/fb")
-			}
-			if !refused {
-				t.Errorf("%s: no logix/fb error in %+v", c.name, sc.Check.Diagnostics)
-			}
-			continue
-		}
 		if got := failedReqs(sc); got != c.want {
 			t.Errorf("%s: failing requirements %q, want %q (hidden %+v, reasons %v)", c.name, got, c.want, sc.Hidden, sc.Verdict.Reasons)
 		}

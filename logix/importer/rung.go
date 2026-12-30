@@ -10,8 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/joyautomation/nautilus/logix/writer"
-
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/lang/ld"
 	"github.com/joyautomation/nautilus/logix/pragma"
@@ -1960,9 +1958,7 @@ func (rt *routine) inPlaceOK(bodies [][]string) bool {
 // ENO (aoiEnableOut).
 func (im *importer) aoiENO(name string) bool {
 	a := im.aois[strings.ToLower(name)]
-	// The PID twin is nautilus's PID, which has no ENO: a rung's power
-	// leaves it on SAT_HI.
-	return a != nil && !writer.IsPIDTwin(a) && aoiEnableOut(a)
+	return a != nil && aoiEnableOut(a)
 }
 
 // blockCallRe finds a block call's instance, inst:TYPE(.

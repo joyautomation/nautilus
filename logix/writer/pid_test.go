@@ -199,19 +199,6 @@ func TestPIDRefusals(t *testing.T) {
 	}
 }
 
-// TestPIDLadderCall: a ladder call writes the same instruction, the rung's
-// power on AUTO.
-func TestPIDLadderCall(t *testing.T) {
-	src := "PROGRAM p\nVAR_EXTERNAL Run : BOOL; Level : REAL; Full : BOOL; END_VAR\nVAR c : PID; END_VAR\nLD\n  RUNG r Run c:PID(PV := Level, SP := 50.0, KP := 2.0) ( Full )\nEND_LD\nEND_PROGRAM\n"
-	doc, diags, err := Write(src, Options{})
-	if err != nil || len(diags) > 0 {
-		t.Fatal(err, diags)
-	}
-	if out := string(doc); !strings.Contains(out, "NT_PID(c,") || !strings.Contains(out, `Name="NT_PID"`) {
-		t.Errorf("no NT_PID call and definition:\n%s", out)
-	}
-}
-
 type restartHost struct {
 	*scanHost
 	first bool

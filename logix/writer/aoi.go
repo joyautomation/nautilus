@@ -924,11 +924,7 @@ func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool)
 			return "", "", false, false
 		}
 	}
-	instr := e.Type
-	if isPIDType(instr) {
-		instr = a.Name // PID is a Logix mnemonic (pid.go)
-	}
-	text = instr + "(" + strings.Join(operands, ",") + ")"
+	text = e.Type + "(" + strings.Join(operands, ",") + ")"
 	switch {
 	case a.enableOut:
 		// Power leaves on EnableOut, which is the call's own: the rung

@@ -374,6 +374,17 @@ func TestSTBlockCallInputs(t *testing.T) {
 	wrap := func(call string) string {
 		return "PROGRAM P\nVAR\n  a : DINT; d : DINT; r : REAL; k : DINT; pr : Pair; arr : ARRAY [0..3] OF REAL; p : PassR;\nEND_VAR\n" + call + "\nEND_PROGRAM\n"
 	}
+	// A BOOL and a DINT parameter take theirs as an assignment does too.
+	bl := "FUNCTION_BLOCK B\nVAR_INPUT on : BOOL; n : DINT; END_VAR\nVAR_OUTPUT y : REAL; END_VAR\ny := 0.0;\nEND_FUNCTION_BLOCK\n"
+	doc, diags, err := WriteST("PROGRAM P\nVAR a : DINT; q : B; END_VAR\nq(on := a > 1, n := a + 1);\nEND_PROGRAM\n", Options{Controller: "C", Libs: []string{bl}})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("%v %s", err, joinDiags(diags))
+	}
+	for _, want := range []string{"q.on := (a > 1);", "q.n := (a + 1);", "B(q, q.on, q.n);"} {
+		if !strings.Contains(string(doc), want) {
+			t.Errorf("no %q in:\n%s", want, doc)
+		}
+	}
 	// The value is stored by the assignment's rules, its refusals too.
 	if diags, err := CheckST(wrap("p(x := a / d, y => r);"), lib); err != nil || len(diags) != 1 || diags[0].Rule != ruleConversion {
 		t.Errorf("an integer quotient into a REAL input: %v %s", err, joinDiags(diags))

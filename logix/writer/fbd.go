@@ -430,7 +430,11 @@ func (w *fbdWriter) declare() {
 			continue
 		}
 		if t, known := w.fbTypes[typ]; known && !t.User {
-			w.diagRule(ruleType, v.Line, "%s: Logix FBD has no %s block; the instances it runs are %s", v.Name, typ, strings.Join(writableFBs(), ", "))
+			if isPIDType(typ) {
+				w.diagRule(ruleType, v.Line, "%s: the Logix writer does not write a PID in an FBD program yet; call it from an ST program", v.Name)
+			} else {
+				w.diagRule(ruleType, v.Line, "%s: Logix FBD has no %s block; the instances it runs are %s", v.Name, typ, strings.Join(writableFBs(), ", "))
+			}
 			continue
 		}
 		init := strings.TrimSpace(v.Init)
