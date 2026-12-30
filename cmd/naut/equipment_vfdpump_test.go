@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -28,11 +29,14 @@ func TestEquipmentAddVFDPump(t *testing.T) {
 			t.Errorf("test (%s): exit %d\n%s", want, tc, test)
 		}
 	}
-	before := restartEquipment(t, dir, "", 5*time.Second, map[string]any{"P102.Auto": true, "P102.AutoRun": true})
+	// with a store, so a command that was retained would come back
+	writeProjectFile(t, dir, "nautilus.yaml", readProjectFile(t, dir, "nautilus.yaml")+"retain: {}\n")
+	file := filepath.Join(t.TempDir(), "retain.json")
+	before := restartEquipment(t, dir, file, 5*time.Second, map[string]any{"P102.Auto": true, "P102.AutoRun": true})
 	if global(t, before, "P102.RunCmd") != "true" {
 		t.Fatal("not running before the restart")
 	}
-	after := restartEquipment(t, dir, "", time.Second, nil)
+	after := restartEquipment(t, dir, file, time.Second, nil)
 	if got := global(t, after, "P102.RunCmd"); got != "false" {
 		t.Errorf("after the restart P102.RunCmd is %s", got)
 	}

@@ -15,7 +15,7 @@ tests:
 
   - name: [[.ID]] trips on low flow while running, and only then
     steps:
-      - given: { [[.ID]].StartTime: T#5s, [[.ID]].SpeedSpPct: 50.0, [[.ID]].MinFlow: 80.0, [[.ID]].LowFlowTime: T#5s, [[.ID]].MaxPressure: 0.0 }
+      - given: { [[.ID]].StartTime: T#5s, [[.ID]].MinSpeedPct: 30.0, [[.ID]].SpeedSpPct: 50.0, [[.ID]].MinFlow: 80.0, [[.ID]].LowFlowTime: T#5s, [[.ID]].MaxPressure: 0.0 }
         advance: 10s
         expect: { [[.ID]].LowFlowTrip: false }
       - given: { [[.ID]].Start: true }
@@ -29,9 +29,19 @@ tests:
         advance: 1s
         expect: { [[.ID]].LowFlowTrip: false, [[.ID]].Fault: false, [[.ID]].RunCmd: false }
 
+  - name: [[.ID]] ramping down does not trip on low flow
+    suspend: [ [[.ID]]_sim ]
+    steps:
+      - given: { [[.ID]].StartTime: T#5s, [[.ID]].MinFlow: 80.0, [[.ID]].LowFlowTime: T#5s, [[.ID]].MaxPressure: 0.0, [[.ID]].Running: true, [[.ID]].Flow: 90.0, [[.ID]].Start: true }
+        advance: 1s
+        expect: { [[.ID]].RunCmd: true }
+      - given: { [[.ID]].Start: false, [[.ID]].Stop: true, [[.ID]].Flow: 10.0 }
+        advance: 12s
+        expect: { [[.ID]].LowFlowTrip: false, [[.ID]].RunCmd: false }
+
   - name: [[.ID]] trips on high pressure
     steps:
-      - given: { [[.ID]].StartTime: T#5s, [[.ID]].SpeedSpPct: 50.0, [[.ID]].MinFlow: 0.0, [[.ID]].MaxPressure: 1.0, [[.ID]].Start: true }
+      - given: { [[.ID]].StartTime: T#5s, [[.ID]].MinSpeedPct: 30.0, [[.ID]].SpeedSpPct: 50.0, [[.ID]].MinFlow: 0.0, [[.ID]].MaxPressure: 1.0, [[.ID]].Start: true }
         advance: 5s
         expect: { [[.ID]].HighPressTrip: true, [[.ID]].RunCmd: false, [[.ID]].Fault: true }
         alarms: { active: ["[[.ID]].Fault"] }

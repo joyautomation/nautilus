@@ -210,10 +210,27 @@ fail to run it has a speed setpoint and feedback, a minimum speed
 
 Low-flow and high-pressure trips are off until MinFlow / MaxPressure are set, so
 this pump has no dry-run protection yet. Set them with `init:` on the tag.
-`Flow` and `Pressure` come from your instruments, in your units. To control one
-of them, add a Loop and write its output to the pump's speed setpoint:
-`P101.SpeedSpPct := FIC101.OutPct;`. This is general engineering practice, not
-taken from a datasheet: check it against your pump's.
+`Flow` and `Pressure` come from your instruments, in your units. This is general
+engineering practice, not taken from a datasheet: check it against your pump's.
+
+To control the flow (or the pressure) with the pump, `naut equipment add Loop`,
+then give it the measurement and give the pump its output, in a program of your
+own:
+
+```iecst
+PROGRAM P101_Flow
+  FIC101.Raw := P101.Flow;
+  IF P101.Auto THEN            (* in hand the operator sets the speed *)
+    P101.SpeedSpPct := FIC101.OutPct;
+  END_IF;
+END_PROGRAM
+```
+
+On the loop's tag, set `RawLo` and `PvLo` to the bottom of the flow's range and
+`RawHi` and `PvHi` to the top, with `init:`. Add the program to `tasks:` and take
+the `FIC101_sim` task out, or the loop goes on controlling its own simulated
+process. Then tune the loop, and change or remove `p101_test.yaml`: it expects
+the pump to stand alone, and the loop's alarms now show beside the pump's.
 
 The pumps and both motors added this way run on one shared block,
 `lib/EquipmentStartStop.st`. It is the project's copy: a change there changes

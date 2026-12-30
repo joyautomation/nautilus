@@ -59,13 +59,14 @@ IF cleared.Q THEN
 END_IF;
 
 (* both watch only a pump that is running: a stopped one has no flow, and the
-   line may hold its pressure *)
+   line may hold its pressure. The low-flow watch also ends with the run
+   command, so a long ramp down does not trip it *)
 IF p.LowFlowTime > T#0s THEN
     wait := p.LowFlowTime;
 ELSE
     wait := T#10s;
 END_IF;
-noFlow(IN := p.Running AND p.MinFlow > 0.0 AND p.Flow < p.MinFlow, PT := wait);
+noFlow(IN := p.RunCmd AND p.Running AND p.MinFlow > 0.0 AND p.Flow < p.MinFlow, PT := wait);
 IF noFlow.Q THEN
     p.LowFlowTrip := TRUE;
 END_IF;
