@@ -346,7 +346,16 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 			lastAudit()
 		}
 	}
+	// lastSave waits for the live grants file, which a pair's log writes
+	// apart from its applies (set below, once there is a server), with or
+	// without a journal.
+	var lastSave func()
 	if pair != nil {
+		defer func() {
+			if lastSave != nil && !mutNaut("pair_live_grants_unflushed") {
+				lastSave()
+			}
+		}()
 		if !mutNaut("pair_journal_closed_first") {
 			defer closeAudit()
 		}
@@ -815,6 +824,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	sopts.Push = pushOptions(proj, alarmStateDir, proj.Runtime.Coordinator != nil, os.Stderr)
 	srv := server.New(rt, sopts)
 	srvRef.Store(srv)
+	lastSave = srv.FlushLiveGrants
 	if j != nil {
 		// What the seam still owes (open refusal windows, entries kept
 		// through a failure) is written before the journal closes, and

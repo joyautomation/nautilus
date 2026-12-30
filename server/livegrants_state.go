@@ -44,6 +44,9 @@ type liveState struct {
 	// the writes one at a time.
 	pending *users.LiveGrants
 	saveMu  sync.Mutex
+	// owed is the saves not yet written, for a stop to wait for
+	// (FlushLiveGrants).
+	owed owedEntries
 	// trouble is settle's verdict, read by the alarm without the lock.
 	trouble atomic.Bool
 }

@@ -49,7 +49,8 @@ func (s *Server) shelveThroughLog(http.ResponseWriter, *http.Request, string, ti
 func (s *Server) oosStartViaLog(http.ResponseWriter, *http.Request, oosRequest, time.Time, string) {}
 func (s *Server) inServiceViaLog(http.ResponseWriter, *http.Request, inServiceRequest, string)     {}
 
-// owedEntries is empty here: no log, so no live change to journal late.
+// owedEntries is empty here: no log, so nothing is journalled apart from it.
 type owedEntries struct{}
 
-func (s *Server) waitGrantsJournal() {}
+func (s *Server) recordLater(audit.Entry) {}
+func (s *Server) waitOwedJournal()        {}

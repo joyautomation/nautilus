@@ -61,6 +61,10 @@ import "os"
 //   - grants_emptied_not_cleared: a log emptied in process (Rebind, OnEmptied) neither forgets its history nor marks the live entries alone (#1568);
 //   - grants_tell_refused: a live change that applied nowhere resolves an "outcome unknown" as committed (#1568);
 //   - grants_flush_unwaited: a stop closes the journal without waiting for the entries of a live change just applied (#1568);
+//   - resolution_flush_unwaited: a stop closes the journal without waiting for the resolution of an "outcome unknown" (#1568);
+//   - lapse_flush_unwaited: a stop closes the journal without waiting for the entries of a lapse just applied (#1568);
+//   - grants_save_unwaited: a stop does not wait for the live grants file (#1568);
+//   - grants_emptied_mark_unwaited: a stop does not wait for the marks of a log emptied in process (#1568);
 //   - link_sign_in_ignored: ack-from-notification: sign-in lets the link alone acknowledge (#715);
 //   - link_needs_write_rule: an ack link without an auth: block needs NAUTILUS_TOKEN too (#715);
 //   - link_not_forwarded: a standby answers an ack link itself instead of forwarding it to the leader (#715);

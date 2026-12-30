@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -193,6 +194,15 @@ func TestAPairsStopJournalsAChangeAppliedAsItCloses(t *testing.T) {
 	closing := 0
 	testPairClosing = func(m *pairMember) {
 		closing++
+		// The file's save waits on the users lock, as behind a naut users
+		// command: the stop waits for it.
+		held := make(chan struct{})
+		go users.UpdatePins(users.PinsPath(filepath.Join(r.state, users.FileName)), "", func(*users.Pins) error {
+			close(held)
+			time.Sleep(300 * time.Millisecond)
+			return errors.New("nothing to change")
+		})
+		<-held
 		done, err := m.grants.Apply(oplog.Entry{Seq: 1, Term: 1, Kind: oplog.KindGrants, By: "token",
 			Origin: "http://" + b, Value: []byte(`{"v":1,"name":"jsmith","by":"token"}`)})
 		if !done || err != nil {
@@ -205,11 +215,12 @@ func TestAPairsStopJournalsAChangeAppliedAsItCloses(t *testing.T) {
 	if closing != 1 {
 		t.Fatalf("the pair closed %d times", closing)
 	}
-	// its file is written apart from the apply: before the directory goes
-	pairWait(t, "the live grants file", 5*time.Second, func() bool {
-		_, err := os.Stat(users.LiveGrantsPath(filepath.Join(r.state, users.FileName)))
-		return err == nil
-	})
+	// its file, written apart from the apply, is there as naut run returns
+	if f, err := users.LoadLiveGrants(users.LiveGrantsPath(filepath.Join(r.state, users.FileName))); err != nil {
+		t.Error(err)
+	} else if _, ok := f.Users["jsmith"]; !ok {
+		t.Error("the stop left the live grants file without the change")
+	}
 	if !slices.Contains(got, "auth.grants-applied user:jsmith") {
 		t.Errorf("the journal holds %q, not the change applied as the pair closed", got)
 	}

@@ -53,7 +53,7 @@ func revokeOnStandby(t *testing.T, hook func()) (*Server, *closingJournal) {
 	t.Helper()
 	j, gl := &closingJournal{}, NewGrantsLog()
 	srv := liveServer(t, t.TempDir(), liveSettings(), map[string]string{}, Options{GrantsLog: gl, Audit: j})
-	srv.grantsJournalHook = hook
+	srv.journalLateHook = hook
 	signIn(t, srv, "jsmith")
 	if done, err := gl.Apply(grantsEntry(t, 1, "http://192.0.2.1:9400", liveChange{V: liveChangeVersion, Name: "jsmith", By: "token"})); !done || err != nil {
 		t.Fatalf("the revoke did not apply: %v, %v", done, err)
@@ -91,12 +91,12 @@ func TestAStopDoesNotHangOnALiveChangesEntries(t *testing.T) {
 	go func() { srv.FlushAudit(); close(flushed) }()
 	select {
 	case <-flushed:
-	case <-time.After(10 * grantsFlushWait):
+	case <-time.After(10 * owedFlushWait):
 		t.Error("the stop hangs on an entry that is never written")
 	}
 	close(release)
 	<-flushed
-	if left := srv.grantsOwed.wait(10 * time.Second); len(left) != 0 {
+	if left := srv.journalOwed.wait(10 * time.Second); len(left) != 0 {
 		t.Errorf("still owed once written: %v", left)
 	}
 	if out := logs.String(); !strings.Contains(out, "seq 1 user:jsmith") || !strings.Contains(out, "level=ERROR") {

@@ -271,7 +271,8 @@ func (l *AlarmLog) spend(e oplog.Entry) bool {
 const maxLapsedAlarms = 1024
 
 // observe hands the log the server's hooks: seen for each committed entry
-// this replica proposed, journal for an operator's lapsed ack or shelve.
+// this replica proposed, journal for an operator's lapsed ack or shelve. journal is called on the
+// log's apply path: it must not block.
 func (l *AlarmLog) observe(seen func(oplog.Entry), journal func([]audit.Entry)) {
 	l.seen.Store(&seen)
 	l.journal.Store(&journal)
@@ -624,7 +625,7 @@ func (l *AlarmLog) journalLapse(e oplog.Entry) {
 				Target: id, Result: audit.ResultOK, Detail: d})
 		}
 	}
-	go (*f)(out)
+	(*f)(out)
 }
 
 // engineEvent hears the leader's engine, under its lock, on the scan: it
