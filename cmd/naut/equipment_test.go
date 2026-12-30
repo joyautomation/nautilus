@@ -58,10 +58,11 @@ func TestEquipmentAddEachTemplate(t *testing.T) {
 	for _, c := range []struct{ typ, id, tested string }{
 		{"Pump", "P101", "P101 starts, trips and alarms"},
 		{"Valve", "XV101", "XV101 fails to open, closes and alarms"},
+		{"Motor", "M101", "M101 starts, follows its speed, trips and alarms"},
 	} {
 		t.Run(c.typ, func(t *testing.T) { addCheckAndBreakAlarm(t, c.typ, c.id, c.tested) })
 	}
-	if len(eqtemplate.Names()) != 2 {
+	if len(eqtemplate.Names()) != 3 {
 		t.Errorf("a template has no case here: %v", eqtemplate.Names())
 	}
 }
@@ -405,5 +406,77 @@ func TestEquipmentValveTravelTime(t *testing.T) {
 	// the generated test sets its own travel time over the tag's
 	if out, code := capture(t, func() int { return runTest([]string{dir}) }); code != 0 {
 		t.Errorf("fast valve: exit %d\n%s", code, out)
+	}
+}
+
+// A motor added to a new project passes check and its own test, which starts
+// it, follows its speed, trips it and sees the alarm. Its start time is the
+// project's to set, on its tag, five seconds by default.
+func TestEquipmentAddMotor(t *testing.T) {
+	dir := newMinimal(t)
+	if out, code := capture(t, func() int { return runEquipment([]string{"add", "Motor", dir}) }); code != 0 {
+		t.Fatalf("add: exit %d\n%s", code, out)
+	}
+	check, cc, test, tc := checkAndTest(t, dir)
+	if cc != 0 || strings.Contains(check, "warning:") {
+		t.Errorf("check: exit %d\n%s", cc, check)
+	}
+	if tc != 0 || !strings.Contains(test, "M101 starts, follows its speed, trips and alarms") {
+		t.Errorf("test: exit %d\n%s", tc, test)
+	}
+
+	stuck := func(before string) {
+		writeProjectFile(t, dir, "start_test.yaml", `tests:
+  - name: a motor that never runs
+    suspend: [ M101_sim ]
+    steps:
+      - given: { M101.Auto: true, M101.AutoRun: true }
+        advance: `+before+`
+        expect: { M101.FailToRun: false }
+      - advance: 2s
+        expect: { M101.FailToRun: true }
+`)
+		if out, code := capture(t, func() int { return runTest([]string{dir}) }); code != 0 {
+			t.Errorf("after %s: exit %d\n%s", before, code, out)
+		}
+	}
+	stuck("4s")
+	manifest := readProjectFile(t, dir, "nautilus.yaml")
+	setStart := func(sec string) {
+		s := strings.Replace(manifest, "type: Motor }", "type: Motor, init: { StartSec: "+sec+" } }", 1)
+		if s == manifest {
+			t.Fatalf("no motor tag to set\n%s", manifest)
+		}
+		writeProjectFile(t, dir, "nautilus.yaml", s)
+	}
+	setStart("40")
+	stuck("39s")
+
+	// the drive is never asked for more than full speed or less than none
+	writeProjectFile(t, dir, "start_test.yaml", `tests:
+  - name: the speed reference is clamped
+    steps:
+      - given: { M101.Start: true, M101.SpeedSpPct: 150.0 }
+        advance: 1s
+        expect: { M101.SpeedCmdPct: 100.0 }
+      - given: { M101.SpeedSpPct: -10.0 }
+        advance: 1s
+        expect: { M101.SpeedCmdPct: 0.0 }
+`)
+	if out, code := capture(t, func() int { return runTest([]string{dir}) }); code != 0 {
+		t.Errorf("speed clamp: exit %d\n%s", code, out)
+	}
+
+	// the bench simulator keeps up with a short start time
+	setStart("1")
+	writeProjectFile(t, dir, "start_test.yaml", `tests:
+  - name: a quick motor on the bench
+    steps:
+      - given: { M101.Start: true }
+        advance: 3s
+        expect: { M101.Running: true, M101.SpeedPct: 100.0, M101.Fault: false }
+`)
+	if out, code := capture(t, func() int { return runTest([]string{dir}) }); code != 0 {
+		t.Errorf("quick motor: exit %d\n%s", code, out)
 	}
 }

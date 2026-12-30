@@ -54,7 +54,7 @@ func runEquipment(args []string) int {
 
 func runEquipmentAdd(args []string, w io.Writer) int {
 	fl := flag.NewFlagSet("equipment add", flag.ContinueOnError)
-	id := fl.String("id", "", "the equipment's id (default: the first free one, P101 or XV101)")
+	id := fl.String("id", "", "the equipment's id (default: the first free one, P101, M101 or XV101)")
 	var pos []string
 	for rest := args; ; {
 		if err := fl.Parse(rest); err != nil {
