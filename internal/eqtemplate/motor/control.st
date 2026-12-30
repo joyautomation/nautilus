@@ -10,9 +10,9 @@ TYPE
     Reset       : BOOL; (* clears a fail-to-run *)
     SpeedSpPct  : REAL := 100.0; (* speed asked for, 0 to 100: the operator's,
                   or your logic's in auto *)
-    StartSec    : DINT := 5; (* seconds it may take to report running: a soft
-                  start or a long ramp takes more. Set it for one motor with
-                  init: on its tag; 0 means 5 *)
+    StartTime   : TIME := T#5s; (* how long it may take to report running:
+                  a soft start or a long ramp takes more. Set it for one motor
+                  with init: on its tag, with a unit (T#30s); T#0s means T#5s *)
     RunCmd      : BOOL; (* to the drive *)
     SpeedCmdPct : REAL; (* speed reference to the drive; 0 while stopped *)
     Running     : BOOL; (* run feedback from the drive *)
@@ -20,7 +20,7 @@ TYPE
                   SpeedCmdPct here *)
     Amps        : REAL; (* motor current from the drive *)
     Tripped     : BOOL; (* drive fault or overload from the field *)
-    FailToRun   : BOOL; (* told to run and did not, within StartSec *)
+    FailToRun   : BOOL; (* told to run and did not, within StartTime *)
     Fault       : BOOL; (* tripped, or failed to run *)
   END_STRUCT;
 END_TYPE
@@ -37,7 +37,7 @@ VAR
     start   : R_TRIG; (* a held button acts once *)
     reset   : R_TRIG;
     noRun   : TON;
-    startIn : TIME; (* StartSec as a TIME *)
+    startIn : TIME; (* StartTime, or T#5s where it is not set *)
 END_VAR
 
 start(CLK := m.Start);
@@ -53,8 +53,8 @@ END_IF;
 IF reset.Q AND NOT m.Tripped THEN
     m.FailToRun := FALSE;
 END_IF;
-IF m.StartSec > 0 THEN
-    startIn := DINT_TO_TIME(m.StartSec * 1000);
+IF m.StartTime > T#0s THEN
+    startIn := m.StartTime;
 ELSE
     startIn := T#5s;
 END_IF;
