@@ -443,7 +443,7 @@ func TestEquipmentAddMotor(t *testing.T) {
 	stuck("4s")
 	manifest := readProjectFile(t, dir, "nautilus.yaml")
 	setStart := func(sec string) {
-		s := strings.Replace(manifest, "type: Motor }", "type: Motor, init: { StartSec: "+sec+" } }", 1)
+		s := strings.Replace(manifest, "type: Motor }", "type: Motor, init: { StartTime: T#"+sec+"s } }", 1)
 		if s == manifest {
 			t.Fatalf("no motor tag to set\n%s", manifest)
 		}
