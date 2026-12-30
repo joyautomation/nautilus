@@ -1708,6 +1708,10 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 			warns++
 			dw(loc.file, "mimics/unpiped", m)
 		}
+		for _, m := range r.PortsOutside {
+			warns++
+			dw(loc.file, "mimics/port-outside", m)
+		}
 	}
 
 	// The plant model (plant:): its own rules, its tags and devices, the

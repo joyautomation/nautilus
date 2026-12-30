@@ -112,6 +112,21 @@
 		let n = 0;
 		const found = [];
 		let worst = 0;
+		let atPort = false;
+		// a pipe that goes far is named by the port it was anchored at
+		const farPorts = (wall) => {
+			const g = wall.closest('[data-pipe]');
+			const at = wall.getScreenCTM();
+			const out = [];
+			if (!g || !at) return out;
+			for (const [end, s] of [[g.dataset.from, 0], [g.dataset.to, wall.getTotalLength()]]) {
+				if (!end) continue;
+				const q = wall.getPointAtLength(s);
+				const x = at.a * q.x + at.c * q.y + at.e, y = at.b * q.x + at.d * q.y + at.f;
+				if (Math.max(box.left - x, box.top - y, x - box.right, y - box.bottom) > m) out.push(`pipe ${g.dataset.pipe}'s end at ${end}`);
+			}
+			return out;
+		};
 		for (const el of svg.querySelectorAll('path,rect,line,polyline,polygon,circle,ellipse,image')) {
 			if (el.closest('svg') !== svg) continue;
 			if (++n > 4000) break;
@@ -122,13 +137,18 @@
 			if (!r.width && !r.height) continue;
 			const past = Math.max(box.left - r.left, box.top - r.top, r.right - box.right, r.bottom - box.bottom);
 			if (past > m) {
-				found.push(describe(el, svg));
+				// a pipe's bore and flow repeat its wall, which names it
+				if (el.matches('svg.pipes g:not(.sense) path:not(.wall)')) continue;
+				const ends = el.matches('path.wall') ? farPorts(el) : [];
+				if (ends.length) atPort = true;
+				found.push(...(ends.length ? ends : [describe(el, svg)]));
 				worst = Math.max(worst, past);
 			}
 		}
 		if (found.length) {
 			const names = [...new Set(found)];
 			out.outside.push({
+				port: atPort,
 				count: found.length,
 				names: names.slice(0, 3),
 				more: Math.max(0, names.length - 3),

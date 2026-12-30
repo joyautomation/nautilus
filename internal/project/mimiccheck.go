@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"sort"
 	"strings"
 
@@ -21,7 +22,21 @@ type MimicReport struct {
 	Tags []string
 	// Unpiped are the MimicUnpipedRule warnings.
 	Unpiped []string
+	// PortsOutside are the MimicPortRule warnings.
+	PortsOutside []string
 }
+
+// MimicPortRule warns of a port a pipe ends on that is a little outside
+// its box. check.disable takes it. Past portFar it is an error.
+const MimicPortRule = "mimics/port-outside"
+
+const (
+	// portFar is how far past an edge, as a fraction of the box, a port is
+	// taken for a wrong unit and not a nozzle that stands proud.
+	portFar = 0.5
+	// portRounding is how far past an edge is only arithmetic.
+	portRounding = 0.001
+)
 
 // The kit's equipment and the ports each has (hmi mimic.ts BUILTIN_PORTS):
 // a pipe may end on these without a .component.json.
@@ -80,6 +95,10 @@ type mimicFile struct {
 		Bind      map[string]string `json:"bind"`
 		Props     map[string]any    `json:"props"`
 		Panel     json.RawMessage   `json:"panel"`
+		Width     float64           `json:"width"`
+		Height    float64           `json:"height"`
+		// Ports, when the equipment has its own, replace the component's.
+		Ports []ScreenPort `json:"ports"`
 	} `json:"equipment"`
 	Pipes []struct {
 		ID      string            `json:"id"`
@@ -404,6 +423,65 @@ func (p *Project) CheckMimics(fsys fs.FS, rt *runtime.Runtime, strict bool, noRu
 				}
 			}
 		}
+		portSaid := map[string]bool{} // a port outside its box, said once
+		var portsOutside []string
+		// outside judges the port a pipe ends on: a port is a fraction of
+		// its box, and one written in pixels sends the pipe off the screen.
+		outside := func(pipe, equip, port string) {
+			for _, eq := range m.Equipment {
+				if eq.ID != equip {
+					continue
+				}
+				list, from := eq.Ports, "the equipment's ports"
+				if list == nil {
+					if IsBuiltinSymbol(eq.Component) {
+						return
+					}
+					list, from = own[eq.Component].Ports, eq.Component+".component.json"
+				}
+				for _, p := range list {
+					if p.Name != port {
+						continue
+					}
+					var bad, would []string
+					far := false
+					for _, a := range []struct {
+						axis string
+						v    any
+						size float64
+						of   string
+					}{{"x", p.X, eq.Width, "width"}, {"y", p.Y, eq.Height, "height"}} {
+						v, ok := a.v.(float64)
+						if !ok || (v >= -portRounding && v <= 1+portRounding) {
+							continue
+						}
+						bad = append(bad, fmt.Sprintf("%s %g", a.axis, v))
+						if v < -portFar || v > 1+portFar {
+							far = true
+							if a.size > 0 && p.Part == "" && v >= 0 && v <= a.size {
+								would = append(would, fmt.Sprintf("%s %g", a.axis, math.Round(v/a.size*1000)/1000))
+							} else {
+								would = append(would, fmt.Sprintf("%s is its distance in from the %s divided by the %s", a.axis, map[string]string{"x": "left", "y": "top"}[a.axis], a.of))
+							}
+						}
+					}
+					key := fmt.Sprintf("%s\x00%s\x00%s\x00%v", eq.Component, port, from, bad)
+					if len(bad) == 0 || portSaid[key] {
+						return
+					}
+					portSaid[key] = true
+					what := fmt.Sprintf("pipe %s ends on %s's port %q, which %s puts at %s; x and y are fractions of the box, 0 to 1 (the middle of the right edge is x 1, y 0.5)", pipe, equip, port, from, strings.Join(bad, ", "))
+					what = fmt.Sprintf("%s (a %s): %s", eq.ID, eq.Component, what)
+					if far {
+						say("%s. If those are pixels: %s", what, strings.Join(would, ", "))
+					} else {
+						portsOutside = append(portsOutside, fmt.Sprintf("%s: %s, so the pipe ends just off the drawing (check: disable: [%s] switches this off)", f, what, MimicPortRule))
+					}
+					return
+				}
+				return
+			}
+		}
 		pipeIDs := map[string]bool{}
 		for _, pp := range m.Pipes {
 			pipeIDs[pp.ID] = true
@@ -450,6 +528,7 @@ func (p *Project) CheckMimics(fsys fs.FS, rt *runtime.Runtime, strict bool, noRu
 					}
 					say("%s ends on %s's port %q; a %s has %s%s", where, end.Equip, end.Port, comp, have, hint)
 				}
+				outside(pp.ID, end.Equip, end.Port)
 			}
 			for _, prop := range sortedKeys(pp.Bind) {
 				tag(where+"'s "+prop, pp.Bind[prop])
@@ -567,7 +646,7 @@ func (p *Project) CheckMimics(fsys fs.FS, rt *runtime.Runtime, strict bool, noRu
 				}
 			}
 		}
-		reports = append(reports, MimicReport{File: f, Equipment: len(m.Equipment), Pipes: len(m.Pipes), Tags: used, Unpiped: unpipedWarnings(f, raw, own)})
+		reports = append(reports, MimicReport{File: f, Equipment: len(m.Equipment), Pipes: len(m.Pipes), Tags: used, Unpiped: unpipedWarnings(f, raw, own), PortsOutside: portsOutside})
 	}
 	return reports, errs, warns
 }
