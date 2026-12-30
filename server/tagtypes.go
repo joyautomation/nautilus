@@ -39,8 +39,10 @@ type memberMeta struct {
 // from a STRING — nor offer the members when an operator sets one.
 //
 // Members (a struct's fields, a function block's pins and internals) and
-// Elem (an array's element) are present only where an enumeration sits
-// somewhere beneath, so a 173-member AOI with no enum costs one name, and
+// Elem (an array's element) are present only where an enumeration or a
+// TIME sits somewhere beneath (a TIME streams as milliseconds, and without
+// its type a client shows the number), so a 173-member AOI with neither
+// costs one name, and
 // the stream itself carries no type information at all.
 type typeInfo struct {
 	Type    string               `json:"type,omitempty"`
@@ -72,7 +74,7 @@ func describeType(t *ir.Type) typeInfo {
 		return ti
 	}
 	member := func(name string, mt *ir.Type) {
-		if !holdsEnum(mt, 0) {
+		if !needsType(mt, 0) {
 			return
 		}
 		if ti.Members == nil {
@@ -97,7 +99,7 @@ func describeType(t *ir.Type) typeInfo {
 			}
 		}
 	case ir.TypeArray:
-		if holdsEnum(t.Elem, 0) {
+		if needsType(t.Elem, 0) {
 			d := describeType(t.Elem)
 			ti.Elem = &d
 		}
@@ -105,21 +107,21 @@ func describeType(t *ir.Type) typeInfo {
 	return ti
 }
 
-// holdsEnum reports whether an enumeration sits in t or anywhere beneath
-// it. depth bounds the walk; a declared type cannot nest itself, but a
+// needsType reports whether an enumeration or a TIME sits in t or anywhere
+// beneath it: the values a client cannot show without the type. depth bounds the walk; a declared type cannot nest itself, but a
 // malformed one must not hang /api/meta.
-func holdsEnum(t *ir.Type, depth int) bool {
+func needsType(t *ir.Type, depth int) bool {
 	if t == nil || depth > 32 {
 		return false
 	}
-	if t.Enum != nil {
+	if t.Enum != nil || t.Kind == ir.TypeTime {
 		return true
 	}
 	switch t.Kind {
 	case ir.TypeStruct:
 		if t.Struct != nil {
 			for _, f := range t.Struct.Fields {
-				if holdsEnum(f.Type, depth+1) {
+				if needsType(f.Type, depth+1) {
 					return true
 				}
 			}
@@ -128,14 +130,14 @@ func holdsEnum(t *ir.Type, depth int) bool {
 		if t.FB != nil {
 			for _, group := range [][]ir.FBSlot{t.FB.Inputs, t.FB.Outputs, t.FB.InOuts, t.FB.Internals} {
 				for _, s := range group {
-					if holdsEnum(s.Type, depth+1) {
+					if needsType(s.Type, depth+1) {
 						return true
 					}
 				}
 			}
 		}
 	case ir.TypeArray:
-		return holdsEnum(t.Elem, depth+1)
+		return needsType(t.Elem, depth+1)
 	}
 	return false
 }
