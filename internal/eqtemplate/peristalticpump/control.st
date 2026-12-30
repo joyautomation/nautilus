@@ -58,7 +58,8 @@ VAR
     run     : EquipmentStartStop;
     cleared : R_TRIG;
     changed : R_TRIG;
-    second  : TON;
+    running : TON;  (* how long this run has gone on *)
+    counted : TIME; (* of which this much is in the count *)
     part    : REAL; (* the part of a turn not yet counted *)
 END_VAR
 
@@ -93,13 +94,21 @@ ELSE
     p.FlowLph := 0.0;
 END_IF;
 
-(* turns, a second at a time; the timer starts again in the same scan, so no
-   scan is lost between seconds *)
-second(IN := p.Running, PT := T#1s);
-IF second.Q THEN
-    part := part + p.SpeedPct / 100.0 * p.MaxRpm / 60.0;
-    second(IN := FALSE);
-    second(IN := p.Running);
+(* turns, from the time the pump has really run since the last scan, so a long
+   or uneven scan and short runs all count; only the scan it stops in is lost.
+   The timer starts again each hour, well before it would stop at PT *)
+running(IN := p.Running, PT := T#1h);
+IF p.Running THEN
+    part := part + p.SpeedPct / 100.0 * p.MaxRpm / 60000.0
+        * DINT_TO_REAL(TIME_TO_DINT(running.ET - counted));
+    counted := running.ET;
+ELSE
+    counted := T#0s;
+END_IF;
+IF running.Q THEN
+    running(IN := FALSE, PT := T#1h);
+    running(IN := p.Running, PT := T#1h);
+    counted := T#0s;
 END_IF;
 Revs := RevsWas;
 WHILE part >= 1.0 DO

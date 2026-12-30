@@ -77,3 +77,19 @@ func TestUnpipedConveyorAnchor(t *testing.T) {
 		}
 	}
 }
+
+// A peristaltic pump is a pump to the unpiped check: warned of when no pipe
+// meets it, and its discharge is on top, where a pipe leaves it.
+func TestUnpipedPeristalticPump(t *testing.T) {
+	const doc = `{"equipment": [
+		{"id": "P", "component": "PeristalticPump", "x": 300, "y": 300},
+		{"id": "A", "component": "Tank", "x": 0, "y": 0}],
+		"pipes": [{"from": {"equip": "A", "port": "right"}, "points": [[900, 0]]}]}`
+	if w := unpipedWarnings("s.mimic.json", []byte(doc), nil); len(w) != 1 || !strings.Contains(w[0], "P is a PeristalticPump") {
+		t.Errorf("warnings: %v", w)
+	}
+	e := unpipedEquip{X: 300, Y: 300, kind: "PeristalticPump"}
+	if got := e.anchor("out"); got != [2]float64{360, 300} {
+		t.Errorf("out at %v, want the top middle", got)
+	}
+}

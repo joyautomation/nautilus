@@ -36,7 +36,7 @@ type unpipedEquip struct {
 // box is where the drawing sits: the kit's proportions where no height is
 // given (hmi drawings.ts).
 func (e unpipedEquip) box() (w, h float64) {
-	natural, ok := map[string][2]float64{"Tank": {220, 260}, "Pump": {120, 110}, "Valve": {90, 80}, "Conveyor": {160, 90}}[e.kind]
+	natural, ok := map[string][2]float64{"Tank": {220, 260}, "Pump": {120, 110}, "PeristalticPump": {120, 110}, "Valve": {90, 80}, "Conveyor": {160, 90}}[e.kind]
 	if !ok {
 		natural = [2]float64{100, 100}
 	}
@@ -49,6 +49,10 @@ func (e unpipedEquip) box() (w, h float64) {
 	}
 	return w, h
 }
+
+// isPump reports whether a kit symbol draws a pump, which has its discharge
+// on top.
+func isPump(kind string) bool { return kind == "Pump" || kind == "PeristalticPump" }
 
 // anchor is about where a pipe anchored at port leaves the drawing. A Tank's
 // ports are on its vessel, which is inset in its box.
@@ -93,7 +97,7 @@ func (e unpipedEquip) anchor(port string) [2]float64 {
 	case "bottom":
 		fy = 1
 	case "out":
-		if e.kind == "Pump" {
+		if isPump(e.kind) {
 			fy = 0 // the discharge points up
 		} else {
 			fx = 1
@@ -152,7 +156,7 @@ func unpipedWarnings(file string, raw []byte, own map[string]ScreenComponent) []
 	}
 	var out []string
 	for _, e := range m.Equipment {
-		if (e.kind != "Pump" && e.kind != "Valve") || anchored[e.ID] {
+		if (!isPump(e.kind) && e.kind != "Valve") || anchored[e.ID] {
 			continue
 		}
 		w, h := e.box()

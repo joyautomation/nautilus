@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -131,5 +132,54 @@ func TestEquipmentPeristalticRestart(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The turns follow the time the pump really ran: a task slower than the
+// default, and a dosing pump run in bursts under a second, both count.
+func TestEquipmentPeristalticTurns(t *testing.T) {
+	dir := newMinimal(t)
+	addPeristaltic(t, dir)
+	m := readProjectFile(t, dir, "nautilus.yaml")
+	slow := strings.Replace(m, "{ program: p101.st, scan: 100ms }", "{ program: p101.st, scan: 300ms }", 1)
+	if slow == m {
+		t.Fatal("no task to slow")
+	}
+	turns := func(rt *runtime.Runtime) int {
+		n, err := strconv.Atoi(global(t, rt, "P101_TubeRevs"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	start := map[string]any{"P101.MaxRpm": 60.0, "P101.Auto": true, "P101.AutoRun": true}
+	writeProjectFile(t, dir, "nautilus.yaml", slow)
+	// 60 s at a turn a second, less the start
+	if n := turns(restartPeristaltic(t, dir, "", time.Minute, start)); n < 57 || n > 60 {
+		t.Errorf("on a 300 ms task: %d turns in a minute at 60 rpm", n)
+	}
+
+	writeProjectFile(t, dir, "nautilus.yaml", m)
+	proj, err := project.Load(project.DirFS(dir), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk := acceptance.NewClock()
+	proj.Runtime.Clock = clk
+	rt, err := runtime.New(proj.Runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sch := acceptance.NewScheduler(rt, clk)
+	rt.Tags().Set("P101.MaxRpm", 600.0) // ten turns a second
+	rt.Tags().Set("P101.Auto", true)
+	for range 5 {
+		rt.Tags().Set("P101.AutoRun", true)
+		sch.Advance(1400 * time.Millisecond) // about 0.9 s of it running
+		rt.Tags().Set("P101.AutoRun", false)
+		sch.Advance(300 * time.Millisecond)
+	}
+	if n := turns(rt); n < 35 || n > 50 {
+		t.Errorf("five runs under a second at 600 rpm: %d turns", n)
 	}
 }
