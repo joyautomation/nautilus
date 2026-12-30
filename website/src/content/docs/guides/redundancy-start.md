@@ -91,12 +91,10 @@ echo "NAUTILUS_TOKEN=$t" >> pair-env/a.env
 echo "NAUTILUS_TOKEN=$t" >> pair-env/b.env
 ```
 
-Keep the token (`$t`) in a password manager: the operator commands need it.
-`new-pair` writes `a.env`, `b.env` and `witness.env`. The two `echo` lines
-add the token the operator commands need (a project with an `auth:` block
-uses [sign-ins and roles](/guides/auth/#a-redundant-pair) instead). Copy each
-file to its own box as `/etc/nautilus/env`. `a.env` and `b.env` differ: never
-copy one to both. For a:
+Keep the token (`$t`) in a password manager: the operator commands need it
+(with an `auth:` block, use [sign-ins and roles](/guides/auth/#a-redundant-pair)
+instead). Copy each file to its own box as `/etc/nautilus/env`. `a.env` and
+`b.env` differ: never copy one to both. For a:
 
 ```sh
 scp pair-env/a.env admin@192.0.2.11:
@@ -215,7 +213,8 @@ should wait until the program is ready, set up
 
 A release that changes the vote protocol needs another order, and stops
 control once. Check the release notes and
-[Upgrading](/guides/redundancy/#peer-tls) before you upgrade nautilus.
+the upgrade notes under [Peer TLS](/guides/redundancy/#peer-tls) before you
+upgrade nautilus.
 
 ## Where to go in the reference
 
