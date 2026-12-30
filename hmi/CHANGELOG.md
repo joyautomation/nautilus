@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- **`<ScanDiagnostics>` fits a phone**: a project with many tasks no longer widens the page past the screen; the task table scrolls in its own box.
 - **A project's copy of `<SetpointGroup>` or of a `<Tank>` with `marks` reads the tags** (`naut hmi copy`): `<Mimic>` hands the live tags to any piece with `items` or `marks`, not only to the two kit names.
 - **The equipment panel shows struct members** (`P101.Auto`, `P101.SpeedSP`): the `<Mimic>` click panel and `<SetpointGroup>` looked them up as flat tag names, so a pump's Auto toggle was drawn faded with a dash (hard to read in the light theme, which `naut check` reported) and a member setpoint showed no value.
 
