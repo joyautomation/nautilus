@@ -59,7 +59,7 @@ set for the whole project only, under `global`.
 
 | Key | Values |
 |---|---|
-| `open-as` | `solid` or `state colour` |
+| `open-as` | `solid` or `state colour` (ISA-101 look) |
 | `body` | the colour of a closed valve (ISA-101 look) |
 | `outline-width` | 1 to 6 |
 | `show-position` | `true` or `false`: whether the percentage is written under it |
