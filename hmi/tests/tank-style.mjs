@@ -21,6 +21,14 @@ assert.match(tank({ options: styled({ body: 's1' }) }).match(shell)[0], /fill="v
 assert.match(tank({ options: styled({ 'outline-width': 6 }) }).match(shell)[0], /stroke-width="6"/, 'outline');
 assert.match(tank({}), />100<\/text>/, 'the scale');
 assert.doesNotMatch(tank({ options: styled({ 'show-scale': false }) }), />100<\/text>/, 'no scale');
+// hiding it moves nothing: the editor places the ports from the vessel's box
+assert.equal(
+	tank({ options: styled({ 'show-scale': false }) }).match(shell)[0].replace(/ class="[^"]*"/, ''),
+	tank({}).match(shell)[0].replace(/ class="[^"]*"/, ''),
+	'the vessel stays put'
+);
+const hatch = (options) => normalize(tank({ shape: 'pit', options })).match(/<rect x="[^"]*" y="[^"]*" width="[^"]*" height="([^"]*)" fill="var\(--bg\)" stroke=/)[1];
+assert.equal(hatch(styled({ 'outline-width': 6 })), hatch({}), "a thick outline keeps the pit's hatch");
 
 // the alarm levels, as the text each mark writes
 const marks = (props) =>

@@ -102,8 +102,10 @@
 
 	const uid = `tank${Math.random().toString(36).slice(2, 8)}`;
 
+	// The style option hides the graduations but keeps their room, so the vessel
+	// and the ports on it stay where the editor puts them.
 	let graduated = $derived(scale && options['show-scale'] !== false);
-	let box = $derived(tankGeometry(width, height, { label, scale: graduated, shape }));
+	let box = $derived(tankGeometry(width, height, { label, scale, shape }));
 	let pit = $derived(shape === 'pit');
 	let open = $derived(shape === 'open');
 	let g = $derived(box.ground);
@@ -215,6 +217,8 @@
 			: 'var(--fluid, color-mix(in srgb, var(--ink-2, #c3c2b7) 32%, var(--bg, #0d0d0d)))'
 	);
 	let name = $derived(pit ? 'Pit' : open ? 'Basin' : 'Tank');
+	// A thick outline must not close up a pit's access hatch.
+	let hatchInset = $derived(Math.min(stroke, Math.max(1, 2 * k)));
 	let body = $derived((options.body as string | undefined) ?? 'var(--surface-2, #232321)');
 	let shellFill = $derived(real ? (pit ? '#8f8c84' : `url(#${uid}-steel)`) : body);
 	let edge = $derived(real ? '#2e3134' : 'var(--edge, #7a7973)');
@@ -318,7 +322,7 @@
 
 	{#if pit}
 		<!-- the access hatch in the cover slab -->
-		<rect x={hatchX} y={vy + stroke} width={hatchW} height={Math.max(1, wall - 2 * stroke)} fill="var(--bg, #0d0d0d)" stroke={edge} stroke-width={Math.max(1, k)} />
+		<rect x={hatchX} y={vy + hatchInset} width={hatchW} height={Math.max(1, wall - 2 * hatchInset)} fill="var(--bg, #0d0d0d)" stroke={edge} stroke-width={Math.max(1, k)} />
 	{/if}
 
 	{#if real && !pit}
