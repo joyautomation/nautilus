@@ -15,13 +15,14 @@
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import { expandUnits, panelFor, resolveBindings, type MimicDoc, type MimicPanelReading } from '../mimic.js';
-	import { hasTag } from '../asset.js';
+	import { hasTag, listedReadings } from '../asset.js';
 	import { sampleTag, tagHistory } from '../taghistory.svelte.js';
 	import Sparkline from './Sparkline.svelte';
 	import StatusPill from './StatusPill.svelte';
 	import SetpointGroup from './SetpointGroup.svelte';
 	import CommandButton from './CommandButton.svelte';
 	import WriteToggle from './WriteToggle.svelte';
+	import LoopFaceplate from './LoopFaceplate.svelte';
 
 	let {
 		doc: source,
@@ -78,9 +79,10 @@
 		</header>
 		<div class="body">
 			{#if p.text}<p class="text">{p.text}</p>{/if}
-			{#if p.readings?.length}
+			{#if p.loop}{#key p.loop.mode}<LoopFaceplate loop={p.loop} {tags} {write} />{/key}{/if}
+			{#if listedReadings(p).length}
 				<dl class="readings">
-					{#each p.readings as r, i (i)}
+					{#each listedReadings(p) as r, i (i)}
 						{@const v = value(r.tag)}
 						<dt>{r.label ?? r.tag}</dt>
 						<dd>

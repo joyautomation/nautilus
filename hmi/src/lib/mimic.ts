@@ -159,6 +159,7 @@ export const BUILTIN_PORTS: Record<string, MimicPort[]> = {
 		{ name: 'in', part: 'feed', x: 0.5, y: 0 },
 		{ name: 'out', part: 'discharge', x: 0.5, y: 1 }
 	],
+	Loop: [],
 	Gauge: [],
 	Sparkline: [],
 	// Operator controls: no pipe meets a button.
@@ -264,8 +265,26 @@ export interface MimicPanel {
 	commands?: { tag: string; label: string; kind?: 'start' | 'stop' | 'neutral'; pulseMs?: number; held?: string }[];
 	/** Switches that hold a bit on or off (WriteToggle), each showing its tag. */
 	toggles?: { tag: string; label: string; invert?: boolean }[];
+	/** An analog control loop: drawn as a faceplate with its mode switch. */
+	loop?: MimicPanelLoop;
 	/** Ids of other equipment whose panels this one links to. */
 	links?: string[];
+}
+
+export interface MimicPanelLoop {
+	/** The process value and the setpoint (the operator's in auto). */
+	pv: string;
+	sp: string;
+	/** The output, %, and the output asked for in manual. */
+	out: string;
+	manual: string;
+	/** 0 manual, 1 auto, 2 cascade. */
+	mode: string;
+	/** Of the value and setpoint. */
+	unit?: string;
+	/** Tags of the value's and setpoint's range. Without, 0..100. */
+	lo?: string;
+	hi?: string;
 }
 
 export interface MimicPanelReading {

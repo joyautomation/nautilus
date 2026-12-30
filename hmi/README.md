@@ -715,6 +715,8 @@ reduced-motion via `data-motion`.
 | `CommandButton` | `tag`, `label`, `kind`, `pulseMs`, `held`, `disabled`, `disabledReason`, `write(name, value)` |
 | `Trend` | `series: { name, color, points, dashed? }[]`, `unit`, `height`, `yMin`, `yMax`, `windowS` |
 | `Motor` | `running`, `speedPct`, `fault`, `label`, `width`, `options` |
+| `Loop` | `pv`, `sp`, `outPct`, `mode` (0 manual, 1 auto, 2 cascade), `fault`, `label`, `width`, `options` |
+| `LoopFaceplate` | `loop` (the tags of value, setpoint, output, manual output, mode), `tags`, `write` |
 | `Conveyor` | `running`, `fault`, `dir`, `label`, `width`, `options` |
 | `Pump` | `running`, `speedPct`, `fault`, `label`, `width` |
 | `Valve` | `openPct`, `fault`, `label`, `width`, `options` |

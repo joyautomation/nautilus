@@ -94,6 +94,9 @@ type AssetType struct {
 	Setpoints []Setpoint        `yaml:"setpoints"`
 	Commands  []Command         `yaml:"commands"`
 	Toggles   []Toggle          `yaml:"toggles"`
+	// Loop names the tags of an analog control loop: the page and the panel
+	// draw them as a faceplate, with the mode switch.
+	Loop *LoopPanel `yaml:"loop"`
 	// Trend names the tags (templates) the page trends; empty takes the
 	// first numeric readings.
 	Trend []string `yaml:"trend"`
@@ -101,6 +104,19 @@ type AssetType struct {
 	// plant model knows no alarm: these are the file's words, and the
 	// manifest makes the alarms and checks the priority and delay.
 	Alarms []TypeAlarm `yaml:"alarms"`
+}
+
+// LoopPanel is an analog control loop's faceplate: the value, the setpoint,
+// the output, the manual output and the mode (0 manual, 1 auto, 2 cascade).
+type LoopPanel struct {
+	PV     string `yaml:"pv"`
+	SP     string `yaml:"sp"`
+	Out    string `yaml:"out"`
+	Manual string `yaml:"manual"`
+	Mode   string `yaml:"mode"`
+	Unit   string `yaml:"unit"` // of the value and setpoint
+	Lo     string `yaml:"lo"`   // the tags of the value's range; 0..100 without
+	Hi     string `yaml:"hi"`
 }
 
 // TypeAlarm is one alarm of an asset type: a BOOL member of the equipment's
@@ -384,6 +400,11 @@ func (t *AssetType) Templates() []string {
 	for _, s := range t.Trend {
 		add(s)
 	}
+	if l := t.Loop; l != nil {
+		for _, s := range []string{l.PV, l.SP, l.Out, l.Manual, l.Mode, l.Lo, l.Hi} {
+			add(s)
+		}
+	}
 	for _, k := range sortedKeys(t.Bind) {
 		add(t.Bind[k])
 	}
@@ -427,6 +448,9 @@ func (t *AssetType) check() []string {
 		if x.Tag == "" || x.Label == "" {
 			out = append(out, where+": a toggle needs a tag and a label")
 		}
+	}
+	if l := t.Loop; l != nil && (l.PV == "" || l.SP == "" || l.Out == "" || l.Manual == "" || l.Mode == "") {
+		out = append(out, where+": loop needs pv, sp, out, manual and mode")
 	}
 	members := map[string]bool{}
 	for _, a := range t.Alarms {

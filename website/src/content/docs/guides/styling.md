@@ -94,8 +94,16 @@ set for the whole project only, under `global`.
 | `outline-width` | 1 to 6 |
 | `show-scale` | `true` or `false`: whether the 0 to 100 scale is drawn beside it |
 
+## The Loop
+
+| Key | Values |
+|---|---|
+| `body` | the colour of the bubble (ISA-101 look) |
+| `outline-width` | 1 to 6 |
+| `show-setpoint` | `true` or `false`: whether the setpoint is written in it |
+
 `body` and `outline-width` under `global` apply to the pump, the valve, the motor,
-the tank and the conveyor, and `running-as` to the pump, the motor and the conveyor.
+the tank, the conveyor and the loop, and `running-as` to the pump, the motor and the conveyor.
 
 A component of your own lists its options in the `options` key of its
 `{Name}.component.json`, and gets them as one `options` prop.

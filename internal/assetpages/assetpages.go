@@ -316,6 +316,19 @@ func TypePanel(t *plant.AssetType, tag string) map[string]any {
 		}
 		panel["toggles"] = ts
 	}
+	if l := t.Loop; l != nil {
+		m := map[string]any{"pv": x(l.PV), "sp": x(l.SP), "out": x(l.Out), "manual": x(l.Manual), "mode": x(l.Mode)}
+		if l.Unit != "" {
+			m["unit"] = l.Unit
+		}
+		if l.Lo != "" {
+			m["lo"] = x(l.Lo)
+		}
+		if l.Hi != "" {
+			m["hi"] = x(l.Hi)
+		}
+		panel["loop"] = m
+	}
 	return panel
 }
 

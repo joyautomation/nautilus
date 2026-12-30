@@ -59,12 +59,13 @@ func TestEquipmentAddEachTemplate(t *testing.T) {
 		{"Pump", "P101", "P101 starts, trips and alarms"},
 		{"Valve", "XV101", "XV101 fails to open, closes and alarms"},
 		{"Motor", "M101", "M101 starts, follows its speed, trips and alarms"},
+		{"Loop", "FIC101", "FIC101 changes between manual and auto without a bump"},
 		{"Conveyor", "CV101", "CV101 stays stopped in auto until a trip is reset"},
 		{"Tank", "TK101", "TK101 high alarms, with their deadband"},
 	} {
 		t.Run(c.typ, func(t *testing.T) { addCheckAndBreakAlarm(t, c.typ, c.id, c.tested) })
 	}
-	if len(eqtemplate.Names()) != 5 {
+	if len(eqtemplate.Names()) != 6 {
 		t.Errorf("a template has no case here: %v", eqtemplate.Names())
 	}
 }
@@ -618,5 +619,90 @@ func TestEquipmentAddTank(t *testing.T) {
 `)
 	if out, code := capture(t, func() int { return runTest([]string{dir}) }); code != 0 {
 		t.Errorf("own range: exit %d\n%s", code, out)
+	}
+}
+
+// A loop's clamps, its gain and integral time of zero, and the deviation
+// alarm's quiet in manual. The template's own test has the bumpless change of
+// mode, the cascade and the alarms' limits and deadbands.
+func TestEquipmentAddLoop(t *testing.T) {
+	dir := newMinimal(t)
+	if out, code := capture(t, func() int { return runEquipment([]string{"add", "Loop", dir, "--id", "LIC101"}) }); code != 0 {
+		t.Fatalf("add: exit %d\n%s", code, out)
+	}
+	if check, cc, test, tc := checkAndTest(t, dir); cc != 0 || strings.Contains(check, "warning:") || tc != 0 {
+		t.Errorf("check %d, test %d\n%s\n%s", cc, tc, check, test)
+	}
+	writeProjectFile(t, dir, "branches_test.yaml", `tests:
+  - name: the output stays inside its limits in manual
+    steps:
+      - given: { LIC101.Mode: 0, LIC101.OutMin: 10.0, LIC101.OutMax: 80.0, LIC101.ManPct: 150.0 }
+        advance: 1s
+        expect: { LIC101.OutPct: 80.0 }
+      - given: { LIC101.ManPct: -5.0 }
+        advance: 1s
+        expect: { LIC101.OutPct: 10.0 }
+  - name: a gain of zero is one, and an integral time of zero is proportional only
+    suspend: [ LIC101_sim ]
+    steps:
+      - given: { LIC101.Mode: 1, LIC101.Gain: 0.0, LIC101.Ti: T#0s, LIC101.Sp: 60.0, LIC101.Raw: 12.0 }
+        advance: 30s
+        expect: { LIC101.OutPct: 10.0 }
+  - name: a direct acting loop opens as the value rises above the setpoint
+    suspend: [ LIC101_sim ]
+    steps:
+      - given: { LIC101.Mode: 1, LIC101.Ti: T#0s, LIC101.Direct: true, LIC101.Sp: 30.0, LIC101.Raw: 12.0 }
+        advance: 1s
+        expect: { LIC101.OutPct: 20.0 }
+  - name: manual quiets the deviation alarm
+    suspend: [ LIC101_sim ]
+    steps:
+      - given: { LIC101.Mode: 1, LIC101.Sp: 90.0, LIC101.DevDelay: T#1s, LIC101.Raw: 12.0 }
+        advance: 5s
+        expect: { LIC101.Deviation: true, LIC101.Alarm: true }
+      - given: { LIC101.Mode: 0 }
+        advance: 1s
+        expect: { LIC101.Deviation: false, LIC101.Alarm: false }
+  - name: a change of tuning does not move the output
+    suspend: [ LIC101_sim ]
+    steps:
+      - given: { LIC101.Mode: 1, LIC101.Sp: 50.0, LIC101.Raw: 12.0 }
+        advance: 1s
+        expect: { LIC101.OutPct: 50.0 }
+      - given: { LIC101.Gain: 2.0 }
+        advance: 100ms
+        expect: { LIC101.OutPct: { near: 50.0, tol: 0.5 } }
+      - given: { LIC101.Ti: T#2s }
+        advance: 100ms
+        expect: { LIC101.OutPct: { near: 50.0, tol: 0.5 } }
+  - name: entering cascade with nothing above it moves nothing
+    suspend: [ LIC101_sim ]
+    steps:
+      - given: { LIC101.Mode: 1, LIC101.Sp: 70.0, LIC101.Raw: 12.0 }
+        advance: 1s
+      - given: { LIC101.Mode: 2 }
+        advance: 100ms
+        expect: { LIC101.Sp: 70.0, LIC101.CascadeSp: 70.0 }
+  - name: a deviation limit inside the deadband still clears
+    suspend: [ LIC101_sim ]
+    steps:
+      - given: { LIC101.Mode: 1, LIC101.Sp: 50.0, LIC101.DevLimit: 1.0, LIC101.DevDelay: T#1s, LIC101.Raw: 13.0 }
+        advance: 3s
+        expect: { LIC101.Deviation: true }
+      - given: { LIC101.Raw: 12.0 }
+        advance: 1s
+        expect: { LIC101.Deviation: false }
+  - name: a transmitter with no range leaves the value alone
+    suspend: [ LIC101_sim ]
+    steps:
+      - given: { LIC101.Raw: 12.0 }
+        advance: 1s
+        expect: { LIC101.Pv: 50.0 }
+      - given: { LIC101.RawHi: 4.0, LIC101.Raw: 6.0 }
+        advance: 1s
+        expect: { LIC101.Pv: 50.0 }
+`)
+	if out, code := capture(t, func() int { return runTest([]string{dir}) }); code != 0 {
+		t.Errorf("exit %d\n%s", code, out)
 	}
 }

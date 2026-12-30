@@ -1,0 +1,7 @@
+{
+	"options": [
+		{ "id": "body", "ui": "colour", "name": "Bubble colour", "default": "surface-2", "look": "isa101" },
+		{ "id": "outline-width", "ui": "slider", "name": "Outline", "min": 1, "max": 6, "step": 0.5, "default": 3 },
+		{ "id": "show-setpoint", "ui": "switch", "name": "Setpoint shown", "default": true }
+	]
+}

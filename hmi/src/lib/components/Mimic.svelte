@@ -10,6 +10,7 @@
 	import Heater from './Heater.svelte';
 	import Motor from './Motor.svelte';
 	import Conveyor from './Conveyor.svelte';
+	import Loop from './Loop.svelte';
 	import Pump from './Pump.svelte';
 	import Valve from './Valve.svelte';
 	import Gauge from './Gauge.svelte';
@@ -105,7 +106,7 @@
 	const doc = $derived(expandUnits(source));
 
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	const builtin: Record<string, Component<any>> = { Tank, Heater, Pump, Valve, Motor, Conveyor, Gauge, Sparkline, CommandButton, WriteToggle, OffPage, SetpointGroup };
+	const builtin: Record<string, Component<any>> = { Tank, Heater, Pump, Valve, Motor, Conveyor, Loop, Gauge, Sparkline, CommandButton, WriteToggle, OffPage, SetpointGroup };
 	const components = $derived({ ...builtin, ...registry });
 
 	// Scale the logical canvas to the container width (height follows),
