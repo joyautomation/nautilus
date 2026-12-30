@@ -45,4 +45,7 @@ const copied = {
 };
 const drawn = mimic({ doc: copied, registry: { MyGroup: group.component }, tags: { Level: { SP: 37 } } });
 assert.match(drawn, /value="37"/, 'a copy of the group shows its setpoint');
+// a piece's own `tags` prop is not replaced by the live ones
+copied.equipment[0].props.tags = { Level: { SP: 5 } };
+assert.match(mimic({ doc: copied, registry: { MyGroup: group.component }, tags: { Level: { SP: 37 } } }), /value="5"/, 'its own tags win');
 console.log('panel members: ok');

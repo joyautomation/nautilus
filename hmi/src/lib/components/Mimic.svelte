@@ -198,11 +198,11 @@
 		...(eq.width !== undefined ? { width: eq.width } : {}),
 		...(eq.height !== undefined ? { height: eq.height } : {}),
 		...(eq.label !== undefined ? { label: eq.label } : {}),
+		// a SetpointGroup reads the tags its items name, a Tank those of its
+		// marks, and so does a project's copy of either; a `tags` of the piece's own wins
+		...(eq.props?.items || eq.props?.marks ? { tags } : {}),
 		...(eq.props ?? {}),
 		...resolveBindings(eq.bind, tags),
-		// a SetpointGroup reads the tags its items name, a Tank those of its
-		// marks, and so does a project's copy of either
-		...(eq.props?.items || eq.props?.marks ? { tags } : {}),
 		write: write ?? readOnly
 	});
 	/** How a label / equipment is qualified: the worst of the tags it reads. */

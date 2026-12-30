@@ -30,7 +30,9 @@ test("the runtime has every entry the kit exports", { skip: !HAS_DEPS && "webvie
   // ./config (the configuration screens, #711) carries the YAML parser and
   // is for the controller's own screens: a component on a mimic never imports
   // it, so it stays out of the runtime and its bundle.
-  const keys = Object.keys(kit.exports as Exports).filter((k) => k !== "./package.json" && k !== "./config");
+  // ./ports.json is data for naut (Go), not a module a component imports.
+  const notModules = new Set(["./package.json", "./config", "./ports.json"]);
+  const keys = Object.keys(kit.exports as Exports).filter((k) => !notModules.has(k));
   assert.deepEqual([...KIT_MODULES].sort(), keys.filter((k) => !k.endsWith(".css")).map(name).sort());
   assert.deepEqual([...KIT_STYLES].sort(), keys.filter((k) => k.endsWith(".css")).map(name).sort());
 });
