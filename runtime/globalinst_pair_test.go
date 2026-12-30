@@ -370,6 +370,11 @@ func TestPairCarriesAGlobalInstanceAcrossCallEdits(t *testing.T) {
 		img := takeOne(t, r.lead, r.lc)
 		seq++
 		img.Term, img.Seq, img.Build = 4, seq, "b"
+		ret, err := r.lead.ImageRetain(img)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img.Retain = ret
 		if rep, err := r.sh.Apply(img); err != nil || !rep.InSync() {
 			t.Fatalf("%s: shadow apply %+v, %v", step, rep, err)
 		}

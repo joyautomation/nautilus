@@ -302,6 +302,27 @@ func TestShadowRefusesAnOlderImage(t *testing.T) {
 	}
 }
 
+// A standby whose program has the leader's layout and another source says
+// so: a takeover would be cold for it (hot_install.go), so it is not in
+// sync. Its frames are still applied.
+func TestShadowSaysTheSourceDiffers(t *testing.T) {
+	clk := &imgClock{t: time.Unix(1_700_000_000, 0)}
+	lead := newImgRuntime(t, clk, imgMain)
+	scanBoth(t, lead, clk, 2)
+	img := takeOne(t, lead, clk)
+	img.Term = 1
+
+	body := replaceFirst(t, imgMain, "PROGRAM", "(* another body *)\nPROGRAM")
+	sh := newImgRuntime(t, clk, body).NewShadow()
+	rep, err := sh.Apply(img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.InSync() || !reflect.DeepEqual(rep.SourceDiffers, []string{MainTaskName}) || len(rep.LayoutDiffers) != 0 || len(rep.Applied) != 2 {
+		t.Fatalf("report %+v", rep)
+	}
+}
+
 // A standby whose program has another layout (an edit not here yet, another
 // build) applies none of that task's frame, says so, and still applies the
 // tasks that match.
@@ -636,6 +657,13 @@ func TestImageAfterAnOnlineEditStillApplies(t *testing.T) {
 	if after.Tasks[0].Scans >= before.Tasks[0].Scans {
 		t.Fatalf("the edit did not reset the scan count (%d, then %d): the test proves nothing", before.Tasks[0].Scans, after.Tasks[0].Scans)
 	}
+	// The image carries the edit, as the stream's does: the standby's boot
+	// source is then no difference.
+	ret, err := lead.ImageRetain(after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after.Retain = ret
 	rep, err := sh.Apply(after)
 	if err != nil || !rep.InSync() {
 		t.Fatalf("the image after an online edit: %+v, %v", rep, err)

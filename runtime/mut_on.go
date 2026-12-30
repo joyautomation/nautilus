@@ -74,6 +74,7 @@ import "os"
 //   - image_retained_read_tag_by_tag: the retained tags of an image are read after it was taken, each under its own lock (pair-image-midscan).
 //   - hot_resent_frame_fresh: hot-max-age does not count that an image's oldest frame is older than the image (pair-image-midscan).
 //   - hot_no_age_check: a takeover goes hot on an image older than hot-max-age, or with hot-max-age 0 (#710 S2b).
+//   - shadow_source_unchecked: the standby calls itself in sync with a leader that runs another source (redundancy-insync-differs).
 //   - hot_source_unchecked: a takeover goes hot with a task running another source than the image's (#710 S2b).
 //   - hot_partial_tasks: a takeover installs the tasks that fit and resets the rest, not all or none (#710 S2b).
 //   - hot_globals_not_carried: a hot takeover installs the frames but not the image's tags (#710 S2b).

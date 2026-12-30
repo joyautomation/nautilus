@@ -174,6 +174,10 @@ func (r *hotRig) stream(t *testing.T, n int) {
 	}
 	r.img.Retain = ret
 	rep, err := r.sh.Apply(r.img)
+	// A test that edited the standby alone meant it to differ.
+	if r.stby.TaskProgram("aux").Dirty() {
+		rep.SourceDiffers = nil
+	}
 	if err != nil || !rep.InSync() {
 		t.Fatalf("shadow apply: %+v, %v", rep, err)
 	}
