@@ -129,11 +129,14 @@ The nautilus text sits between two markers:
 
 When a newer `naut` has newer guidance, `naut check` warns that the
 project's copy is stale, and `naut agents` replaces what is between the
-markers. It also warns when the project gains a kind of file the copy has no
-section for (a first screen, a device profile); `naut hmi scheme`,
-`naut equipment add` (new after v0.24) and `naut devices add` update an unedited copy themselves. Anything above or below them is yours and is kept, so that is
+markers. Anything above or below them is yours and is kept, so that is
 where your site's own conventions go: tag naming, which programs own which
 equipment, what a rung comment must say.
+
+*New after v0.24:* `naut check` also warns when the project gains a kind of
+file the copy has no section for (a first screen, a device profile), and
+`naut hmi scheme`, `naut equipment add` and `naut devices add` update an
+unedited copy themselves.
 
 A copy made by an older `naut new`, which had no markers, is recognised and
 updated the same way, and notes you added below it are kept below the new
