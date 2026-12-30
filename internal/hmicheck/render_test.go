@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -58,6 +59,22 @@ func TestRenderSaysWhatAPersonWouldSee(t *testing.T) {
 	found := res.Findings
 	if err != nil {
 		t.Fatal(err)
+	}
+	// every warning about a page's look has a rule to switch it off by, and
+	// no error has one
+	rules := map[string]string{}
+	for _, f := range found {
+		if warning := !f.Error && !f.Blocked && !f.DeadOption; warning != slices.Contains(WarningRules, f.Rule) {
+			t.Errorf("rule %q on %v", f.Rule, f)
+		}
+		rules[f.Page+" "+f.Rule] = f.Text
+	}
+	for _, want := range []string{"/outside " + RuleOutsideDrawing, "/wide " + RuleSideways, "/dim " + RuleContrast,
+		"/tiny " + RuleSmallText, "/tall " + RuleDrawingScrolls, "/below " + RuleDrawingScrolls, "/small " + RuleSmallDrawing,
+		"/crossed " + RuleCrossedPipe, "/through " + RulePipeThroughText, "/overlap " + RuleOverlap, "/fold " + RuleBelowFold} {
+		if rules[want] == "" {
+			t.Errorf("no finding %q", want)
+		}
 	}
 	var got []string
 	for _, f := range found {

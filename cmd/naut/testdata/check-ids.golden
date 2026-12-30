@@ -147,6 +147,17 @@ plant/warning
 project/global-instance-gap
 project/library-dir-program
 redundancy/lease
+render/below-fold
+render/contrast
+render/crossed-pipe
+render/drawing-scrolls
+render/outside-drawing
+render/overlap
+render/pipe-through-text
+render/sideways
+render/small-drawing
+render/small-text
+render/unrouted-pipe
 retain/global-instance-unkept
 retain/no-store
 retain/unkept

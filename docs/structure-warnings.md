@@ -122,7 +122,7 @@ kind. It never switches off an error. The IDs:
 `devices/command-tags-migrate`, `devices/no-alarms-section`,
 `devices/tags-mode-event`, `devices/twin-write`, `diagram/empty-chart`,
 `driver/peer-tls`, `driver/send-budget`, `driver/shared-host`,
-`driver/warning`, `hmi/render-warning`, `hmi/stale-build`, `hmi/warning`,
+`driver/warning`, `hmi/render-warning` (every `render/` rule, below), `hmi/stale-build`, `hmi/warning`,
 `instances/no-alarms-section`, `manifest/first-task-name`, `mimics/warning`,
 `opcua/anonymous-writes`, `opcua/writable`, `plant/no-alarms`, `plant/warning`,
 `redundancy/lease`, `retain/global-instance-unkept`, `retain/unkept`,
@@ -132,6 +132,45 @@ kind. It never switches off an error. The IDs:
 `tags/output-untyped-maybe`, `tags/written-undeclared`,
 `tests/skip-expired`, `wiring/expr-shadows-tag`,
 `wiring/retained-memory-unkept`, `wiring/warning`.
+
+### How a screen looks: `render/`
+
+The warnings from rendering the screens in a browser each have an ID, taken by
+`disable:` like the ones above:
+
+| ID | The screen |
+| --- | --- |
+| `render/sideways` | scrolls sideways on a phone |
+| `render/below-fold` | has controls or text below a desktop window |
+| `render/drawing-scrolls` | has a drawing that runs past the bottom of the window |
+| `render/small-drawing` | has a mimic scaled down too far to read |
+| `render/outside-drawing` | draws shapes far outside their drawing |
+| `render/contrast` | has text that is hard to read against its background |
+| `render/small-text` | draws text under 12 px |
+| `render/overlap` | draws text over other text |
+| `render/pipe-through-text` | runs a pipe through a label |
+| `render/crossed-pipe` | has a pipe passing under a stack of others |
+| `render/unrouted-pipe` | has a routed pipe with no way round, drawn straight |
+
+`hmi/render-warning` switches all of them off at once. A render error
+(`hmi/render-error`, `hmi/render-failed`) can't be switched off.
+
+To keep one on a single screen, say so in that screen's own file, with the
+reason. In a `+page.svelte`:
+
+```svelte
+<!-- (* @allow render/sideways: the trend table is scrolled on purpose *) -->
+```
+
+In a `*.mimic.json`, which can't hold a comment, as a list; an entry with no
+reason is an error:
+
+```json
+{ "allow": ["render/small-drawing: read on the wall display only"] }
+```
+
+A screen naut generates itself (`/diagnostics`, the asset pages) has no file:
+use `disable:`.
 
 `tags/declared-unbound` can also be switched off for one tag. A tag is used,
 and not warned of, when a program, a screen or an alarm names it, or

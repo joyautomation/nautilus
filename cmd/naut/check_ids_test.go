@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joyautomation/nautilus/internal/hmicheck"
 	"github.com/joyautomation/nautilus/internal/iolist"
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/internal/reqs"
@@ -76,7 +77,7 @@ func TestCheckIDsAreRegistered(t *testing.T) {
 	}
 	// A project.SimError brings its ID along.
 	used := map[string]bool{project.SimOutsideProject: true, project.SimUndecidedKey: true, project.SimUndecidedDriver: true}
-	for _, f := range []string{"check.go", "hmi.go", "checkjson.go", "check_manifestfiles.go", "stylecmd.go", "retaincheck.go", "retaininstance.go"} {
+	for _, f := range []string{"check.go", "hmi.go", "checkjson.go", "check_manifestfiles.go", "stylecmd.go", "renderallow.go", "retaincheck.go", "retaininstance.go"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
@@ -95,6 +96,12 @@ func TestCheckIDsAreRegistered(t *testing.T) {
 				}
 			}
 		}
+	}
+	// A screen's warnings bring their rule along (hmicheck), and
+	// hmi/render-warning is what switches them all off.
+	used[renderWarningRule] = true
+	for _, r := range hmicheck.WarningRules {
+		used[r] = true
 	}
 	for id := range known {
 		if !used[id] {

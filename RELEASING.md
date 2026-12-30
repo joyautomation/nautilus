@@ -187,6 +187,17 @@ all three, separately:
 All three hold on a Siemens CPU once the project is deployed again. Remove this
 paragraph after that release.
 
+The first release where a rendered screen's warnings have their own IDs. The
+release notes' "Upgrading" section says:
+
+- **`naut check` no longer reports `hmi/render-warning`.** Each warning about
+  how a screen looks now has a `render/...` ID (`render/sideways`,
+  `render/contrast`, ...), in the text output and in `--json`. `check:
+  disable: [hmi/render-warning]` still switches all of them off. Something
+  that filters `--json` on the old ID should take the `render/` prefix.
+
+Remove this paragraph after that release.
+
 Patch releases (v0.23.1, 2026-11-30): cut from the minor's tag, not from
 main. Push the tag's commit as `release/v0.23.x`, cherry-pick (`-x`) only
 the named fixes on a branch off it, and open a draft PR into

@@ -174,6 +174,7 @@ func defaultApp(project, title string, extra, areas []json.RawMessage, checkout 
 		r, _ := routeFor(strings.TrimPrefix(id, "/"))
 		r.Page = pageMod
 		r.Layouts = []int{0}
+		r.Source = filepath.Join(project, filepath.FromSlash(m))
 		a.routes = append(a.routes, r)
 	}
 	if len(problems) > 0 {
