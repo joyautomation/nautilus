@@ -18,8 +18,9 @@ guard rails exist to prevent.
 
 ## Ship the HMI kit, or an extension pre-release
 
-Bump the `version` in the package's `package.json` (extension: update its
-CHANGELOG too) in the same PR as the change, and merge. On the push to main,
+Bump the `version` in the package's `package.json` in the same PR as the
+change (extension and HMI kit: join the changelog fragments there too, see
+below), and merge. On the push to main,
 `publish.yml` compares each package's repo version against its registry:
 
 - versions equal → nothing to do (the workflow is idempotent on every push),
@@ -32,12 +33,29 @@ one VSIX.
 
 Extension PRs usually **don't bump**. Several are often open at once, and
 when each one claims the next patch they collide (0.9.28, 0.9.31 and 0.9.32
-were each claimed twice). A PR adds its notes under `## [Unreleased]` at the
-top of the CHANGELOG instead. To ship, a release PR, which can be a one-line
-change, renames `[Unreleased]` to `[0.11.N] - <date>` and bumps the patch
-(`0.11.3` → `0.11.4`). A single urgent fix can still bump in its own PR. CI checks this: a PR that
-changes what ships in the extension needs a version bump or a line added to the
-CHANGELOG (`.github/scripts/ext-bump-guard.sh`).
+were each claimed twice). A PR adds a changelog fragment instead (below). To
+ship, a release PR bumps the patch (`0.11.3` → `0.11.4`) and joins the
+fragments. A single urgent fix can still bump in its own PR; it joins them
+too. CI checks this: a PR that changes what ships in the extension needs a
+version bump or a fragment, and a bump may leave no fragment behind
+(`.github/scripts/ext-bump-guard.sh`).
+
+## Changelog fragments
+
+`tools/vscode-iec` and `hmi` take one file per change,
+`<package>/changes/<slug>.md` (format: the `README.md` there), so open PRs
+don't conflict on `CHANGELOG.md`. In the release PR, after the version bump,
+join them under the new version's heading and commit the result, the deleted
+fragments included:
+
+```sh
+.github/scripts/changelog-join.mjs tools/vscode-iec '## [0.11.4] - 2027-01-15'
+.github/scripts/changelog-join.mjs hmi '## 0.12.0 — 2027-01-15 (minor: additive, no breaking changes)'
+```
+
+Don't add notes to `CHANGELOG.md` by hand (the stable entry below is the one
+exception: it is a summary, not a join). `hmi-3d` still edits its CHANGELOG
+directly.
 
 ## Extension channels
 
