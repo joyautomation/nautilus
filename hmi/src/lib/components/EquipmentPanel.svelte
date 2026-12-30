@@ -40,7 +40,7 @@
 	const doc = $derived(expandUnits(source));
 	const open = $derived(panelFor(doc, selected));
 	const close = () => (selected = null);
-	const value = (tag: string): unknown => resolveBindings({ v: tag }, tags).v;
+	const value = (tag: string): unknown => resolveBindings({ v: tag ?? '' }, tags).v;
 	const noWrite = async () => 'This screen is read-only';
 	const titleOf = (id: string) => panelFor(doc, id)?.title ?? doc.equipment?.find((e) => e.id === id)?.label ?? id;
 
@@ -122,7 +122,7 @@
 							tag={t.tag}
 							label={t.label}
 							value={value(t.tag) === true}
-							present={hasTag(tags, t.tag)}
+							present={hasTag(tags, t.tag ?? '')}
 							invert={t.invert ?? false}
 							write={write ?? noWrite}
 						/>

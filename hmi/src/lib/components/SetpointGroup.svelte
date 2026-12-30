@@ -40,7 +40,7 @@
 
 	const value = (t: string) => {
 		// a struct member (P101.SpeedSP) is nested in the frame, not a key of it
-		const v = tagValue(tags, t);
+		const v = tagValue(tags, t ?? ''); // a half-written item has no tag
 		const n = v && typeof v === 'object' && 'value' in v ? (v as { value: unknown }).value : v;
 		return typeof n === 'number' ? n : Number(n);
 	};
@@ -66,7 +66,7 @@
 				label={it.label ?? it.tag}
 				units={it.unit ?? ''}
 				value={value(it.tag)}
-				present={hasTag(tags, it.tag)}
+				present={hasTag(tags, it.tag ?? '')}
 				precision={places(it)}
 				step={it.step ?? 10 ** -(it.decimals ?? 1)}
 				min={it.min}

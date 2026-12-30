@@ -29,6 +29,9 @@ func TestEquipmentAddSchemeRendersClean(t *testing.T) {
 	plantFile := readProjectFile(t, "plant", "plant.yaml")
 	plantFile = strings.Replace(plantFile, "equipment:\n", "areas:\n  - { id: station }\nequipment:\n", 1)
 	plantFile = strings.Replace(plantFile, "{ id: P101,", "{ id: P101, area: station,", 1)
+	if !strings.Contains(plantFile, "areas:") || !strings.Contains(plantFile, "area: station") {
+		t.Fatalf("the plant file took no area:\n%s", plantFile)
+	}
 	writeProjectFile(t, "plant", "plant.yaml", plantFile)
 	if out, code := capture(t, func() int { return runHMIScheme([]string{"plant"}) }); code != 0 {
 		t.Fatalf("scheme: exit %d\n%s", code, out)

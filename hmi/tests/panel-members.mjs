@@ -28,4 +28,10 @@ assert.ok(rows('Auto'), 'the Auto toggle is drawn');
 assert.doesNotMatch(rows('Auto'), /absent/, 'a published member is not absent');
 assert.match(rows('Nope'), /absent/, 'an unpublished one still is');
 assert.match(html, /value="42"/, 'the member setpoint shows its value');
+assert.doesNotMatch(html.match(/<input[^>]*>/)[0], /disabled/, 'the member setpoint is present');
+
+// a half-written item (no tag) still draws
+const half = structuredClone(doc);
+half.equipment[0].panel = { toggles: [{ label: 'Half' }], setpoints: [{ label: 'Half' }] };
+assert.match(panel({ doc: half, selected: 'P101', tags: {} }), />Half</);
 console.log('panel members: ok');
