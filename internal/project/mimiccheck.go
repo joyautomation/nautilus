@@ -95,8 +95,9 @@ type mimicFile struct {
 		Bind      map[string]string `json:"bind"`
 		Props     map[string]any    `json:"props"`
 		Panel     json.RawMessage   `json:"panel"`
-		Width     float64           `json:"width"`
-		Height    float64           `json:"height"`
+		// any: a size written as text is not this check's to refuse
+		Width  any `json:"width"`
+		Height any `json:"height"`
 		// Ports, when the equipment has its own, replace the component's.
 		Ports []ScreenPort `json:"ports"`
 	} `json:"equipment"`
@@ -450,7 +451,7 @@ func (p *Project) CheckMimics(fsys fs.FS, rt *runtime.Runtime, strict bool, noRu
 						v    any
 						size float64
 						of   string
-					}{{"x", p.X, eq.Width, "width"}, {"y", p.Y, eq.Height, "height"}} {
+					}{{"x", p.X, number(eq.Width), "width"}, {"y", p.Y, number(eq.Height), "height"}} {
 						v, ok := a.v.(float64)
 						if !ok || (v >= -portRounding && v <= 1+portRounding) {
 							continue
@@ -461,20 +462,41 @@ func (p *Project) CheckMimics(fsys fs.FS, rt *runtime.Runtime, strict bool, noRu
 							if a.size > 0 && p.Part == "" && v >= 0 && v <= a.size {
 								would = append(would, fmt.Sprintf("%s %g", a.axis, math.Round(v/a.size*1000)/1000))
 							} else {
-								would = append(would, fmt.Sprintf("%s is its distance in from the %s divided by the %s", a.axis, map[string]string{"x": "left", "y": "top"}[a.axis], a.of))
+								of := a.of
+								if p.Part != "" {
+									of = "part's " + of
+								}
+								would = append(would, fmt.Sprintf("%s is its distance in from the %s divided by the %s", a.axis, map[string]string{"x": "left", "y": "top"}[a.axis], of))
 							}
 						}
 					}
-					key := fmt.Sprintf("%s\x00%s\x00%s\x00%v", eq.Component, port, from, bad)
+					// a part's fraction may be well outside it and still inside
+					// the box, which only the drawing knows: pixels are warned
+					// of, and a nozzle standing off a part is left alone
+					if p.Part != "" && !far {
+						return
+					}
+					whose := eq.Component
+					if eq.Ports != nil {
+						whose = eq.ID
+					}
+					key := fmt.Sprintf("%s\x00%s\x00%s\x00%v", whose, port, from, bad)
 					if len(bad) == 0 || portSaid[key] {
 						return
 					}
 					portSaid[key] = true
-					what := fmt.Sprintf("pipe %s ends on %s's port %q, which %s puts at %s; x and y are fractions of the box, 0 to 1 (the middle of the right edge is x 1, y 0.5)", pipe, equip, port, from, strings.Join(bad, ", "))
+					of := "box"
+					if p.Part != "" {
+						of = "part " + p.Part
+					}
+					what := fmt.Sprintf("pipe %s ends on %s's port %q, which %s puts at %s; x and y are fractions of the %s, 0 to 1 (the middle of the right edge is x 1, y 0.5)", pipe, equip, port, from, strings.Join(bad, ", "), of)
 					what = fmt.Sprintf("%s (a %s): %s", eq.ID, eq.Component, what)
-					if far {
+					switch {
+					case p.Part != "":
+						portsOutside = append(portsOutside, fmt.Sprintf("%s: %s. If those are pixels: %s (check: disable: [%s] switches this off)", f, what, strings.Join(would, ", "), MimicPortRule))
+					case far:
 						say("%s. If those are pixels: %s", what, strings.Join(would, ", "))
-					} else {
+					default:
 						portsOutside = append(portsOutside, fmt.Sprintf("%s: %s, so the pipe ends just off the drawing (check: disable: [%s] switches this off)", f, what, MimicPortRule))
 					}
 					return
@@ -715,6 +737,12 @@ func scanScreens(fsys fs.FS) (mimics []string, sources map[string][]string, own 
 	})
 	sort.Strings(mimics)
 	return mimics, sources, own
+}
+
+// number is v when it is a number, else 0.
+func number(v any) float64 {
+	n, _ := v.(float64)
+	return n
 }
 
 func btoi(b bool) int {

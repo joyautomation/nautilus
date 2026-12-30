@@ -73,6 +73,27 @@ func TestCheckMimicsPortOutsideItsBox(t *testing.T) {
 		t.Errorf("the component's ports are not used: %q", errs)
 	}
 
+	// a part's port is a fraction of the part, which may stand well outside it
+	for x, want := range map[string]bool{"-0.4": false, "1.3": false, "80": true} {
+		errs, warns := check(`{"name": "out", "part": "neck", "x": `+x+`, "y": 0.5}`, sized, one)
+		if errs != "" || (warns != "") != want || (want && !strings.Contains(warns, "fractions of the part neck")) {
+			t.Errorf("part port x %s: errors %q, warnings %q", x, errs, warns)
+		}
+	}
+
+	// a size written as text was never this check's to refuse
+	if errs, warns = check(`{"name": "out", "x": 1, "y": 0.5}`, strings.Replace(sized, `"width": 80`, `"width": "80"`, 1), one); errs+warns != "" {
+		t.Errorf("width as text: %q %q", errs, warns)
+	}
+
+	// each equipment with ports of its own is named
+	bad := `"ports": [{"name": "out", "x": 80, "y": 0.5}]`
+	both := `{"id": "F1", "component": "Cell", "x": 0, "y": 0, ` + bad + `}, {"id": "F2", "component": "Cell", "x": 9, "y": 9, ` + bad + `}`
+	errs, _ = check(`{"name": "out", "x": 1, "y": 0.5}`, both, pipes)
+	if strings.Count(errs, "puts at") != 2 {
+		t.Errorf("own ports of two: %q", errs)
+	}
+
 	// a port no pipe ends on draws nothing wrong
 	if errs, warns = check(`{"name": "out", "x": 1, "y": 0.5}, {"name": "far", "x": 80, "y": 24}`, sized, one); errs+warns != "" {
 		t.Errorf("unused port: %q %q", errs, warns)

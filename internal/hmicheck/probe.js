@@ -112,7 +112,7 @@
 		let n = 0;
 		const found = [];
 		let worst = 0;
-		let atPort = false;
+		let atPort = false, elsewhere = false;
 		// a pipe that goes far is named by the port it was anchored at
 		const farPorts = (wall) => {
 			const g = wall.closest('[data-pipe]');
@@ -141,6 +141,7 @@
 				if (el.matches('svg.pipes g:not(.sense) path:not(.wall)')) continue;
 				const ends = el.matches('path.wall') ? farPorts(el) : [];
 				if (ends.length) atPort = true;
+				else elsewhere = true;
 				found.push(...(ends.length ? ends : [describe(el, svg)]));
 				worst = Math.max(worst, past);
 			}
@@ -149,6 +150,7 @@
 			const names = [...new Set(found)];
 			out.outside.push({
 				port: atPort,
+				other: elsewhere,
 				count: found.length,
 				names: names.slice(0, 3),
 				more: Math.max(0, names.length - 3),

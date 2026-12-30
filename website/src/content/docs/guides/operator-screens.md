@@ -525,7 +525,8 @@ through; `check: disable: [mimics/unpiped]` switches that off, for a screen
 that uses the Pump symbol for something with no line, such as an agitator.
 A port's `x` and `y` are fractions of the box, so a pipe that ends on a port
 more than half a box outside it (a value in pixels) is an error, and one a
-little outside is a warning (`mimics/port-outside`).
+little outside is a warning (`mimics/port-outside`). A port on a `part` is a fraction of the
+part, so it is only warned of, and only when it is that far out.
 Both list what is wrong, each with its
 file and line: a component that names
 a prop `state` and also uses `$state(...)` (Svelte then reads `$state` as
