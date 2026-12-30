@@ -63,6 +63,7 @@ var checkIDs = []struct{ ID, Fix string }{
 	{"manifest/load", ""},
 	{"manifest/missing-file", "create the file, or fix the path in the manifest"},
 	{"mimics/error", ""},
+	{"mimics/port-outside", "a port's x and y are fractions of the box, 0 to 1"},
 	{"mimics/unpiped", "anchor a pipe to the pump or valve, or draw one through it"},
 	{"mimics/warning", ""},
 	{"opcua/anonymous-writes", ""},
