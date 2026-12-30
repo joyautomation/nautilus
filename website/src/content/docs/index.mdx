@@ -62,9 +62,9 @@ export const verifiedOn = Number.isNaN(when.getTime())
     Faceplates, trends, and a realtime SSE client — build operator screens the
     way you build web apps.
   </Card>
-  <Card title="Every claim, tested on video" icon="approve-check">
-    Each thing the VS Code extension claims is tested every night, and the
-    test is recorded in a real VS Code. {v.rows.length > 0 && <>{covered} of {v.rows.length} claims verified{verifiedOn ? <> on {verifiedOn}</> : null}. </>}
+  <Card title="Editor claims, tested on video" icon="approve-check">
+    The VS Code extension's claims are linked to tests, many of them recorded
+    in a real VS Code. {v.rows.length > 0 && <>{covered} of {v.rows.length} claims verified{verifiedOn ? <> on {verifiedOn}</> : null}. </>}
     [See the evidence](/verified/).
   </Card>
 </CardGrid>
