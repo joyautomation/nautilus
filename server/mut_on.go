@@ -60,7 +60,7 @@ import "os"
 //   - grants_vouch_not_restamped: a vouch that keeps the log leaves the live entries under the older history (#1568);
 //   - grants_emptied_not_cleared: a log emptied in process (Rebind, OnEmptied) neither forgets its history nor marks the live entries alone (#1568);
 //   - grants_tell_refused: a live change that applied nowhere resolves an "outcome unknown" as committed (#1568);
-//   - grants_flush_unwaited: a stop closes the journal without waiting for the entries of a live change just applied (#1568);
+//   - grants_flush_unwaited: a stop closes the journal without waiting for any entry written apart from an apply (a live change, a resolution, a lapse) (#1568);
 //   - resolution_flush_unwaited: a stop closes the journal without waiting for the resolution of an "outcome unknown" (#1568);
 //   - lapse_flush_unwaited: a stop closes the journal without waiting for the entries of a lapse just applied (#1568);
 //   - grants_save_unwaited: a stop does not wait for the live grants file (#1568);

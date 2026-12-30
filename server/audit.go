@@ -676,8 +676,9 @@ func (a *auditor) closeLocked(k refusalKey, w *refusals) {
 // kept while it could not be written, and the summary of every open
 // refusal window. It first waits, for up to a second, for the entries
 // written apart from a pair's log's apply: of live role changes, of "outcome
-// unknown" resolutions and of lapsed alarm acks and shelves. Call it on shutdown, before closing the journal (Server.Run
-// flushes too, when its context ends, without that wait).
+// unknown" resolutions and of lapsed alarm acks and shelves. Call it on
+// shutdown, before closing the journal (Server.Run flushes too, when its
+// context ends, without that wait).
 func (s *Server) FlushAudit() {
 	s.waitOwedJournal()
 	s.audit.flush()

@@ -196,13 +196,19 @@ func TestAPairsStopJournalsAChangeAppliedAsItCloses(t *testing.T) {
 		closing++
 		// The file's save waits on the users lock, as behind a naut users
 		// command: the stop waits for it.
-		held := make(chan struct{})
-		go users.UpdatePins(users.PinsPath(filepath.Join(r.state, users.FileName)), "", func(*users.Pins) error {
-			close(held)
-			time.Sleep(300 * time.Millisecond)
-			return errors.New("nothing to change")
-		})
-		<-held
+		held, unheld := make(chan struct{}), make(chan error, 1)
+		go func() {
+			unheld <- users.UpdatePins(users.PinsPath(filepath.Join(r.state, users.FileName)), "", func(*users.Pins) error {
+				close(held)
+				time.Sleep(time.Second)
+				return errors.New("nothing to change")
+			})
+		}()
+		select {
+		case <-held:
+		case err := <-unheld:
+			t.Errorf("the users lock was not taken: %v", err)
+		}
 		done, err := m.grants.Apply(oplog.Entry{Seq: 1, Term: 1, Kind: oplog.KindGrants, By: "token",
 			Origin: "http://" + b, Value: []byte(`{"v":1,"name":"jsmith","by":"token"}`)})
 		if !done || err != nil {

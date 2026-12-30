@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -136,8 +137,8 @@ func (b *savedBox) reads() int {
 }
 
 // stopAndStart stops the controller while a save is slow (lock is held for
-// a while across change and the stop) and starts it again on the file the
-// stop left, whatever the old process would have written after.
+// a while across change and the stop) and starts it again on a copy of the
+// state directory made as the stop returned.
 func (b *savedBox) stopAndStart(lock interface {
 	Lock()
 	Unlock()
@@ -149,20 +150,20 @@ func (b *savedBox) stopAndStart(lock interface {
 	time.AfterFunc(150*time.Millisecond, func() { lock.Unlock(); close(released) })
 	change()
 	b.srv.flushLiveGrants(30 * time.Second) // however slow the disk
-	path := b.srv.live.path
-	left, err := os.ReadFile(path)
-	if err != nil {
-		b.t.Fatal(err)
+	// The state directory as the stop left it: what the old server writes
+	// after goes to the old one.
+	left := b.t.TempDir()
+	for _, name := range []string{users.FileName, users.LiveGrantsName} {
+		data, err := os.ReadFile(filepath.Join(b.dir, name))
+		if err != nil {
+			b.t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(left, name), data, 0o600); err != nil {
+			b.t.Fatal(err)
+		}
 	}
+	b.dir = left
 	<-released
-	// the old process ended at the stop: what it writes after is undone
-	if out := b.srv.live.owed.wait(10 * time.Second); len(out) > 0 {
-		b.t.Fatalf("still owed: %v", out)
-	}
-	b.srv.live.saved()
-	if err := os.WriteFile(path, left, 0o600); err != nil {
-		b.t.Fatal(err)
-	}
 	b.start(replay...)
 }
 
