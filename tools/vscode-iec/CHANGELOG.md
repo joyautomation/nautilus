@@ -45,6 +45,9 @@ finds the two sides agree again (then the same values set later show again). It 
 
 ### Fixed
 
+- `naut new a/b/plant` now names the project `plant` (its `name:`, PROGRAM, test file and build
+  output, and `PROGRAM Plant` where it was `ABPlant`), not the whole path. Needs a naut newer than
+  0.24.1.
 - With a naut newer than 0.24.1, a Logix pull after an import no longer takes files of a
   controller that has not changed: neither the first line naming the source nor the export date
   in `definitions.L5X` is a change.
