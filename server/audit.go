@@ -659,9 +659,14 @@ func (a *auditor) closeLocked(k refusalKey, w *refusals) {
 
 // FlushAudit writes what the audit seam still owes the journal: entries
 // kept while it could not be written, and the summary of every open
-// refusal window. Call it on shutdown, before closing the journal
-// (Server.Run does too, when its context ends).
-func (s *Server) FlushAudit() { s.audit.flush() }
+// refusal window. It first waits, for up to a second, for the entries of
+// live role changes a pair's log applied, which are written apart from the
+// apply. Call it on shutdown, before closing the journal (Server.Run
+// flushes too, when its context ends, without that wait).
+func (s *Server) FlushAudit() {
+	s.waitGrantsJournal()
+	s.audit.flush()
+}
 
 // auditedRoute is a write route's handler behind the audit seam. The
 // route table registers it with mux.Handle, so a standby that answers a

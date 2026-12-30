@@ -782,13 +782,17 @@ type Server struct {
 	tagGen  uint64
 	tagSnap map[string]any
 
-	users      userDirectory     // the users file; nil without Options.Users (users_wire.go)
-	live       *liveState        // the role grants changed live (#1568); nil without a users file
-	grantsWake wake              // told when grants change (livegrants.go)
-	grantsLog  *GrantsLog        // a pair's live role changes (livegrants_log.go)
-	leaderURLs map[string]string // Options.LeaderURLs
-	sessions   *sessions         // browser sign-ins; nil without users to sign in
-	signin     *signInGate
+	users      userDirectory // the users file; nil without Options.Users (users_wire.go)
+	live       *liveState    // the role grants changed live (#1568); nil without a users file
+	grantsWake wake          // told when grants change (livegrants.go)
+	grantsLog  *GrantsLog    // a pair's live role changes (livegrants_log.go)
+	grantsOwed owedEntries   // live role changes whose journal entries are being written
+	// grantsJournalHook, in tests, runs before a live role change's entries
+	// are journalled; set before the first change applies.
+	grantsJournalHook func()
+	leaderURLs        map[string]string // Options.LeaderURLs
+	sessions          *sessions         // browser sign-ins; nil without users to sign in
+	signin            *signInGate
 	// oidc is the OIDC provider's seam, nil without OIDC sign-in; the
 	// flows under way and the configured redirect URI go with it.
 	oidc         oidcseam.Provider
