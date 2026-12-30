@@ -11,6 +11,7 @@
 	//       { "tag": "BW_RunHoursSP", "label": "Run time", "unit": "h", "decimals": 0 } ] } }
 	// In an app, pass `tags` (the frame's tag values) and `write` yourself.
 	import type { MimicLook } from '../mimic.js';
+	import { hasTag, tagValue } from '../asset.js';
 	import WriteNumber from './WriteNumber.svelte';
 
 	type Item = { tag: string; label?: string; unit?: string; decimals?: number; step?: number; min?: number; max?: number };
@@ -38,7 +39,8 @@
 	} = $props();
 
 	const value = (t: string) => {
-		const v = tags[t];
+		// a struct member (P101.SpeedSP) is nested in the frame, not a key of it
+		const v = tagValue(tags, t);
 		const n = v && typeof v === 'object' && 'value' in v ? (v as { value: unknown }).value : v;
 		return typeof n === 'number' ? n : Number(n);
 	};
@@ -64,7 +66,7 @@
 				label={it.label ?? it.tag}
 				units={it.unit ?? ''}
 				value={value(it.tag)}
-				present={it.tag in tags}
+				present={hasTag(tags, it.tag)}
 				precision={places(it)}
 				step={it.step ?? 10 ** -(it.decimals ?? 1)}
 				min={it.min}

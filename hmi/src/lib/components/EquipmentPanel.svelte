@@ -15,6 +15,7 @@
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import { expandUnits, panelFor, resolveBindings, type MimicDoc, type MimicPanelReading } from '../mimic.js';
+	import { hasTag } from '../asset.js';
 	import { sampleTag, tagHistory } from '../taghistory.svelte.js';
 	import Sparkline from './Sparkline.svelte';
 	import StatusPill from './StatusPill.svelte';
@@ -121,7 +122,7 @@
 							tag={t.tag}
 							label={t.label}
 							value={value(t.tag) === true}
-							present={t.tag in tags}
+							present={hasTag(tags, t.tag)}
 							invert={t.invert ?? false}
 							write={write ?? noWrite}
 						/>
