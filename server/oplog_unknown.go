@@ -77,9 +77,11 @@ type tracked struct {
 
 // unknowns is the set, and where resolutions are journalled.
 type unknowns struct {
-	mu     sync.Mutex
-	byReq  map[string][]*tracked
-	order  []*tracked // oldest first, for the bound
+	mu    sync.Mutex
+	byReq map[string][]*tracked
+	order []*tracked // oldest first, for the bound
+	// record journals an entry. An apply that holds the log calls it, and
+	// an eviction under mu: it must not block.
 	record func(audit.Entry)
 }
 
@@ -252,8 +254,7 @@ func (u *unknowns) evictLocked() {
 		}
 		t := u.order[i]
 		if t.auditID != "" {
-			e := u.resolution(t, outcomeEvicted, 0)
-			go u.record(e)
+			u.record(u.resolution(t, outcomeEvicted, 0))
 		}
 		u.dropLocked(t)
 	}
@@ -269,10 +270,10 @@ func (u *unknowns) dropLocked(t *tracked) {
 	}
 }
 
-// journal records es off the caller's path (an apply holds the log).
+// journal records es.
 func (u *unknowns) journal(es []audit.Entry) {
 	for _, e := range es {
-		go u.record(e)
+		u.record(e)
 	}
 }
 

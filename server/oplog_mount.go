@@ -22,7 +22,7 @@ func (s *Server) observeLogs() {
 		s.subLog.observe(s.unknowns.applied)
 	}
 	if s.alarmLog != nil {
-		s.alarmLog.observe(s.unknowns.applied, s.audit.recordBatch)
+		s.alarmLog.observe(s.unknowns.applied, s.recordLapses)
 	}
 	if s.notesLog != nil {
 		s.notesLog.observe(s.unknowns.applied)

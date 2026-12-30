@@ -786,13 +786,15 @@ type Server struct {
 	live       *liveState    // the role grants changed live (#1568); nil without a users file
 	grantsWake wake          // told when grants change (livegrants.go)
 	grantsLog  *GrantsLog    // a pair's live role changes (livegrants_log.go)
-	grantsOwed owedEntries   // live role changes whose journal entries are being written
-	// grantsJournalHook, in tests, runs before a live role change's entries
-	// are journalled; set before the first change applies.
-	grantsJournalHook func()
-	leaderURLs        map[string]string // Options.LeaderURLs
-	sessions          *sessions         // browser sign-ins; nil without users to sign in
-	signin            *signInGate
+	// journalOwed is the entries written apart from the operator log's
+	// apply path that have yet to reach the audit seam (owed.go).
+	journalOwed owedEntries
+	// journalLateHook, in tests, runs before such an entry is journalled;
+	// set before the first one is.
+	journalLateHook func()
+	leaderURLs      map[string]string // Options.LeaderURLs
+	sessions        *sessions         // browser sign-ins; nil without users to sign in
+	signin          *signInGate
 	// oidc is the OIDC provider's seam, nil without OIDC sign-in; the
 	// flows under way and the configured redirect URI go with it.
 	oidc         oidcseam.Provider
@@ -952,7 +954,7 @@ func newServer(rt *runtime.Runtime, opts ...Options) *Server {
 		rec, ring, unavailable = opts[0].Audit, opts[0].AuditRing, opts[0].AuditUnavailable
 	}
 	s.audit = newAuditor(rec, ring)
-	s.unknowns = newUnknowns(s.audit.record)
+	s.unknowns = newUnknowns(s.recordLater)
 	if s.io != nil && s.io.OnRevert != nil {
 		s.io.OnRevert(s.recordIORevert)
 	}

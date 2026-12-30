@@ -38,6 +38,8 @@ func init() {
 //     peer's build does not apply it (#1568);
 //   - pair_journal_closed_first: a pair's stop closes the audit journal
 //     before the pair, whose log still applies live role changes (#1568);
+//   - pair_stop_flush_needs_journal: a stop without a journal does not
+//     wait for the live grants file (#1568);
 //   - log_sync_not_retried: a leader whose term is not synced is caught up
 //     only by its next write, never by the log's own drive.
 //   - spare_log_runs: a spare's peer listener still answers (votes and the
