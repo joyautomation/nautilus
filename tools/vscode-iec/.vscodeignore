@@ -15,6 +15,9 @@ images/mimic-editor.png
 images/walkthrough.png
 CONTRIBUTING.md
 
+# Unreleased changelog fragments (joined into CHANGELOG.md at release)
+changes/**
+
 # The web build (the browser playground ships it; the Marketplace package does not)
 esbuild.web.mjs
 tsconfig.web.json

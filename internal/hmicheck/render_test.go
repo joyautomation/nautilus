@@ -27,6 +27,8 @@ func TestRenderSaysWhatAPersonWouldSee(t *testing.T) {
 		"/pipes":     `<div data-broken-pipes='[{"id":"p1","ends":["F1_INF.a"]},{"id":"p2","ends":[]}]'><p>screen</p></div>`,
 		"/outside":   `<svg viewBox="0 0 300 300" width="300" height="300"><defs><clipPath id="c"><rect width="300" height="300"/></clipPath></defs><g><title>XV-105: closed</title><path d="M 10 10 L 20 10 L 10 1308 L 20 1308 Z"/></g><circle cx="300" cy="150" r="20"/><g clip-path="url(#c)"><path class="hatch" d="M -900 0 L 1200 2000"/></g></svg>`,
 		"/wide":      `<div style="width:900px">a wide table</div>`,
+		"/inmain":    `<main style="overflow:auto"><div style="width:900px">a wide table</div></main>`,
+		"/drawer":    `<main style="overflow:hidden"><div style="width:900px">a hidden drawer</div></main>`,
 		"/tall":      `<svg viewBox="0 0 1600 1240" style="display:block;width:100%"><rect x="10" y="10" width="1500" height="1200"/></svg>`,
 		"/small":     `<div class="mimic" data-scale="0.600" data-canvas="2120x1400" style="width:1272px;max-width:100%;height:840px"><p>gallery</p></div>`,
 		"/dim":       `<p style="color:#30353b">XV-101</p><p style="color:#c3c2b7">P-501 running</p>`,
@@ -54,7 +56,7 @@ func TestRenderSaysWhatAPersonWouldSee(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	routes := []string{"/fine", "/throws", "/logged", "/blank", "/pipes", "/outside", "/wide", "/tall", "/small", "/below", "/crossed", "/through", "/overlap", "/fold", "/fieldover", "/dim", "/themed", "/halo", "/halo-fake", "/tiny", "/[id]"}
+	routes := []string{"/fine", "/throws", "/logged", "/blank", "/pipes", "/outside", "/wide", "/inmain", "/drawer", "/tall", "/small", "/below", "/crossed", "/through", "/overlap", "/fold", "/fieldover", "/dim", "/themed", "/halo", "/halo-fake", "/tiny", "/[id]"}
 	res, err := Render(ctx, path, srv.URL, pagesAt(routes...), false)
 	found := res.Findings
 	if err != nil {
@@ -94,6 +96,7 @@ func TestRenderSaysWhatAPersonWouldSee(t *testing.T) {
 		"warning: screen /outside (desktop): 1 shape(s) draw far outside their drawing",
 		"XV-105: closed",
 		"warning: screen /wide (phone): scrolls sideways on a 390 px wide phone",
+		"warning: screen /inmain (phone): scrolls sideways on a 390 px wide phone",
 		`warning: screen /dim (desktop): 1 of 2 texts are hard to read (under 4.5:1 contrast, 3:1 for large text): "P-501 running" #c3c2b7 on #ffffff (1.8:1)`,
 		`warning: screen /themed (desktop): in the light theme, 1 of 1 texts are hard to read`,
 		`warning: screen /halo (desktop): 1 of 2 texts are hard to read (under 4.5:1 contrast, 3:1 for large text): "WW-102 bare"`,
@@ -114,7 +117,7 @@ func TestRenderSaysWhatAPersonWouldSee(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, all)
 		}
 	}
-	for _, not := range []string{"screen /fine", "a plain message", "/[id]", "circle", "hatch", "/tall (phone)", "/small (phone)", "/below (phone)", "/crossed (phone)", "/overlap (phone)", "/fold (phone)", "FIT-501", "/themed (desktop): in the dark theme", "XV-101", "FIT-201", "clear of it", "/through (phone): 1 text"} {
+	for _, not := range []string{"screen /fine", "a plain message", "/[id]", "circle", "hatch", "/tall (phone)", "/small (phone)", "/below (phone)", "/crossed (phone)", "/overlap (phone)", "/fold (phone)", "/drawer (phone): scrolls sideways", "FIT-501", "/themed (desktop): in the dark theme", "XV-101", "FIT-201", "clear of it", "/through (phone): 1 text"} {
 		if strings.Contains(all, not) {
 			t.Errorf("%q should not be reported:\n%s", not, all)
 		}

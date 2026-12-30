@@ -113,7 +113,7 @@ threshold is a manifest error. `naut check` and the editor both read this
 section.
 
 `disable:` also takes a warning `naut check` says about the project as a
-whole, by its ID (no pragma reaches one, except `tags/declared-unbound`, below). It switches off every warning of
+whole, by its ID (no pragma reaches one, except `tags/declared-unbound` and `tags/time-bare-number`, below). It switches off every warning of
 that ID, so one like `driver/warning` or `wiring/warning` silences all of its
 kind. It never switches off an error. The IDs:
 
@@ -129,54 +129,20 @@ kind. It never switches off an error. The IDs:
 `scenes/warning`, `sim/screen-not-judged`,
 `sparkplug/writable`, `sparkplug/write-grant-missing`, `streams/warning`,
 `substitutes/ack-unread`, `tags/alias-undelivered`, `tags/declared-unbound`,
-`tags/output-untyped-maybe`, `tags/written-undeclared`,
+`tags/output-untyped-maybe`, `tags/time-bare-number`,
+`tags/written-undeclared`,
 `tests/skip-expired`, `wiring/expr-shadows-tag`,
 `wiring/retained-memory-unkept`, `wiring/warning`.
 
-### How a screen looks: `render/`
-
-The warnings from rendering the screens in a browser each have an ID, taken by
-`disable:` like the ones above:
-
-| ID | The screen |
-| --- | --- |
-| `render/sideways` | scrolls sideways on a phone |
-| `render/below-fold` | has controls or text below a desktop window |
-| `render/drawing-scrolls` | has a drawing that runs past the bottom of the window |
-| `render/small-drawing` | has a mimic scaled down too far to read |
-| `render/outside-drawing` | draws shapes far outside their drawing |
-| `render/contrast` | has text that is hard to read against its background |
-| `render/small-text` | draws text under 12 px |
-| `render/overlap` | draws text over other text |
-| `render/pipe-through-text` | runs a pipe through a label |
-| `render/crossed-pipe` | has a pipe passing under a stack of others |
-| `render/unrouted-pipe` | has a routed pipe with no way round, drawn straight |
-
-`hmi/render-warning` switches all of them off at once. A render error
-(`hmi/render-error`, `hmi/render-failed`) can't be switched off.
-
-To keep one on a single screen, say so in that screen's own file, with the
-reason. In a `+page.svelte`:
-
-```svelte
-<!-- (* @allow render/sideways: the trend table is scrolled on purpose *) -->
-```
-
-The `<!-- -->` keeps it off the screen. A project with no `hmi/` app, where each
-mimic is a screen, says it in the `*.mimic.json` instead, which can't hold a
-comment, as a list:
-
-```json
-{ "allow": ["render/small-drawing: read on the wall display only"] }
-```
-
-An allow with no reason still takes effect and warns
-(`lint/allow-no-reason`). One that switches nothing off, because of a wrong ID
-or a mimic in a project with its own app, warns too (`render/allow-unused`).
-`disable:` takes both.
-
-A screen naut generates itself (`/diagnostics`, the asset pages) has no file:
-use `disable:`.
+`tags/time-bare-number` warns of a manifest `init:` that gives a `TIME` (a
+tag, a member, an element, or an input or output of your own function block) a
+bare number under 1000: `TravelTime: 10` is 10 milliseconds, not 10 seconds.
+A built-in block such as `TON` is not warned of. Write the unit (`10s`,
+`T#10s`, `10ms`), or on a tag with `min`/`max`, which takes no unit, the
+milliseconds (`10000`). Or keep
+the number and say so on the tag's entry with
+`# (* @allow tags/time-bare-number: why *)`, as below. A number of 1000 or more
+(a recipe step of `90000`) is read as the milliseconds it says, silently.
 
 `tags/declared-unbound` can also be switched off for one tag. A tag is used,
 and not warned of, when a program, a screen or an alarm names it, or
@@ -228,6 +194,51 @@ disable: [lint/allow-no-reason]` switches that warning off.
 
 Prefer fixing the structure. A pragma is for code you do not own, or for a
 rule that truly does not fit, and the reason belongs in it.
+
+### How a screen looks: `render/`
+
+The warnings from rendering the screens in a browser each have an ID, taken by
+`disable:` like the ones above:
+
+| ID | The screen |
+| --- | --- |
+| `render/sideways` | scrolls sideways on a phone |
+| `render/below-fold` | has controls or text below a desktop window |
+| `render/drawing-scrolls` | has a drawing that runs past the bottom of the window |
+| `render/small-drawing` | has a mimic scaled down too far to read |
+| `render/outside-drawing` | draws shapes far outside their drawing |
+| `render/contrast` | has text that is hard to read against its background |
+| `render/small-text` | draws text under 12 px |
+| `render/overlap` | draws text over other text |
+| `render/pipe-through-text` | runs a pipe through a label |
+| `render/crossed-pipe` | has a pipe passing under a stack of others |
+| `render/unrouted-pipe` | has a routed pipe with no way round, drawn straight |
+
+`hmi/render-warning` switches all of them off at once. A render error
+(`hmi/render-error`, `hmi/render-failed`) can't be switched off.
+
+To keep one on a single screen, say so in that screen's own file, with the
+reason. In a `+page.svelte`:
+
+```svelte
+<!-- (* @allow render/sideways: the trend table is scrolled on purpose *) -->
+```
+
+The `<!-- -->` keeps it off the screen. A project with no `hmi/` app, where each
+mimic is a screen, says it in the `*.mimic.json` instead, which can't hold a
+comment, as a list:
+
+```json
+{ "allow": ["render/small-drawing: read on the wall display only"] }
+```
+
+An allow with no reason still takes effect and warns
+(`lint/allow-no-reason`). One that switches nothing off, because of a wrong ID
+or a mimic in a project with its own app, warns too (`render/allow-unused`).
+`disable:` takes both.
+
+A screen naut generates itself (`/diagnostics`, the asset pages) has no file:
+use `disable:`.
 
 ## Imported ladder
 
