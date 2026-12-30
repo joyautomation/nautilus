@@ -37,6 +37,10 @@ claims:
     tests:
       - go ./internal/project TestSiemensPassword
       - go ./internal/project TestSiemensProjectErrors/both password keys
+    partial: true
+    note: >-
+      Not asserted: the "or else" order. No case sets both `password-env:` or
+      `password-file:` and the default variable.
   - id: S7T-004
     claim: >-
       A password that cannot be found does not fail the load: `naut check`

@@ -2209,3 +2209,6 @@ claims:
     source: "#a-ld-library"
     tests:
       - go ./lang/ld TestLadderFunctionBlockErrors
+    partial: true
+    note: >-
+      Not asserted: that the error comes before anything is transpiled.

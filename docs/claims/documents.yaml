@@ -35,6 +35,10 @@ claims:
       - go ./cmd/naut TestDocsKeyRefusals
       - go ./cmd/naut TestDocsIntroSymlinkOutIsRefused
       - go ./cmd/naut TestCheckWarnsOfUnrenderedIntro
+    partial: true
+    note: >-
+      Not asserted: that the error names the key, for a linked-out intro and
+      for an empty intro file.
 
   - id: DOC-004
     claim: >-
