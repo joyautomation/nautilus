@@ -11,6 +11,7 @@
 // (webview-ui/src/scene/main.ts reads <body data-scene-mode>), the way
 // the mimic bundle hosts the component editor.
 
+import { openPrompt } from "./chatPrompt";
 import * as vscode from "vscode";
 import { errorAwareChannel } from "./errorPopup";
 import * as fs from "fs";
@@ -267,21 +268,6 @@ export class KindEditorProvider implements vscode.CustomTextEditorProvider {
     ];
     const pick = await vscode.window.showQuickPick(items, { placeHolder: "What should the AI do with this kind? (the tweaks stay yours: drives, ports, colours — in the panel)" });
     if (!pick) return;
-    const commands = new Set(await vscode.commands.getCommands(true));
-    if (commands.has("workbench.action.chat.open")) {
-      try {
-        await vscode.commands.executeCommand("workbench.action.chat.open", { query: pick.prompt, isPartialQuery: true });
-        return;
-      } catch (err) {
-        logKind("chat.open failed: " + String(err));
-      }
-    }
-    await vscode.env.clipboard.writeText(pick.prompt);
-    if (commands.has("claude-vscode.sidebar.open")) {
-      void vscode.window.showInformationMessage("nautilus: the prompt is on the clipboard — paste it into Claude Code.");
-      await vscode.commands.executeCommand("claude-vscode.sidebar.open");
-    } else {
-      void vscode.window.showInformationMessage("nautilus: the prompt is on the clipboard — paste it into your AI chat (Copilot Chat, Claude Code, …).");
-    }
+    await openPrompt(pick.prompt, logKind);
   }
 }

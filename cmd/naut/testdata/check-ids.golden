@@ -177,6 +177,7 @@ st/shadows-tag
 st/warning
 streams/warning
 style/contrast
+style/dead-option
 style/error
 style/look-alike
 style/warning

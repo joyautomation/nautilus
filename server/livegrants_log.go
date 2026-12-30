@@ -173,6 +173,11 @@ func (l *GrantsLog) EndSuperseded() {
 	// reconsidered apart from it. Marked whatever the new history's id: a
 	// log emptied for another box identity may start again at history 0,
 	// the id the entries already carry.
+	marked := func() {}
+	if srv != nil && srv.live != nil && !mutServer("grants_emptied_mark_unwaited") {
+		// owed from here: a stop meanwhile waits for the marks' save too
+		marked = srv.live.owed.add("the marks of a replaced log history in " + srv.live.path)
+	}
 	go func() {
 		if srv != nil && srv.live != nil && cleared && !mutServer("grants_emptied_kept_shared") {
 			st := srv.live
@@ -191,6 +196,7 @@ func (l *GrantsLog) EndSuperseded() {
 			}
 			st.mu.Unlock()
 		}
+		marked() // their save, if any, is owed by now
 		l.readHistory()
 		if srv != nil && srv.live != nil {
 			st := srv.live
@@ -406,12 +412,7 @@ func (s *Server) applyLogged(st *liveState, c liveChange, e oplog.Entry, stamp l
 	if mine && len(ended) == 0 {
 		return // nothing to journal here
 	}
-	written := s.grantsOwed.add(fmt.Sprintf("seq %d %s", e.Seq, key))
-	go func() {
-		defer written()
-		if s.grantsJournalHook != nil {
-			s.grantsJournalHook()
-		}
+	go s.writeLate(s.journalOwed.add(fmt.Sprintf("the live role change seq %d %s", e.Seq, key)), func() {
 		if !mine {
 			// the request was journalled where it was taken; here, that it
 			// reached this controller
@@ -429,86 +430,7 @@ func (s *Server) applyLogged(st *liveState, c liveChange, e oplog.Entry, stamp l
 		sort.Slice(list, func(i, j int) bool { return list[i]["created"].(string) < list[j]["created"].(string) })
 		s.audit.record(audit.Entry{User: "system", Source: audit.SourceSystem, Action: "auth.grants-sessions-ended", Target: key,
 			Result: audit.ResultOK, Detail: map[string]any{"seq": e.Seq, "by": c.By, "sessions": list}})
-	}()
-}
-
-// grantsFlushWait bounds how long FlushAudit waits for the live role
-// changes' journal entries still being written: a stop never hangs on one.
-const grantsFlushWait = time.Second
-
-// owedEntries is the live role changes applied whose journal entries are
-// still being written, apart from the apply path (applyLogged). Not a
-// WaitGroup: a change can apply while a stop waits.
-type owedEntries struct {
-	mu   sync.Mutex
-	next uint64
-	what map[uint64]string // by number: which change, for the log line
-	idle chan struct{}     // closed when none is owed; nil with no waiter
-}
-
-// add counts one change's entries as owed until the func it returns is
-// called.
-func (o *owedEntries) add(what string) (written func()) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.what == nil {
-		o.what = map[uint64]string{}
-	}
-	o.next++
-	n := o.next
-	o.what[n] = what
-	return func() {
-		o.mu.Lock()
-		defer o.mu.Unlock()
-		delete(o.what, n)
-		if len(o.what) == 0 && o.idle != nil {
-			close(o.idle)
-			o.idle = nil
-		}
-	}
-}
-
-// wait waits up to d for none to be owed, and returns the changes that
-// still are.
-func (o *owedEntries) wait(d time.Duration) []string {
-	o.mu.Lock()
-	if len(o.what) == 0 {
-		o.mu.Unlock()
-		return nil
-	}
-	if o.idle == nil {
-		o.idle = make(chan struct{})
-	}
-	idle := o.idle
-	o.mu.Unlock()
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-idle:
-		return nil
-	case <-t.C:
-	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	left := make([]string, 0, len(o.what))
-	for _, w := range o.what {
-		left = append(left, w)
-	}
-	sort.Strings(left)
-	return left
-}
-
-// waitGrantsJournal waits, within grantsFlushWait, for the entries of the
-// live role changes applied so far to reach the audit seam. What does not
-// in time is named: its entries may be lost, the change itself holds.
-func (s *Server) waitGrantsJournal() {
-	if mutServer("grants_flush_unwaited") {
-		return
-	}
-	if left := s.grantsOwed.wait(grantsFlushWait); len(left) > 0 {
-		slog.Error("audit journal: stopping without the entries of live role changes this controller applied: they were not written in time; the changes hold, and the operator log carries them",
-			"waited", grantsFlushWait, "changes", left)
-	}
+	})
 }
 
 // saved waits until no save is owed (tests: before the directory goes).
@@ -530,7 +452,9 @@ func (st *liveState) saved() {
 // one writer at a time, each writing the newest.
 func (st *liveState) save() {
 	st.pending = cloneLiveFile(st.file) // the save fills nil lists in its own copy
+	written := st.owed.add(st.path)
 	go func() {
+		defer written()
 		st.saveMu.Lock()
 		defer st.saveMu.Unlock()
 		st.mu.Lock()

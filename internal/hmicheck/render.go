@@ -33,6 +33,8 @@ type Finding struct {
 	Wrong   bool   // the address opened no page, or another page (an hmi/render-error; the outcome is PageFailed)
 	NoWebGL bool   // no WebGL context for a 3D view: the machine, not the page (hmi/no-webgl)
 	Text    string
+	// DeadOption: a style option that changes nothing (style/dead-option).
+	DeadOption bool
 }
 
 // Page is a page to open: its route id, which names it in what is said, and
@@ -292,6 +294,11 @@ type remoteObject struct {
 
 type probeResult struct {
 	Blank bool `json:"blank"`
+	Dead  []struct {
+		Component string `json:"component"`
+		ID        string `json:"id"`
+		Name      string `json:"name"`
+	} `json:"dead"`
 	Pipes []struct {
 		ID   string   `json:"id"`
 		Ends []string `json:"ends"`
@@ -612,6 +619,11 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 	}
 	if pr.NoWebGL && !saidNoWebGL {
 		noWebGL("the 3D view was not drawn")
+	}
+	for _, d := range pr.Dead {
+		out = append(out, Finding{Page: page, View: v.name, DeadOption: true, Text: fmt.Sprintf(
+			"option %q (%s) of %s changes nothing: every end of it draws the same in every example state; wire it to the drawing or take it out of %s.component.json",
+			d.Name, d.ID, d.Component, d.Component)})
 	}
 	if pr.Blank {
 		f(true, "the page is blank: no text, drawing or control shows")

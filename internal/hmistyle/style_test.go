@@ -17,7 +17,9 @@ const kit = "../../hmi/src/lib/"
 // have naut check judge a style the screen does not draw.
 func TestKitCopiesMatch(t *testing.T) {
 	for mine, theirs := range map[string]string{
+		"lists/Motor.component.json": kit + "components/Motor.component.json",
 		"lists/Pump.component.json":  kit + "components/Pump.component.json",
+		"lists/Valve.component.json": kit + "components/Valve.component.json",
 		"lists/project.options.json": kit + "project.options.json",
 		"lists/roles.json":           kit + "roles.json",
 	} {

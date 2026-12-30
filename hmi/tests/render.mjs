@@ -34,6 +34,7 @@ export async function renderer(component) {
 			contents: `import { render } from 'svelte/server';
 import C from './src/lib/components/${component}.svelte';
 export default (props) => render(C, { props }).body;
+export { C as component };
 export { resolveOptions, setStyle } from './src/lib/style.ts';`,
 			resolveDir: root
 		},
@@ -46,14 +47,14 @@ export { resolveOptions, setStyle } from './src/lib/style.ts';`,
 		logLevel: 'warning'
 	});
 	const mod = await import(pathToFileURL(out).href);
-	return Object.assign(mod.default, { resolveOptions: mod.resolveOptions, setStyle: mod.setStyle });
+	return Object.assign(mod.default, { resolveOptions: mod.resolveOptions, setStyle: mod.setStyle, component: mod.component });
 }
 
 /** Markup with what differs from run to run, and a role's fallback colour,
  * taken out: `var(--s1, #3987e5)` and `var(--s1)` draw the same in the kit. */
 export function normalize(html) {
 	return html
-		.replace(/pmp[a-z0-9]{1,6}-/g, 'pmpX-')
+		.replace(/(pmp|vlv|mtr)[a-z0-9]{1,6}-/g, '$1X-')
 		.replace(/svelte-[a-z0-9]+/g, 'svelte-X')
 		.replace(/<!--[^>]*-->/g, '')
 		.replace(/(var\(--[a-z0-9-]+), #[0-9a-f]+\)/gi, '$1)');

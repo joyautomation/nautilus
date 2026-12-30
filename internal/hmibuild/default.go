@@ -16,7 +16,7 @@ import (
 // The kit's own equipment (hmi Mimic.svelte's builtin map): every other
 // component a mimic names is the project's, a {Name}.svelte in it.
 var builtinEquipment = map[string]bool{
-	"Tank": true, "Heater": true, "Pump": true, "Valve": true, "Gauge": true,
+	"Tank": true, "Heater": true, "Pump": true, "Valve": true, "Motor": true, "Gauge": true,
 	"Sparkline": true, "CommandButton": true, "WriteToggle": true, "OffPage": true,
 	"SetpointGroup": true,
 }

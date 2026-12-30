@@ -72,7 +72,7 @@ func runHMIScheme(args []string) int {
 			fmt.Printf("%s: exists: left alone (naut hmi scheme -update adds what the plant gained)\n", path)
 			continue
 		}
-		out, notes, err := planScheme(proj.Plant, a, old)
+		out, notes, err := planScheme(proj.Plant, a, old, project.ScreenComponents(os.DirFS(dir)))
 		unchanged := 0
 		for _, n := range notes {
 			if strings.HasSuffix(n, unchangedNote) {
@@ -116,6 +116,7 @@ const unchangedNote = " is already there: left as it is"
 // type says nothing else: the kit's own components' proportions.
 var schemeSize = map[string][2]float64{
 	"Tank": {140, 170}, "LevelTank": {120, 170}, "Pump": {90, 80}, "Valve": {70, 50}, "Heater": {110, 90},
+	"Motor": {90, 90},
 }
 
 // builtinPorts are the kit's own components' port names (BUILTIN_PORTS in
@@ -158,6 +159,7 @@ type schemeEq struct {
 	eq   plant.Equipment
 	typ  *plant.AssetType
 	comp string
+	own  project.ScreenComponent // a project component's sidecar
 	w, h float64
 }
 
@@ -172,7 +174,10 @@ func (s schemeEq) port(nozzle string, from bool) string {
 			}
 		}
 	}
-	have := builtinPorts[s.comp]
+	have, kit := builtinPorts[s.comp]
+	if !kit {
+		have = s.own.PortNames()
+	}
 	want := []string{"in", "left"}
 	if from {
 		want = []string{"out", "right"}
@@ -191,7 +196,7 @@ func (s schemeEq) port(nozzle string, from bool) string {
 // file's current bytes, the same file with what the plant gained added and
 // nothing already in it moved, changed or removed. The notes say what it
 // left out and why.
-func planScheme(pl *plant.Plant, area plant.Area, existing []byte) ([]byte, []string, error) {
+func planScheme(pl *plant.Plant, area plant.Area, existing []byte, own map[string]project.ScreenComponent) ([]byte, []string, error) {
 	var notes []string
 	top := map[string]json.RawMessage{}
 	eqs, pipes := []json.RawMessage{}, []json.RawMessage{}
@@ -275,7 +280,12 @@ func planScheme(pl *plant.Plant, area plant.Area, existing []byte) ([]byte, []st
 			continue
 		}
 		s.w, s.h = 100, 80
-		if sz, ok := schemeSize[s.comp]; ok {
+		s.own = own[s.comp]
+		sz, ok := schemeSize[s.comp]
+		if !ok {
+			sz, ok = schemeSize[s.own.Like] // a copy is the size of what it copies
+		}
+		if ok {
 			s.w, s.h = sz[0], sz[1]
 		}
 		all = append(all, s)

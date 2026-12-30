@@ -1,5 +1,7 @@
 ### Changed
 
+- The mimic editor offers the Valve's `fault` to bind, and its Style section lists the Valve's options.
+- The mimic editor offers a `Motor` in its palette, with its bindings and Style options.
 - With a naut newer than 0.24.1, live values show the tags that a download or an online edit to a
   Logix controller adds, by themselves: `naut logix serve` no longer has to be restarted.
 
@@ -10,6 +12,9 @@
   more starting VS Code with `NAUTILUS_LOGIXD_TOKEN` set (which still wins when it is). A deploy
   restarts `naut logix serve` with the token; a push or
   download is then yours to run again. **nautilus: Forget Logix Agent Token** removes it.
+- **Ask for another option** in the mimic editor's Style section: a kit symbol is copied into the
+  project (`naut hmi copy`; naut stops updating it) and the request, in your words, opens in your
+  AI chat.
 - The mimic editor's Pump takes `fault`, the input the new `naut equipment add Pump` template binds.
 - **nautilus: Open Style Page**: the whole project's fonts, text size, spacing, corners and
   colours beside a board of the symbols in each state, dark and light, with what `naut check` says

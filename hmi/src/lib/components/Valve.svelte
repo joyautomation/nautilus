@@ -10,11 +10,24 @@
 
 	let {
 		openPct = 0,
+		fault = false,
 		label = '',
 		width = 90,
 		height,
-		look = 'isa101'
-	}: { openPct?: number; label?: string; width?: number; height?: number; look?: MimicLook } = $props();
+		look = 'isa101',
+		options = {}
+	}: {
+		openPct?: number;
+		/** Failed to open or close: the body takes the fault colour. */
+		fault?: boolean;
+		label?: string;
+		width?: number;
+		height?: number;
+		look?: MimicLook;
+		/** The project's style values (Valve.component.json); unset keys draw
+		 *  the kit's own. */
+		options?: Record<string, unknown>;
+	} = $props();
 
 	const uid = `vlv${Math.random().toString(36).slice(2, 8)}`;
 
@@ -24,7 +37,9 @@
 	let open = $derived(Math.max(0, Math.min(100, openPct)));
 	let angle = $derived(90 - (open / 100) * 90);
 
-	let stroke = $derived(Math.max(1, 2 * k));
+	// the outline, in canvas units at the natural size
+	let outline = $derived((options['outline-width'] as number | undefined) ?? 2);
+	let stroke = $derived(Math.max(outline / 2, outline * k));
 	// Inset by half a stroke so the outline isn't clipped at the box edge.
 	let x0 = $derived(stroke / 2);
 	let x1 = $derived(box.w - stroke / 2);
@@ -36,7 +51,14 @@
 	let real = $derived(look === 'realistic');
 	// ISA-101: state by fill, not by hue — an open valve is solid, a closed
 	// one hollow. The realistic look keeps the coloured indicator.
-	let bodyFill = $derived(real ? `url(#${uid}-steel)` : open > 2 ? 'var(--ink-2, #c3c2b7)' : 'var(--bg, #0d0d0d)');
+	let closedFill = $derived((options.body as string | undefined) ?? 'var(--bg, #0d0d0d)');
+	let openFill = $derived(
+		options['open-as'] === 'state colour' ? 'var(--eq-state-run, #0ca30c)' : 'var(--ink-2, #c3c2b7)'
+	);
+	let bodyFill = $derived(
+		fault ? 'var(--eq-state-fault, #d03b3b)' : real ? `url(#${uid}-steel)` : open > 2 ? openFill : closedFill
+	);
+	let position = $derived(options['show-position'] !== false);
 	let edge = $derived(real ? '#2e3134' : 'var(--ink-2, #c3c2b7)');
 	let disc = $derived(
 		real ? (open > 2 ? 'var(--s3, #199e70)' : 'var(--serious, #ec835a)') : open > 2 ? 'var(--bg, #0d0d0d)' : 'var(--ink-2, #c3c2b7)'
@@ -49,7 +71,7 @@
 	width={box.w}
 	height={box.h}
 	role="img"
-	aria-label={`Valve ${label}: ${open.toFixed(0)}% open`}
+	aria-label={`Valve ${label}: ${fault ? 'faulted, ' : ''}${open.toFixed(0)}% open`}
 >
 	{#if real}
 		<defs>
@@ -118,7 +140,7 @@
 	</g>
 
 	<text x={cx} y={box.labelRow.start + 16 * k} text-anchor="middle" font-size={font} font-weight="600" fill="var(--ink-2, #c3c2b7)">
-		{label ? `${label} · ` : ''}{open.toFixed(0)}%
+		{[label, position ? `${open.toFixed(0)}%` : ''].filter(Boolean).join(' · ')}
 	</text>
 </svg>
 
