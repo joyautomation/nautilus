@@ -53,9 +53,14 @@ fragments included:
 .github/scripts/changelog-join.mjs hmi '## 0.12.0 — 2027-01-15 (minor: additive, no breaking changes)'
 ```
 
-Don't add notes to `CHANGELOG.md` by hand (the stable entry below is the one
-exception: it is a summary, not a join). `hmi-3d` still edits its CHANGELOG
-directly.
+A release preamble (the "Works with naut v0.24.x ..." paragraph) is not a
+fragment: write it by hand under the new heading, above the first `###`,
+after the join. Update the release branch from main right before merging it,
+so a fragment merged meanwhile is joined too.
+
+Otherwise don't add notes to `CHANGELOG.md` by hand. The stable and stable
+hotfix entries below are the exceptions: they are written, not joined.
+`hmi-3d` still edits its CHANGELOG directly.
 
 ## Extension channels
 
