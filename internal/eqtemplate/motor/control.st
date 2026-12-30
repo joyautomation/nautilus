@@ -1,8 +1,5 @@
 (* naut equipment template: Motor. A copy that is now the project's own:
-   change what your motors need. A motor on a variable-speed drive. One on a
-   plain contactor has no speed: take SpeedSpPct, SpeedCmdPct and SpeedPct out
-   of this file, lib/MotorSim.st, the asset type (bind, reading, setpoint,
-   trend) and the test. *)
+   change what your motors need. A motor on a variable-speed drive. *)
 
 TYPE
   Motor : STRUCT
