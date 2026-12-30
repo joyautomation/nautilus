@@ -56,8 +56,9 @@ a pair, not for this mode.
 You need two Linux boxes with systemd for the controllers, a third box for
 the witness, and `naut` [installed](/learn/getting-started/install/) on your
 machine and on the witness. Here they are `192.0.2.11` (a), `192.0.2.12` (b)
-and `192.0.2.13` (witness). The controllers need TCP port 9450 and the
-witness 9460 open to each other.
+and `192.0.2.13` (witness). All three reach each other on the peer ports
+(9450, and the witness's 9460), and the two controllers on their API port
+(8080).
 
 ### 1. Add the pair to the project
 
@@ -90,6 +91,7 @@ echo "NAUTILUS_TOKEN=$t" >> pair-env/a.env
 echo "NAUTILUS_TOKEN=$t" >> pair-env/b.env
 ```
 
+Keep the token (`$t`) in a password manager: the operator commands need it.
 `new-pair` writes `a.env`, `b.env` and `witness.env`. The two `echo` lines
 add the token the operator commands need (a project with an `auth:` block
 uses [sign-ins and roles](/guides/auth/#a-redundant-pair) instead). Copy each
@@ -185,7 +187,8 @@ failover the lead stays where it is, unless you set up
 
 ### Deploy a new version
 
-1. `naut pull` any online edits into git: a deploy replaces them.
+1. `naut pull --host 192.0.2.11` any online edits into git: a deploy of a
+   changed program replaces them.
 2. Run `status` and find the standby. Here it is b.
 3. Update it. The leader keeps leading:
 
@@ -193,19 +196,20 @@ failover the lead stays where it is, unless you set up
    naut deploy update admin@192.0.2.12
    ```
 
-4. If this is a new nautilus release, upgrade the witness too and restart it.
-5. Update the leader. Its restart is the takeover:
+4. Run `status` on b: wait for `in-sync`.
+5. If this is a new nautilus release, upgrade the witness too and restart it.
+6. Update the leader. Its restart is the takeover:
 
    ```sh
    naut deploy update admin@192.0.2.11
    ```
 
-6. Run `status` again.
+7. Run `status` again.
 
 **Expect a cold takeover** when the program or the nautilus version changed:
 program state starts again from the field, `FIRST_SCAN()` is TRUE, and only
-[retained values](/guides/redundancy/#retained-state) come over. Meanwhile
-the standby may show `layout-differs` instead of `in-sync`. If the outputs
+[retained values](/guides/redundancy/#retained-state) come over. `in-sync`
+before the leader's update does not mean the takeover will be hot. If the outputs
 should wait until the program is ready, set up
 [the takeover hold](/guides/redundancy/#the-takeover-hold).
 
