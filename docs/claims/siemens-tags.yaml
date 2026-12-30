@@ -273,6 +273,12 @@ claims:
     tests:
       - go ./cmd/naut TestSiemensImportFailsClosed
       - go ./cmd/naut TestSiemensImportLoadsAndReads
+    partial: true
+    note: >-
+      Not true when the tag file cannot be renamed into place (for example,
+      `--tags-out` names an existing directory): the new manifest is already
+      written, and the import fails saying so. The listed tests do not reach
+      that path.
   - id: S7T-027
     claim: >-
       The import takes the host, user, pin and password route from the
