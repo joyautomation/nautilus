@@ -431,8 +431,8 @@ func matchesAnyGlob(name string, pats []string) bool {
 }
 
 // writeGeneratedPair stages both files beside their targets and renames
-// them in only when both are staged, so a failure (a tag-file directory
-// that cannot be made) leaves both old files as they were.
+// them in only when both are staged. If the second rename fails, the first
+// file is put back, so a failure leaves both old files as they were.
 func writeGeneratedPair(path1 string, data1 []byte, path2 string, data2 []byte) error {
 	var staged []string
 	cleanup := func() {
@@ -461,13 +461,27 @@ func writeGeneratedPair(path1 string, data1 []byte, path2 string, data2 []byte) 
 			return fmt.Errorf("%w; nothing was written", err)
 		}
 	}
+	old, readErr := os.ReadFile(path1)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		cleanup()
+		return fmt.Errorf("%w; nothing was written", readErr)
+	}
 	if err := os.Rename(staged[0], path1); err != nil {
 		cleanup()
 		return fmt.Errorf("%w; nothing was written", err)
 	}
 	if err := os.Rename(staged[1], path2); err != nil {
 		os.Remove(staged[1])
-		return fmt.Errorf("%s was written but %s was not: %w; run the import again", path1, path2, err)
+		var undo error
+		if readErr == nil {
+			undo = writeFileAtomic(path1, old)
+		} else {
+			undo = os.Remove(path1)
+		}
+		if undo != nil {
+			return fmt.Errorf("%s was written but %s was not: %w; putting the old %s back failed too: %v; run the import again", path1, path2, err, path1, undo)
+		}
+		return fmt.Errorf("%w; nothing was written", err)
 	}
 	return nil
 }

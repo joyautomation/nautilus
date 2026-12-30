@@ -273,6 +273,7 @@ claims:
     tests:
       - go ./cmd/naut TestSiemensImportFailsClosed
       - go ./cmd/naut TestSiemensImportLoadsAndReads
+      - go ./cmd/naut TestWriteGeneratedPairRemovesANewFirstFile
   - id: S7T-027
     claim: >-
       The import takes the host, user, pin and password route from the
