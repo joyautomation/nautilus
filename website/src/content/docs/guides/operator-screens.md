@@ -134,12 +134,12 @@ naut equipment add Valve
 
 puts an on/off valve, XV101, into the project: spring closed, with a limit
 switch at each end. It opens and closes in hand or auto, and faults when it
-does not reach its limit within `TravelTime`, 10 s unless you say otherwise.
+does not reach its limit within `TravelSec` seconds, 10 unless you say otherwise.
 A motor-driven valve takes longer; set its own time on its tag in
 `nautilus.yaml`:
 
 ```yaml
-- { name: XV101, role: state, type: Valve, init: { TravelTime: T#90s } }
+- { name: XV101, role: state, type: Valve, init: { TravelSec: 90 } }
 ```
 
 ## Pipes and ports

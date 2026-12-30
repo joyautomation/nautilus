@@ -9,16 +9,16 @@ TYPE
     Open        : BOOL; (* operator buttons *)
     Close       : BOOL;
     Reset       : BOOL; (* clears a fail-to-open or fail-to-close *)
-    TravelTime  : TIME := T#10s; (* longest it may take to open or close: a
-                  solenoid valve takes seconds, a motor valve a minute or more.
-                  Set it for one valve with init: on its tag *)
+    TravelSec   : DINT := 10; (* seconds it may take to open or close: a
+                  solenoid valve takes a few, a motor valve a minute or more.
+                  Set it for one valve with init: on its tag; 0 means 10 *)
     OpenCmd     : BOOL; (* to the solenoid or actuator *)
     OpenedFb    : BOOL; (* open limit switch *)
     ClosedFb    : BOOL; (* closed limit switch *)
     PositionPct : REAL; (* what the symbol draws: 100 open, 0 closed, 50 between;
                   a position transmitter replaces it *)
-    FailToOpen  : BOOL; (* told to open and did not, within TravelTime *)
-    FailToClose : BOOL; (* told to close and did not, within TravelTime *)
+    FailToOpen  : BOOL; (* told to open and did not, within TravelSec *)
+    FailToClose : BOOL; (* told to close and did not, within TravelSec *)
     Fault       : BOOL; (* either of them *)
   END_STRUCT;
 END_TYPE
@@ -37,6 +37,7 @@ VAR
     reset   : R_TRIG;
     noOpen  : TON;
     noClose : TON;
+    limit   : TIME;
 END_VAR
 
 open(CLK := v.Open);
@@ -53,8 +54,13 @@ IF reset.Q THEN
     v.FailToOpen := FALSE;
     v.FailToClose := FALSE;
 END_IF;
-noOpen(IN := v.OpenCmd AND NOT v.OpenedFb, PT := v.TravelTime);
-noClose(IN := NOT v.OpenCmd AND NOT v.ClosedFb, PT := v.TravelTime);
+IF v.TravelSec > 0 THEN
+    limit := DINT_TO_TIME(v.TravelSec * 1000);
+ELSE
+    limit := T#10s;
+END_IF;
+noOpen(IN := v.OpenCmd AND NOT v.OpenedFb, PT := limit);
+noClose(IN := NOT v.OpenCmd AND NOT v.ClosedFb, PT := limit);
 IF noOpen.Q THEN
     v.FailToOpen := TRUE;
 END_IF;
