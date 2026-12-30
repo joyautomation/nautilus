@@ -7,6 +7,8 @@ import * as path from "node:path";
 export interface StyleFacts {
   style: string;
   plant: Record<string, string>;
+  /** Each kind's base asset type. */
+  bases?: Record<string, string>;
   components: Record<string, unknown[]>;
   fonts: Record<string, string>;
   check?: string[];
