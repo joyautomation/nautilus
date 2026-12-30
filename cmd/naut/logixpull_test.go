@@ -6,11 +6,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/joyautomation/nautilus/logix/deploy"
+	"github.com/joyautomation/nautilus/logix/importer"
 )
 
 // pullDoc is the export of controller Tank; side is Side's first rung.
@@ -436,5 +438,135 @@ func TestLogixPullOneRoutineWithAPresetBase(t *testing.T) {
 	tree := treeOf(t, dir)
 	if p, code = pullFrom(t, dir, now); code != 0 || p.verdict("Fill.ld") != "SAME" || !pullSameTree(tree, treeOf(t, dir)) {
 		t.Errorf("the pull after it: exit %d %+v", code, p.Items)
+	}
+}
+
+// An import's first line names the export file, a pull's the controller.
+// Of a controller that has not changed, that is no change: SAME, and not
+// one byte moves. A real change still is taken, with the new first line.
+func TestLogixPullAfterImportIgnoresTheSourceLine(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	up := filepath.Join(t.TempDir(), "tank-upload.L5X")
+	if err := os.WriteFile(up, []byte(pullDoc("XIC(A)OTE(Y);")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "tank")
+	captureStdout(t, func() int { return runLogixImport([]string{"--project", dir, up}) })
+	side := sideFile(t, dir)
+	name := filepath.ToSlash(mustRel(t, dir, side))
+	imported, _ := os.ReadFile(side)
+	if !bytes.Contains(imported, []byte("imported from tank-upload.L5X")) {
+		t.Fatalf("the import's first line is not as expected:\n%s", imported)
+	}
+	tree := treeOf(t, dir)
+	for range 2 {
+		p, code := pullFrom(t, dir, pullDoc("XIC(A)OTE(Y);"))
+		if code != 0 || !p.OK {
+			t.Fatalf("pull of the unchanged controller: exit %d %+v", code, p)
+		}
+		for _, it := range p.Items {
+			if it.Verdict != "SAME" {
+				t.Errorf("%s: %s %v, want SAME", it.Name, it.Verdict, it.Details)
+			}
+		}
+		after := treeOf(t, dir)
+		for f, b := range tree {
+			if filepath.Base(f) != pullRecordName && after[f] != b {
+				t.Errorf("an unchanged controller rewrote %s", f)
+			}
+		}
+	}
+
+	// The project's edit is kept while the controller stays as it was.
+	mine := append(bytes.Clone(imported), "\n// mine\n"...)
+	os.WriteFile(side, mine, 0o644)
+	if p, code := pullFrom(t, dir, pullDoc("XIC(A)OTE(Y);")); code != 0 || p.verdict(name) != "KEPT" {
+		t.Fatalf("project-only change: exit %d %+v", code, p)
+	}
+	os.WriteFile(side, imported, 0o644)
+
+	p, code := pullFrom(t, dir, pullDoc("XIO(A)OTE(Y);"))
+	if code != 0 || p.verdict(name) != "TAKEN" {
+		t.Fatalf("controller change: exit %d %+v", code, p)
+	}
+	after, _ := os.ReadFile(side)
+	if !bytes.Contains(after, []byte("imported from pull from Tank by")) || bytes.Contains(after, []byte("tank-upload.L5X")) {
+		t.Errorf("a taken file's first line did not change:\n%s", after)
+	}
+}
+
+// The first line is a person's to delete, and a file too: with the words of
+// another file's line, the controller is still seen not to have changed.
+func TestLogixPullAfterImportWithTheSourceLineGone(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	up := filepath.Join(t.TempDir(), "tank-upload.L5X")
+	if err := os.WriteFile(up, []byte(pullDoc("XIC(A)OTE(Y);")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		what string
+		edit func(side string, b []byte)
+	}{
+		{"line deleted", func(side string, b []byte) {
+			_, rest, _ := bytes.Cut(b, []byte("\n"))
+			os.WriteFile(side, rest, 0o644)
+		}},
+		{"file deleted", func(side string, _ []byte) { os.Remove(side) }},
+	} {
+		dir := filepath.Join(t.TempDir(), "tank")
+		captureStdout(t, func() int { return runLogixImport([]string{"--project", dir, up}) })
+		side := sideFile(t, dir)
+		name := filepath.ToSlash(mustRel(t, dir, side))
+		b, _ := os.ReadFile(side)
+		c.edit(side, b)
+		tree := treeOf(t, dir)
+		for range 2 {
+			p, code := pullFrom(t, dir, pullDoc("XIC(A)OTE(Y);"))
+			if code != 0 || p.verdict(name) != "KEPT" {
+				t.Fatalf("%s: exit %d %+v", c.what, code, p.Items)
+			}
+		}
+		after := treeOf(t, dir)
+		delete(tree, filepath.Join(dir, pullRecordName))
+		delete(after, filepath.Join(dir, pullRecordName))
+		if !pullSameTree(tree, after) {
+			t.Errorf("%s: the pull wrote a file", c.what)
+		}
+	}
+}
+
+// Every upload has its own export date, and definitions.L5X carries it beside
+// the tag values it keeps: a later date alone is no change.
+func TestLogixPullOfALaterExportIsSame(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	raw, err := os.ReadFile(keptUpload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "kept")
+	captureStdout(t, func() int { return runLogixImport([]string{"--project", dir, keptUpload}) })
+	defs := filepath.Join(dir, importer.DefinitionsFile)
+	if b, err := os.ReadFile(defs); err != nil || !bytes.Contains(b, []byte(` ExportDate="`)) {
+		t.Fatalf("no dated definitions file: %v", err)
+	}
+	later := regexp.MustCompile(` ExportDate="[^"]*"`).ReplaceAll(raw, []byte(` ExportDate="Tue Dec 29 09:00:00 2026"`))
+	if bytes.Equal(raw, later) {
+		t.Fatal("the upload has no export date to move")
+	}
+	tree := treeOf(t, dir)
+	p, code := pullFrom(t, dir, string(later))
+	if code != 0 || !p.OK {
+		t.Fatalf("exit %d %+v", code, p)
+	}
+	for _, it := range p.Items {
+		if it.Verdict != "SAME" {
+			t.Errorf("%s: %s %v, want SAME", it.Name, it.Verdict, it.Details)
+		}
+	}
+	after := treeOf(t, dir)
+	delete(tree, filepath.Join(dir, pullRecordName))
+	delete(after, filepath.Join(dir, pullRecordName))
+	if !pullSameTree(tree, after) {
+		t.Error("a later export date rewrote a project file")
 	}
 }

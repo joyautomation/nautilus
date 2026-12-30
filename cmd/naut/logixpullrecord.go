@@ -156,7 +156,10 @@ var (
 	// importSourceRe is where an imported file's first line says it is from: a
 	// file name after an import, the controller after a pull.
 	importSourceRe = regexp.MustCompile("(?m)^(\\(\\* @allow [^\n]*: imported from )[^\n]*( by `naut logix import`; )")
-	l5xDataRe      = regexp.MustCompile(`(?s)<Data\b.*?</Data>`)
+	// exportDateRe is when an export was made, on its root element: every
+	// upload has its own, and definitions.L5X carries it.
+	exportDateRe = regexp.MustCompile(`(<RSLogix5000Content\b[^>]*\sExportDate=")([^"]*)(")`)
+	l5xDataRe    = regexp.MustCompile(`(?s)<Data\b.*?</Data>`)
 )
 
 // pullShape is the SHA-256 of an imported file without the values a running
@@ -185,6 +188,51 @@ func pullShape(name string, b []byte) string {
 		}
 		return scalarInitRe.ReplaceAll(v, []byte(";"))
 	}))
+}
+
+// sourceWords are what an imported file's first line says it is from, "" for
+// a file with no such line.
+func sourceWords(b []byte) string {
+	m := importSourceRe.FindSubmatchIndex(b)
+	if m == nil {
+		return ""
+	}
+	return string(b[m[3]:m[4]])
+}
+
+// datedAs is the controller's text ctl with the export date cur has, so that
+// the date is never a change. ctl when either has none.
+func datedAs(ctl, cur []byte) []byte {
+	m := exportDateRe.FindSubmatch(cur)
+	if m == nil {
+		return ctl
+	}
+	return exportDateRe.ReplaceAll(ctl, []byte("${1}"+strings.ReplaceAll(string(m[2]), "$", "$$")+"${3}"))
+}
+
+// headedAs is the controller's text ctl under the first line the project knows
+// it by, so that the source named there is never a change: an import names the
+// export file, a pull the controller. That is the text that is cur, or else
+// the one the record has as was, with the words of cur's line or of another
+// file's (others: the line is a person's to delete, and a file too). ctl when
+// neither is.
+func headedAs(ctl, cur []byte, was string, others []string) []byte {
+	head := func(words string) []byte {
+		return importSourceRe.ReplaceAll(ctl, []byte("${1}"+strings.ReplaceAll(words, "$", "$$")+"${2}"))
+	}
+	own := sourceWords(cur)
+	if own != "" {
+		if as := head(own); bytes.Equal(as, cur) {
+			return as
+		}
+		others = append([]string{own}, others...)
+	}
+	for _, words := range others {
+		if as := head(words); sumOf(as) == was {
+			return as
+		}
+	}
+	return ctl
 }
 
 // tagsWithoutValues is a tag file with every init: taken out, its comments
