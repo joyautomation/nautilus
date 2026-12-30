@@ -81,7 +81,7 @@ func assertSameExport(t *testing.T, doc, out []byte) {
 }
 
 func TestSTRoutineTimersGoBackUnchanged(t *testing.T) {
-	_, doc, out := timerWriteBack(t, `PROGRAM Calc
+	p, doc, out := timerWriteBack(t, `PROGRAM Calc
 VAR
     x : BOOL;
     r : BOOL;
@@ -111,6 +111,22 @@ END_IF;
 END_PROGRAM
 `)
 	assertSameExport(t, doc, out)
+	// What nautilus reads: a literal preset, a TIME read as one, a TONR
+	// left without a Reset where Logix's is 0, and the dialect it needs.
+	text := string(p.Files["Calc.st"])
+	for _, want := range []string{
+		"t(IN := x, PT := T#2000ms);",
+		"a(IN := x, PT := DINT_TO_TIME(d));",
+		"e := TIME_TO_DINT(t.ET);",
+		"d := TIME_TO_DINT(f.PT);",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in\n%s", want, text)
+		}
+	}
+	if !strings.Contains(string(p.Files["nautilus.yaml"]), "dialect: logix") {
+		t.Errorf("a TONR needs dialect: logix:\n%s", p.Files["nautilus.yaml"])
+	}
 }
 
 func TestSTAOIBodyTimerGoesBackUnchanged(t *testing.T) {
@@ -187,6 +203,7 @@ func TestSTTimerUsesWithNoNautilusFormAreRefused(t *testing.T) {
 		"no Reset line":          {"t.TimerEnable := x;\nTONR(t);", "without `t.Reset"},
 		"Reset of another kind":  {"t.TimerEnable := x;\nt.Reset := y;\nTONR(t);", "not `NOT (the input)`"},
 		"Reset with more to it":  {"t.TimerEnable := x;\nt.Reset := NOT x AND y;\nTONR(t);", "or `NOT (the input) OR (the reset)`"},
+		"more after the reset":   {"t.TimerEnable := x;\nt.Reset := NOT x OR y AND x;\nTONR(t);", "or `NOT (the input) OR (the reset)`"},
 		"Reset of another input": {"t.TimerEnable := x;\nt.Reset := NOT (y);\nTONR(t);", "does not negate"},
 		"Reset of another timer": {"t.Reset := NOT (u.TimerEnable);\nTONR(t);", "does not negate"},
 		"a split group":          {"t.TimerEnable := x;\ny := x;\nt.Reset := NOT (x);\nTONR(t);", "does not negate"},
@@ -194,6 +211,7 @@ func TestSTTimerUsesWithNoNautilusFormAreRefused(t *testing.T) {
 		"TT":                     {run + "y := t.TT;", "t.TT has no nautilus form"},
 		"a bit of ACC":           {run + "y := t.ACC.0;", "a bit of t.ACC"},
 		"the whole timer":        {run + "u := t;", "other than through"},
+		"a comment inside":       {"t.TimerEnable := x (* why *);\nt.Reset := NOT (x);\nTONR(t);", "a comment inside"},
 		"two kinds":              {run + "TOFR(t);", "both as a TON and as a TOF"},
 		"never run":              {"y := t.DN;", "run by no TONR or TOFR"},
 		"an array":               {"TOFR(many[0]);", "array of timers"},
@@ -208,6 +226,9 @@ func TestSTTimerUsesWithNoNautilusFormAreRefused(t *testing.T) {
 			last := c.body[strings.LastIndexByte(c.body, '\n')+1:]
 			if !strings.Contains(string(p.Files[r.File]), last) {
 				t.Errorf("a refused timer's text was rewritten:\n%s", p.Files[r.File])
+			}
+			if strings.Contains(string(p.Files[r.File]), " : TO") {
+				t.Errorf("a refused timer was declared:\n%s", p.Files[r.File])
 			}
 		})
 	}
@@ -224,12 +245,22 @@ func timerRefusals(p *Project) string {
 	return strings.Join(out, "\n")
 }
 
+// A statement over two lines leaves as many lines as it had.
+func TestSTTimerStatementOverTwoLines(t *testing.T) {
+	p := mustImport(t, stTimerDoc("t.TimerEnable := x AND\ny;\nt.Reset := NOT (x AND y);\nTONR(t);\nn := 1;"))
+	body := string(p.Files[p.RoutineResults[0].File])
+	if want := "END_VAR\n\n\n\n\nt(IN := x AND y);\nn := 1;"; !strings.Contains(body, want) {
+		t.Errorf("no %q in\n%q", want, body)
+	}
+}
+
 // Logix written by hand in the shapes the writer uses, spelled more loosely.
 func TestSTTimerShapesByHand(t *testing.T) {
 	p := mustImport(t, stTimerDoc("t . PRE := n * 2;\nt.TimerEnable := (x);\nt.Reset := not x;\ntonr( t );\ny := t . DN; TOFR(u);"))
 	r := p.RoutineResults[0]
 	body := string(p.Files[r.File])
-	for _, want := range []string{"t(IN := x, PT := DINT_TO_TIME(n * 2));", "y := t.Q; u();", "t : TON;", "u : TOF;"} {
+	// The call is on the TONR's line, so a message names the export's line.
+	for _, want := range []string{"END_VAR\n\n\n\n\nt(IN := x, PT := DINT_TO_TIME(n * 2));\ny := t.Q; u();", "t : TON;", "u : TOF;"} {
 		if why := timerRefusals(p); !r.Complete || why != "" || !strings.Contains(body, want) {
 			t.Errorf("complete=%t %v, no %q in\n%s", r.Complete, why, want, body)
 		}

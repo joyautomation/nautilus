@@ -115,7 +115,9 @@ func (rw *stRewrite) timerPass(text string, resolve func(string) string, p *pou)
 				in = append(in, textEdit{e.from - from, e.to - from, e.text})
 			}
 		}
-		return splice(text[from:to], in)
+		// On one line: the call takes the TONR's, and the lines the
+		// statements leave stay blank.
+		return strings.ReplaceAll(strings.ReplaceAll(splice(text[from:to], in), "\r", ""), "\n", " ")
 	}
 	inGroup := map[int]bool{} // token indexes of folded statements
 	type fold struct {
@@ -188,6 +190,12 @@ func (rw *stRewrite) timerPass(text string, resolve func(string) string, p *pou)
 		if s, ok := ends[at]; ok && assigns(s, tm, "PRE") {
 			fd.pre = s
 			fd.stmts = append(fd.stmts, s)
+		}
+		for _, s := range fd.stmts {
+			// The statement is replaced whole, and its comment would go.
+			if c := text[offs[s.from]:offs[s.semi]]; strings.Contains(c, "//") || strings.Contains(c, "(*") || strings.Contains(c, "/*") {
+				tm.refuse(toks[s.from].Line, "a comment inside one of %s's statements would be lost; put it on a line of its own", tm.name)
+			}
 		}
 		if tm.block != "" && tm.block != block {
 			tm.refuse(line, "%s is run both as a %s and as a %s; a nautilus timer is one of them", tm.name, tm.block, block)
