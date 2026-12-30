@@ -1,14 +1,21 @@
 # The VS Code CLI-discovery e2e on macOS, nightly. In ci.yml that leg is
-# informational (hosted macOS arm64 capacity cancels it on a third of main
-# runs, and a cancelled job fails ci-ok), so this run is what notices a real
-# macOS regression: a *failed* e2e opens (or comments on) the rolling issue
+# informational and runs on PRs only (hosted macOS arm64 capacity cancels it a
+# third of the time), so this run is what notices a real
+# macOS regression on main: a *failed* e2e opens (or comments on) the rolling issue
 # "macOS: nightly VS Code CLI-discovery e2e", a green run closes it, a
 # capacity cancel does nothing (.github/scripts/macos-e2e-issue.sh).
-# By hand: Actions → macos-e2e-nightly → Run workflow.
+# Three times a day: a runner was found on only 2 of the 9 nights to 12-29, and
+# ci.yml no longer runs this leg on main. A later run skips itself when one of
+# that day has already tested the same main commit (passed or failed), so a
+# failure is reported once; a capacity cancel is not a test. If that cannot be
+# told, it runs.
+# By hand: Actions → macos-e2e-nightly → Run workflow (always runs).
 name: macos-e2e-nightly
 on:
   schedule:
-    - cron: '23 6 * * *' # daily, 06:23 UTC
+    - cron: '23 6 * * *' # 06:23 UTC
+    - cron: '23 12 * * *' # again, if no runner came
+    - cron: '23 18 * * *'
   workflow_dispatch:
 
 permissions:
@@ -18,7 +25,33 @@ env:
   GOTOOLCHAIN: local
 
 jobs:
+  gate:
+    name: Already tested today?
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+    steps:
+      - id: gate
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/macos-e2e-nightly.yml/runs"
+          ids=$(gh api "$runs?branch=main&head_sha=$GITHUB_SHA&created=$(date -u +%F)" --jq '.workflow_runs[].id')
+          for id in $ids; do
+            tested=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq '[.jobs[] | select((.name | startswith("VS Code")) and (.conclusion == "success" or .conclusion == "failure"))] | length')
+            if [ "$tested" != 0 ]; then
+              echo "run $id already tested ${GITHUB_SHA::8} today"
+              echo run=false >>"$GITHUB_OUTPUT"
+              break
+            fi
+          done
   e2e:
+    needs: gate
+    # A gate that failed leaves run empty, and the e2e runs.
+    if: ${{ !cancelled() && needs.gate.outputs.run != 'false' }}
     name: VS Code extension — CLI discovery e2e (macos-latest)
     runs-on: macos-latest
     timeout-minutes: 15
