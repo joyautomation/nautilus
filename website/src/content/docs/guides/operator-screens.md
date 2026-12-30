@@ -91,6 +91,7 @@ The same document renders in a SvelteKit HMI through the
 | `Tank` | `levelPct` (`shape`: `vessel`, `open` or `pit`; `hatchAt`: where a pit's access hatch sits across its slab, 0 to 1; `marks`: the levels that matter, `[{"label": "Lead on", "tag": "LeadOnSP"}, {"label": "High alarm", "value": 90, "alarm": true}]`, an arrow and its value at each on the vessel's left, or past its scale with `marksSide: "right"`; an `alarm` mark, `true`, `"high"` or `"low"`, is also a dotted line across the vessel and stays grey with a hollow arrow until the level reaches it; `ranges`: a pump's start and stop as one bracket beside the scale (right-hand marks stand beyond them), `[{"label": "Lead", "on": "LeadOnSP", "off": 30}]`, a number in % or a tag at each end, overlapping ranges in columns of their own; `alarm`: a condition that turns the liquid, otherwise a neutral grey, the alarm colour while it holds) | `top`, `left`, `right`, `bottom` |
 | `Pump` | `running`, `speedPct`, `fault` | `in`, `out` |
 | `Valve` | `openPct`, `fault` | `in`, `out` |
+| `Motor` | `running`, `speedPct`, `fault` | |
 | `Heater` | `powerPct` | |
 | `Gauge` | `value`, `setpoint` | |
 | `Sparkline` | `values` | |
@@ -140,6 +141,20 @@ A motor-driven valve takes longer; set its own time on its tag in
 
 ```yaml
 - { name: XV101, role: state, type: Valve, init: { TravelTime: T#90s } }
+```
+
+```
+naut equipment add Motor
+```
+
+puts a motor on a variable-speed drive, M101, into the project. It starts and
+stops in hand or auto, sends the drive the speed `SpeedSpPct` asks for, and
+faults on a drive trip or when it does not report running within `StartSec`
+seconds, 5 unless you say otherwise. A soft start or a long ramp takes longer;
+set its own time on its tag in `nautilus.yaml`:
+
+```yaml
+- { name: M101, role: state, type: Motor, init: { StartSec: 30 } }
 ```
 
 ## Pipes and ports
