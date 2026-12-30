@@ -103,6 +103,10 @@ f();
 e := TIME_TO_DINT(t.ET);
 d := TIME_TO_DINT(f.PT);
 q := t.IN AND t.Q AND a.Q AND f.Q;
+t.IN := q;
+t(PT := T#4s);
+t.IN := x;
+t();
 t(IN := x AND NOT t.Q, PT := T#1s);
 IF x THEN
     // a comment above the call
@@ -184,6 +188,11 @@ func stTimerDoc(body string) []byte {
 <DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="4000"/>
 </Structure></Data>
 </Tag>
+<Tag Name="on" TagType="Base" DataType="FBD_TIMER">
+<Data Format="Decorated"><Structure DataType="FBD_TIMER">
+<DataValueMember Name="TimerEnable" DataType="BOOL" Value="1"/>
+</Structure></Data>
+</Tag>
 <Tag Name="x" TagType="Base" DataType="BOOL"/>
 <Tag Name="y" TagType="Base" DataType="BOOL"/>
 <Tag Name="n" TagType="Base" DataType="DINT"/>
@@ -215,6 +224,9 @@ func TestSTTimerUsesWithNoNautilusFormAreRefused(t *testing.T) {
 		"two kinds":              {run + "TOFR(t);", "both as a TON and as a TOF"},
 		"never run":              {"y := t.DN;", "run by no TONR or TOFR"},
 		"an array":               {"TOFR(many[0]);", "array of timers"},
+		"no operand after OR":    {"t.TimerEnable := x;\nt.Reset := NOT (x) OR ;\nTONR(t);", "or `NOT (the input) OR (the reset)`"},
+		"no operand after NOT":   {"t.TimerEnable := x;\nt.Reset := NOT ;\nTONR(t);", "not `NOT (the input)`"},
+		"a held enable":          {"TOFR(on);", "starts with IN off"},
 		"a held preset":          {"TOFR(held);", "no PRE and its tag holds one"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -264,5 +276,49 @@ func TestSTTimerShapesByHand(t *testing.T) {
 		if why := timerRefusals(p); !r.Complete || why != "" || !strings.Contains(body, want) {
 			t.Errorf("complete=%t %v, no %q in\n%s", r.Complete, why, want, body)
 		}
+	}
+}
+
+// A timer two routines name, or two programs, is one timer in Logix and
+// would be two in nautilus. A lone routine's keeps one name.
+func TestSTTimerSharedIsRefused(t *testing.T) {
+	const run = "t.TimerEnable := x;\nt.Reset := NOT (x);\nTONR(t);\ny := t.DN;"
+	routine := func(name, body string) string {
+		var lines strings.Builder
+		for i, l := range strings.Split(body, "\n") {
+			fmt.Fprintf(&lines, "<Line Number=\"%d\"><![CDATA[%s]]></Line>\n", i, l)
+		}
+		return `<Routine Name="` + name + `" Type="ST"><STContent>` + lines.String() + `</STContent></Routine>`
+	}
+	doc := string(stTimerDoc("@A@"))
+	start, end := strings.Index(doc, "<Routines>"), strings.Index(doc, "</Routines>")
+	with := func(routines ...string) *Project {
+		return mustImport(t, []byte(doc[:start]+"<Routines>"+strings.Join(routines, "")+doc[end:]))
+	}
+	p := with(routine("Calc", run), routine("Other", "TOFR(t);"))
+	for _, r := range p.RoutineResults {
+		if r.Complete {
+			t.Errorf("%s: complete with a shared timer:\n%s", r.File, p.Files[r.File])
+		}
+	}
+	// Split into two files, the program's tags are renamed; a timer only
+	// one routine names is declared, called and read under one name.
+	p = with(routine("Calc", run), routine("Other", "n := 1;"))
+	r := p.RoutineResults[0]
+	if body := string(p.Files[r.File]); !r.Complete || !strings.Contains(body, "t : TON;") || !strings.Contains(body, "t(IN := Line_x);") || !strings.Contains(body, " := t.Q;") {
+		t.Errorf("complete=%t, want t declared, called and read:\n%s", r.Complete, body)
+	}
+}
+
+// A block's parameter is the caller's timer, not the block's own.
+func TestSTTimerParameterIsRefused(t *testing.T) {
+	doc := string(stTimerDoc("n := 1;"))
+	doc = strings.Replace(doc, "<Programs>", `<AddOnInstructionDefinitions><AddOnInstructionDefinition Name="Run">
+<Parameters><Parameter Name="pt" TagType="Base" DataType="FBD_TIMER" Usage="InOut" Required="true"/></Parameters>
+<Routines><Routine Name="Logic" Type="ST"><STContent><Line Number="0"><![CDATA[TOFR(pt);]]></Line></STContent></Routine></Routines>
+</AddOnInstructionDefinition></AddOnInstructionDefinitions><Programs>`, 1)
+	p := mustImport(t, []byte(doc))
+	if why := timerRefusals(p); !strings.Contains(why, "a parameter of the block") {
+		t.Errorf("want a refusal, got %q", why)
 	}
 }

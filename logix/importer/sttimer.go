@@ -152,13 +152,13 @@ func (rw *stRewrite) timerPass(text string, resolve func(string) string, p *pou)
 				continue
 			}
 			a, b := r.from+4, r.semi
-			if !strings.EqualFold(toks[a].Literal, "NOT") {
+			if !strings.EqualFold(toks[a].Literal, "NOT") || a+1 >= b {
 				tm.refuse(line, "%s.Reset is not `NOT (the input)`", tm.name)
 				continue
 			}
 			end := operandEnd(toks, a+1, b)
 			if end < b {
-				if !strings.EqualFold(toks[end].Literal, "OR") || operandEnd(toks, end+1, b) != b {
+				if !strings.EqualFold(toks[end].Literal, "OR") || end+1 >= b || operandEnd(toks, end+1, b) != b {
 					tm.refuse(line, "%s.Reset is not `NOT (the input)` or `NOT (the input) OR (the reset)`", tm.name)
 					continue
 				}
@@ -172,16 +172,17 @@ func (rw *stRewrite) timerPass(text string, resolve func(string) string, p *pou)
 			fd.stmts = append(fd.stmts, r)
 			at = r.from - 1
 		}
-		if e, ok := ends[at]; ok && assigns(e, tm, "TimerEnable") {
+		// The Reset line negates the input the call passes or, with none
+		// passed, the one the timer holds: then a TimerEnable ahead of it
+		// is a statement of its own (`t.IN := x; t();`).
+		held := word == "TONR" && seen[1] == seen[0]+3 && timerAt(seen[0]) == tm && strings.EqualFold(toks[seen[0]+2].Literal, "TimerEnable")
+		if e, ok := ends[at]; ok && !held && assigns(e, tm, "TimerEnable") {
 			fd.enable[0], fd.enable[1] = unparen(toks, e.from+4, e.semi)
 			fd.hasEnable = true
 			fd.stmts = append(fd.stmts, e)
 			at = e.from - 1
 		}
 		if word == "TONR" {
-			// The Reset line negates the input the call passes, or, with
-			// none passed, the one the timer holds.
-			held := seen[1] == seen[0]+3 && timerAt(seen[0]) == tm && strings.EqualFold(toks[seen[0]+2].Literal, "TimerEnable")
 			if fd.hasEnable && !sameTokens(toks, seen, fd.enable) || !fd.hasEnable && !held {
 				tm.refuse(line, "%s.Reset does not negate the TimerEnable written right before it, or else %s.TimerEnable", tm.name, tm.name)
 				continue
@@ -233,7 +234,8 @@ func (rw *stRewrite) timerPass(text string, resolve func(string) string, p *pou)
 		member := toks[i+2].Literal
 		next := toks[min(i+3, len(toks)-1)].Type
 		switch {
-		case next == st.TokenAssign && statementStart(toks, i-1):
+		// `t.TimerEnable := x;` on its own is nautilus's `t.IN := x;`.
+		case next == st.TokenAssign && statementStart(toks, i-1) && !strings.EqualFold(member, "TimerEnable"):
 			tm.refuse(line, "%s.%s is written apart from the TONR or TOFR that runs %s", tm.name, member, tm.name)
 			continue
 		case next == st.TokenDot || next == st.TokenLBracket:
@@ -254,7 +256,7 @@ func (rw *stRewrite) timerPass(text string, resolve func(string) string, p *pou)
 			tm.refuse(line, "%s.%s has no nautilus form (a timer has DN, ACC, PRE and TimerEnable)", tm.name, member)
 			continue
 		}
-		reads = append(reads, textEdit{offs[i], offs[i+2] + len(member), fmt.Sprintf(to, tm.name)})
+		reads = append(reads, textEdit{offs[i], offs[i+2] + len(member), to})
 		readOf = append(readOf, tm)
 	}
 
@@ -267,12 +269,24 @@ func (rw *stRewrite) timerPass(text string, resolve func(string) string, p *pou)
 				break
 			}
 		}
+		if tm.f.param != nil {
+			// Ahead of any other reason: the caller's timer, whatever
+			// the body does with it.
+			tm.why, tm.line = fmt.Sprintf("%s is a parameter of the block; a nautilus timer is the block's own", tm.name), first
+		}
 		if tm.block == "" {
 			tm.refuse(first, "%s is run by no TONR or TOFR here that nautilus can read", tm.name)
 		}
 		for _, fd := range folds {
-			if fd.tm == tm && fd.pre.semi == 0 && storedPreset(tm.f) {
-				tm.refuse(toks[fd.stmts[0].from].Line, "%s is run with no PRE and its tag holds one; a nautilus timer takes PT from its call", tm.name)
+			if fd.tm != tm {
+				continue
+			}
+			at := toks[fd.stmts[0].from].Line
+			if fd.pre.semi == 0 && stored(tm.f, "PRE") {
+				tm.refuse(at, "%s is run with no PRE and its tag holds one; a nautilus timer takes PT from its call", tm.name)
+			}
+			if !fd.hasEnable && stored(tm.f, "TimerEnable") {
+				tm.refuse(at, "%s is run with no TimerEnable and its tag holds it set; a nautilus timer starts with IN off", tm.name)
 			}
 		}
 		if tm.why == "" && !rw.im.declareFound(rw.sc, p, tm.f, tm.block) {
@@ -288,6 +302,9 @@ func (rw *stRewrite) timerPass(text string, resolve func(string) string, p *pou)
 		}
 	}
 
+	for i := range reads {
+		reads[i].text = fmt.Sprintf(reads[i].text, readOf[i].f.name)
+	}
 	var edits []textEdit
 	for i, e := range reads {
 		if readOf[i].why == "" {
@@ -364,14 +381,14 @@ func sameTokens(toks []st.Token, x, y [2]int) bool {
 	return true
 }
 
-// storedPreset reports whether the export holds a preset for the timer.
-func storedPreset(f *found) bool {
+// stored reports whether the export holds member of the timer set.
+func stored(f *found, member string) bool {
 	if f.tag == nil {
 		return false
 	}
 	m, _ := f.tag.Value.(map[string]any)
 	for k, v := range m {
-		if strings.EqualFold(k, "PRE") {
+		if strings.EqualFold(k, member) {
 			return !isZero(v)
 		}
 	}

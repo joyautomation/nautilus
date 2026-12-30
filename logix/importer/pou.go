@@ -920,7 +920,9 @@ func (im *importer) sharedInstance(sc *scope, f *found) bool {
 	if shared, global := im.sharedBlock(sc, f); shared {
 		return !global
 	}
-	if sc == nil || sc.routine == nil || f == nil || f.tag == nil || im.aois[strings.ToLower(f.dtype)] == nil {
+	// An ST routine's timer (sttimer.go) has no global form, so one that
+	// another routine names is refused like a block instance.
+	if sc == nil || sc.routine == nil || f == nil || f.tag == nil || (im.aois[strings.ToLower(f.dtype)] == nil && !strings.EqualFold(f.dtype, "FBD_TIMER")) {
 		return false
 	}
 	return im.namedElsewhere(sc, f)
@@ -997,6 +999,8 @@ func (im *importer) namedElsewhere(sc *scope, f *found) bool {
 func sharedRefusal(f *found) *refusal {
 	what := "an Add-On Instruction instance"
 	switch strings.ToUpper(f.dtype) {
+	case "FBD_TIMER":
+		what = "an ST routine's timer"
 	case "TIMER":
 		what = "a timer other than a plain TON"
 	case "COUNTER":
