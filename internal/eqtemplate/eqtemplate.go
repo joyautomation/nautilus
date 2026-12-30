@@ -32,7 +32,7 @@ type Template struct {
 	// Kind is the --kind that picks this template under Of; both are empty
 	// for a template picked by its own name.
 	Kind, Of string
-	// StartStop templates use the shared block in lib/StartStop.st.
+	// StartStop templates run on the shared block EquipmentStartStop.
 	StartStop bool
 }
 
@@ -76,7 +76,7 @@ func Kinds(name string) []string {
 func (t Template) Names() []string {
 	out := []string{t.Name, t.Name + "Control", t.Name + "Sim"}
 	if t.StartStop {
-		out = append(out, "StartStop")
+		out = append(out, "EquipmentStartStop")
 	}
 	return out
 }
@@ -113,12 +113,16 @@ func read(path string) []byte {
 	return b
 }
 
+// SharedStartStop is the library file of the shared start and stop block: a
+// project needs it only if a block of its own calls EquipmentStartStop.
+const SharedStartStop = "lib/EquipmentStartStop.st"
+
 // Library is the files every equipment of the kind shares: its data type and
 // blocks, as project libraries.
 func (t Template) Library() []File {
 	var out []File
 	if t.StartStop {
-		out = append(out, File{Path: "lib/StartStop.st", Data: read("shared/startstop.st")})
+		out = append(out, File{Path: SharedStartStop, Data: read("shared/startstop.st")})
 	}
 	return append(out, []File{
 		{Path: "lib/" + t.Name + ".st", Data: t.read("control.st")},

@@ -26,13 +26,13 @@ TYPE
 END_TYPE
 
 FUNCTION_BLOCK MotorControl
-(* Hand or auto, start and stop and fail to run (lib/StartStop.st), and the
+(* Hand or auto, start and stop and fail to run (lib/EquipmentStartStop.st), and the
    speed reference. *)
 VAR_IN_OUT
     m : Motor;
 END_VAR
 VAR
-    run : StartStop;
+    run : EquipmentStartStop;
 END_VAR
 
 run(Auto := m.Auto, AutoRun := m.AutoRun, Start := m.Start, Stop := m.Stop,

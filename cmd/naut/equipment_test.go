@@ -77,12 +77,12 @@ func TestEquipmentAddMotorDOL(t *testing.T) {
 		}
 	}
 	// the block they share is what notices a fail to run
-	lib := readProjectFile(t, dir, "lib/StartStop.st")
+	lib := readProjectFile(t, dir, "lib/EquipmentStartStop.st")
 	broken := strings.Replace(lib, "    FailToRun := TRUE;\n", "    FailToRun := FailToRun;\n", 1)
 	if broken == lib {
-		t.Fatal("nothing to break in lib/StartStop.st")
+		t.Fatal("nothing to break in lib/EquipmentStartStop.st")
 	}
-	writeProjectFile(t, dir, "lib/StartStop.st", broken)
+	writeProjectFile(t, dir, "lib/EquipmentStartStop.st", broken)
 	writeProjectFile(t, dir, "stuck_test.yaml", `tests:
   - name: each notices a motor that does not run
     suspend: [ P101_sim, M101_sim, M102_sim ]
@@ -111,6 +111,28 @@ func TestEquipmentAddMotorDOL(t *testing.T) {
 	}
 }
 
+// A project whose pump is from before the block was shared keeps it, gains no
+// shared block, and can still add another pump beside a block of its own that
+// happens to be called StartStop.
+func TestEquipmentAddKeepsOwnLogic(t *testing.T) {
+	dir := newMinimal(t)
+	if out, code := addPump(t, dir); code != 0 {
+		t.Fatalf("add: %d\n%s", code, out)
+	}
+	writeProjectFile(t, dir, "lib/Pump.st", strings.Replace(readProjectFile(t, dir, "lib/Pump.st"), "run : EquipmentStartStop;", "run : PumpRun;", 1)+
+		"\n"+strings.Replace(readProjectFile(t, dir, "lib/EquipmentStartStop.st"), "FUNCTION_BLOCK EquipmentStartStop", "FUNCTION_BLOCK PumpRun", 1))
+	if err := os.Remove(filepath.Join(dir, "lib", "EquipmentStartStop.st")); err != nil {
+		t.Fatal(err)
+	}
+	out, code := addPump(t, dir)
+	if code != 0 || strings.Contains(out, "added lib/EquipmentStartStop.st") {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "lib", "EquipmentStartStop.st")); err == nil {
+		t.Error("a shared block nothing calls was added")
+	}
+}
+
 func TestEquipmentAddKindRefusals(t *testing.T) {
 	dir := newMinimal(t)
 	before := readProjectFile(t, dir, "nautilus.yaml")
@@ -121,7 +143,7 @@ func TestEquipmentAddKindRefusals(t *testing.T) {
 		{[]string{"add", "Motor", dir, "--kind", "vfd"}, `the Motor template has no kind "vfd" (there is dol)`},
 		{[]string{"add", "Valve", dir, "--kind", "dol"}, "the Valve template has no kinds"},
 		{[]string{"add", "DOLMotor", dir}, `no equipment template "DOLMotor"`},
-		{[]string{"add", "Motor", dir, "--kind", "dol", "--id", "StartStop"}, "a name the DOLMotor template declares"},
+		{[]string{"add", "Motor", dir, "--kind", "dol", "--id", "EquipmentStartStop"}, "a name the DOLMotor template declares"},
 	} {
 		if out, code := captureStderr(t, func() int { return runEquipment(c.args) }); code != 1 || !strings.Contains(out, c.says) {
 			t.Errorf("%v: exit %d, want %q\n%s", c.args[1:], code, c.says, out)

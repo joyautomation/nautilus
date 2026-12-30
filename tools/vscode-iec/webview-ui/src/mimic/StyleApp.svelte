@@ -14,7 +14,8 @@
 
 	/** The states a kit symbol has props for. */
 	const STATES: Record<string, [string, Record<string, unknown>][]> = {
-		Pump: [['stopped', { running: false }], ['running', { running: true, speedPct: 60 }]]
+		Pump: [['stopped', { running: false }], ['running', { running: true, speedPct: 60 }]],
+		Motor: [['stopped', { speedPct: 0 }], ['running', { running: true, speedPct: 60 }]]
 	};
 	const symbols = $derived([...new Set([...Object.keys(KIT_OPTIONS), ...Object.keys(style.data?.components ?? {})])]);
 

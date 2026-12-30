@@ -2,7 +2,7 @@
    share. A copy that is now the project's own; a change here changes every
    equipment that uses it. *)
 
-FUNCTION_BLOCK StartStop
+FUNCTION_BLOCK EquipmentStartStop
 (* Hand or auto, start and stop, and fail to run. A fault drops the run
    request: in hand the operator presses Start again after it clears.
    Start and Reset act on the press, not while held. The equipment's tag

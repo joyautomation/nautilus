@@ -22,12 +22,12 @@ TYPE
 END_TYPE
 
 FUNCTION_BLOCK DOLMotorControl
-(* Hand or auto, start and stop and fail to run (lib/StartStop.st). *)
+(* Hand or auto, start and stop and fail to run (lib/EquipmentStartStop.st). *)
 VAR_IN_OUT
     m : DOLMotor;
 END_VAR
 VAR
-    run : StartStop;
+    run : EquipmentStartStop;
 END_VAR
 
 run(Auto := m.Auto, AutoRun := m.AutoRun, Start := m.Start, Stop := m.Stop,

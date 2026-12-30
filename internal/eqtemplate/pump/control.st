@@ -19,12 +19,12 @@ TYPE
 END_TYPE
 
 FUNCTION_BLOCK PumpControl
-(* Hand or auto, start and stop and fail to run (lib/StartStop.st). *)
+(* Hand or auto, start and stop and fail to run (lib/EquipmentStartStop.st). *)
 VAR_IN_OUT
     p : Pump;
 END_VAR
 VAR
-    run : StartStop;
+    run : EquipmentStartStop;
 END_VAR
 
 run(Auto := p.Auto, AutoRun := p.AutoRun, Start := p.Start, Stop := p.Stop,

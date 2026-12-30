@@ -168,8 +168,10 @@ puts in a motor started direct on line by a contactor instead: the next free
 M id, of the type `DOLMotor`, with no speed. It starts, stops, trips and fails
 to run as the drive's motor does, and takes the `types: Motor` style values.
 
-The pump and both motors run on one shared block, `lib/StartStop.st`. It is
-the project's copy: a change there changes all of them.
+The pump and both motors added this way run on one shared block,
+`lib/EquipmentStartStop.st`. It is the project's copy: a change there changes
+all of them. A `lib/Pump.st` or `lib/Motor.st` that an earlier naut added is
+kept as it is, with its own start and stop logic.
 
 ```
 naut equipment add Tank

@@ -179,7 +179,7 @@ func addEquipment(dir, name, kind, id string, w io.Writer) error {
 		}
 	}
 	assets.Path = path.Join(assetDir, assets.Path)
-	files := tpl.Library()
+	files := usedLibrary(dir, tpl.Library())
 	if kept == "" {
 		files = append(files, assets)
 	} else {
@@ -273,6 +273,27 @@ func addEquipment(dir, name, kind, id string, w io.Writer) error {
 	}
 	fmt.Fprintf(w, "%s is in the project: naut test runs it, naut run shows it.\n", id)
 	return nil
+}
+
+// callsSharedStartStop matches a declaration of the shared block's instance,
+// not a comment that names its file.
+var callsSharedStartStop = regexp.MustCompile(`(?i):\s*EquipmentStartStop\b`)
+
+// usedLibrary is lib without the shared start and stop block where the
+// template's block file in the project (kept as it is) does not call it: an
+// equipment added before the block was shared keeps its own logic.
+func usedLibrary(dir string, lib []eqtemplate.File) []eqtemplate.File {
+	if lib[0].Path != eqtemplate.SharedStartStop {
+		return lib
+	}
+	block := lib[1]
+	if have, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(block.Path))); err == nil {
+		block.Data = have
+	}
+	if !callsSharedStartStop.Match(block.Data) {
+		return lib[1:]
+	}
+	return lib
 }
 
 // compiles loads the project in fsys and compiles its programs.
