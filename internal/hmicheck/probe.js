@@ -261,8 +261,9 @@
 	// viewport to fit a page that's too wide, then zooms it out to fit.
 	out.sideways = Math.max(0, document.documentElement.scrollWidth - DEVICE_WIDTH);
 	// A page that scrolls inside <main> (naut's built screens do) is as wide
-	// as what <main> holds, which the document doesn't show.
+	// as what <main> holds, which the document doesn't show. A <main> that
+	// hides or clips what spills (a slide-in drawer) doesn't scroll.
 	const main = document.querySelector('main');
-	if (main && getComputedStyle(main).overflowX !== 'visible') out.sideways = Math.max(out.sideways, main.scrollWidth - main.clientWidth);
+	if (main && /^(auto|scroll)$/.test(getComputedStyle(main).overflowX)) out.sideways = Math.max(out.sideways, main.scrollWidth - main.clientWidth);
 	return out;
 })()

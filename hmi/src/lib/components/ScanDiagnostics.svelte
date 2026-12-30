@@ -315,6 +315,9 @@
 	.tasks td.num {
 		text-align: right;
 	}
+	.tasks td.num {
+		white-space: nowrap;
+	}
 	.tasks td.bad {
 		color: var(--crit, #e5484d);
 		font-weight: 700;
