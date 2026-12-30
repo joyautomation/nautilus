@@ -91,7 +91,7 @@ func TestHMICopyRefusals(t *testing.T) {
 	writeProjectFile(t, dir, "Taken.svelte", "<p>mine</p>\n")
 	writeProjectFile(t, dir, "Sidecar.component.json", "{}\n")
 	before := snapshot(t, dir)
-	for _, c := range [][2]string{{"Pump", "Taken"}, {"Pump", "taken"}, {"Pump", "Sidecar"}, {"Pump", "Valve"}, {"Pump", "../x"}, {"Pump", "myPump"}, {"Nope", "MyNope"}} {
+	for _, c := range [][2]string{{"Pump", "Taken"}, {"Pump", "TaKen"}, {"Pump", "Sidecar"}, {"Pump", "Valve"}, {"Pump", "../x"}, {"Pump", "myPump"}, {"Nope", "MyNope"}} {
 		if out, code := copyPump(t, dir, c[0], c[1]); code == 0 {
 			t.Errorf("%v was taken\n%s", c, out)
 		}
