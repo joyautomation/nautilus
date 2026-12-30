@@ -1,13 +1,13 @@
 <script lang="ts">
-	// Electric motor on a drive: the frame with its terminal box, feet and
-	// shaft, an M in the middle and the speed under it. A motor is a symbol,
+	// Electric motor: the frame with its terminal box, feet and shaft, an M in
+	// the middle and, where a drive reports one, the speed under it. A motor is a symbol,
 	// so it keeps its shape when resized. No pipe meets it, so it has no
 	// ports. Nothing turns: the fill says running.
 	import type { MimicLook } from '../mimic.js';
 
 	let {
 		running = false,
-		speedPct = 0,
+		speedPct,
 		fault = false,
 		label = '',
 		width = 90,
@@ -16,6 +16,8 @@
 		options = {}
 	}: {
 		running?: boolean;
+		/** A drive's speed; with none (a contactor-started motor) no speed is
+		 *  drawn, whatever the show-speed option says. */
 		speedPct?: number;
 		/** Tripped or failed: the frame takes the fault colour. */
 		fault?: boolean;
@@ -50,8 +52,8 @@
 	let ink = $derived(fault ? '#ffffff' : real ? '#15181b' : running ? 'var(--bg, #0d0d0d)' : 'var(--ink-2, #c3c2b7)');
 	let edge = $derived(real ? '#2e3134' : 'var(--edge, #7a7973)');
 	let outline = $derived((options['outline-width'] as number | undefined) ?? 3);
-	let speed = $derived(options['show-speed'] !== false);
-	let percent = $derived(Math.max(0, Math.min(100, speedPct)).toFixed(0));
+	let speed = $derived(speedPct !== undefined && options['show-speed'] !== false);
+	let percent = $derived(Math.max(0, Math.min(100, speedPct ?? 0)).toFixed(0));
 </script>
 
 <svg

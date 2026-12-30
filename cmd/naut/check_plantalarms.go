@@ -10,13 +10,10 @@ import (
 	"github.com/joyautomation/nautilus/lang/lint"
 )
 
-// noAlarmsRule is the warning for asset-type alarms nothing raises.
-const noAlarmsRule = "plant/no-alarms"
-
-// assetTypeAlarmAllow is the file of asset type typ, whether a pragma in one
-// of its comments switches plant/no-alarms off, and what is wrong with the
+// assetTypeAllow is the file of asset type typ, whether a pragma in one
+// of its comments switches rule off, and what is wrong with the
 // pragmas there (as in a program: no reason still takes effect).
-func assetTypeAlarmAllow(dir, manifestName, typ string) (file string, allowed bool, notes []lint.Finding) {
+func assetTypeAllow(dir, manifestName, typ, rule string) (file string, allowed bool, notes []lint.Finding) {
 	fsys := project.DirFS(dir)
 	m, err := project.ReadManifest(fsys, manifestName)
 	if err != nil {
@@ -30,7 +27,7 @@ func assetTypeAlarmAllow(dir, manifestName, typ string) (file string, allowed bo
 	}
 	for _, a := range lint.TargetAllows(string(raw)) {
 		for _, t := range a.IDs {
-			if t.ID == noAlarmsRule {
+			if t.ID == rule {
 				allowed = true
 			}
 		}

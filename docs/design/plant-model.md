@@ -68,6 +68,13 @@ ports: { N1: in, N2: out }
 bind: { running: "{tag}.Running" }
 ```
 
+`base:` names the asset type this one is a kind of (`base: Motor` in
+`DOLMotor.asset.yaml`). Only the look comes from it: a `style.yaml` value
+under `types:` for the base reaches the kind, under the kind's own. Readings,
+alarms, bindings and commands are each type's own. A base is one level (one
+that has a `base:` itself is warned of and ignored, `plant/asset-base`) and
+needs no file.
+
 An asset type may also declare the alarms every equipment of it has, as
 `alarms:` (a BOOL `member` of the equipment's tag, with `name`, `priority`,
 `class`, `on-delay` and `notes`):
