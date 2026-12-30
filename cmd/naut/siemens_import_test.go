@@ -213,6 +213,9 @@ func TestSiemensImportFailsClosed(t *testing.T) {
 			siemensImportFlags{tagsSkip: "[x"}, "skip pattern"},
 		{"tag file cannot be written", func(*webapitest.Server) {},
 			siemensImportFlags{tagsOut: "program.st/siemens.yaml"}, "nothing was written"},
+		// Fails at the second rename, after the manifest's.
+		{"tag file is a directory", func(*webapitest.Server) {},
+			siemensImportFlags{tagsOut: "taken"}, "nothing was written"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, url, cert := importFakeCPU(t)
@@ -220,6 +223,9 @@ func TestSiemensImportFailsClosed(t *testing.T) {
 			old := []byte("tags: []\n")
 			os.WriteFile(filepath.Join(dir, "siemens_manifest.yaml"), old, 0o644)
 			tc.setup(s)
+			if tc.flags.tagsOut == "taken" {
+				os.Mkdir(filepath.Join(dir, "taken"), 0o755)
+			}
 			tc.flags.outDir = dir
 			if tc.flags.tagsOut == "" {
 				tc.flags.tagsOut = "tags/siemens.yaml"
@@ -238,6 +244,22 @@ func TestSiemensImportFailsClosed(t *testing.T) {
 				t.Errorf("%d web sessions left open after a failed import", s.Sessions())
 			}
 		})
+	}
+}
+
+// With no manifest before, a failed second rename leaves none, and no
+// staged file either.
+func TestWriteGeneratedPairRemovesANewFirstFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "taken"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := writeGeneratedPair(filepath.Join(dir, "first"), []byte("a"), filepath.Join(dir, "taken"), []byte("b"))
+	if err == nil || !strings.Contains(err.Error(), "nothing was written") {
+		t.Fatalf("err = %v", err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 1 {
+		t.Errorf("left behind: %v", left)
 	}
 }
 
