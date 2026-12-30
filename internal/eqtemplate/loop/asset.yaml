@@ -1,0 +1,37 @@
+# naut equipment template: Loop. What its page shows, what draws it and what
+# it alarms on. {tag} is the equipment's tag. Put your units on the values.
+type: Loop
+class: ControlLoop
+component: Loop
+bind:
+  pv: "{tag}.Pv"
+  sp: "{tag}.Sp"
+  outPct: "{tag}.OutPct"
+  mode: "{tag}.Mode"
+  fault: "{tag}.Alarm"
+loop:
+  pv: "{tag}.Pv"
+  sp: "{tag}.Sp"
+  out: "{tag}.OutPct"
+  manual: "{tag}.ManPct"
+  mode: "{tag}.Mode"
+  unit: "%"
+  lo: "{tag}.PvLo"
+  hi: "{tag}.PvHi"
+readings:
+  - { tag: "{tag}.Pv", label: Value, unit: "%", decimals: 1 }
+  - { tag: "{tag}.Sp", label: Setpoint, unit: "%", decimals: 1 }
+  - { tag: "{tag}.OutPct", label: Output, unit: "%", decimals: 1 }
+  - { tag: "{tag}.PvHigh", label: High, on: High, off: Normal, alarm: true }
+  - { tag: "{tag}.PvLow", label: Low, on: Low, off: Normal, alarm: true }
+  - { tag: "{tag}.Deviation", label: Deviation, on: Off setpoint, off: Normal, alarm: true }
+setpoints:
+  - { tag: "{tag}.HiLimit", label: "High alarm at", decimals: 1, step: 1 }
+  - { tag: "{tag}.LoLimit", label: "Low alarm at", decimals: 1, step: 1 }
+  - { tag: "{tag}.DevLimit", label: "Deviation alarm", decimals: 1, step: 1, min: 0 }
+  - { tag: "{tag}.Gain", label: Gain, decimals: 2, step: 0.1, min: 0 }
+trend: ["{tag}.Pv", "{tag}.Sp", "{tag}.OutPct"]
+alarms:
+  - { member: PvHigh, name: "{tag} high", priority: high }
+  - { member: PvLow, name: "{tag} low", priority: high }
+  - { member: Deviation, name: "{tag} deviation", priority: medium }

@@ -34,6 +34,9 @@ asset type, bench simulator and test, and write its tag, tasks and plant row
 into nautilus.yaml and the plant file. The copies are the project's own; no
 file is replaced.
 
+A Loop is FIC101 (a flow loop) unless --id names another measured variable:
+--id LIC101 for level, PIC101 for pressure, TIC101 for temperature.
+
 Templates: %s
 `
 
@@ -54,7 +57,7 @@ func runEquipment(args []string) int {
 
 func runEquipmentAdd(args []string, w io.Writer) int {
 	fl := flag.NewFlagSet("equipment add", flag.ContinueOnError)
-	id := fl.String("id", "", "the equipment's id (default: the first free one, P101, M101 or XV101)")
+	id := fl.String("id", "", "the equipment's id (default: the first free one, P101, M101, XV101 or FIC101)")
 	var pos []string
 	for rest := args; ; {
 		if err := fl.Parse(rest); err != nil {

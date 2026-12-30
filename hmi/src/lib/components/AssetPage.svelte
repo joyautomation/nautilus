@@ -10,7 +10,7 @@
 	import { untrack } from 'svelte';
 	import type { AlarmClient, AlarmEvent } from '../alarms.svelte.js';
 	import { STATE_META, PRIORITY_META } from '../alarms.svelte.js';
-	import { assetAlarms, assetTitle, hasTag, tagValue, trendTags, writableTags, type AssetDescriptor } from '../asset.js';
+	import { assetAlarms, assetTitle, hasTag, listedReadings, tagValue, trendTags, writableTags, type AssetDescriptor } from '../asset.js';
 	import type { MimicPanelReading } from '../mimic.js';
 	import { sampleTag, tagHistory } from '../taghistory.svelte.js';
 	import { deniedFor } from '../auth.svelte.js';
@@ -22,6 +22,7 @@
 	import TrendChart from './Trend.svelte';
 	import SetpointGroup from './SetpointGroup.svelte';
 	import CommandButton from './CommandButton.svelte';
+	import LoopFaceplate from './LoopFaceplate.svelte';
 	import WriteToggle from './WriteToggle.svelte';
 	import AlarmJournal from './AlarmJournal.svelte';
 	import AuditTable from './AuditTable.svelte';
@@ -146,9 +147,9 @@
 	<div class="cols">
 		<section aria-label="Live values">
 			<h2>Live values</h2>
-			{#if p.readings?.length}
+			{#if listedReadings(p).length}
 				<dl class="readings">
-					{#each p.readings as r, i (i)}
+					{#each listedReadings(p) as r, i (i)}
 						{@const v = value(r.tag)}
 						<dt>{r.label ?? r.tag}</dt>
 						<dd>
@@ -175,6 +176,13 @@
 				<TrendChart {series} height={180} />
 			{/if}
 		</section>
+
+		{#if p.loop}
+			<section aria-label="Control loop">
+				<h2>Control loop</h2>
+				{#key p.loop.mode}<LoopFaceplate loop={p.loop} {tags} {write} />{/key}
+			</section>
+		{/if}
 
 		{#if p.commands?.length || p.toggles?.length || p.setpoints?.length}
 			<section aria-label="Settings and commands">

@@ -6,7 +6,7 @@ naut builds the operator screen from the project itself, with no npm, and
 
 - A `*.mimic.json` is a screen: equipment placed on a canvas, pipes between
   it, tags bound to it. A project with mimics gets a page for each. Use
-  the kit's equipment (`Tank`, `Pump`, `Valve`, `Motor`, `Gauge`, `CommandButton`,
+  the kit's equipment (`Tank`, `Pump`, `Valve`, `Motor`, `Loop`, `Gauge`, `CommandButton`,
   `WriteToggle`, `OffPage`, ...) and a `{Name}.svelte` of your own where the kit
   doesn't draw what you need, with its pipe ports in `{Name}.component.json`
   and its `examples`: the props for each state it draws

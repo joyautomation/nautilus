@@ -92,6 +92,7 @@ The same document renders in a SvelteKit HMI through the
 | `Pump` | `running`, `speedPct`, `fault` | `in`, `out` |
 | `Valve` | `openPct`, `fault` | `in`, `out` |
 | `Motor` | `running`, `speedPct`, `fault` | |
+| `Loop` | `pv`, `sp`, `outPct`, `mode` (0 manual, 1 auto, 2 cascade), `fault`: a loop's instrument bubble | |
 | `Heater` | `powerPct` | |
 | `Gauge` | `value`, `setpoint` | |
 | `Sparkline` | `values` | |
@@ -156,6 +157,43 @@ set its own time on its tag in `nautilus.yaml`:
 ```yaml
 - { name: M101, role: state, type: Motor, init: { StartSec: 30 } }
 ```
+
+```
+naut equipment add Loop
+```
+
+puts one analog control loop into the project, FIC101: a transmitter scaled to
+your units, the `PID` block, manual, auto and cascade, high, low and deviation
+alarms with a deadband, and a simulated process. FIC is a flow loop; `--id`
+picks the measured variable, `--id LIC101` for level, `PIC101` for pressure,
+`TIC101` for temperature.
+
+`Mode` is 0 manual, 1 auto, 2 cascade. Changing between manual and auto does not
+move the output: in auto the manual output follows the real one, and going to
+auto the PID starts from the manual output. In cascade the setpoint is
+`CascadeSp`, which the controller above writes, and leaving cascade keeps it.
+Out of cascade `CascadeSp` follows the setpoint, so entering cascade moves
+nothing until that controller writes. A change of `Gain` or `Ti` does not move
+the output either.
+The integral time `Ti` must be above `T#0s` for the change to auto to be
+bumpless. Set the range (`PvLo`, `PvHi`, `RawLo`, `RawHi`), the tuning (`Gain`,
+`Ti`, `Td`, `Direct`) and the limits on the tag:
+
+```yaml
+- { name: FIC101, role: state, type: Loop, init: { PvHi: 500.0, Ti: T#30s, HiLimit: 450.0 } }
+```
+
+The asset type's `loop:` names the tags its faceplate draws; the value, the
+setpoint and the limits are in your units. The faceplate's range follows each
+loop's `PvLo` and `PvHi`; the unit it shows is the asset type's, in
+`asset-types/Loop.asset.yaml`. A panel you write by hand takes the same key:
+
+```json
+"panel": { "loop": { "pv": "FIC101.Pv", "sp": "FIC101.Sp", "out": "FIC101.OutPct",
+  "manual": "FIC101.ManPct", "mode": "FIC101.Mode", "unit": "gpm",
+  "lo": "FIC101.PvLo", "hi": "FIC101.PvHi" } }
+``` The Siemens target takes the loop; the
+Logix writer has no PID, so a project with a loop fails `--target logix`.
 
 ## Pipes and ports
 

@@ -73,7 +73,15 @@ set for the whole project only, under `global`.
 | `outline-width` | 1 to 6 |
 | `show-speed` | `true` or `false`: whether the speed is written in it |
 
-`body` and `outline-width` under `global` apply to the pump, the valve and the motor, and
+## The Loop
+
+| Key | Values |
+|---|---|
+| `body` | the colour of the bubble (ISA-101 look) |
+| `outline-width` | 1 to 6 |
+| `show-setpoint` | `true` or `false`: whether the setpoint is written in it |
+
+`body` and `outline-width` under `global` apply to the pump, the valve, the motor and the loop, and
 `running-as` to the pump and the motor.
 
 A component of your own lists its options in the `options` key of its

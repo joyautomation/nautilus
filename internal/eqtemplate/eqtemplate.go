@@ -14,7 +14,7 @@ import (
 	"text/template"
 )
 
-//go:embed motor pump valve
+//go:embed loop motor pump valve
 var files embed.FS
 
 // File is one file of a template, by its path in the project.
@@ -35,6 +35,7 @@ var templates = []Template{
 	{Name: "Pump", IDPrefix: "P", Class: "CentrifugalPump"},
 	{Name: "Valve", IDPrefix: "XV", Class: "OnOffValve"},
 	{Name: "Motor", IDPrefix: "M", Class: "VariableSpeedDrive"},
+	{Name: "Loop", IDPrefix: "FIC", Class: "ControlLoop"},
 }
 
 // Names are the templates, by name.

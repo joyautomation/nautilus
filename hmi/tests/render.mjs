@@ -54,7 +54,7 @@ export { resolveOptions, setStyle } from './src/lib/style.ts';`,
  * taken out: `var(--s1, #3987e5)` and `var(--s1)` draw the same in the kit. */
 export function normalize(html) {
 	return html
-		.replace(/(pmp|vlv|mtr)[a-z0-9]{1,6}-/g, '$1X-')
+		.replace(/(pmp|vlv|mtr|lp)[a-z0-9]{1,6}-/g, '$1X-')
 		.replace(/svelte-[a-z0-9]+/g, 'svelte-X')
 		.replace(/<!--[^>]*-->/g, '')
 		.replace(/(var\(--[a-z0-9-]+), #[0-9a-f]+\)/gi, '$1)');

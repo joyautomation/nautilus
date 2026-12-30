@@ -117,6 +117,7 @@ const unchangedNote = " is already there: left as it is"
 var schemeSize = map[string][2]float64{
 	"Tank": {140, 170}, "LevelTank": {120, 170}, "Pump": {90, 80}, "Valve": {70, 50}, "Heater": {110, 90},
 	"Motor": {90, 90},
+	"Loop":  {90, 90},
 }
 
 // builtinPorts are the kit's own components' port names (BUILTIN_PORTS in

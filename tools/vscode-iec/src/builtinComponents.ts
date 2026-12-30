@@ -28,6 +28,7 @@ export const BUILTIN_COMPONENT_PORTS: Record<string, Port[]> = {
   ],
   Heater: [],
   Motor: [],
+  Loop: [],
   Pump: [
     { name: "in", part: "suction", x: 0, y: 0.5 },
     { name: "out", part: "discharge", x: 0.5, y: 0 },
@@ -60,6 +61,7 @@ export const BUILTIN_DEMO_PROPS: Record<string, Record<string, unknown>> = {
   Heater: { powerPct: 60 },
   Pump: { running: true },
   Motor: { running: true, speedPct: 60 },
+  Loop: { pv: 52.4, sp: 50, outPct: 45, mode: 1 },
   Valve: { openPct: 70 },
   Gauge: { value: 65, setpoint: 65 },
   CommandButton: { label: "Command", tag: "" },
