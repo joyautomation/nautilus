@@ -54,6 +54,7 @@ export { resolveOptions, setStyle } from './src/lib/style.ts';`,
 export function normalize(html) {
 	return html
 		.replace(/(pmp|vlv|mtr)[a-z0-9]{1,6}-/g, '$1X-')
+		.replace(/tank[a-z0-9]{1,6}-/g, 'tankX-')
 		.replace(/svelte-[a-z0-9]+/g, 'svelte-X')
 		.replace(/<!--[^>]*-->/g, '')
 		.replace(/(var\(--[a-z0-9-]+), #[0-9a-f]+\)/gi, '$1)');
