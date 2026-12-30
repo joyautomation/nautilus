@@ -1,6 +1,8 @@
 package server
 
 import (
+	"strings"
+
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/runtime"
 )
@@ -94,7 +96,9 @@ func describeType(t *ir.Type) typeInfo {
 		if t.FB != nil {
 			for _, group := range [][]ir.FBSlot{t.FB.Inputs, t.FB.Outputs, t.FB.InOuts, t.FB.Internals} {
 				for _, s := range group {
-					member(s.Name, s.Type)
+					if !hiddenSlot(s.Name) {
+						member(s.Name, s.Type)
+					}
 				}
 			}
 		}
@@ -107,9 +111,14 @@ func describeType(t *ir.Type) typeInfo {
 	return ti
 }
 
+// hiddenSlot reports a built-in block's internal, such as TON's _started:
+// no frame carries it, so /api/meta need not describe it.
+func hiddenSlot(name string) bool { return strings.HasPrefix(name, "_") }
+
 // needsType reports whether an enumeration or a TIME sits in t or anywhere
-// beneath it: the values a client cannot show without the type. depth bounds the walk; a declared type cannot nest itself, but a
-// malformed one must not hang /api/meta.
+// beneath it: the values a client cannot show without the type. depth bounds
+// the walk; a declared type cannot nest itself, but a malformed one must not
+// hang /api/meta.
 func needsType(t *ir.Type, depth int) bool {
 	if t == nil || depth > 32 {
 		return false
@@ -130,7 +139,7 @@ func needsType(t *ir.Type, depth int) bool {
 		if t.FB != nil {
 			for _, group := range [][]ir.FBSlot{t.FB.Inputs, t.FB.Outputs, t.FB.InOuts, t.FB.Internals} {
 				for _, s := range group {
-					if needsType(s.Type, depth+1) {
+					if !hiddenSlot(s.Name) && needsType(s.Type, depth+1) {
 						return true
 					}
 				}
