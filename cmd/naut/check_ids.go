@@ -69,6 +69,7 @@ var checkIDs = []struct{ ID, Fix string }{
 	{"mimics/warning", ""},
 	{"opcua/anonymous-writes", ""},
 	{"opcua/writable", ""},
+	{"plant/asset-base", "name the kind's first base in base:, or take base: out"},
 	{"plant/error", ""},
 	{"plant/no-alarms", "add `alarms: {}` to the manifest, or say why not: (* @allow plant/no-alarms: why *) in a comment in the asset type file"},
 	{"plant/warning", ""},

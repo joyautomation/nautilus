@@ -619,6 +619,10 @@ claims:
       - go ./cmd/naut TestCheckRejects/CONFIGURATION
       - go ./cmd/naut TestCheckRejects/RESOURCE
       - go ./cmd/naut TestCheckRejects/TASK
+    partial: true
+    note: >-
+      Not asserted: that tasks come from `nautilus.yaml` or Go composition;
+      the listed cases only assert rejection.
 
   - id: ST-052
     claim: >-

@@ -120,7 +120,12 @@ claims:
     tests:
       - go ./runtime TestScanViewSnapshotAndCommit
       - go ./runtime TestScanCommitsAreAtomic
-    note: The equal-value-write generation rule dropped from the claim (not on the page).
+    partial: true
+    note: >-
+      Not asserted through the runtime: that each scan copies its external
+      tags in; the input snapshot is tested only on its own. The
+      equal-value-write generation rule dropped from the claim (not on the
+      page).
 
   - id: RT-012
     claim: >-
@@ -344,10 +349,12 @@ claims:
     source: "#priority-and-pinning"
     tests:
       - go ./rt/plcnext-io/ctest TestNautLaunchBoundsRealTime
+    partial: true
     note: >-
-      The test builds naut-launch with the machine's cc and reads the limit
-      its controller sees in /proc/self/limits; the stricter-limit cases need
-      prlimit (util-linux).
+      Not asserted: the 200 ms soft and 500 ms hard default (the default run
+      only checks the limit is not unlimited). The test builds naut-launch
+      with the machine's cc and reads the limit its controller sees in
+      /proc/self/limits; the stricter-limit cases need prlimit (util-linux).
 
   - id: RT-029
     claim: >-

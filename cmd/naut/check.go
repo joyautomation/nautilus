@@ -1739,17 +1739,31 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 			warns++
 			dw(loc.file, "plant/warning", m)
 		}
-		for _, typ := range prep.NoAlarms {
-			file, allowed, notes := assetTypeAlarmAllow(dir, manifestName, typ)
-			for _, n := range notes {
+		// a pragma with no reason is warned of once, whichever rule it names
+		noted := map[string]bool{}
+		assetWarn := func(typ string, d Diag) {
+			file, allowed, notes := assetTypeAllow(dir, manifestName, typ, d.ID)
+			if !noted[file] {
+				noted[file] = true
+				for _, n := range notes {
+					warns++
+					emit(Diag{File: file, Line: n.Line, Col: n.Col, Sev: sevWarning, ID: n.Rule, Msg: n.Message, ShowID: true})
+				}
+			}
+			if !allowed {
 				warns++
-				emit(Diag{File: file, Line: n.Line, Col: n.Col, Sev: sevWarning, ID: n.Rule, Msg: n.Message, ShowID: true})
+				d.File = file
+				emit(d)
 			}
-			if allowed {
-				continue
+		}
+		for _, key := range slices.Sorted(maps.Keys(proj.Plant.Types)) {
+			t := proj.Plant.Types[key]
+			if _, problem := proj.Plant.Base(t); problem != "" {
+				assetWarn(t.Type, Diag{Sev: sevWarning, ID: "plant/asset-base", ShowID: true, Msg: problem})
 			}
-			warns++
-			emit(Diag{File: file, Sev: sevWarning, ID: "plant/no-alarms", ShowID: true, Msg: fmt.Sprintf("asset type %s declares alarms and the manifest has no alarms: section, so none is raised: add `alarms: {}` to %s", typ, filepath.Base(loc.file))})
+		}
+		for _, typ := range prep.NoAlarms {
+			assetWarn(typ, Diag{Sev: sevWarning, ID: "plant/no-alarms", ShowID: true, Msg: fmt.Sprintf("asset type %s declares alarms and the manifest has no alarms: section, so none is raised: add `alarms: {}` to %s", typ, filepath.Base(loc.file))})
 		}
 		say("%s: plant: %s, %d %s, %s, %s\n", loc.file, plural(prep.Areas, "area"), prep.Equipment, map[bool]string{true: "piece of equipment", false: "pieces of equipment"}[prep.Equipment == 1], plural(prep.Flows, "flow"), plural(prep.Types, "asset type"))
 	}

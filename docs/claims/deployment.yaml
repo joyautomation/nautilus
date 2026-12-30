@@ -358,6 +358,9 @@ claims:
     source: "#over-a-slow-link"
     tests:
       - go ./cmd/naut TestDeployUsesTheHelper
+    partial: true
+    note: >-
+      Not asserted: that the user is told how to get the faster path.
 
   - id: DEP-043
     claim: >-

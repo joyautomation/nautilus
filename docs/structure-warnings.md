@@ -124,7 +124,8 @@ kind. It never switches off an error. The IDs:
 `driver/peer-tls`, `driver/send-budget`, `driver/shared-host`,
 `driver/warning`, `hmi/render-warning` (every `render/` rule, below), `hmi/stale-build`, `hmi/warning`,
 `instances/no-alarms-section`, `manifest/first-task-name`, `mimics/warning`,
-`opcua/anonymous-writes`, `opcua/writable`, `plant/no-alarms`, `plant/warning`,
+`opcua/anonymous-writes`, `opcua/writable`, `plant/asset-base`, `plant/no-alarms`,
+`plant/warning`,
 `redundancy/lease`, `retain/global-instance-unkept`, `retain/unkept`,
 `scenes/warning`, `sim/screen-not-judged`,
 `sparkplug/writable`, `sparkplug/write-grant-missing`, `streams/warning`,
@@ -133,6 +134,11 @@ kind. It never switches off an error. The IDs:
 `tags/written-undeclared`,
 `tests/skip-expired`, `wiring/expr-shadows-tag`,
 `wiring/retained-memory-unkept`, `wiring/warning`.
+
+`plant/asset-base` warns that an asset type's `base:` is ignored: it names
+the type itself, or a type that has a `base:` of its own. A base is one level.
+It can also be switched off in that asset type file:
+`# (* @allow plant/asset-base: why *)`.
 
 `tags/time-bare-number` warns of a manifest `init:` that gives a `TIME` (a
 tag, a member, an element, or an input or output of your own function block) a

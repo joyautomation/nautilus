@@ -31,4 +31,11 @@ assert.equal(
 	normalize(motor({ look: 'realistic', options: styled({ body: 's1' }) })),
 	normalize(motor({ look: 'realistic' }))
 );
+// with no speed to show (a contactor-started motor) none is drawn, even
+// with show-speed set by a base type's style
+for (const options of [undefined, styled({ 'show-speed': true })]) {
+	const dol = motor({ running: true, options });
+	assert.doesNotMatch(dol, /class="speed/, 'no speed without speedPct');
+	assert.doesNotMatch(dol, /%</, 'no percent without speedPct');
+}
 console.log('motor style: ok');

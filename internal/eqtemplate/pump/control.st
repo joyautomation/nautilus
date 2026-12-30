@@ -19,41 +19,20 @@ TYPE
 END_TYPE
 
 FUNCTION_BLOCK PumpControl
-(* Hand or auto, start and stop, and fail to run. A fault drops the run
-   request: in hand the operator presses Start again after it clears.
-   Start and Reset act on the press, not while held. *)
+(* Hand or auto, start and stop and fail to run (lib/EquipmentStartStop.st). *)
 VAR_IN_OUT
     p : Pump;
 END_VAR
 VAR
-    request : BOOL;
-    start   : R_TRIG; (* a held button acts once *)
-    reset   : R_TRIG;
-    noRun   : TON;
+    run : EquipmentStartStop;
 END_VAR
 
-start(CLK := p.Start);
-reset(CLK := p.Reset);
-IF p.Auto THEN
-    request := p.AutoRun;
-ELSIF p.Stop THEN
-    request := FALSE;
-ELSIF start.Q THEN
-    request := TRUE;
-END_IF;
-
-IF reset.Q AND NOT p.Tripped THEN
-    p.FailToRun := FALSE;
-END_IF;
-noRun(IN := p.RunCmd AND NOT p.Running, PT := T#5s);
-IF noRun.Q THEN
-    p.FailToRun := TRUE;
-END_IF;
-p.Fault := p.Tripped OR p.FailToRun;
-IF p.Fault THEN
-    request := FALSE;
-END_IF;
-p.RunCmd := request;
+run(Auto := p.Auto, AutoRun := p.AutoRun, Start := p.Start, Stop := p.Stop,
+    Reset := p.Reset, Tripped := p.Tripped, Running := p.Running,
+    RunWas := p.RunCmd, FailWas := p.FailToRun, FailTime := T#5s);
+p.FailToRun := run.FailToRun;
+p.Fault := run.Fault;
+p.RunCmd := run.Run;
 IF p.Running THEN
     p.SpeedPct := 100.0;
 ELSE

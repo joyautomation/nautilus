@@ -26,47 +26,21 @@ TYPE
 END_TYPE
 
 FUNCTION_BLOCK MotorControl
-(* Hand or auto, start and stop, speed reference, and fail to run. A fault
-   drops the run request: in hand the operator presses Start again after it
-   clears. Start and Reset act on the press, not while held. *)
+(* Hand or auto, start and stop and fail to run (lib/EquipmentStartStop.st), and the
+   speed reference. *)
 VAR_IN_OUT
     m : Motor;
 END_VAR
 VAR
-    request : BOOL;
-    start   : R_TRIG; (* a held button acts once *)
-    reset   : R_TRIG;
-    noRun   : TON;
-    startIn : TIME; (* StartTime, or T#5s where it is not set *)
+    run : EquipmentStartStop;
 END_VAR
 
-start(CLK := m.Start);
-reset(CLK := m.Reset);
-IF m.Auto THEN
-    request := m.AutoRun;
-ELSIF m.Stop THEN
-    request := FALSE;
-ELSIF start.Q THEN
-    request := TRUE;
-END_IF;
-
-IF reset.Q AND NOT m.Tripped THEN
-    m.FailToRun := FALSE;
-END_IF;
-IF m.StartTime > T#0s THEN
-    startIn := m.StartTime;
-ELSE
-    startIn := T#5s;
-END_IF;
-noRun(IN := m.RunCmd AND NOT m.Running, PT := startIn);
-IF noRun.Q THEN
-    m.FailToRun := TRUE;
-END_IF;
-m.Fault := m.Tripped OR m.FailToRun;
-IF m.Fault THEN
-    request := FALSE;
-END_IF;
-m.RunCmd := request;
+run(Auto := m.Auto, AutoRun := m.AutoRun, Start := m.Start, Stop := m.Stop,
+    Reset := m.Reset, Tripped := m.Tripped, Running := m.Running,
+    RunWas := m.RunCmd, FailWas := m.FailToRun, FailTime := m.StartTime);
+m.FailToRun := run.FailToRun;
+m.Fault := run.Fault;
+m.RunCmd := run.Run;
 IF m.RunCmd THEN
     m.SpeedCmdPct := m.SpeedSpPct;
 ELSE

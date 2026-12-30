@@ -862,9 +862,12 @@
 
 	const eqProps = (eq: MimicEquipment): Record<string, unknown> => {
 		const size = dispSize(eq);
+		const demo = { ...(DEMO_PROPS[eq.component] ?? {}) };
+		// a motor bound without a speed (contactor-started) draws none
+		if (eq.component === 'Motor' && Object.keys(eq.bind ?? {}).length && !eq.bind?.speedPct) delete demo.speedPct;
 		return {
 			look: doc?.look ?? 'isa101',
-			...(DEMO_PROPS[eq.component] ?? {}),
+			...demo,
 			// the project's style, before `props`: a component's own `options` wins
 			...styledProps(eq.component, eq.plant),
 			...(size.width !== undefined ? { width: size.width } : {}),
