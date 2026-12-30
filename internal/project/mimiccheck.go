@@ -32,6 +32,12 @@ var builtinPorts = map[string][]string{
 	"SetpointGroup": nil,
 }
 
+// IsBuiltinSymbol reports whether name is one of the kit's own symbols.
+func IsBuiltinSymbol(name string) bool {
+	_, ok := builtinPorts[name]
+	return ok
+}
+
 // builtinProps are the props each kit component takes (beyond label,
 // width, height, look and write, which <Mimic> hands every one). A bind or
 // a prop it doesn't take shows nothing.

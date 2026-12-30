@@ -3,7 +3,12 @@
 (async () => {
 	await document.fonts.ready;
 	await new Promise((r) => setTimeout(r, SETTLE_MS));
-	const out = { blank: false, pipes: [], unrouted: [], crossed: [], outside: [], mimics: [], drawings: [], fold: null, sideways: 0, width: DEVICE_WIDTH, noWebGL: false };
+	const out = { blank: false, pipes: [], unrouted: [], crossed: [], outside: [], mimics: [], drawings: [], fold: null, sideways: 0, width: DEVICE_WIDTH, noWebGL: false, dead: [] };
+  // naut check's options page (hmibuild.OptionsRoute) lists the style options
+  // that change nothing
+  out.dead = [...document.querySelectorAll('[data-nx-dead]')].map((el) => ({
+    component: el.getAttribute('data-nx-dead'), id: el.getAttribute('data-option'), name: el.getAttribute('data-name')
+  }));
 
 	// Blank: nothing a person would see — no text, no drawing, no control.
 	const shows = (el) => {

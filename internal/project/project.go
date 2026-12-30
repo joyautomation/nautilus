@@ -279,6 +279,7 @@ var ManifestWarnings = map[string]bool{
 	"sparkplug/write-grant-missing": true,
 	"streams/warning":               true,
 	"style/contrast":                true,
+	"style/dead-option":             true,
 	"style/look-alike":              true,
 	"style/warning":                 true,
 	"substitutes/ack-unread":        true,
