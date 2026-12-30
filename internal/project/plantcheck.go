@@ -162,7 +162,7 @@ func (p *Project) checkDrawingPlants(fsys fs.FS, pl *plant.Plant) []string {
 		}
 		return fmt.Sprintf("plant %q is not in the plant model", id)
 	}
-	files, _, _, _ := scanScreens(fsys)
+	files, _, _ := scanScreens(fsys)
 	for _, f := range files {
 		raw, err := fs.ReadFile(fsys, f)
 		if err != nil {
@@ -203,7 +203,7 @@ func (p *Project) checkDrawingPlants(fsys fs.FS, pl *plant.Plant) []string {
 // drawingWarnings: a drawn piece with a panel and no `plant:`, once a file.
 func (p *Project) drawingWarnings(fsys fs.FS, pl *plant.Plant) []string {
 	var warns []string
-	files, _, _, _ := scanScreens(fsys)
+	files, _, _ := scanScreens(fsys)
 	for _, f := range files {
 		raw, err := fs.ReadFile(fsys, f)
 		if err != nil {

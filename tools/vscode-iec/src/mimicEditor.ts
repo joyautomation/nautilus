@@ -10,6 +10,7 @@
 // the mimic LIVE while you edit — tag names feed binding autocomplete and
 // bound components animate with the real process.
 
+import { askForOption } from "./styleAsk";
 import * as vscode from "vscode";
 import { feedStyle } from "./styleFeed";
 import { STYLE_PAGE_COMMAND } from "./stylePage";
@@ -299,6 +300,11 @@ export class MimicEditorProvider implements vscode.CustomTextEditorProvider {
         if (msg?.type === "styleEdit") {
           const m = msg as { base?: unknown; text?: unknown };
           if (typeof m.base === "string" && typeof m.text === "string") style.edit(m.base, m.text);
+          return;
+        }
+        if (msg?.type === "askStyleOption") {
+          const m = msg as { component?: unknown; kit?: unknown };
+          void askForOption(document.uri, m.component, m.kit, logMimic);
           return;
         }
         if (msg?.type === "openStylePage") {

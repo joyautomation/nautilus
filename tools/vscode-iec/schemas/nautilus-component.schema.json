@@ -54,6 +54,10 @@
         }
       }
     },
+    "like": {
+      "type": "string",
+      "description": "The kit symbol this one was copied from (naut hmi copy). naut hmi scheme and naut check treat it as that symbol: its size and whether a pipe should meet it."
+    },
     "preview": {
       "type": "object",
       "additionalProperties": false,
