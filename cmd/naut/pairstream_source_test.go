@@ -68,4 +68,21 @@ func TestPairStatusSaysTheStandbysSourceDiffers(t *testing.T) {
 		}
 	}
 	ready("after an online edit")
+
+	// The documented upgrade: update the standby, then stop the leader. A
+	// standby that has stopped acknowledging still takes over, cold.
+	reboot(strings.Replace(streamMain, "Runs := Runs + 1;", "Runs := Runs + 2;", 1))
+	differs("another source for tasks [main]", 0)
+	r.nodes[lead].crash()
+	if got := r.leader(); got != stand {
+		t.Fatalf("after stopping the leader: leader %q, want %s", got, stand)
+	}
+	pairWait(t, "the new leader's takeover report", 5*time.Second, func() bool {
+		s := r.streamStatus(stand)
+		return s != nil && s.Takeover != ""
+	})
+	// It had acknowledged nothing, so the reason is the voters': behind.
+	if s := r.streamStatus(stand); s.Takeover != "cold" || !strings.Contains(s.TakeoverCold, "standby was behind") {
+		t.Errorf("takeover %q (%s), want cold", s.Takeover, s.TakeoverCold)
+	}
 }
