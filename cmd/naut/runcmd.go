@@ -336,9 +336,20 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		fprintln(os.Stderr, "naut run: redundancy:", err)
 		return 1
 	}
+	// closeAudit, on a pair, is the audit journal's last flush, copy and
+	// close (set below, once it is open). It runs after pair.Close: until
+	// then the pair's log still applies live role changes, whose entries
+	// this controller owes the journal.
+	var closeAudit func()
 	if pair != nil {
-		// Registered first, so it runs last: the peer listener answers
-		// votes until the election below has stopped and released.
+		defer func() {
+			if closeAudit != nil {
+				closeAudit()
+			}
+		}()
+		// Registered before what follows, so it runs after it: the peer
+		// listener answers votes until the election below has stopped and
+		// released.
 		defer pair.Close()
 		for _, h := range pair.untrustedAPIs(append(server.EnvAllowedHosts(), proj.Server.AllowedHosts...)) {
 			fprintf(os.Stderr, "naut run: redundancy: the pair advertises a tag API at %s, which NAUTILUS_ALLOWED_HOSTS does not list: a browser HMI that follows the leader there is refused (403). Add it to NAUTILUS_ALLOWED_HOSTS on both controllers, or name the controllers by IP in redundancy.peers\n", h)
@@ -799,11 +810,16 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		// What the seam still owes (open refusal windows, entries kept
 		// through a failure) is written before the journal closes, and
 		// then copied.
-		defer func() {
+		last := func() {
 			srv.FlushAudit()
 			stopCopy()
 			j.Close()
-		}()
+		}
+		if pair != nil && !mutNaut("pair_journal_closed_first") {
+			closeAudit = last
+		} else {
+			defer last()
+		}
 	}
 	journalInsecureChannels(proj, srv)
 	go srv.Run(ctx)

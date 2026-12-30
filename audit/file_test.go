@@ -1,7 +1,10 @@
 package audit
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -306,5 +309,42 @@ func TestRingKeepsTheLastNNewestFirst(t *testing.T) {
 	}
 	if strings.Join(got, "") != "dcb" {
 		t.Errorf("recent %v, want d c b", got)
+	}
+}
+
+// An entry that comes after Close is in no file: the lock is gone, so
+// another process may hold the journal, and a second writer would fork its
+// chain. It is refused, and the log names it.
+func TestAClosedJournalTakesNoEntry(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	dir := t.TempDir()
+	c := &clock{t0()}
+	j := open(t, dir, c, FileOptions{})
+	write(t, j, "tag.write", "A")
+	j.Close()
+	next := open(t, dir, c, FileOptions{}) // the process after this one
+	late := Entry{User: "jsmith", Source: SourceSystem, Action: "force.set", Target: "Pump1", Result: ResultOK}
+	if _, err := j.Record(late); !errors.Is(err, ErrClosed) {
+		t.Errorf("Record after Close: %v, want ErrClosed", err)
+	}
+	late.Target = "Pump2"
+	if _, err := j.RecordBatch([]Entry{late, late}); !errors.Is(err, ErrClosed) {
+		t.Errorf("RecordBatch after Close: %v, want ErrClosed", err)
+	}
+	write(t, next, "tag.write", "B")
+	if files, _ := listFiles(dir); len(files) != 1 {
+		t.Errorf("files %v, want the one", files)
+	}
+	if ls := lines(t, dir); len(ls) != 2 {
+		t.Errorf("lines:\n%s", strings.Join(ls, "\n"))
+	}
+	mustVerify(t, dir)
+	for _, want := range []string{"action=force.set", "target=Pump1", "target=Pump2"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("the log does not say %s: %q", want, logs.String())
+		}
 	}
 }
