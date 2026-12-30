@@ -146,7 +146,8 @@ export function builtinParts(
 			const g = conveyorGeometry(box.w, box.h, eq.props?.dir as string | undefined);
 			return { feed: g.feed, discharge: g.discharge };
 		}
-		case 'Pump': {
+		case 'Pump':
+		case 'PeristalticPump': {
 			const g = pumpGeometry(box.w, box.h);
 			return { suction: g.suction, discharge: g.discharge };
 		}

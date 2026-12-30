@@ -1,0 +1,44 @@
+# [[.ID]] on the bench simulator: naut test. Each test gives the settings it
+# relies on, so a pump with its own still passes.
+tests:
+  - name: [[.ID]] starts, counts its turns, leaks and alarms
+    steps:
+      - given: { [[.ID]].StartTime: T#5s, [[.ID]].SpeedSpPct: 50.0, [[.ID]].MaxRpm: 120.0, [[.ID]].MlPerRev: 10.0, [[.ID]].TubeLifeRevs: 1000, [[.ID]].Start: true }
+        advance: 11s
+        expect: { [[.ID]].Running: true, [[.ID]].FlowLph: 36.0, [[.ID]].TubeDue: false }
+      - given: { [[.ID]].Start: false, [[.ID]].TubeLeak: true }
+        advance: 2s
+        expect: { [[.ID]].RunCmd: false, [[.ID]].Running: false, [[.ID]].LeakTrip: true, [[.ID]].Fault: true }
+        alarms: { active: ["[[.ID]].Fault"] }
+      - given: { [[.ID]].TubeLeak: false }
+        advance: 1s
+        expect: { [[.ID]].LeakTrip: true }
+      - given: { [[.ID]].Reset: true }
+        advance: 1s
+        expect: { [[.ID]].LeakTrip: false, [[.ID]].Fault: false, [[.ID]].RunCmd: false }
+
+  - name: [[.ID]] asks for a new tube and keeps running
+    steps:
+      - given: { [[.ID]].StartTime: T#5s, [[.ID]].SpeedSpPct: 100.0, [[.ID]].MaxRpm: 120.0, [[.ID]].TubeLifeRevs: 10, [[.ID]].Start: true }
+        advance: 8s
+        expect: { [[.ID]].TubeDue: true, [[.ID]].Running: true, [[.ID]].Fault: false }
+        alarms: { active: ["[[.ID]].TubeDue"] }
+      - given: { [[.ID]].Start: false, [[.ID]].TubeChanged: true }
+        advance: 1s
+        expect: { [[.ID]].TubeDue: true }
+      - given: { [[.ID]].TubeChanged: false, [[.ID]].Stop: true }
+        advance: 1s
+      - given: { [[.ID]].TubeChanged: true }
+        advance: 1s
+        expect: { [[.ID]]_TubeRevs: 0, [[.ID]].TubeDue: false }
+
+  - name: [[.ID]] fails to run, and Reset clears it
+    suspend: [ [[.ID]]_sim ]
+    steps:
+      - given: { [[.ID]].StartTime: T#5s, [[.ID]].Auto: true, [[.ID]].AutoRun: true }
+        advance: 7s
+        expect: { [[.ID]].FailToRun: true, [[.ID]].RunCmd: false }
+        alarms: { active: ["[[.ID]].Fault"] }
+      - given: { [[.ID]].AutoRun: false, [[.ID]].Reset: true }
+        advance: 1s
+        expect: { [[.ID]].FailToRun: false, [[.ID]].Fault: false }

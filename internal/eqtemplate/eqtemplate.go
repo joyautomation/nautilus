@@ -14,7 +14,7 @@ import (
 	"text/template"
 )
 
-//go:embed conveyor dolmotor loop motor pump shared tank valve
+//go:embed conveyor dolmotor loop motor peristalticpump pump shared tank valve
 var files embed.FS
 
 // File is one file of a template, by its path in the project.
@@ -34,10 +34,19 @@ type Template struct {
 	Kind, Of string
 	// StartStop templates run on the shared block EquipmentStartStop.
 	StartStop bool
+	// Retained are the tags beside the equipment's own, {id}_{Name}, that
+	// are kept across a restart. The equipment's own tag is not: a pump must
+	// not come back running.
+	Retained []Tag
 }
+
+// Tag is a tag's name suffix and type.
+type Tag struct{ Name, Type string }
 
 var templates = []Template{
 	{Name: "Pump", IDPrefix: "P", Class: "CentrifugalPump", StartStop: true},
+	{Name: "PeristalticPump", IDPrefix: "P", Class: "PeristalticPump", Kind: "peristaltic", Of: "Pump", StartStop: true,
+		Retained: []Tag{{Name: "TubeRevs", Type: "DINT"}}},
 	{Name: "Valve", IDPrefix: "XV", Class: "OnOffValve"},
 	{Name: "Motor", IDPrefix: "M", Class: "VariableSpeedDrive", StartStop: true},
 	{Name: "DOLMotor", IDPrefix: "M", Class: "Motor", Kind: "dol", Of: "Motor", StartStop: true},

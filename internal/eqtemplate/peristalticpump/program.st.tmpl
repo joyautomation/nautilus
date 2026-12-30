@@ -1,0 +1,9 @@
+PROGRAM [[.ID]]_PeristalticPump
+(* [[.ID]]'s control. *)
+VAR
+    control : PeristalticPumpControl;
+END_VAR
+
+control(p := [[.ID]], RevsWas := [[.ID]]_TubeRevs);
+[[.ID]]_TubeRevs := control.Revs;
+END_PROGRAM
