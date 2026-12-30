@@ -546,11 +546,12 @@ func (a *auditor) retryLocked() bool {
 	for len(a.pending) > 0 {
 		_, err := a.rec.Record(a.pending[0])
 		if errors.Is(err, audit.ErrClosed) {
-			a.pending = a.pending[1:]
-			if len(a.pending) == 0 {
-				return true
+			for _, e := range a.pending[1:] {
+				a.rec.Record(e) // refused too, and named
 			}
-			continue
+			// Not "writable again": the health stays as it was.
+			a.pending, a.failing = nil, false
+			return true
 		}
 		if err != nil {
 			a.failErr = err.Error()

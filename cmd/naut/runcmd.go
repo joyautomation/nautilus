@@ -346,8 +346,10 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 			lastAudit()
 		}
 	}
-	if pair != nil && !mutNaut("pair_journal_closed_first") {
-		defer closeAudit()
+	if pair != nil {
+		if !mutNaut("pair_journal_closed_first") {
+			defer closeAudit()
+		}
 		// Registered before what follows, so it runs after it: the peer
 		// listener answers votes until the election below has stopped and
 		// released.

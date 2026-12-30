@@ -116,16 +116,21 @@ func TestEveryEntryAfterTheJournalClosedIsNamed(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := newAuditor(j, nil)
+	// one kept from before, while the journal could not be written
+	a.keepLocked(audit.Entry{User: "system", Action: "tag.write", Target: "Kept", Result: audit.ResultOK}, errors.New("disk full"))
 	j.Close()
 	for _, target := range []string{"Late1", "Late2", "Late3"} {
 		a.record(audit.Entry{User: "system", Action: "tag.write", Target: target, Result: audit.ResultOK})
 	}
 	a.recordBatch([]audit.Entry{{User: "system", Action: "tag.write", Target: "Late4", Result: audit.ResultOK},
 		{User: "system", Action: "tag.write", Target: "Late5", Result: audit.ResultOK}})
-	for _, target := range []string{"Late1", "Late2", "Late3", "Late4", "Late5"} {
+	for _, target := range []string{"Kept", "Late1", "Late2", "Late3", "Late4", "Late5"} {
 		if n := strings.Count(logs.String(), "target="+target+" "); n != 1 {
 			t.Errorf("the log names %s %d times, want once", target, n)
 		}
+	}
+	if strings.Contains(logs.String(), "writable again") {
+		t.Error("the log calls a closed journal writable again")
 	}
 	if len(a.pending) != 0 {
 		t.Errorf("%d entries kept for a closed journal", len(a.pending))
