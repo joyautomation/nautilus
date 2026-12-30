@@ -7,6 +7,7 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- The mimic editor offers a `Motor` in its palette, with its bindings and Style options.
 - With a naut newer than 0.24.1, live values show the tags that a download or an online edit to a
   Logix controller adds, by themselves: `naut logix serve` no longer has to be restarted.
 

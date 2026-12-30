@@ -1,0 +1,33 @@
+# [[.ID]] on the bench simulator: naut test. Each test gives the start time it
+# relies on, so a motor with its own StartSec still passes.
+tests:
+  - name: [[.ID]] starts, follows its speed, trips and alarms
+    steps:
+      - given: { [[.ID]].StartSec: 5, [[.ID]].SpeedSpPct: 60.0, [[.ID]].Start: true }
+        advance: 3s
+        expect: { [[.ID]].RunCmd: true, [[.ID]].Running: true, [[.ID]].SpeedPct: 60.0, [[.ID]].Fault: false }
+      - given: { [[.ID]].Start: false, [[.ID]].Tripped: true }
+        advance: 2s
+        expect: { [[.ID]].RunCmd: false, [[.ID]].SpeedCmdPct: 0.0, [[.ID]].Fault: true }
+        alarms: { active: ["[[.ID]].Fault"] }
+
+  - name: [[.ID]] fails to run, and Reset clears it
+    suspend: [ [[.ID]]_sim ]
+    steps:
+      - given: { [[.ID]].StartSec: 5, [[.ID]].Auto: true, [[.ID]].AutoRun: true }
+        advance: 7s
+        expect: { [[.ID]].FailToRun: true, [[.ID]].RunCmd: false }
+        alarms: { active: ["[[.ID]].Fault"] }
+      - given: { [[.ID]].AutoRun: false, [[.ID]].Reset: true }
+        advance: 1s
+        expect: { [[.ID]].FailToRun: false, [[.ID]].Fault: false }
+
+  - name: [[.ID]] with a longer start time is given that long
+    suspend: [ [[.ID]]_sim ]
+    steps:
+      - given: { [[.ID]].StartSec: 30, [[.ID]].Auto: true, [[.ID]].AutoRun: true }
+        advance: 20s
+        expect: { [[.ID]].RunCmd: true, [[.ID]].Fault: false }
+      - advance: 15s
+        expect: { [[.ID]].FailToRun: true }
+        alarms: { active: ["[[.ID]].Fault"] }

@@ -4,7 +4,10 @@ import shared from './style-cases.json';
 
 /** Option ids a released kit has had. Dropping one orphans values in
  *  people's style.yaml, so it needs a change here, on purpose. */
-const RELEASED: Record<string, string[]> = { Pump: ['running-as', 'body', 'outline-width', 'spin'] };
+const RELEASED: Record<string, string[]> = {
+	Pump: ['running-as', 'body', 'outline-width', 'spin'],
+	Motor: ['running-as', 'body', 'outline-width', 'show-speed']
+};
 
 describe('style: precedence', () => {
 	for (const c of shared.cases) {

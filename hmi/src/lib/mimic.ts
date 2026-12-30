@@ -152,6 +152,7 @@ export const BUILTIN_PORTS: Record<string, MimicPort[]> = {
 		{ name: 'out', part: 'body', x: 1, y: 0.5 }
 	],
 	Heater: [],
+	Motor: [],
 	Gauge: [],
 	Sparkline: [],
 	// Operator controls: no pipe meets a button.

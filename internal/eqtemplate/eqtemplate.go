@@ -14,7 +14,7 @@ import (
 	"text/template"
 )
 
-//go:embed pump
+//go:embed motor pump
 var files embed.FS
 
 // File is one file of a template, by its path in the project.
@@ -31,7 +31,8 @@ type Template struct {
 	Class    string // the plant row's class:
 }
 
-var templates = []Template{{Name: "Pump", IDPrefix: "P", Class: "CentrifugalPump"}}
+var templates = []Template{{Name: "Pump", IDPrefix: "P", Class: "CentrifugalPump"},
+	{Name: "Motor", IDPrefix: "M", Class: "VariableSpeedDrive"}}
 
 // Names are the templates, by name.
 func Names() []string {
