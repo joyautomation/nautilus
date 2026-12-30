@@ -1512,7 +1512,8 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 			emit(Diag{File: loc.tag(d.Name), Sev: sevWarning, ID: n.Rule, Msg: n.Message, ShowID: true})
 		}
 		if !allows[bareTimeRule] {
-			for _, msg := range bareTimes(d.Name, rt.Tags().TypeOf(d.Name), d.Init) {
+			_, ranged := rt.Tags().Range(d.Name)
+			for _, msg := range bareTimes(d.Name, rt.Tags().TypeOf(d.Name), d.Init, ranged) {
 				warns++
 				dwf(loc.tag(d.Name), "tags/time-bare-number", "%s", msg)
 			}

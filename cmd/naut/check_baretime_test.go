@@ -50,4 +50,17 @@ func TestCheckBareNumberTimeInit(t *testing.T) {
 	if !strings.Contains(out, "init: Delay is 30, which is 30 ms") {
 		t.Errorf("no warning for a TIME tag:\n%s", out)
 	}
+	// a tag with a range takes no unit, so the advice is a number
+	out, _ = checkIn(t, files(delay+"  - { name: Dwell, role: setpoint, type: TIME, init: 500, min: 100, max: 900000 }\n  - { name: V1, role: setpoint, type: V }\n"))
+	if !strings.Contains(out, "a tag with min/max takes a number: write 500000 for seconds") {
+		t.Errorf("wrong advice for a ranged TIME:\n%s", out)
+	}
+	// your own block's inputs, not a built-in's PT
+	m = files(delay + "  - { name: V1, role: setpoint, type: V }\n  - { name: W, role: state, type: Waiter, init: { wait: 10 } }\n  - { name: Tmr, role: state, type: TON, init: { PT: 10 } }\n")
+	m["program.st"] = "PROGRAM Main\nVAR x : TIME; b : BOOL; END_VAR\nx := V1.Travel + Delay;\nb := W.Done OR Tmr.Q;\nEND_PROGRAM\n"
+	m["types.st"] += "\nFUNCTION_BLOCK Waiter VAR_INPUT Wait : TIME; END_VAR VAR_OUTPUT Done : BOOL; END_VAR Done := Wait > T#0s; END_FUNCTION_BLOCK\n"
+	out, code = checkIn(t, m)
+	if code != 0 || !strings.Contains(out, "init: W.Wait is 10, which is 10 ms") || strings.Contains(out, "init: Tmr") {
+		t.Errorf("exit %d, want W.Wait warned and Tmr not:\n%s", code, out)
+	}
 }

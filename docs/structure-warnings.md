@@ -135,8 +135,11 @@ kind. It never switches off an error. The IDs:
 `wiring/retained-memory-unkept`, `wiring/warning`.
 
 `tags/time-bare-number` warns of a manifest `init:` that gives a `TIME` (a
-tag, a member or an element) a bare number under 1000: `TravelTime: 10` is 10
-milliseconds, not 10 seconds. Write the unit (`10s`, `T#10s`, `10ms`), or keep
+tag, a member, an element, or an input or output of your own function block) a
+bare number under 1000: `TravelTime: 10` is 10 milliseconds, not 10 seconds.
+A built-in block such as `TON` is not warned of. Write the unit (`10s`,
+`T#10s`, `10ms`), or on a tag with `min`/`max`, which takes no unit, the
+milliseconds (`10000`). Or keep
 the number and say so on the tag's entry with
 `# (* @allow tags/time-bare-number: why *)`, as below. A number of 1000 or more
 (a recipe step of `90000`) is read as the milliseconds it says, silently.
