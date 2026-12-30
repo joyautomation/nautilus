@@ -9,6 +9,10 @@
 //   node scripts/check-links.mjs --sidebar       # also: every docs page must
 //                                                # be listed in the sidebar
 //
+// Every run also checks kept-anchors.txt: a `page/#id` per line that links
+// from outside the site may hold. Renaming such a heading fails here; keep
+// the heading, or move the line with a redirect.
+//
 // External links are not followed. Exit 1 on any problem.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -66,6 +70,11 @@ if (urlsFile) {
   for (const line of readFileSync(urlsFile, 'utf8').split('\n').filter(Boolean)) {
     if (!exists('/' + line)) bad.push(`old URL /${line} no longer exists (add a redirect)`);
   }
+}
+for (const line of readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'kept-anchors.txt'), 'utf8').split('\n')) {
+  if (!line || line.startsWith('#')) continue;
+  const [path, frag] = line.split('#');
+  if (!exists('/' + path) || !ids('/' + path).has(frag)) bad.push(`old link /${line} no longer lands (keep the heading)`);
 }
 if (args.includes('--sidebar')) {
   // The sidebar is the same on every page: read it off the Learn overview.

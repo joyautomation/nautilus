@@ -167,6 +167,7 @@ export default defineConfig({
             { slug: 'coming-from/tia-portal' },
             { slug: 'coming-from/codesys' },
             { slug: 'guides/logix' },
+            { slug: 'guides/logix-authoring-start' },
             { slug: 'guides/logix-authoring' },
             { slug: 'guides/logix-diff' },
           ],
