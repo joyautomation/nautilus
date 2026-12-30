@@ -41,7 +41,7 @@ export const BIND_HINTS: Record<string, string[]> = {
 	Tank: ['levelPct'],
 	Heater: ['powerPct'],
 	Pump: ['running', 'speedPct', 'fault'],
-	Valve: ['openPct'],
+	Valve: ['openPct', 'fault'],
 	Gauge: ['value', 'setpoint'],
 	Sparkline: [],
 	CommandButton: ['held', 'disabled'],

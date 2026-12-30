@@ -211,7 +211,7 @@ tags:
 	for _, want := range []string{
 		`equipment V1 has "openPct", which equipment doesn't have`,
 		`put it in "props": {"openPct": 50}`,
-		"equipment V1's bind has open, which Valve doesn't take, so it shows nothing (Valve takes openPct)",
+		"equipment V1's bind has open, which Valve doesn't take, so it shows nothing (Valve takes openPct, fault)",
 		"equipment P1's props has flow, which Pump doesn't take",
 	} {
 		if !strings.Contains(all, want) {

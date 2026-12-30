@@ -90,7 +90,7 @@ The same document renders in a SvelteKit HMI through the
 |---|---|---|
 | `Tank` | `levelPct` (`shape`: `vessel`, `open` or `pit`; `hatchAt`: where a pit's access hatch sits across its slab, 0 to 1; `marks`: the levels that matter, `[{"label": "Lead on", "tag": "LeadOnSP"}, {"label": "High alarm", "value": 90, "alarm": true}]`, an arrow and its value at each on the vessel's left, or past its scale with `marksSide: "right"`; an `alarm` mark, `true`, `"high"` or `"low"`, is also a dotted line across the vessel and stays grey with a hollow arrow until the level reaches it; `ranges`: a pump's start and stop as one bracket beside the scale (right-hand marks stand beyond them), `[{"label": "Lead", "on": "LeadOnSP", "off": 30}]`, a number in % or a tag at each end, overlapping ranges in columns of their own; `alarm`: a condition that turns the liquid, otherwise a neutral grey, the alarm colour while it holds) | `top`, `left`, `right`, `bottom` |
 | `Pump` | `running`, `speedPct`, `fault` | `in`, `out` |
-| `Valve` | `openPct` | `in`, `out` |
+| `Valve` | `openPct`, `fault` | `in`, `out` |
 | `Heater` | `powerPct` | |
 | `Gauge` | `value`, `setpoint` | |
 | `Sparkline` | `values` | |
@@ -99,7 +99,7 @@ The same document renders in a SvelteKit HMI through the
 | `SetpointGroup` | `title`, `items` (`[{"tag": "Kp", "label": "Gain", "unit": "", "decimals": 2}]`), `columns`: it reads and writes the items' tags itself; give it a width, never a height | |
 | `OffPage` | `label` (where the line goes on another screen: `TO FILTER GALLERY`), `dir` (the way it points: `right`, `left`, `up`, `down`) | `top`, `left`, `right`, `bottom` |
 
-## A pump from a template
+## Equipment from a template
 
 ```
 naut equipment add Pump
@@ -127,6 +127,20 @@ alarms:
 The project needs an `alarms:` section for them to be raised; `naut check`
 warns when it has none. An alarm the manifest or the device wiring declares on
 the same member wins.
+
+```
+naut equipment add Valve
+```
+
+puts an on/off valve, XV101, into the project: spring closed, with a limit
+switch at each end. It opens and closes in hand or auto, and faults when it
+does not reach its limit within `TravelSec` seconds, 10 unless you say otherwise.
+A motor-driven valve takes longer; set its own time on its tag in
+`nautilus.yaml`:
+
+```yaml
+- { name: XV101, role: state, type: Valve, init: { TravelSec: 90 } }
+```
 
 ## Pipes and ports
 

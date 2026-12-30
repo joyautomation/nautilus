@@ -18,6 +18,7 @@ const kit = "../../hmi/src/lib/"
 func TestKitCopiesMatch(t *testing.T) {
 	for mine, theirs := range map[string]string{
 		"lists/Pump.component.json":  kit + "components/Pump.component.json",
+		"lists/Valve.component.json": kit + "components/Valve.component.json",
 		"lists/project.options.json": kit + "project.options.json",
 		"lists/roles.json":           kit + "roles.json",
 	} {

@@ -715,7 +715,7 @@ reduced-motion via `data-motion`.
 | `CommandButton` | `tag`, `label`, `kind`, `pulseMs`, `held`, `disabled`, `disabledReason`, `write(name, value)` |
 | `Trend` | `series: { name, color, points, dashed? }[]`, `unit`, `height`, `yMin`, `yMax`, `windowS` |
 | `Pump` | `running`, `speedPct`, `fault`, `label`, `width` |
-| `Valve` | `openPct`, `label`, `width` |
+| `Valve` | `openPct`, `fault`, `label`, `width`, `options` |
 | `Pipe` | `d` (SVG path), `flowing`, `rate`, `color` — render inside an `<svg>` |
 | `StatusPill` | `kind: 'good' \| 'warning' \| 'serious' \| 'critical' \| 'off'`, `label` |
 | `Sparkline` | `values: number[]`, `color`, `height`, `yMin`, `yMax`, `endIndex`, `windowSize`, `compact` |
