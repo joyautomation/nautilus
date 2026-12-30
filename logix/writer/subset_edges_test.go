@@ -127,7 +127,7 @@ func TestSTAndTypeRefusalsHaveALineAndWriteNothing(t *testing.T) {
 		}
 	})
 	t.Run("user type", func(t *testing.T) {
-		types := "TYPE\n  T : STRUCT\n    D : TIME;\n  END_STRUCT;\nEND_TYPE\n"
+		types := "TYPE\n  T : STRUCT\n    D : LTIME;\n  END_STRUCT;\nEND_TYPE\n"
 		src := "PROGRAM P\nVAR_EXTERNAL\n  X : T;\n  Y : BOOL;\nEND_VAR\nLD\n  RUNG r Y ( Y )\nEND_LD\nEND_PROGRAM\n"
 		doc, diags, err := Write(src, Options{Libs: []string{types}})
 		if err != nil {

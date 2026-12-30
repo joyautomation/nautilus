@@ -93,7 +93,7 @@ Usage:
                           manifest + tag file for the opcua driver),
                           browse (print its variables), tags (re-derive
                           the tag file, no server).
-  naut equipment add  Put a working piece of equipment (Conveyor, Motor, Pump, Valve) in a project.
+  naut equipment add  Put a working piece of equipment (Conveyor, Motor, Pump, Tank, Valve) in a project.
   naut devices <cmd>  Virtual field devices (devices.yaml): up (serve each
                           on the real device's protocol and register map,
                           with simulators and a process model), check,

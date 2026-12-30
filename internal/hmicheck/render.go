@@ -314,6 +314,10 @@ type probeResult struct {
 		More  int      `json:"more"`
 		Past  int      `json:"past"`
 		Size  int      `json:"size"`
+		// Port: one of the shapes is a pipe that ends far off at a port.
+		Port bool `json:"port"`
+		// Other: one of them is anything else.
+		Other bool `json:"other"`
 	} `json:"outside"`
 	Mimics []struct {
 		Canvas  [2]int  `json:"canvas"`
@@ -676,7 +680,16 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 			if o.More > 0 {
 				names += fmt.Sprintf(" and %d more", o.More)
 			}
-			f(false, "%d shape(s) draw far outside their drawing, up to %d px past a %d px drawing: %s (a coordinate passed as text, \"130\" + 8 = \"1308\", or in the wrong units)", o.Count, o.Past, o.Size, names)
+			const units = "a coordinate passed as text, \"130\" + 8 = \"1308\", or in the wrong units"
+			const port = "a port's x and y are fractions of the box, 0 to 1, not pixels: see its component's .component.json, or the equipment's ports"
+			why := units
+			switch {
+			case o.Port && o.Other:
+				why = port + "; for the rest, " + units
+			case o.Port:
+				why = port
+			}
+			f(false, "%d shape(s) draw far outside their drawing, up to %d px past a %d px drawing: %s (%s)", o.Count, o.Past, o.Size, names, why)
 		}
 	}
 	// How a drawing meets a desktop window: whole, and big enough to read.

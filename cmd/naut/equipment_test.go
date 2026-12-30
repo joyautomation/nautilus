@@ -60,10 +60,11 @@ func TestEquipmentAddEachTemplate(t *testing.T) {
 		{"Valve", "XV101", "XV101 fails to open, closes and alarms"},
 		{"Motor", "M101", "M101 starts, follows its speed, trips and alarms"},
 		{"Conveyor", "CV101", "CV101 stays stopped in auto until a trip is reset"},
+		{"Tank", "TK101", "TK101 high alarms, with their deadband"},
 	} {
 		t.Run(c.typ, func(t *testing.T) { addCheckAndBreakAlarm(t, c.typ, c.id, c.tested) })
 	}
-	if len(eqtemplate.Names()) != 4 {
+	if len(eqtemplate.Names()) != 5 {
 		t.Errorf("a template has no case here: %v", eqtemplate.Names())
 	}
 }
@@ -385,7 +386,7 @@ func TestEquipmentValveTravelTime(t *testing.T) {
 	}
 	stuck("9s", "true")
 	manifest := readProjectFile(t, dir, "nautilus.yaml")
-	slow := strings.Replace(manifest, "type: Valve }", "type: Valve, init: { TravelSec: 90 } }", 1)
+	slow := strings.Replace(manifest, "type: Valve }", "type: Valve, init: { TravelTime: T#90s } }", 1)
 	if slow == manifest {
 		t.Fatalf("no valve tag to set\n%s", manifest)
 	}
@@ -393,7 +394,7 @@ func TestEquipmentValveTravelTime(t *testing.T) {
 	stuck("89s", "true")
 
 	// the bench simulator keeps up with a fast valve
-	fast := strings.Replace(manifest, "type: Valve }", "type: Valve, init: { TravelSec: 1 } }", 1)
+	fast := strings.Replace(manifest, "type: Valve }", "type: Valve, init: { TravelTime: T#1s } }", 1)
 	writeProjectFile(t, dir, "nautilus.yaml", fast)
 	writeProjectFile(t, dir, "travel_test.yaml", `tests:
   - name: a fast valve on the bench
@@ -444,7 +445,7 @@ func TestEquipmentAddMotor(t *testing.T) {
 	stuck("4s")
 	manifest := readProjectFile(t, dir, "nautilus.yaml")
 	setStart := func(sec string) {
-		s := strings.Replace(manifest, "type: Motor }", "type: Motor, init: { StartSec: "+sec+" } }", 1)
+		s := strings.Replace(manifest, "type: Motor }", "type: Motor, init: { StartTime: T#"+sec+"s } }", 1)
 		if s == manifest {
 			t.Fatalf("no motor tag to set\n%s", manifest)
 		}
@@ -585,5 +586,37 @@ func TestEquipmentConveyorTrips(t *testing.T) {
 `)
 	if out, code := capture(t, func() int { return runTest([]string{dir}) }); code != 0 || !strings.Contains(out, "a held Start") {
 		t.Errorf("exit %d\n%s", code, out)
+	}
+}
+
+// A tank's range and limits are the project's to set, on its tag, and its
+// tests still pass: they give what they rely on. The simulator writes the
+// signal in the tank's own range.
+func TestEquipmentAddTank(t *testing.T) {
+	dir := newMinimal(t)
+	if out, code := capture(t, func() int { return runEquipment([]string{"add", "tank", dir}) }); code != 0 {
+		t.Fatalf("add: exit %d\n%s", code, out)
+	}
+	manifest := readProjectFile(t, dir, "nautilus.yaml")
+	own := strings.Replace(manifest, "type: Tank }", "type: Tank, init: { RawMin: 0.0, RawMax: 1000.0, EuMax: 3.2, HighPct: 55.0, LowPct: 45.0 } }", 1)
+	if own == manifest {
+		t.Fatalf("no tank tag to set\n%s", manifest)
+	}
+	writeProjectFile(t, dir, "nautilus.yaml", own)
+	check, cc, test, tc := checkAndTest(t, dir)
+	if cc != 0 || strings.Contains(check, "warning:") {
+		t.Errorf("check: exit %d\n%s", cc, check)
+	}
+	if tc != 0 {
+		t.Errorf("test: exit %d\n%s", tc, test)
+	}
+	writeProjectFile(t, dir, "own_test.yaml", `tests:
+  - name: the bench signal is in the tank's own range
+    steps:
+      - advance: 5s
+        expect: { TK101.LTRaw: { near: 600, tol: 10 }, TK101.LTLevel: { near: 1.92, tol: 0.05 }, TK101.High: true }
+`)
+	if out, code := capture(t, func() int { return runTest([]string{dir}) }); code != 0 {
+		t.Errorf("own range: exit %d\n%s", code, out)
 	}
 }

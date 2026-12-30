@@ -137,6 +137,7 @@ manifest/first-task-name
 manifest/load
 manifest/missing-file
 mimics/error
+mimics/port-outside
 mimics/unpiped
 mimics/warning
 opcua/anonymous-writes
@@ -190,6 +191,7 @@ tags/invalid
 tags/output-untyped
 tags/output-untyped-maybe
 tags/read-undeclared
+tags/time-bare-number
 tags/written-undeclared
 target/devices-unsupported
 target/station-problem

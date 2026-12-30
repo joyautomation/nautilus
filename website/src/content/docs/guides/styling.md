@@ -82,8 +82,16 @@ set for the whole project only, under `global`.
 | `outline-width` | 1 to 6 |
 | `show-direction` | `true` or `false`: whether the belt has its arrow |
 
-`body` and `outline-width` under `global` apply to the pump, the valve, the motor and the conveyor,
-and `running-as` to the pump, the motor and the conveyor.
+## The Tank
+
+| Key | Values |
+|---|---|
+| `body` | the colour of the shell (ISA-101 look) |
+| `outline-width` | 1 to 6 |
+| `show-scale` | `true` or `false`: whether the 0 to 100 scale is drawn beside it |
+
+`body` and `outline-width` under `global` apply to the pump, the valve, the motor,
+the tank and the conveyor, and `running-as` to the pump, the motor and the conveyor.
 
 A component of your own lists its options in the `options` key of its
 `{Name}.component.json`, and gets them as one `options` prop.

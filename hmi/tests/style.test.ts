@@ -8,6 +8,7 @@ const RELEASED: Record<string, string[]> = {
 	Pump: ['running-as', 'body', 'outline-width', 'spin'],
 	Valve: ['open-as', 'body', 'outline-width', 'show-position'],
 	Motor: ['running-as', 'body', 'outline-width', 'show-speed'],
+	Tank: ['body', 'outline-width', 'show-scale'],
 	Conveyor: ['running-as', 'body', 'outline-width', 'show-direction']
 };
 

@@ -5,11 +5,13 @@ naut builds the operator screen from the project itself, with no npm, and
 `/_nautilus/`). Guide: https://nautilus.joyautomation.com/guides/operator-screens/
 
 - A `*.mimic.json` is a screen: equipment placed on a canvas, pipes between
-  it, tags bound to it. A project with mimics gets a page for each. Use
+  it, tags bound to it. A project with mimics gets a page for each. The
+  canvas is a key of its own: `"canvas": { "width": 1880, "height": 1000 }`. Use
   the kit's equipment (`Tank`, `Pump`, `Valve`, `Motor`, `Conveyor`, `Gauge`, `CommandButton`,
   `WriteToggle`, `OffPage`, ...) and a `{Name}.svelte` of your own where the kit
   doesn't draw what you need, with its pipe ports in `{Name}.component.json`
-  and its `examples`: the props for each state it draws
+  (x and y are fractions of the box, 0 to 1: the middle of the right edge is
+  x 1, y 0.5) and its `examples`: the props for each state it draws
   (`"examples": {"open": {...}, "closed": {...}, "failed": {...}}`).
   `/components` draws every one, and `naut check` renders it.
 - naut's pages put a bar over every screen: the project's name and the

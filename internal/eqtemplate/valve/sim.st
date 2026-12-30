@@ -1,5 +1,5 @@
 (* naut equipment template: Valve, the bench simulator. It plays the field:
-   two seconds after the command changes (half a second under its TravelSec when that
+   two seconds after the command changes (half a second under its TravelTime when that
    is sooner), the matching limit switch makes.
    Take the valve's simulator task out of nautilus.yaml once a real valve is
    wired. *)
@@ -15,8 +15,8 @@ VAR
 END_VAR
 
 stroke := T#2s;
-IF v.TravelSec > 0 THEN
-    stroke := MIN(T#2s, DINT_TO_TIME(v.TravelSec * 1000) - T#500ms);
+IF v.TravelTime > T#0s THEN
+    stroke := MIN(T#2s, v.TravelTime - T#500ms);
 END_IF;
 opening(IN := v.OpenCmd, PT := stroke);
 closing(IN := NOT v.OpenCmd, PT := stroke);

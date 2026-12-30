@@ -84,6 +84,7 @@ names must exist in `package.json`.
 
 ## CHANGELOG
 
-Add a line under `## [Unreleased]` in `CHANGELOG.md` for every user-visible
-change, in the voice of the existing entries: what changed and why it
-matters to someone using the extension.
+For every user-visible change add a file `changes/<slug>.md` (format:
+[changes/README.md](changes/README.md)), in the voice of the existing entries:
+what changed and why it matters to someone using the extension. Don't edit
+`CHANGELOG.md`: the release joins the files into it.
