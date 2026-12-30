@@ -549,10 +549,10 @@ func TestEquipmentConveyorTrips(t *testing.T) {
       - given: { CV101.CordOk: false }
         advance: 1s
         expect: { CV101.RunCmd: false }
-      - given: { CV101.Reset: true }
-        advance: 1s
-        expect: { CV101.CordTrip: true, CV101.Fault: true }
-      - given: { CV101.Reset: false, CV101.CordOk: true }
+      - given: { CV101.Auto: true, CV101.AutoRun: true, CV101.Reset: true }
+        advance: 100ms
+        expect: { CV101.CordTrip: true, CV101.Fault: true, CV101.RunCmd: false }
+      - given: { CV101.Auto: false, CV101.AutoRun: false, CV101.Reset: false, CV101.CordOk: true }
         advance: 1s
         expect: { CV101.CordTrip: true }
       - given: { CV101.Reset: true }
