@@ -18,7 +18,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/joyautomation/nautilus/internal/hmibuild"
@@ -48,15 +47,20 @@ type copyableSymbol struct {
 }
 
 // copyable is every symbol of the kit, read from the kit naut carries, so a
-// new symbol needs nothing here: its ports are its entry in BUILTIN_PORTS, its
+// new symbol needs nothing here: its ports are its entry in BUILTIN_PORTS (which the kit's build writes as
+// ports.json), its
 // options and, if it gives any, its examples are its {Name}.component.json.
 func copyable() (map[string]copyableSymbol, error) {
-	js, err := hmibuild.PackFile(kitPackage + "/dist/mimic.js")
+	raw, err := hmibuild.PackFile(kitPackage + "/dist/ports.json")
 	if err != nil {
 		return nil, err
 	}
+	table, err := kitPorts(raw)
+	if err != nil {
+		return nil, fmt.Errorf("the kit naut carries: ports.json: %w", err)
+	}
 	out := map[string]copyableSymbol{}
-	for name, ports := range kitPorts(string(js)) {
+	for name, ports := range table {
 		sym := copyableSymbol{ports: ports}
 		if raw, err := hmibuild.PackFile(kitPackage + "/dist/components/" + name + ".component.json"); err == nil {
 			var sc struct{ Examples map[string]any }
@@ -70,43 +74,33 @@ func copyable() (map[string]copyableSymbol, error) {
 		}
 		out[name] = sym
 	}
-	if len(out) == 0 {
-		return nil, errors.New("the kit naut carries lists no symbols")
-	}
 	return out, nil
 }
 
-var (
-	portTableRe = regexp.MustCompile(`(?s)BUILTIN_PORTS = \{(.*?)\n\};`)
-	portListRe  = regexp.MustCompile(`(?s)(\w+): \[(.*?)\]`)
-	portRe      = regexp.MustCompile(`\{([^}]*)\}`)
-	portFieldRe = regexp.MustCompile(`(\w+): (?:'([^']*)'|([\d.]+))`)
-	lineNoteRe  = regexp.MustCompile(`(?m)^\s*//.*$`)
-)
-
-// kitPorts is the kit's BUILTIN_PORTS table, symbol by symbol.
-func kitPorts(js string) map[string][]map[string]any {
-	out := map[string][]map[string]any{}
-	table := portTableRe.FindStringSubmatch(lineNoteRe.ReplaceAllString(js, ""))
-	if table == nil {
-		return out
+// kitPorts reads the kit's ports.json, symbol by symbol. A port without a
+// name, x or y is an error: a copy would lose it without saying so.
+func kitPorts(raw []byte) (map[string][]map[string]any, error) {
+	var out map[string][]map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
 	}
-	for _, list := range portListRe.FindAllStringSubmatch(table[1], -1) {
-		ports := []map[string]any{}
-		for _, p := range portRe.FindAllStringSubmatch(list[2], -1) {
-			port := map[string]any{}
-			for _, f := range portFieldRe.FindAllStringSubmatch(p[1], -1) {
-				if n, err := strconv.ParseFloat(f[3], 64); err == nil {
-					port[f[1]] = n
-				} else {
-					port[f[1]] = f[2]
-				}
-			}
-			ports = append(ports, port)
+	if len(out) == 0 {
+		return nil, errors.New("it lists no symbols")
+	}
+	for name, ports := range out {
+		if ports == nil {
+			return nil, fmt.Errorf("%s has no list of ports", name)
 		}
-		out[list[1]] = ports
+		for i, p := range ports {
+			n, _ := p["name"].(string)
+			_, okx := p["x"].(float64)
+			_, oky := p["y"].(float64)
+			if n == "" || !okx || !oky {
+				return nil, fmt.Errorf("port %d of %s needs name, x and y", i+1, name)
+			}
+		}
 	}
-	return out
+	return out, nil
 }
 
 // stateExamples are a symbol's example states, from the props it takes: each

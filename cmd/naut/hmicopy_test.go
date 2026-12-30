@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -206,30 +207,51 @@ func TestHMICopyKeepsItsFlowsOnAScheme(t *testing.T) {
 	}
 }
 
-// Every symbol of the kit's source can be copied from the kit naut carries,
-// with the kit's ports.
+// Every symbol the kit's source draws has its ports in the pack, and naut hmi
+// copy takes it: a new symbol without a BUILTIN_PORTS entry fails here.
 func TestHMICopyKnowsTheKit(t *testing.T) {
-	ts, err := os.ReadFile("../../hmi/src/lib/mimic.ts")
+	src, err := os.ReadFile("../../hmi/src/lib/components/Mimic.svelte")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := kitPorts(strings.Replace(string(ts), "BUILTIN_PORTS: Record<string, MimicPort[]> =", "BUILTIN_PORTS =", 1))
+	m := regexp.MustCompile(`const builtin: [^=]*= \{([^}]*)\}`).FindSubmatch(src)
+	if m == nil {
+		t.Fatal("Mimic.svelte: no list of builtin symbols")
+	}
+	names := strings.FieldsFunc(string(m[1]), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\t' })
+	if len(names) < 10 {
+		t.Fatalf("Mimic.svelte's symbols: %v", names)
+	}
 	got, err := copyable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(want) < 5 || len(want["Valve"]) != 2 || want["Valve"][1]["x"] != 1.0 {
-		t.Fatalf("read of mimic.ts: %v", want)
-	}
-	for name, ports := range want {
-		if sym, ok := got[name]; !ok || copyNum(sym.ports) != copyNum(ports) || len(sym.examples) == 0 {
-			t.Errorf("%s: %+v, the kit has %v", name, got[name], ports)
-		}
-	}
 	for name := range hmistyle.KitComponents() {
-		if _, ok := got[name]; !ok {
-			t.Errorf("%s has style options and naut hmi copy can't copy it", name)
+		names = append(names, name)
+	}
+	for _, name := range names {
+		if sym, ok := got[name]; !ok || len(sym.examples) == 0 {
+			t.Errorf("%s: a kit symbol with no entry in BUILTIN_PORTS (hmi/src/lib/mimic.ts), or an old pack", name)
 		}
+	}
+	if v := got["Valve"].ports; len(v) != 2 || v[1]["name"] != "out" || v[1]["x"] != 1.0 {
+		t.Errorf("Valve's ports: %v", v)
+	}
+}
+
+// A port the copy can't read whole is refused, not dropped.
+func TestHMICopyRefusesBrokenPorts(t *testing.T) {
+	for _, bad := range []string{
+		`export const BUILTIN_PORTS={}`, `{}`, `{"Pump": null}`,
+		`{"Pump": [{"x": 0, "y": 0}]}`, `{"Pump": [{"name": "in", "y": 0}]}`, `{"Pump": [{"name": "in", "x": 0}]}`,
+		`{"Pump": [{"name": "in", "x": "0", "y": 0}]}`,
+	} {
+		if got, err := kitPorts([]byte(bad)); err == nil {
+			t.Errorf("%s was taken: %v", bad, got)
+		}
+	}
+	if _, err := kitPorts([]byte(`{"Heater": [], "Pump": [{"name": "in", "x": 0, "y": 0.5}]}`)); err != nil {
+		t.Error(err)
 	}
 }
 
