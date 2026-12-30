@@ -536,22 +536,24 @@ func pagesOf(res *hmibuild.Result) []hmicheck.Page {
 // its initial value) and looks at each of pages (pagesOf) in the machine's browser, at
 // desktop and phone size. No browser is a note, not a failure.
 func renderHMI(file string, proj *project.Project, res *hmibuild.Result, pages []hmicheck.Page, quietBlocked bool) (errs, warns int) {
+	allowed, warns := pageAllows(res.Sources, pages)
+	warns += unreadMimicAllows(filepath.Dir(file), res.Sources)
 	path := hmicheck.FindBrowser()
 	if path == "" {
 		chk.noBrowser(reasonNotFound)
 		emit(Diag{File: file, Sev: sevInfo, Implicit: true, ID: "hmi/not-rendered", Msg: "hmi: not rendered: no Chrome, Chromium or Edge on this machine (NAUT_BROWSER names one)"})
-		return 0, 0
+		return errs, warns
 	}
 	rt, err := runtime.New(proj.Runtime)
 	if err != nil {
 		chk.setRender(renderOff)
-		return 0, 0 // the program's own errors are reported above
+		return errs, warns // the program's own errors are reported above
 	}
 	budget, err := hmicheck.RenderTimeout()
 	if err != nil {
 		chk.noBrowser(reasonBrowserFailed)
 		emit(Diag{File: file, Sev: sevInfo, Implicit: true, ID: "hmi/not-rendered", Msg: fmt.Sprintf("hmi: not rendered: %v", err)})
-		return 0, 0
+		return errs, warns
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
@@ -561,7 +563,7 @@ func renderHMI(file string, proj *project.Project, res *hmibuild.Result, pages [
 	if err != nil {
 		chk.noBrowser(reasonListen)
 		emit(Diag{File: file, Sev: sevInfo, Implicit: true, ID: "hmi/not-rendered", Msg: fmt.Sprintf("hmi: not rendered: %v", err)})
-		return 0, 0
+		return errs, warns
 	}
 	hs := &http.Server{Handler: srv.Handler()}
 	go hs.Serve(ln)
@@ -570,7 +572,7 @@ func renderHMI(file string, proj *project.Project, res *hmibuild.Result, pages [
 	rr, err := hmicheck.Render(ctx, path, "http://"+ln.Addr().String(), pages, renderExternalOrigins)
 	for _, f := range rr.Findings {
 		if f.Blocked {
-			if quietBlocked { // check: disable: [hmi/render-blocked]
+			if quietBlocked || allowed[f.Page]["hmi/render-blocked"] {
 				chk.silence("hmi/render-blocked", f.Page)
 			} else {
 				warns++
@@ -591,8 +593,7 @@ func renderHMI(file string, proj *project.Project, res *hmibuild.Result, pages [
 			errs++
 			emit(hmiDiag(file, "hmi/render-error", sevError, f.String()))
 		} else {
-			warns++
-			emit(hmiDiag(file, "hmi/render-warning", sevWarning, f.String()))
+			warns += renderWarning(file, f, allowed)
 		}
 	}
 	switch rr.Outcome {

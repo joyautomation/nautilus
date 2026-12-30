@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joyautomation/nautilus/internal/hmicheck"
 	"github.com/joyautomation/nautilus/internal/project"
 )
 
@@ -121,7 +122,11 @@ func TestEveryCheckWarningCanBeSilenced(t *testing.T) {
 			}
 		}
 	}
-	if seen < len(project.ManifestWarnings) {
-		t.Errorf("found %d warnings said, fewer than the %d listed: the pattern misses some", seen, len(project.ManifestWarnings))
+	// The render/ rules are said by the finding's own rule, not by a literal
+	// (TestRenderRulesAreRegistered), hmi/render-warning names them all, and
+	// lint/allow-no-reason and render/allow-unused are said by constant
+	// (TestRenderWarningsAreSilenceable).
+	if listed := len(project.ManifestWarnings) - len(hmicheck.WarningRules) - 3; seen < listed {
+		t.Errorf("found %d warnings said, fewer than the %d listed: the pattern misses some", seen, listed)
 	}
 }

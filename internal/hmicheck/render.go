@@ -35,6 +35,9 @@ type Finding struct {
 	Text    string
 	// DeadOption: a style option that changes nothing (style/dead-option).
 	DeadOption bool
+	// Rule is which warning about the screen's look this is (rules.go);
+	// "" for every error, and for Blocked and DeadOption.
+	Rule string
 }
 
 // Page is a page to open: its route id, which names it in what is said, and
@@ -587,8 +590,11 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 	}
 
 	var out []Finding
-	f := func(isErr bool, format string, a ...any) {
-		out = append(out, Finding{Page: page, View: v.name, Error: isErr, Text: fmt.Sprintf(format, a...)})
+	fail := func(format string, a ...any) {
+		out = append(out, Finding{Page: page, View: v.name, Error: true, Text: fmt.Sprintf(format, a...)})
+	}
+	warn := func(rule, format string, a ...any) {
+		out = append(out, Finding{Page: page, View: v.name, Rule: rule, Text: fmt.Sprintf(format, a...)})
 	}
 	mu.Lock()
 	saidNoWebGL := false
@@ -600,7 +606,7 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 	// want of a router sends its reader to "the errors above".
 	for _, t := range thrown {
 		if !strings.Contains(t, webglRefused) {
-			f(true, "throws: %s%s", t, pageNotData(t, paged))
+			fail("throws: %s%s", t, pageNotData(t, paged))
 		} else if !saidNoWebGL {
 			noWebGL("the page throws: " + t)
 		}
@@ -630,7 +636,7 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 			d.Name, d.ID, d.Component, d.Component)})
 	}
 	if pr.Blank {
-		f(true, "the page is blank: no text, drawing or control shows")
+		fail("the page is blank: no text, drawing or control shows")
 	}
 	// Pipes and drawings look the same at any size: say them once.
 	if v.name == views[0].name {
@@ -641,13 +647,13 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 				for _, q := range pr.Pipes[name:] {
 					rest = append(rest, q.ID)
 				}
-				f(true, "and %d more pipes draw nothing, the same way: %s", len(rest), strings.Join(rest, ", "))
+				fail("and %d more pipes draw nothing, the same way: %s", len(rest), strings.Join(rest, ", "))
 				break
 			}
 			if len(p.Ends) > 0 {
-				f(true, "pipe %s draws nothing: %s %s not there when the screen runs (equipment that isn't on the screen, or a port its component doesn't declare)", p.ID, strings.Join(p.Ends, " and "), isAre(len(p.Ends)))
+				fail("pipe %s draws nothing: %s %s not there when the screen runs (equipment that isn't on the screen, or a port its component doesn't declare)", p.ID, strings.Join(p.Ends, " and "), isAre(len(p.Ends)))
 			} else {
-				f(true, "pipe %s draws nothing: its ends and points are all one spot", p.ID)
+				fail("pipe %s draws nothing: its ends and points are all one spot", p.ID)
 			}
 		}
 		if n := len(pr.Unrouted); n > 0 {
@@ -655,7 +661,7 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 			if n > 6 {
 				ids += ", …"
 			}
-			f(false, "%d routed %s no clear way round the equipment and labels (%s), so %s drawn straight across: leave a lane for each line (move a piece of equipment or a label out of its way)", n, map[bool]string{true: "pipe has", false: "pipes have"}[n == 1], ids, map[bool]string{true: "it is", false: "they are"}[n == 1])
+			warn(RuleUnroutedPipe, "%d routed %s no clear way round the equipment and labels (%s), so %s drawn straight across: leave a lane for each line (move a piece of equipment or a label out of its way)", n, map[bool]string{true: "pipe has", false: "pipes have"}[n == 1], ids, map[bool]string{true: "it is", false: "they are"}[n == 1])
 		}
 		if len(pr.Crossed) > 0 {
 			c := pr.Crossed[0]
@@ -673,7 +679,7 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 					more = fmt.Sprintf(", and 1 more passes under 3 or more (%s)", ids[0])
 				}
 			}
-			f(false, "pipe %s passes under %d other pipes%s: a line that crosses a stack of headers to reach its own can't be traced by eye. Put each header on the side of the equipment its line leaves from, nearest first in the order the drops reach them, so each drop crosses at most two; every drop still runs to its header (an OffPage connector is for a line that goes on to another screen)", c.ID, c.N, more)
+			warn(RuleCrossedPipe, "pipe %s passes under %d other pipes%s: a line that crosses a stack of headers to reach its own can't be traced by eye. Put each header on the side of the equipment its line leaves from, nearest first in the order the drops reach them, so each drop crosses at most two; every drop still runs to its header (an OffPage connector is for a line that goes on to another screen)", c.ID, c.N, more)
 		}
 		for _, o := range pr.Outside {
 			names := strings.Join(o.Names, ", ")
@@ -689,7 +695,7 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 			case o.Port:
 				why = port
 			}
-			f(false, "%d shape(s) draw far outside their drawing, up to %d px past a %d px drawing: %s (%s)", o.Count, o.Past, o.Size, names, why)
+			warn(RuleOutsideDrawing, "%d shape(s) draw far outside their drawing, up to %d px past a %d px drawing: %s (%s)", o.Count, o.Past, o.Size, names, why)
 		}
 	}
 	// How a drawing meets a desktop window: whole, and big enough to read.
@@ -700,9 +706,9 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 			switch {
 			case m.Scrolls:
 			case m.Below > 2:
-				f(false, "the %d×%d drawing runs %d px past the bottom of a %d×%d window, drawn at %d%% to fill the width: an operator scrolls to see the rest. fit=\"contain\" on <Mimic> shows it whole; a canvas drawn for the room (%d×%d here) shows it whole at full size", m.Canvas[0], m.Canvas[1], m.Below, v.width, v.height, pct, m.Room[0], m.Room[1])
+				warn(RuleDrawingScrolls, "the %d×%d drawing runs %d px past the bottom of a %d×%d window, drawn at %d%% to fill the width: an operator scrolls to see the rest. fit=\"contain\" on <Mimic> shows it whole; a canvas drawn for the room (%d×%d here) shows it whole at full size", m.Canvas[0], m.Canvas[1], m.Below, v.width, v.height, pct, m.Room[0], m.Room[1])
 			case m.Scale < SmallScale:
-				f(false, "the %d×%d drawing is drawn at %d%% to fit a %d×%d window, so 14 px text reads as %.0f px: draw the canvas for the room (%d×%d here), or split it into screens", m.Canvas[0], m.Canvas[1], pct, v.width, v.height, 14*m.Scale, m.Room[0], m.Room[1])
+				warn(RuleSmallDrawing, "the %d×%d drawing is drawn at %d%% to fit a %d×%d window, so 14 px text reads as %.0f px: draw the canvas for the room (%d×%d here), or split it into screens", m.Canvas[0], m.Canvas[1], pct, v.width, v.height, 14*m.Scale, m.Room[0], m.Room[1])
 			}
 		}
 	}
@@ -712,7 +718,7 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 			if d.ViewBox != nil {
 				vb = fmt.Sprintf(" (viewBox %d×%d)", d.ViewBox[0], d.ViewBox[1])
 			}
-			f(false, "a %d×%d drawing%s runs %d px past the bottom of a %d×%d window: an operator scrolls to see the rest. Size it to the room left in the window (an <svg> with a viewBox keeps its shape at any size: width: 100%%; height: 100%% in a container that has a height), or draw it for the room", d.Size[0], d.Size[1], vb, d.Below, v.width, v.height)
+			warn(RuleDrawingScrolls, "a %d×%d drawing%s runs %d px past the bottom of a %d×%d window: an operator scrolls to see the rest. Size it to the room left in the window (an <svg> with a viewBox keeps its shape at any size: width: 100%%; height: 100%% in a container that has a height), or draw it for the room", d.Size[0], d.Size[1], vb, d.Below, v.width, v.height)
 		}
 	}
 	// A line through a label: the label can't be read, the line can't be
@@ -729,7 +735,7 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 		if len(pr.Through) == 1 {
 			what = "1 text on the drawing has a pipe running through it"
 		}
-		f(false, "%s: %s. A tag or a reading sits beside its line, never on it: move the text clear of every pipe (to the side of the equipment the pipes don't reach), or route the pipe to a port and around the text", what, strings.Join(q, ", "))
+		warn(RulePipeThroughText, "%s: %s. A tag or a reading sits beside its line, never on it: move the text clear of every pipe (to the side of the equipment the pipes don't reach), or route the pipe to a port and around the text", what, strings.Join(q, ", "))
 	}
 	// What an operator scrolls to reach. A components page is a catalogue,
 	// long on purpose.
@@ -742,7 +748,7 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 		for _, n := range pr.Fold.Names {
 			q = append(q, fmt.Sprintf("%q", n))
 		}
-		f(false, "%d controls and texts sit below the bottom of a %d×%d window%s or in a box that scrolls, so an operator scrolls to reach them: %s: fit the screen to the window (the drawing the room it needs, the rest in a panel beside it, groups denser), or move what is seldom used to a page of its own", pr.Fold.Count, v.width, v.height, where, strings.Join(q, ", "))
+		warn(RuleBelowFold, "%d controls and texts sit below the bottom of a %d×%d window%s or in a box that scrolls, so an operator scrolls to reach them: %s: fit the screen to the window (the drawing the room it needs, the rest in a panel beside it, groups denser), or move what is seldom used to a page of its own", pr.Fold.Count, v.width, v.height, where, strings.Join(q, ", "))
 	}
 	// Text a person can read: contrast against what it is drawn on, in each
 	// theme the page has, and size. (A phone's text is the screen's own
@@ -770,12 +776,12 @@ func (b *browser) look(ctx context.Context, url string, pg Page, v view) ([]Find
 			// page hanging the browser, the same as a hang before the probe
 			return nil, fmt.Errorf("the page stopped answering after it loaded: %w", ctx.Err())
 		}
-		for _, line := range lines {
-			f(false, "%s", line)
+		for _, l := range lines {
+			warn(l.rule, "%s", l.text)
 		}
 	}
 	if v.mobile && pr.Sideways > 1 {
-		f(false, "scrolls sideways on a %d px wide phone: the page is %d px too wide", pr.Width, pr.Sideways)
+		warn(RuleSideways, "scrolls sideways on a %d px wide phone: the page is %d px too wide", pr.Width, pr.Sideways)
 	}
 	return out, nil
 }

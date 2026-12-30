@@ -46,12 +46,28 @@ type route struct {
 	Page     string   // +page.svelte (absolute), or a nx: module
 	PageLoad string   // +page.ts / +page.js, or ""
 	Layouts  []int    // indexes into appSource.layouts, root first
+	Source   string   `json:"-"` // the project's file the page comes from, or ""
 }
 
 type layout struct {
 	Dir       string // relative to src/routes, "" for the root
 	Component string // +layout.svelte, or "" (its children render as they are)
 	Load      string // +layout.ts / +layout.js, or ""
+}
+
+// pageSources is each page's own file, by route id: the mimic of a default
+// page, the +page.svelte of an app's. A page naut writes has none.
+func (a *appSource) pageSources() map[string]string {
+	out := map[string]string{}
+	for _, r := range a.routes {
+		switch {
+		case r.Source != "":
+			out[r.ID] = r.Source
+		case filepath.IsAbs(r.Page):
+			out[r.ID] = r.Page
+		}
+	}
+	return out
 }
 
 func (a *appSource) pageIDs() []string {

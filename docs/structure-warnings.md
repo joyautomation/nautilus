@@ -122,7 +122,7 @@ kind. It never switches off an error. The IDs:
 `devices/command-tags-migrate`, `devices/no-alarms-section`,
 `devices/tags-mode-event`, `devices/twin-write`, `diagram/empty-chart`,
 `driver/peer-tls`, `driver/send-budget`, `driver/shared-host`,
-`driver/warning`, `hmi/render-warning`, `hmi/stale-build`, `hmi/warning`,
+`driver/warning`, `hmi/render-warning` (every `render/` rule, below), `hmi/stale-build`, `hmi/warning`,
 `instances/no-alarms-section`, `manifest/first-task-name`, `mimics/warning`,
 `opcua/anonymous-writes`, `opcua/writable`, `plant/no-alarms`, `plant/warning`,
 `redundancy/lease`, `retain/global-instance-unkept`, `retain/unkept`,
@@ -189,10 +189,56 @@ tagged `[@allow]`. That warning cannot be disabled: fix the typo.
 
 A pragma with no reason after its IDs still works, and `naut check` warns
 about it (`lint/allow-no-reason`, at the pragma's line), in ladder, FBD, SFC
-and ST files alike. Write why: `(* @allow LD003: the vendor's rungs *)`.
+and ST files alike. Write why: `(* @allow LD003: the vendor's rungs *)`. `check:
+disable: [lint/allow-no-reason]` switches that warning off.
 
 Prefer fixing the structure. A pragma is for code you do not own, or for a
 rule that truly does not fit, and the reason belongs in it.
+
+### How a screen looks: `render/`
+
+The warnings from rendering the screens in a browser each have an ID, taken by
+`disable:` like the ones above:
+
+| ID | The screen |
+| --- | --- |
+| `render/sideways` | scrolls sideways on a phone |
+| `render/below-fold` | has controls or text below a desktop window |
+| `render/drawing-scrolls` | has a drawing that runs past the bottom of the window |
+| `render/small-drawing` | has a mimic scaled down too far to read |
+| `render/outside-drawing` | draws shapes far outside their drawing |
+| `render/contrast` | has text that is hard to read against its background |
+| `render/small-text` | draws text under 12 px |
+| `render/overlap` | draws text over other text |
+| `render/pipe-through-text` | runs a pipe through a label |
+| `render/crossed-pipe` | has a pipe passing under a stack of others |
+| `render/unrouted-pipe` | has a routed pipe with no way round, drawn straight |
+
+`hmi/render-warning` switches all of them off at once. A render error
+(`hmi/render-error`, `hmi/render-failed`) can't be switched off.
+
+To keep one on a single screen, say so in that screen's own file, with the
+reason. In a `+page.svelte`:
+
+```svelte
+<!-- (* @allow render/sideways: the trend table is scrolled on purpose *) -->
+```
+
+The `<!-- -->` keeps it off the screen. A project with no `hmi/` app, where each
+mimic is a screen, says it in the `*.mimic.json` instead, which can't hold a
+comment, as a list:
+
+```json
+{ "allow": ["render/small-drawing: read on the wall display only"] }
+```
+
+An allow with no reason still takes effect and warns
+(`lint/allow-no-reason`). One that switches nothing off, because of a wrong ID
+or a mimic in a project with its own app, warns too (`render/allow-unused`).
+`disable:` takes both.
+
+A screen naut generates itself (`/diagnostics`, the asset pages) has no file:
+use `disable:`.
 
 ## Imported ladder
 
