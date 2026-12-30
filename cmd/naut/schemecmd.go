@@ -116,7 +116,7 @@ const unchangedNote = " is already there: left as it is"
 // type says nothing else: the kit's own components' proportions.
 var schemeSize = map[string][2]float64{
 	"Tank": {140, 170}, "LevelTank": {120, 170}, "Pump": {90, 80}, "Valve": {70, 50}, "Heater": {110, 90},
-	"Motor": {90, 90},
+	"Motor": {90, 90}, "Conveyor": {160, 90},
 }
 
 // builtinPorts are the kit's own components' port names (BUILTIN_PORTS in
@@ -124,7 +124,7 @@ var schemeSize = map[string][2]float64{
 // names no ports.
 var builtinPorts = map[string][]string{
 	"Tank": {"top", "left", "right", "bottom"}, "LevelTank": {"top", "left", "right", "bottom"},
-	"Pump": {"in", "out"}, "Valve": {"in", "out"}, "OffPage": {"top", "left", "right", "bottom"},
+	"Pump": {"in", "out"}, "Valve": {"in", "out"}, "Conveyor": {"in", "out"}, "OffPage": {"top", "left", "right", "bottom"},
 }
 
 // schemeEquip is a piece of equipment as the scheme file writes it, its keys

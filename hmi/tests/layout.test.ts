@@ -67,6 +67,16 @@ describe('built-in drawings', () => {
 		expect(portAbsolute(box, inP, parts[inP.part!])).toEqual({ x: 100, y: 50 + body.y + body.h / 2, dir: 'left' });
 		expect(portAbsolute(box, outP, parts[outP.part!])).toEqual({ x: 300, y: 50 + body.y + body.h / 2, dir: 'right' });
 	});
+	it('puts the conveyor ports on its chute mouths, both ways round, at any size', () => {
+		const [inP, outP] = BUILTIN_PORTS.Conveyor;
+		// [box width, dir, in x, out x]: a wide box centres the drawing
+		for (const [w, dir, inX, outX] of [[160, undefined, 30, 142], [160, 'left', 130, 18], [320, undefined, 110, 222]] as const) {
+			const box = { x: 100, y: 50, w, h: 90 };
+			const parts = builtinParts('Conveyor', box, { props: { dir } })!;
+			expect(portAbsolute(box, inP, parts[inP.part!])).toEqual({ x: 100 + inX, y: 54, dir: 'up' });
+			expect(portAbsolute(box, outP, parts[outP.part!])).toEqual({ x: 100 + outX, y: 122, dir: 'down' });
+		}
+	});
 	it('has no parts for a component it does not draw', () => {
 		expect(builtinParts('SubmersiblePump', { w: 10, h: 10 })).toBe(undefined);
 	});

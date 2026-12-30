@@ -2,13 +2,13 @@
 // the same modules the runtime <Mimic> renders, so the canvas is WYSIWYG.
 // (Custom registry components render as a placeholder chip here; they only
 // exist in the app that supplies them.)
-import { CommandButton, Gauge, Heater, Motor, OffPage, Pump, SetpointGroup, Sparkline, Tank, Valve, WriteToggle } from '@joyautomation/nautilus-hmi';
+import { CommandButton, Conveyor, Gauge, Heater, Motor, OffPage, Pump, SetpointGroup, Sparkline, Tank, Valve, WriteToggle } from '@joyautomation/nautilus-hmi';
 import type { Component } from 'svelte';
 import { PORTS } from './builtinPorts';
 export { PORTS };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export const registry: Record<string, Component<any>> = { Tank, Heater, Pump, Valve, Motor, Gauge, Sparkline, CommandButton, WriteToggle, OffPage, SetpointGroup };
+export const registry: Record<string, Component<any>> = { Tank, Heater, Pump, Valve, Motor, Conveyor, Gauge, Sparkline, CommandButton, WriteToggle, OffPage, SetpointGroup };
 export const registryNames = Object.keys(registry);
 
 /** Fallbacks merged UNDER doc props/bindings so every component renders on
@@ -20,6 +20,7 @@ export const DEMO_PROPS: Record<string, Record<string, unknown>> = {
 	Heater: { powerPct: 60 },
 	Pump: { running: true },
 	Motor: { running: true, speedPct: 60 },
+	Conveyor: { running: true },
 	Valve: { openPct: 70 },
 	Gauge: { value: 65, setpoint: 65 },
 	// Operator controls: `tag` (a prop, not a binding) is the tag they
@@ -44,6 +45,7 @@ export const BIND_HINTS: Record<string, string[]> = {
 	Pump: ['running', 'speedPct', 'fault'],
 	Valve: ['openPct', 'fault'],
 	Motor: ['running', 'speedPct', 'fault'],
+	Conveyor: ['running', 'fault'],
 	Gauge: ['value', 'setpoint'],
 	Sparkline: [],
 	CommandButton: ['held', 'disabled'],
