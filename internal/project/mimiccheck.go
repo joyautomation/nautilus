@@ -28,7 +28,7 @@ type MimicReport struct {
 var builtinPorts = map[string][]string{
 	"Tank": {"top", "left", "right", "bottom"}, "Pump": {"in", "out"}, "Valve": {"in", "out"},
 	"Conveyor": {"in", "out"},
-	"Heater": nil, "Motor": nil, "Gauge": nil, "Sparkline": nil, "CommandButton": nil, "WriteToggle": nil,
+	"Heater":   nil, "Motor": nil, "Gauge": nil, "Sparkline": nil, "CommandButton": nil, "WriteToggle": nil,
 	"OffPage":       {"top", "left", "right", "bottom"},
 	"SetpointGroup": nil,
 }
