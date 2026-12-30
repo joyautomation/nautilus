@@ -5,6 +5,7 @@
 export { default as Tank } from './components/Tank.svelte';
 export { default as Heater } from './components/Heater.svelte';
 export { default as Motor } from './components/Motor.svelte';
+export { default as Conveyor } from './components/Conveyor.svelte';
 export { default as LevelTank } from './components/LevelTank.svelte';
 export { default as Gauge } from './components/Gauge.svelte';
 export { default as ScaleBar } from './components/ScaleBar.svelte';

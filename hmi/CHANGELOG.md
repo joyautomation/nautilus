@@ -10,6 +10,7 @@
 ### Added
 
 - **`<Valve>` takes `fault` and `options`** (`open-as`, `body`, `outline-width`, `show-position`): a fault colours the body, and it draws as before without either. `naut equipment add Valve` is the template that uses them.
+- **`<Conveyor>`**, a belt conveyor (`running`, `fault`, `dir`; style options `running-as`, `body`, `outline-width`, `show-direction`; ports `in` and `out`), for `<Mimic>` too. `naut equipment add Conveyor` is the template that uses it.
 - **`<Motor>`**, an electric motor on a drive (`running`, `speedPct`, `fault`; style options `running-as`, `body`, `outline-width`, `show-speed`), for `<Mimic>` too. `naut equipment add Motor` is the template that uses it.
 - **Style options**: `setStyle()`, `resolveOptions()` and `globalCss()` read a project's `style.yaml`. `<Pump>` takes an `options` prop (`running-as`, `body`, `outline-width`, `spin`) and draws as before without one; `<Mimic>` hands each piece the values for its `plant:`. The spacing tokens are now multiples of `--space-unit`, with the same values.
 - **A camera that the controller lists as off says so**: with `off` in `GET /api/cameras` (`naut run --sim-only`) the camera panel shows the controller's `reason` in place of a picture and asks for none. `Camera` has `off` and `reason`.

@@ -73,8 +73,17 @@ set for the whole project only, under `global`.
 | `outline-width` | 1 to 6 |
 | `show-speed` | `true` or `false`: whether the speed is written in it |
 
-`body` and `outline-width` under `global` apply to the pump, the valve and the motor, and
-`running-as` to the pump and the motor.
+## The Conveyor
+
+| Key | Values |
+|---|---|
+| `running-as` | `solid` or `state colour` (ISA-101 look) |
+| `body` | the colour of a stopped belt (ISA-101 look) |
+| `outline-width` | 1 to 6 |
+| `show-direction` | `true` or `false`: whether the belt has its arrow |
+
+`body` and `outline-width` under `global` apply to the pump, the valve, the motor and the conveyor,
+and `running-as` to the pump, the motor and the conveyor.
 
 A component of your own lists its options in the `options` key of its
 `{Name}.component.json`, and gets them as one `options` prop.

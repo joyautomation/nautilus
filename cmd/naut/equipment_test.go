@@ -59,10 +59,11 @@ func TestEquipmentAddEachTemplate(t *testing.T) {
 		{"Pump", "P101", "P101 starts, trips and alarms"},
 		{"Valve", "XV101", "XV101 fails to open, closes and alarms"},
 		{"Motor", "M101", "M101 starts, follows its speed, trips and alarms"},
+		{"Conveyor", "CV101", "CV101 stays stopped in auto until a trip is reset"},
 	} {
 		t.Run(c.typ, func(t *testing.T) { addCheckAndBreakAlarm(t, c.typ, c.id, c.tested) })
 	}
-	if len(eqtemplate.Names()) != 3 {
+	if len(eqtemplate.Names()) != 4 {
 		t.Errorf("a template has no case here: %v", eqtemplate.Names())
 	}
 }
@@ -478,5 +479,111 @@ func TestEquipmentAddMotor(t *testing.T) {
 `)
 	if out, code := capture(t, func() int { return runTest([]string{dir}) }); code != 0 {
 		t.Errorf("quick motor: exit %d\n%s", code, out)
+	}
+}
+
+// A conveyor's start time is the project's to set, on its tag, five seconds
+// by default; a belt that stops while running is caught the same way. A cord
+// trip needs Reset with the cord back, and in hand a new Start.
+func TestEquipmentAddConveyor(t *testing.T) {
+	dir := newMinimal(t)
+	if out, code := capture(t, func() int { return runEquipment([]string{"add", "Conveyor", dir}) }); code != 0 {
+		t.Fatalf("add: exit %d\n%s", code, out)
+	}
+	run := func(what, body string) {
+		t.Helper()
+		writeProjectFile(t, dir, "belt_test.yaml", "tests:\n  - name: "+what+"\n"+body)
+		if out, code := capture(t, func() int { return runTest([]string{dir}) }); code != 0 || !strings.Contains(out, what) {
+			t.Errorf("%s: exit %d\n%s", what, code, out)
+		}
+	}
+	stuck := func(what, before string) {
+		t.Helper()
+		run(what, `    suspend: [ CV101_sim ]
+    steps:
+      - given: { CV101.Auto: true, CV101.AutoRun: true }
+        advance: `+before+`
+        expect: { CV101.FailToRun: false }
+      - advance: 2s
+        expect: { CV101.FailToRun: true }
+`)
+	}
+	stuck("five seconds by default", "4s")
+	manifest := readProjectFile(t, dir, "nautilus.yaml")
+	setStart := func(v string) {
+		s := strings.Replace(manifest, "type: Conveyor }", "type: Conveyor, init: { StartTime: "+v+" } }", 1)
+		if s == manifest {
+			t.Fatalf("no conveyor tag to set\n%s", manifest)
+		}
+		writeProjectFile(t, dir, "nautilus.yaml", s)
+	}
+	setStart("T#0s")
+	stuck("T#0s means five seconds", "4s")
+	setStart("T#40s")
+	stuck("its own forty", "39s")
+
+	// the bench simulator keeps up with a short start time
+	setStart("T#1s")
+	run("a quick conveyor on the bench", `    steps:
+      - given: { CV101.Start: true }
+        advance: 3s
+        expect: { CV101.Moving: true, CV101.Fault: false }
+`)
+	writeProjectFile(t, dir, "nautilus.yaml", manifest)
+}
+
+// Reset does not clear a trip while its switch is unhealthy, a hand-started
+// conveyor waits for a new Start, a held Start does not restart it, and Stop
+// stops it.
+func TestEquipmentConveyorTrips(t *testing.T) {
+	dir := newMinimal(t)
+	if out, code := capture(t, func() int { return runEquipment([]string{"add", "Conveyor", dir}) }); code != 0 {
+		t.Fatalf("add: exit %d\n%s", code, out)
+	}
+	writeProjectFile(t, dir, "trip_test.yaml", `tests:
+  - name: a pulled cord in hand
+    steps:
+      - given: { CV101.Start: true }
+        advance: 2s
+        expect: { CV101.RunCmd: true }
+      - given: { CV101.CordOk: false }
+        advance: 1s
+        expect: { CV101.RunCmd: false }
+      - given: { CV101.Reset: true }
+        advance: 1s
+        expect: { CV101.CordTrip: true, CV101.Fault: true }
+      - given: { CV101.Reset: false, CV101.CordOk: true }
+        advance: 1s
+        expect: { CV101.CordTrip: true }
+      - given: { CV101.Reset: true }
+        advance: 1s
+        expect: { CV101.CordTrip: false, CV101.RunCmd: false }
+      - given: { CV101.Start: false }
+        advance: 1s
+      - given: { CV101.Start: true }
+        advance: 1s
+        expect: { CV101.RunCmd: true }
+  - name: a belt that stops while running
+    suspend: [ CV101_sim ]
+    steps:
+      - given: { CV101.Start: true, CV101.Moving: true }
+        advance: 8s
+        expect: { CV101.RunCmd: true, CV101.FailToRun: false }
+      - given: { CV101.Moving: false }
+        advance: 7s
+        expect: { CV101.FailToRun: true, CV101.RunCmd: false }
+  - name: Stop stops it and a held Start does not restart it
+    steps:
+      - given: { CV101.Start: true }
+        advance: 2s
+      - given: { CV101.Stop: true }
+        advance: 1s
+        expect: { CV101.RunCmd: false }
+      - given: { CV101.Stop: false }
+        advance: 1s
+        expect: { CV101.RunCmd: false }
+`)
+	if out, code := capture(t, func() int { return runTest([]string{dir}) }); code != 0 || !strings.Contains(out, "a held Start") {
+		t.Errorf("exit %d\n%s", code, out)
 	}
 }

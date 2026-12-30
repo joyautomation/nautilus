@@ -92,6 +92,7 @@ The same document renders in a SvelteKit HMI through the
 | `Pump` | `running`, `speedPct`, `fault` | `in`, `out` |
 | `Valve` | `openPct`, `fault` | `in`, `out` |
 | `Motor` | `running`, `speedPct`, `fault` | |
+| `Conveyor` | `running`, `fault`; set in `props`: `dir` (the way the belt carries: `right` or `left`) | `in`, `out` |
 | `Heater` | `powerPct` | |
 | `Gauge` | `value`, `setpoint` | |
 | `Sparkline` | `values` | |
@@ -156,6 +157,19 @@ set its own time on its tag in `nautilus.yaml`:
 ```yaml
 - { name: M101, role: state, type: Motor, init: { StartSec: 30 } }
 ```
+
+```
+naut equipment add Conveyor
+```
+
+puts a belt conveyor, CV101, into the project. It starts and stops in hand or
+auto, and faults when its zero-speed switch (`Moving`) does not see the belt
+move within `StartTime`, 5 seconds unless you say otherwise; set its own time
+on its tag with `init: { StartTime: T#30s }`. A pull cord (`CordOk`) or a belt
+alignment switch (`AlignOk`) trips it, and it stays stopped, in auto too, until
+Reset is pressed with the switch healthy again. Both start TRUE, so wire them
+before you rely on them. This is no substitute for wiring the pull cord into
+the starter's control circuit.
 
 ## Pipes and ports
 

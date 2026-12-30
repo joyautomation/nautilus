@@ -27,6 +27,7 @@ type MimicReport struct {
 // a pipe may end on these without a .component.json.
 var builtinPorts = map[string][]string{
 	"Tank": {"top", "left", "right", "bottom"}, "Pump": {"in", "out"}, "Valve": {"in", "out"},
+	"Conveyor": {"in", "out"},
 	"Heater": nil, "Motor": nil, "Gauge": nil, "Sparkline": nil, "CommandButton": nil, "WriteToggle": nil,
 	"OffPage":       {"top", "left", "right", "bottom"},
 	"SetpointGroup": nil,
@@ -47,7 +48,7 @@ func BuiltinProps(name string) []string { return builtinProps[name] }
 // a prop it doesn't take shows nothing.
 var builtinProps = map[string][]string{
 	"Tank": {"levelPct", "scale", "shape", "marks", "ranges", "marksSide", "alarm", "hatchAt"}, "Pump": {"running", "speedPct", "fault"}, "Valve": {"openPct", "fault"},
-	"Heater": {"powerPct"}, "Motor": {"running", "speedPct", "fault"}, "Gauge": {"value", "min", "max", "unit", "color", "setpoint", "decimals", "sweep", "gap", "thickness"},
+	"Heater": {"powerPct"}, "Conveyor": {"running", "fault", "dir"}, "Motor": {"running", "speedPct", "fault"}, "Gauge": {"value", "min", "max", "unit", "color", "setpoint", "decimals", "sweep", "gap", "thickness"},
 	"Sparkline":     {"values", "color", "yMin", "yMax", "endIndex", "windowSize", "compact"},
 	"CommandButton": {"tag", "kind", "pulseMs", "held", "disabled", "disabledReason"},
 	"WriteToggle":   {"tag", "value", "present", "onColor", "offColor", "alarm", "invert", "readonly", "readonlyReason"},

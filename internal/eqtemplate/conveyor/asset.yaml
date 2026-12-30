@@ -1,0 +1,23 @@
+# naut equipment template: Conveyor. What its page shows, what draws it and
+# what it alarms on. {tag} is the equipment's tag.
+type: Conveyor
+class: BeltConveyor
+component: Conveyor
+bind:
+  running: "{tag}.Moving"
+  fault: "{tag}.Fault"
+readings:
+  - { tag: "{tag}.Moving", label: Belt, on: Moving, off: Stopped }
+  - { tag: "{tag}.Fault", label: Fault, on: Faulted, off: Healthy, alarm: true }
+  - { tag: "{tag}.CordTrip", label: "Pull cord", on: Tripped, off: Healthy, alarm: true }
+  - { tag: "{tag}.AlignTrip", label: "Belt alignment", on: Tripped, off: Healthy, alarm: true }
+  - { tag: "{tag}.FailToRun", label: "Fail to run", on: Failed, off: "No", alarm: true }
+commands:
+  - { tag: "{tag}.Start", label: Start, kind: start }
+  - { tag: "{tag}.Stop", label: Stop, kind: stop }
+  - { tag: "{tag}.Reset", label: Reset, kind: neutral }
+toggles:
+  - { tag: "{tag}.Auto", label: Auto }
+trend: ["{tag}.Moving"]
+alarms:
+  - { member: Fault, name: "{tag} conveyor fault", priority: high }

@@ -153,6 +153,12 @@ export const BUILTIN_PORTS: Record<string, MimicPort[]> = {
 	],
 	Heater: [],
 	Motor: [],
+	// Into the feed chute and out under the head; both are parts of the
+	// drawing, so they swap ends with `dir`.
+	Conveyor: [
+		{ name: 'in', part: 'feed', x: 0.5, y: 0 },
+		{ name: 'out', part: 'discharge', x: 0.5, y: 1 }
+	],
 	Gauge: [],
 	Sparkline: [],
 	// Operator controls: no pipe meets a button.
