@@ -1,7 +1,7 @@
 // The asset page's choices (#714 slice 1): what it trends, which alarms are
 // its own, what it offers to audit, and its slug.
 import { describe, it, expect } from './harness.js';
-import { areaRows, assetGroups, hasTag, tagValue, assetAlarms, assetFromEquipment, assetSlug, assetTags, assetTitle, indexAssets, trendTags, writableTags, type AssetDescriptor } from '../src/lib/asset.js';
+import { areaRows, assetGroups, hasTag, tagValue, assetAlarms, assetFromEquipment, listedReadings, assetSlug, assetTags, assetTitle, indexAssets, trendTags, writableTags, type AssetDescriptor } from '../src/lib/asset.js';
 import type { AlarmInstance } from '../src/lib/alarms.svelte.js';
 
 const pump: AssetDescriptor = {
@@ -130,5 +130,16 @@ describe('an area page\'s rows', () => {
 		// a priority the kit does not know never outranks a known one
 		const odd = areaRows({ id: 'A', assets: ['P1'] }, assets, [al('x', 'P1', 'weird', 'unack-active'), al('y', 'P1', 'low', 'unack-active')]);
 		expect(odd[0].worst).toBe('low');
+	});
+});
+
+describe('a panel with a loop', () => {
+	it('lists what its faceplate does not draw', () => {
+		const readings = [{ tag: 'F.Pv' }, { tag: 'F.Sp' }, { tag: 'F.OutPct' }, { tag: 'F.PvHigh' }];
+		const loop = { pv: 'F.Pv', sp: 'F.Sp', out: 'F.OutPct', manual: 'F.ManPct', mode: 'F.Mode' };
+		expect(listedReadings({ readings, loop }).map((r) => r.tag)).toEqual(['F.PvHigh']);
+		expect(listedReadings({ readings }).length).toBe(4);
+		expect(writableTags({ id: 'F', panel: { loop } }).sort()).toEqual(['F.ManPct', 'F.Mode', 'F.Sp']);
+		expect(assetTags({ id: 'F', panel: { loop } }).sort()).toEqual(['F.ManPct', 'F.Mode', 'F.OutPct', 'F.Pv', 'F.Sp']);
 	});
 });

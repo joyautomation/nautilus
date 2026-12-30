@@ -1,0 +1,61 @@
+# [[.ID]] on the bench simulator: naut test. Each test gives the settings it
+# relies on, so a loop tuned for your process still passes.
+tests:
+  - name: [[.ID]] changes between manual and auto without a bump
+    steps:
+      - given: { [[.ID]].Mode: 0, [[.ID]].ManPct: 20.0, [[.ID]].Sp: 70.0, [[.ID]].Gain: 1.0, [[.ID]].Ti: T#10s, [[.ID]].Td: T#0s, [[.ID]].Direct: false, [[.ID]].OutMin: 0.0, [[.ID]].OutMax: 100.0, [[.ID]].PvLo: 0.0, [[.ID]].PvHi: 100.0, [[.ID]].LoLimit: 10.0, [[.ID]].HiLimit: 90.0, [[.ID]].SimTau: T#5s, [[.ID]].SimDead: T#1s }
+        advance: 60s
+        expect: { [[.ID]].OutPct: { near: 20.0, tol: 0.1 }, [[.ID]].Pv: { near: 20.0, tol: 0.5 } }
+      - given: { [[.ID]].Mode: 1 }
+        advance: 100ms
+        expect: { [[.ID]].OutPct: { near: 20.0, tol: 1.0 } }
+      - advance: 120s
+        expect: { [[.ID]].Pv: { near: 70.0, tol: 1.0 }, [[.ID]].OutPct: { near: 70.0, tol: 1.0 }, [[.ID]].Alarm: false }
+      - given: { [[.ID]].Mode: 0 }
+        advance: 100ms
+        expect: { [[.ID]].OutPct: { near: 70.0, tol: 1.0 } }
+
+  - name: [[.ID]] takes its setpoint from the cascade
+    steps:
+      - given: { [[.ID]].Mode: 2, [[.ID]].CascadeSp: 60.0 }
+        advance: 120s
+        expect: { [[.ID]].Sp: 60.0, [[.ID]].Pv: { near: 60.0, tol: 1.0 } }
+      - given: { [[.ID]].Mode: 1 }
+        advance: 1s
+        expect: { [[.ID]].Sp: 60.0 }
+
+  - name: [[.ID]] high, low and deviation alarms
+    suspend: [ [[.ID]]_sim ]
+    steps:
+      - given: { [[.ID]].Mode: 0, [[.ID]].PvLo: 0.0, [[.ID]].PvHi: 100.0, [[.ID]].RawLo: 4.0, [[.ID]].RawHi: 20.0, [[.ID]].HiLimit: 90.0, [[.ID]].LoLimit: 10.0, [[.ID]].Deadband: 2.0, [[.ID]].Raw: 18.72 }
+        advance: 1s
+        expect: { [[.ID]].PvHigh: true, [[.ID]].PvLow: false }
+        alarms: { active: ["[[.ID]].PvHigh"] }
+      - given: { [[.ID]].Raw: 18.24 }
+        advance: 1s
+        expect: { [[.ID]].PvHigh: true }
+      - given: { [[.ID]].Raw: 17.6 }
+        advance: 1s
+        expect: { [[.ID]].PvHigh: false }
+      - given: { [[.ID]].Raw: 5.44 }
+        advance: 1s
+        expect: { [[.ID]].PvLow: true }
+        alarms: { active: ["[[.ID]].PvHigh", "[[.ID]].PvLow"] } # the high one waits to be acknowledged
+      - given: { [[.ID]].Raw: 5.76 }
+        advance: 1s
+        expect: { [[.ID]].PvLow: true }
+      - given: { [[.ID]].Raw: 6.4 }
+        advance: 1s
+        expect: { [[.ID]].PvLow: false }
+      - given: { [[.ID]].Mode: 1, [[.ID]].Sp: 50.0, [[.ID]].DevLimit: 15.0, [[.ID]].DevDelay: T#30s, [[.ID]].Raw: 8.0 }
+        advance: 20s
+        expect: { [[.ID]].Deviation: false }
+      - advance: 15s
+        expect: { [[.ID]].Deviation: true }
+        alarms: { active: ["[[.ID]].PvHigh", "[[.ID]].PvLow", "[[.ID]].Deviation"] }
+      - given: { [[.ID]].Raw: 9.76 }
+        advance: 1s
+        expect: { [[.ID]].Deviation: true }
+      - given: { [[.ID]].Raw: 10.4 }
+        advance: 1s
+        expect: { [[.ID]].Deviation: false }

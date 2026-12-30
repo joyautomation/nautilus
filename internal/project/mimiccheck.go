@@ -43,7 +43,7 @@ const (
 var builtinPorts = map[string][]string{
 	"Tank": {"top", "left", "right", "bottom"}, "Pump": {"in", "out"}, "Valve": {"in", "out"},
 	"Conveyor": {"in", "out"},
-	"Heater":   nil, "Motor": nil, "Gauge": nil, "Sparkline": nil, "CommandButton": nil, "WriteToggle": nil,
+	"Heater":   nil, "Motor": nil, "Loop": nil, "Gauge": nil, "Sparkline": nil, "CommandButton": nil, "WriteToggle": nil,
 	"OffPage":       {"top", "left", "right", "bottom"},
 	"SetpointGroup": nil,
 }
@@ -63,7 +63,7 @@ func BuiltinProps(name string) []string { return builtinProps[name] }
 // a prop it doesn't take shows nothing.
 var builtinProps = map[string][]string{
 	"Tank": {"levelPct", "scale", "shape", "marks", "ranges", "marksSide", "alarm", "hatchAt", "highHigh", "high", "low", "lowLow"}, "Pump": {"running", "speedPct", "fault"}, "Valve": {"openPct", "fault"},
-	"Heater": {"powerPct"}, "Conveyor": {"running", "fault", "dir"}, "Motor": {"running", "speedPct", "fault"}, "Gauge": {"value", "min", "max", "unit", "color", "setpoint", "decimals", "sweep", "gap", "thickness"},
+	"Heater": {"powerPct"}, "Conveyor": {"running", "fault", "dir"}, "Motor": {"running", "speedPct", "fault"}, "Loop": {"pv", "sp", "outPct", "mode", "fault"}, "Gauge": {"value", "min", "max", "unit", "color", "setpoint", "decimals", "sweep", "gap", "thickness"},
 	"Sparkline":     {"values", "color", "yMin", "yMax", "endIndex", "windowSize", "compact"},
 	"CommandButton": {"tag", "kind", "pulseMs", "held", "disabled", "disabledReason"},
 	"WriteToggle":   {"tag", "value", "present", "onColor", "offColor", "alarm", "invert", "readonly", "readonlyReason"},
@@ -144,6 +144,15 @@ type mimicPanel struct {
 	Toggles []struct {
 		Tag string `json:"tag"`
 	} `json:"toggles"`
+	Loop *struct {
+		PV     string `json:"pv"`
+		SP     string `json:"sp"`
+		Out    string `json:"out"`
+		Manual string `json:"manual"`
+		Mode   string `json:"mode"`
+		Lo     string `json:"lo"`
+		Hi     string `json:"hi"`
+	} `json:"loop"`
 	Links []string `json:"links"`
 }
 
@@ -629,8 +638,8 @@ func (p *Project) CheckMimics(fsys fs.FS, rt *runtime.Runtime, strict bool, noRu
 				say("%s isn't a panel (an object of readings, setpoints, commands, toggles) or an equipment id: %v", where, err)
 				continue
 			}
-			if len(pn.Readings)+len(pn.Setpoints)+len(pn.Commands)+len(pn.Toggles) == 0 && pn.Text == "" {
-				say("%s is empty: give it readings, setpoints, commands or toggles", where)
+			if len(pn.Readings)+len(pn.Setpoints)+len(pn.Commands)+len(pn.Toggles) == 0 && pn.Text == "" && pn.Loop == nil {
+				say("%s is empty: give it readings, setpoints, commands, toggles or loop", where)
 			}
 			writes := func(kind string, i int, t string) {
 				if t == "" {
@@ -662,6 +671,23 @@ func (p *Project) CheckMimics(fsys fs.FS, rt *runtime.Runtime, strict bool, noRu
 			}
 			for i, x := range pn.Toggles {
 				writes("toggle", i, x.Tag)
+			}
+			if l := pn.Loop; l != nil {
+				for i, t := range []string{l.PV, l.Out} {
+					if t == "" {
+						say("%s's loop needs pv, sp, out, manual and mode", where)
+					} else {
+						tag(fmt.Sprintf("%s's loop reading %d", where, i+1), t)
+					}
+				}
+				for i, t := range []string{l.Lo, l.Hi} {
+					if t != "" {
+						tag(fmt.Sprintf("%s's loop range %d", where, i+1), t)
+					}
+				}
+				for i, t := range []string{l.SP, l.Manual, l.Mode} {
+					writes("loop setting", i, t)
+				}
 			}
 			for _, id := range pn.Links {
 				if _, ok := components[id]; !ok {

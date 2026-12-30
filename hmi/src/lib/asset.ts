@@ -46,6 +46,13 @@ function numeric(r: MimicPanelReading): boolean {
 	return r.unit !== undefined || r.min !== undefined || r.max !== undefined || r.decimals !== undefined;
 }
 
+/** The readings a panel lists: not the ones a loop's faceplate already draws
+ * (they stay in the panel, which names the trend's series by them). */
+export function listedReadings(p: MimicPanel): MimicPanelReading[] {
+	const drawn = p.loop ? [p.loop.pv, p.loop.sp, p.loop.out] : [];
+	return (p.readings ?? []).filter((r) => !drawn.includes(r.tag));
+}
+
 /** The tags the trend shows: the descriptor's own, else the first numeric readings. */
 export function trendTags(a: AssetDescriptor): string[] {
 	if (a.trend) return [...new Set(a.trend)];
@@ -60,6 +67,7 @@ export function assetTags(a: AssetDescriptor): string[] {
 		...(p.setpoints ?? []).map((s) => s.tag),
 		...(p.commands ?? []).flatMap((c) => (c.held ? [c.tag, c.held] : [c.tag])),
 		...(p.toggles ?? []).map((t) => t.tag),
+		...(p.loop ? [p.loop.pv, p.loop.sp, p.loop.out, p.loop.manual, p.loop.mode, p.loop.lo ?? '', p.loop.hi ?? ''] : []),
 		...trendTags(a)
 	];
 	return [...new Set(all.filter(Boolean))];
@@ -68,7 +76,7 @@ export function assetTags(a: AssetDescriptor): string[] {
 /** The tags an operator can write from the page: what the audit picker offers. */
 export function writableTags(a: AssetDescriptor): string[] {
 	const p = a.panel;
-	return [...new Set([...(p.setpoints ?? []).map((s) => s.tag), ...(p.commands ?? []).map((c) => c.tag), ...(p.toggles ?? []).map((t) => t.tag)])];
+	return [...new Set([...(p.setpoints ?? []).map((s) => s.tag), ...(p.commands ?? []).map((c) => c.tag), ...(p.toggles ?? []).map((t) => t.tag), ...(p.loop ? [p.loop.sp, p.loop.manual, p.loop.mode] : [])])];
 }
 
 const key = (s: string) => s.trim().toLowerCase();

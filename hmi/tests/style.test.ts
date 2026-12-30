@@ -9,7 +9,8 @@ const RELEASED: Record<string, string[]> = {
 	Valve: ['open-as', 'body', 'outline-width', 'show-position'],
 	Motor: ['running-as', 'body', 'outline-width', 'show-speed'],
 	Tank: ['body', 'outline-width', 'show-scale'],
-	Conveyor: ['running-as', 'body', 'outline-width', 'show-direction']
+	Conveyor: ['running-as', 'body', 'outline-width', 'show-direction'],
+	Loop: ['body', 'outline-width', 'show-setpoint']
 };
 
 describe('style: precedence', () => {
