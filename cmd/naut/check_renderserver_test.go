@@ -146,6 +146,9 @@ func TestRenderServerMutatingRoutesChangeNoFileAndWriteNoDriver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if res == nil {
+		t.Fatal("no screen was built: the copy of examples/lift-station has no screen source")
+	}
 	h := renderServer(rt, res.FS()).Handler()
 
 	beforeProject, beforeCwd := treeHash(t, dir), treeHash(t, wd)

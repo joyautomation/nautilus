@@ -613,10 +613,14 @@ func (w *stWriter) rawType(e st.Expression) string {
 		if u := w.lw.types[strings.ToLower(base)]; u != nil {
 			for _, m := range u.Members {
 				if strings.EqualFold(m.Name, v.Member) {
-					if m.Dim > 0 {
-						return fmt.Sprintf("ARRAY [0..%d] OF %s", m.Dim-1, m.DataType)
+					dt := m.DataType
+					if m.Time {
+						dt = "TIME"
 					}
-					return m.DataType
+					if m.Dim > 0 {
+						return fmt.Sprintf("ARRAY [0..%d] OF %s", m.Dim-1, dt)
+					}
+					return dt
 				}
 			}
 		}

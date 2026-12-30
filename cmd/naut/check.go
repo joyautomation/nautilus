@@ -449,7 +449,7 @@ func runCheckBody(args []string) int {
 		// library by the composition, which reports it.)
 		if strings.EqualFold(filepath.Ext(f), ".sfc") && strings.TrimSpace(source) == "" {
 			// Said before checkManifest reads check: disable:.
-			if checkDisables(stproject.ProjectRoot(f), *manifest, "diagram/empty-chart") {
+			if fileDisables(f, *manifest, "diagram/empty-chart") {
 				chk.silence("diagram/empty-chart", filepath.ToSlash(f))
 				continue
 			}
@@ -695,6 +695,9 @@ func runCheckBody(args []string) int {
 		// An @allow pragma says why (lint.NoReasonRule); one that does not
 		// still takes effect.
 		for _, rf := range lint.ReasonFindings(original) {
+			if fileDisables(f, *manifest, lint.NoReasonRule) {
+				break
+			}
 			blankWarns++
 			emit(Diag{File: f, Line: rf.Line, Col: rf.Col, Sev: sevWarning, ID: rf.Rule, Msg: rf.Message, ShowID: true})
 		}
@@ -1506,12 +1509,19 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	}
 	sparkplugOpen := writable.Patterns(proj.SparkplugWritable())
 	for _, d := range proj.Runtime.Tags {
-		allowUnbound, notes := entryAllows(loc.comments[ir.NameKey(d.Name)])
+		allows, notes := entryAllows(loc.comments[ir.NameKey(d.Name)])
 		for _, n := range notes {
 			warns++
 			emit(Diag{File: loc.tag(d.Name), Sev: sevWarning, ID: n.Rule, Msg: n.Message, ShowID: true})
 		}
-		if allowUnbound || bound[ir.NameKey(d.Name)] {
+		if !allows[bareTimeRule] {
+			_, ranged := rt.Tags().Range(d.Name)
+			for _, msg := range bareTimes(d.Name, rt.Tags().TypeOf(d.Name), d.Init, ranged) {
+				warns++
+				dwf(loc.tag(d.Name), "tags/time-bare-number", "%s", msg)
+			}
+		}
+		if allows[unboundRule] || bound[ir.NameKey(d.Name)] {
 			continue
 		}
 		// An INPUT no program binds is not a defect: the driver fills it and
@@ -1707,6 +1717,10 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		for _, m := range r.Unpiped {
 			warns++
 			dw(loc.file, "mimics/unpiped", m)
+		}
+		for _, m := range r.PortsOutside {
+			warns++
+			dw(loc.file, "mimics/port-outside", m)
 		}
 	}
 
@@ -2660,6 +2674,13 @@ func checkDocsIntro(loc manifestLoc, dir string, proj *project.Project) int {
 		}
 	}
 	return n
+}
+
+// fileDisables is checkDisables for the manifest that governs file, which may
+// sit folders above it.
+func fileDisables(file, manifestName, id string) bool {
+	root, name, ok := project.GoverningManifest(file, manifestName)
+	return ok && checkDisables(root, name, id)
 }
 
 // checkDisables reports whether the manifest in dir lists id under check:

@@ -136,7 +136,7 @@ below). SFC is not in the subset yet.
 | `Word.3` | bit 3 of the word, as Logix spells it |
 | `Timers : ARRAY [0..3] OF TON` | one `TIMER[4]` tag |
 | BOOL, SINT, INT, DINT, REAL, LREAL | the same types |
-| `TIME` | a DINT of milliseconds, where it feeds a preset |
+| `TIME` | a DINT of milliseconds: a variable where it feeds a preset, a member of a `STRUCT` wherever it is used (its start value and `init:` become milliseconds, a `T#` literal it is compared with too, and `PT := v.Travel` is `MOVE(v.Travel,t.PRE)`). An import of the controller cannot tell such a `DINT` was a `TIME` and declares it `DINT` |
 | `t:TON(PT := TO_TIME(ms))`, `ms` a DINT | `MOVE(ms,t.PRE)` ahead of the timer's rung: a preset the logic computes, in milliseconds as `.PRE` is |
 | STRUCT types in a library | UDTs |
 | enumerations (`TYPE Mode : (Idle := 1, Run := 10);`) | `DINT` tags; a member (`Run`, `Mode#Run`) is its value, `10` — Logix has no enumerated type |
@@ -297,7 +297,7 @@ message:
 | `logix/fbd` | an FBD construct a Logix FBD routine has a form for (no output binding or `ENO`, an instance called once, a block Logix FBD has), and a drawing the writer can give back (`@logix-merged`, `@own-boxes`) |
 | `logix/function-block` | user FUNCTIONs have no Logix form (inline them); an AOI cannot reach a controller tag |
 | `logix/var-section` | a program takes no parameters: only `VAR` and `VAR_EXTERNAL` |
-| `logix/time` | `TIME` only where it feeds a preset |
+| `logix/time` | a `TIME` variable only where it feeds a preset |
 | `logix/preset` | a preset is a literal, a declared variable, or `TO_TIME` of an integer variable (milliseconds) |
 | `logix/reset` | a counter reset is a plain BOOL reference |
 | `logix/block-position` | a `TOF` or `CTU` sits on the rung itself, not inside a branch |
@@ -2416,7 +2416,8 @@ one of several before the plan and before the push.
   uploaded about half a minute before the controller stops. There is no
   warm download: it still stops the controller. An online edit keeps every
   value and does not stop anything, but cannot add tags.
-- **Serve notices changes by the controller's change counters.** It reads
+- **Serve notices changes by the controller's change counters.** (New after
+  v0.24: v0.24 and earlier releases do none of what follows.) It reads
   them every five seconds. After any download or online edit, from the
   editor, a terminal or Logix Designer, it reads the controller's tags
   again and shows the new ones by itself, and VS Code

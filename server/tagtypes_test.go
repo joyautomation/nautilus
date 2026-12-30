@@ -80,7 +80,7 @@ TYPE Pump : STRUCT State : Mode; Hz : REAL; END_STRUCT; END_TYPE
 	}
 	sameEnum("P101.State", p.Members["State"].Enum)
 	if _, ok := p.Members["Hz"]; ok {
-		t.Errorf("P101.Hz is listed; members are only where an enumeration sits beneath")
+		t.Errorf("P101.Hz is listed; members are only where an enumeration or a TIME sits beneath")
 	}
 	if l := m.Locals["last"]; l.Type != "Mode" {
 		t.Errorf("local last = %+v; want Mode", l)

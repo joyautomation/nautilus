@@ -224,6 +224,7 @@ type Manifest struct {
 //	  # logix/st-source, logix/string-unmeasured, logix/verbatim-rung (its writer refuses to switch
 //	  # off one of its errors)
 //	  # a warning about the project, by its ID: tags/declared-unbound
+//	  # or about a screen's look: render/sideways (hmi/render-warning: all)
 //	  max-series: 6         # LD003: elements in series on one rung
 //	  max-branch-depth: 1   # LD002: how deep ladder branches nest
 //	  max-nesting: 2        # FBD001: how deep FBD calls nest
@@ -264,13 +265,27 @@ var ManifestWarnings = map[string]bool{
 	"hmi/warning":                   true,
 	"instances/no-alarms-section":   true,
 	"manifest/first-task-name":      true,
+	"mimics/port-outside":           true,
 	"mimics/unpiped":                true,
 	"mimics/warning":                true,
 	"opcua/anonymous-writes":        true,
 	"opcua/writable":                true,
 	"plant/no-alarms":               true,
 	"plant/warning":                 true,
+	"lint/allow-no-reason":          true,
 	"redundancy/lease":              true,
+	"render/allow-unused":           true,
+	"render/below-fold":             true,
+	"render/contrast":               true,
+	"render/crossed-pipe":           true,
+	"render/drawing-scrolls":        true,
+	"render/outside-drawing":        true,
+	"render/overlap":                true,
+	"render/pipe-through-text":      true,
+	"render/sideways":               true,
+	"render/small-drawing":          true,
+	"render/small-text":             true,
+	"render/unrouted-pipe":          true,
 	"scenes/warning":                true,
 	"sim/screen-not-judged":         true,
 	"retain/global-instance-unkept": true,
@@ -286,6 +301,7 @@ var ManifestWarnings = map[string]bool{
 	"tag-meta/unknown-tag":          true,
 	"tags/alias-undelivered":        true,
 	"tags/declared-unbound":         true,
+	"tags/time-bare-number":         true,
 	"tags/output-untyped-maybe":     true,
 	"tags/written-undeclared":       true,
 	"tests/skip-expired":            true,

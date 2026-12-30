@@ -16,7 +16,7 @@ import (
 // The kit's own equipment (hmi Mimic.svelte's builtin map): every other
 // component a mimic names is the project's, a {Name}.svelte in it.
 var builtinEquipment = map[string]bool{
-	"Tank": true, "Heater": true, "Pump": true, "Valve": true, "Motor": true, "Loop": true, "Gauge": true,
+	"Tank": true, "Heater": true, "Pump": true, "Valve": true, "Motor": true, "Conveyor": true, "Loop": true, "Gauge": true,
 	"Sparkline": true, "CommandButton": true, "WriteToggle": true, "OffPage": true,
 	"SetpointGroup": true,
 }
@@ -174,6 +174,7 @@ func defaultApp(project, title string, extra, areas []json.RawMessage, checkout 
 		r, _ := routeFor(strings.TrimPrefix(id, "/"))
 		r.Page = pageMod
 		r.Layouts = []int{0}
+		r.Source = filepath.Join(project, filepath.FromSlash(m))
 		a.routes = append(a.routes, r)
 	}
 	if len(problems) > 0 {
@@ -464,7 +465,7 @@ const defaultDiagnostics = `<script>
 </script>
 
 <div class="nx-page">
-	<section>
+	<section class="scan">
 		<h2>Scan diagnostics</h2>
 		{#if rt.frame?.scan}<ScanDiagnostics scan={rt.frame.scan} />{:else}<p>Waiting for the controller…</p>{/if}
 	</section>
@@ -479,7 +480,13 @@ const defaultDiagnostics = `<script>
 </div>
 
 <style>
-	.nx-page { max-width: 1100px; margin: 0 auto; display: grid; gap: 16px; }
+	/* minmax(0, …): a wide table scrolls in its own box, it doesn't widen the page */
+	.nx-page { max-width: 1100px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+	/* A wide window has the drivers and this device beside the scan, not below it. */
+	@media (min-width: 1400px) {
+		.nx-page { max-width: 1800px; grid-template-columns: minmax(0, 1fr) 340px; grid-template-rows: auto auto 1fr; align-items: start; }
+		.scan { grid-row: 1 / -1; }
+	}
 	section { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius, 10px); padding: 16px; }
 	h2 { font-size: 0.78rem; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); margin: 0 0 0.7rem; }
 	p { color: var(--muted); margin: 0; }

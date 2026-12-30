@@ -74,6 +74,7 @@ instances/no-alarms-section
 io-list/problem
 ld/transpile
 ld/verbatim-rung
+lint/allow-no-reason
 logix/alias-shared
 logix/alias-shared-input
 logix/array-init
@@ -137,6 +138,7 @@ manifest/first-task-name
 manifest/load
 manifest/missing-file
 mimics/error
+mimics/port-outside
 mimics/unpiped
 mimics/warning
 opcua/anonymous-writes
@@ -147,6 +149,18 @@ plant/warning
 project/global-instance-gap
 project/library-dir-program
 redundancy/lease
+render/allow-unused
+render/below-fold
+render/contrast
+render/crossed-pipe
+render/drawing-scrolls
+render/outside-drawing
+render/overlap
+render/pipe-through-text
+render/sideways
+render/small-drawing
+render/small-text
+render/unrouted-pipe
 retain/global-instance-unkept
 retain/no-store
 retain/unkept
@@ -190,6 +204,7 @@ tags/invalid
 tags/output-untyped
 tags/output-untyped-maybe
 tags/read-undeclared
+tags/time-bare-number
 tags/written-undeclared
 target/devices-unsupported
 target/station-problem

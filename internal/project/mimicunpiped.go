@@ -22,6 +22,10 @@ type unpipedEquip struct {
 	Width     float64 `json:"width"`
 	Height    float64 `json:"height"`
 	Label     string  `json:"label"`
+	// Dir is a Conveyor's props.dir.
+	Props struct {
+		Dir any `json:"dir"`
+	} `json:"props"`
 
 	// kind is the kit symbol it draws as: its component, or the one that
 	// component was copied from. ports are the copy's own.
@@ -32,7 +36,7 @@ type unpipedEquip struct {
 // box is where the drawing sits: the kit's proportions where no height is
 // given (hmi drawings.ts).
 func (e unpipedEquip) box() (w, h float64) {
-	natural, ok := map[string][2]float64{"Tank": {220, 260}, "Pump": {120, 110}, "Valve": {90, 80}}[e.kind]
+	natural, ok := map[string][2]float64{"Tank": {220, 260}, "Pump": {120, 110}, "Valve": {90, 80}, "Conveyor": {160, 90}}[e.kind]
 	if !ok {
 		natural = [2]float64{100, 100}
 	}
@@ -65,6 +69,18 @@ func (e unpipedEquip) anchor(port string) [2]float64 {
 			bottom = 32 * k
 		}
 		x, y, w, h = x+12*k, y+10*k, w-56*k, h-10*k-bottom
+	}
+	if e.kind == "Conveyor" && (port == "in" || port == "out") {
+		// the chutes' mouths, in the drawing's 160 x 90 (hmi drawings.ts)
+		k := math.Min(w/160, h/90)
+		px, py := 30.0, 4.0
+		if port == "out" {
+			px, py = 142, 72
+		}
+		if e.Props.Dir == "left" {
+			px = 160 - px
+		}
+		return [2]float64{x + (w-160*k)/2 + px*k, y + (h-90*k)/2 + py*k}
 	}
 	fx, fy := 0.5, 0.5
 	switch port {

@@ -112,8 +112,11 @@ type Options struct {
 
 // Result is a built app: its files, by slash path from the app's root.
 type Result struct {
-	Files    map[string][]byte
-	Pages    []string // route ids, "/" first
+	Files map[string][]byte
+	Pages []string // route ids, "/" first
+	// Sources is the project's file behind a page, by route id (@allow is
+	// read from it). A page naut writes itself has none.
+	Sources  map[string]string
 	Warnings []string // "file:line:col: message (code)"
 	Took     time.Duration
 	Compiled int // Svelte files compiled
@@ -574,7 +577,7 @@ func (b *builder) bundle() (*Result, error) {
 		}
 		notJudged = e.Messages
 	}
-	res := &Result{Files: map[string][]byte{}, Pages: b.app.pageIDs(), Compiled: b.compiled, LeftOut: leftOut, NotJudged: notJudged}
+	res := &Result{Files: map[string][]byte{}, Pages: b.app.pageIDs(), Sources: b.app.pageSources(), Compiled: b.compiled, LeftOut: leftOut, NotJudged: notJudged}
 	for _, f := range r.OutputFiles {
 		rel := strings.TrimPrefix(filepath.ToSlash(f.Path), "/out/")
 		res.Files[rel] = f.Contents

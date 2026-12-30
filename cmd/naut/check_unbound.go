@@ -46,22 +46,24 @@ func writerOpens(ps writable.Patterns, path string, t *ir.Type, elements bool) b
 }
 
 // entryAllows reads the @allow pragmas in the comment on one tag's entry:
-// whether one switches tags/declared-unbound off, and what is wrong with
-// them (as for a pragma in a program: no reason still takes effect).
-func entryAllows(comment string) (unbound bool, notes []lint.Finding) {
+// which of the rules a tag's entry can switch off are switched off, and what
+// is wrong with them (as for a pragma in a program: no reason still takes
+// effect).
+func entryAllows(comment string) (allowed map[string]bool, notes []lint.Finding) {
 	if !strings.Contains(comment, "@allow") {
-		return false, nil
+		return nil, nil
 	}
+	allowed = map[string]bool{}
 	notes = lint.ReasonFindings(comment)
 	for _, a := range lint.TargetAllows(comment) {
 		for _, t := range a.IDs {
-			if t.ID == unboundRule {
-				unbound = true
+			if t.ID == unboundRule || t.ID == bareTimeRule {
+				allowed[t.ID] = true
 				continue
 			}
 			notes = append(notes, lint.Finding{Rule: lint.PragmaRule, Message: fmt.Sprintf(
-				"@allow %s: on a tag's entry only %s can be switched off, so this pragma switches nothing off", t.ID, unboundRule)})
+				"@allow %s: on a tag's entry only %s and %s can be switched off, so this pragma switches nothing off", t.ID, unboundRule, bareTimeRule)})
 		}
 	}
-	return unbound, slices.Clip(notes)
+	return allowed, slices.Clip(notes)
 }

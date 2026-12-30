@@ -31,6 +31,10 @@
 	//
 	// The liquid is a neutral grey; `alarm` (a bound condition: too hot, out
 	// of spec) turns it the alarm colour while it holds.
+	//
+	// `highHigh`, `high`, `low` and `lowLow` are alarm levels in %, for a
+	// binding: each given draws an alarm mark (HH, H, L, LL). A `marks` list
+	// replaces all four.
 	import { tankGeometry, type TankShape } from '../drawings.js';
 	import { resolveBindings, type MimicLook } from '../mimic.js';
 
@@ -45,7 +49,12 @@
 		look = 'isa101',
 		scale = true,
 		shape = 'vessel',
-		marks = [],
+		marks,
+		highHigh,
+		high,
+		low,
+		lowLow,
+		options = {},
 		ranges = [],
 		marksSide = 'left',
 		tags = {},
@@ -66,6 +75,14 @@
 		 *  (reached from below) or `"low"` (from above): `true` is high when
 		 *  the mark is in the tank's upper half, low in its lower half. */
 		marks?: Mark[];
+		/** Alarm levels in %, each an alarm mark; `marks` replaces them. */
+		highHigh?: number;
+		high?: number;
+		low?: number;
+		lowLow?: number;
+		/** The project's style values (Tank.component.json); unset keys draw
+		 *  the kit's own. */
+		options?: Record<string, unknown>;
 		/** Levels a pump runs between, each a bracket beside the scale from
 		 *  `on` to `off` (a number in %, or a tag): `{"label": "Lead", "on":
 		 *  "LeadOnLevel", "off": "LeadOffLevel"}`. They stand beside the
@@ -85,6 +102,9 @@
 
 	const uid = `tank${Math.random().toString(36).slice(2, 8)}`;
 
+	// The style option hides the graduations but keeps their room, so the vessel
+	// and the ports on it stay where the editor puts them.
+	let graduated = $derived(scale && options['show-scale'] !== false);
 	let box = $derived(tankGeometry(width, height, { label, scale, shape }));
 	let pit = $derived(shape === 'pit');
 	let open = $derived(shape === 'open');
@@ -111,11 +131,16 @@
 	let liquidH = $derived((clamped / 100) * ih);
 	let liquidY = $derived(iy + ih - liquidH);
 
+	let levelMarks = $derived(
+		([['HH', highHigh, 'high'], ['H', high, 'high'], ['L', low, 'low'], ['LL', lowLow, 'low']] as const).flatMap(
+			([label, value, alarm]) => (typeof value === 'number' ? [{ label, value, alarm } as Mark] : [])
+		)
+	);
 	// The marks at their levels, top first; a label pushed down from the one
 	// above when they would touch.
 	let placed = $derived.by(() => {
 		const at = (pct: number) => iy + ih - (Math.max(0, Math.min(100, pct)) / 100) * ih;
-		const out = marks
+		const out = (marks ?? levelMarks)
 			.flatMap((m) => {
 				const raw = m.tag ? resolveBindings({ v: m.tag }, tags).v : m.value;
 				const pct = typeof raw === 'number' && isFinite(raw) ? raw : undefined;
@@ -179,7 +204,9 @@
 	// Graduations thin out on a short vessel so the numbers never collide;
 	// a pointer on the scale marks the live level.
 	let grads = $derived(ih < 90 ? [0, 50, 100] : [0, 25, 50, 75, 100]);
-	let stroke = $derived(Math.max(1, 2 * k));
+	// the outline, in canvas units at the natural size
+	let outline = $derived((options['outline-width'] as number | undefined) ?? 2);
+	let stroke = $derived(Math.max(outline / 2, outline * k));
 
 	let real = $derived(look === 'realistic');
 	// Neutral, a step off the bore in either theme; the alarm colour while
@@ -190,7 +217,10 @@
 			: 'var(--fluid, color-mix(in srgb, var(--ink-2, #c3c2b7) 32%, var(--bg, #0d0d0d)))'
 	);
 	let name = $derived(pit ? 'Pit' : open ? 'Basin' : 'Tank');
-	let shellFill = $derived(real ? (pit ? '#8f8c84' : `url(#${uid}-steel)`) : 'var(--surface-2, #232321)');
+	// A thick outline must not close up a pit's access hatch.
+	let hatchInset = $derived(Math.min(stroke, Math.max(1, 2 * k)));
+	let body = $derived((options.body as string | undefined) ?? 'var(--surface-2, #232321)');
+	let shellFill = $derived(real ? (pit ? '#8f8c84' : `url(#${uid}-steel)`) : body);
 	let edge = $derived(real ? '#2e3134' : 'var(--edge, #7a7973)');
 	// A pit's ground: the band beside and below it, hatched with the civil
 	// drawing's diagonals. Drawn as lines, not an SVG <pattern>: a pattern
@@ -292,7 +322,7 @@
 
 	{#if pit}
 		<!-- the access hatch in the cover slab -->
-		<rect x={hatchX} y={vy + stroke} width={hatchW} height={Math.max(1, wall - 2 * stroke)} fill="var(--bg, #0d0d0d)" stroke={edge} stroke-width={Math.max(1, k)} />
+		<rect x={hatchX} y={vy + hatchInset} width={hatchW} height={Math.max(1, wall - 2 * hatchInset)} fill="var(--bg, #0d0d0d)" stroke={edge} stroke-width={Math.max(1, k)} />
 	{/if}
 
 	{#if real && !pit}
@@ -303,7 +333,7 @@
 	{/if}
 
 	<!-- level graduations -->
-	{#if scale}
+	{#if graduated}
 		{#each grads as mark (mark)}
 			{@const gy = iy + ih - (mark / 100) * ih}
 			<line x1={vx + vw + g + 6 * k} x2={vx + vw + g + 14 * k} y1={gy} y2={gy} stroke="var(--muted, #898781)" stroke-width={Math.max(1, k)} />

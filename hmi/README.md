@@ -699,7 +699,7 @@ reduced-motion via `data-motion`.
 
 | Component | Key props |
 | --- | --- |
-| `Tank` | `levelPct`, `label`, `width`, `height`, `scale`, `shape` (`'vessel'` closed, `'open'` basin, `'pit'` below grade: a wet well or sump) |
+| `Tank` | `levelPct`, `label`, `width`, `height`, `scale`, `shape` (`'vessel'` closed, `'open'` basin, `'pit'` below grade: a wet well or sump), `highHigh`, `high`, `low`, `lowLow`, `options` |
 | `LevelTank` | `value`, `min`, `max`, `units`, `precision`, `label`, `marks`, `overflow`, `volume`, `fill`, `width`, `height` |
 | `Gauge` | `value`, `min`, `max`, `unit`, `label`, `color`, `setpoint`, `decimals`, `width`, `sweep`, `gap`, `thickness` |
 | `ScaleBar` | `value`, `min`, `max`, `hh`/`h`/`l`/`ll` (`null` = limit disabled), `bands`, `orientation`, `thickness`, `length`, `showScale`, `indicatorColor`, `label`, `units`, `precision` |
@@ -717,6 +717,7 @@ reduced-motion via `data-motion`.
 | `Motor` | `running`, `speedPct`, `fault`, `label`, `width`, `options` |
 | `Loop` | `pv`, `sp`, `outPct`, `mode` (0 manual, 1 auto, 2 cascade), `fault`, `label`, `width`, `options` |
 | `LoopFaceplate` | `loop` (the tags of value, setpoint, output, manual output, mode), `tags`, `write` |
+| `Conveyor` | `running`, `fault`, `dir`, `label`, `width`, `options` |
 | `Pump` | `running`, `speedPct`, `fault`, `label`, `width` |
 | `Valve` | `openPct`, `fault`, `label`, `width`, `options` |
 | `Pipe` | `d` (SVG path), `flowing`, `rate`, `color` — render inside an `<svg>` |

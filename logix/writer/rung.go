@@ -849,6 +849,13 @@ func (c *rungCtx) compare(e ld.Element) (string, bool) {
 			a = inner[i].IEC()
 			args[i] = a
 		}
+		// A time literal beside a TIME member is its milliseconds, the
+		// member's unit on Logix: a plain operand, not a CMP.
+		if timeLitRe.MatchString(a) && c.timeMemberRef(strings.TrimSpace(args[1-i])) {
+			if ms, ok := parseTime(a); ok {
+				a = msText(ms)
+			}
+		}
 		if !numRe.MatchString(a) && !typedNumRe.MatchString(a) && !isRef(a) {
 			// An expression operand: the whole compare is a CMP.
 			return c.cmpExpr(fn, args, e)
@@ -1337,6 +1344,16 @@ func (c *rungCtx) preset(e ld.Element, st, val string) bool {
 			}
 		}
 	}
+	// A TIME member of a structure (or an element of its array): its DINT of
+	// milliseconds is the preset.
+	if st == "TIMER" && c.timeMemberRef(val) {
+		ref, ok := c.ref(val)
+		if ok {
+			c.lw.notePreMove(preKey(instBase, literalIdx, idx))
+			c.pre = append(c.pre, rungOut{Text: "MOVE(" + ref + "," + e.Inst + ".PRE)", Source: c.r.Name, Line: c.r.Line, ahead: e.Inst})
+		}
+		return ok
+	}
 	// TO_TIME(ms): a DINT of milliseconds feeds the timer, as .PRE is one
 	// in Logix (a preset the logic computes, #700).
 	if st == "TIMER" {
@@ -1574,6 +1591,22 @@ func toTimeOfVar(val string) (string, bool) {
 		return "", false
 	}
 	return v, true
+}
+
+// timeMemberRef reports a path to a TIME member (or an element of a TIME
+// array member) of a STRUCT: a DINT of milliseconds on Logix.
+func (c *rungCtx) timeMemberRef(ref string) bool {
+	if !isRef(ref) || !strings.Contains(ref, ".") {
+		return false
+	}
+	base, _ := splitRef(ref)
+	v, ok := c.lw.vars[strings.ToLower(base)]
+	if !ok || c.lw.rawTypes[strings.ToLower(elemType(v.Type))] == nil {
+		return false // a timer's ET and PT are TIME too, and have their own paths
+	}
+	w := &stWriter{lw: c.lw}
+	x := parseSTExpr(ref)
+	return x != nil && w.typeOf(x) == "TIME"
 }
 
 // returns reports whether the rung ends in a ( RETURN ).

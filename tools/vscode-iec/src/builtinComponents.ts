@@ -28,6 +28,10 @@ export const BUILTIN_COMPONENT_PORTS: Record<string, Port[]> = {
   ],
   Heater: [],
   Motor: [],
+  Conveyor: [
+    { name: "in", part: "feed", x: 0.5, y: 0 },
+    { name: "out", part: "discharge", x: 0.5, y: 1 },
+  ],
   Loop: [],
   Pump: [
     { name: "in", part: "suction", x: 0, y: 0.5 },
@@ -61,6 +65,7 @@ export const BUILTIN_DEMO_PROPS: Record<string, Record<string, unknown>> = {
   Heater: { powerPct: 60 },
   Pump: { running: true },
   Motor: { running: true, speedPct: 60 },
+  Conveyor: { running: true },
   Loop: { pv: 52.4, sp: 50, outPct: 45, mode: 1 },
   Valve: { openPct: 70 },
   Gauge: { value: 65, setpoint: 65 },

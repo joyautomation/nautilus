@@ -9,6 +9,7 @@
 	import Tank from './Tank.svelte';
 	import Heater from './Heater.svelte';
 	import Motor from './Motor.svelte';
+	import Conveyor from './Conveyor.svelte';
 	import Loop from './Loop.svelte';
 	import Pump from './Pump.svelte';
 	import Valve from './Valve.svelte';
@@ -105,7 +106,7 @@
 	const doc = $derived(expandUnits(source));
 
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	const builtin: Record<string, Component<any>> = { Tank, Heater, Pump, Valve, Motor, Loop, Gauge, Sparkline, CommandButton, WriteToggle, OffPage, SetpointGroup };
+	const builtin: Record<string, Component<any>> = { Tank, Heater, Pump, Valve, Motor, Conveyor, Loop, Gauge, Sparkline, CommandButton, WriteToggle, OffPage, SetpointGroup };
 	const components = $derived({ ...builtin, ...registry });
 
 	// Scale the logical canvas to the container width (height follows),
@@ -364,6 +365,11 @@
 
 	/** Pipes that draw nothing (an end that isn't there, or no length), as
 	 * JSON on the root for `naut check`'s render; absent when there are none. */
+	const portName = (end?: { equip?: string; port?: string }) => {
+		const eq = end?.port ? (doc.equipment ?? []).find((e) => e.id === end.equip) : undefined;
+		return eq ? `${eq.component} ${eq.id}'s port ${end!.port}` : undefined;
+	};
+
 	const broken = $derived.by(() => {
 		void boxVersion;
 		const b = brokenPipes(doc.pipes ?? [], getPort);
@@ -429,7 +435,9 @@
 				{/if}
 				{#each PIPE_LAYERS as layer (layer)}
 					{#each pipePaths as { pipe: p, d }, i (p.id)}
-						<g mask={unders.has(i) ? `url(#${uid}-u${i})` : undefined} data-pipe={layer === 'wall' ? p.id : undefined}>
+						<!-- data-from/to name the port each end is anchored at, for
+						     naut check's render -->
+						<g mask={unders.has(i) ? `url(#${uid}-u${i})` : undefined} data-pipe={layer === 'wall' ? p.id : undefined} data-from={layer === 'wall' ? portName(p.from) : undefined} data-to={layer === 'wall' ? portName(p.to) : undefined}>
 							<Pipe
 								{d}
 								{...(p.color !== undefined ? { color: p.color } : {})}

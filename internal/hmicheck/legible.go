@@ -52,8 +52,8 @@ type textResult struct {
 // contrast against the pixels behind it in a screenshot, and its size. A
 // page on the kit's theme (a data-theme on <html>) is looked at in the
 // light and the dark theme both, since an operator picks either.
-func (b *browser) legibility(ctx context.Context, s string, v view, reload func() error) []string {
-	var out []string
+func (b *browser) legibility(ctx context.Context, s string, v view, reload func() error) []legibleLine {
+	var out []legibleLine
 	first, err := b.textAndShot(ctx, s)
 	if err != nil {
 		return nil
@@ -76,14 +76,14 @@ func (b *browser) legibility(ctx context.Context, s string, v view, reload func(
 	}
 	for _, ts := range themes {
 		if line := ts.contrast(); line != "" {
-			out = append(out, line)
+			out = append(out, legibleLine{RuleContrast, line})
 		}
 	}
 	if line := first.small(v); line != "" {
-		out = append(out, line)
+		out = append(out, legibleLine{RuleSmallText, line})
 	}
 	if line := first.overlaps(); line != "" {
-		out = append(out, line)
+		out = append(out, legibleLine{RuleOverlap, line})
 	}
 	return append(out, b.panelLegibility(ctx, s, v)...)
 }
@@ -99,7 +99,7 @@ const panelsLooked = 12
 // (each panel once, by its title) and looks at its text as legibility looks
 // at the page's: contrast and size, in the theme the page is in. A panel's
 // readings and fault chips are read by the same tired operator.
-func (b *browser) panelLegibility(ctx context.Context, s string, v view) []string {
+func (b *browser) panelLegibility(ctx context.Context, s string, v view) []legibleLine {
 	var n int
 	if err := b.eval(ctx, s, "document.querySelectorAll('.eq.clickable').length", &n); err != nil || n == 0 {
 		return nil
@@ -116,7 +116,7 @@ func (b *browser) panelLegibility(ctx context.Context, s string, v view) []strin
 		_ = b.eval(ctx, s, "window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}))", nil)
 		wait(350 * time.Millisecond)
 	}
-	var out []string
+	var out []legibleLine
 	seen := map[string]bool{}
 	defer func() { _ = b.eval(ctx, s, "delete window.__nxTextRoot", nil) }()
 	for i := 0; i < n && i < panelsLooked*3 && len(seen) < panelsLooked; i++ {
@@ -132,9 +132,9 @@ func (b *browser) panelLegibility(ctx context.Context, s string, v view) []strin
 		seen[title] = true
 		if err := b.eval(ctx, s, fmt.Sprintf("window.__nxTextRoot = %q", PanelSelector), nil); err == nil {
 			if ts, err := b.textAndShot(ctx, s); err == nil {
-				for _, line := range []string{ts.contrast(), ts.small(v)} {
-					if line != "" {
-						out = append(out, fmt.Sprintf("in %s's panel, %s", title, line))
+				for _, l := range []legibleLine{{RuleContrast, ts.contrast()}, {RuleSmallText, ts.small(v)}} {
+					if l.text != "" {
+						out = append(out, legibleLine{l.rule, fmt.Sprintf("in %s's panel, %s", title, l.text)})
 					}
 				}
 			}
@@ -142,9 +142,27 @@ func (b *browser) panelLegibility(ctx context.Context, s string, v view) []strin
 		}
 		close()
 	}
-	// the same fault in many panels (one component's) is said for three
-	if len(out) > 3 {
-		out = append(out[:3], fmt.Sprintf("and %d more like these in other panels", len(out)-3))
+	return capPanels(out)
+}
+
+// legibleLine is one thing legibility says, and the rule it falls under.
+type legibleLine struct{ rule, text string }
+
+// capPanels says the same fault in many panels (one component's) for three,
+// rule by rule, so that the count goes with the rule it belongs to.
+func capPanels(lines []legibleLine) []legibleLine {
+	var out []legibleLine
+	for _, rule := range []string{RuleContrast, RuleSmallText} {
+		var of []legibleLine
+		for _, l := range lines {
+			if l.rule == rule {
+				of = append(of, l)
+			}
+		}
+		if len(of) > 3 {
+			of = append(of[:3], legibleLine{rule, fmt.Sprintf("and %d more like these in other panels", len(of)-3)})
+		}
+		out = append(out, of...)
 	}
 	return out
 }

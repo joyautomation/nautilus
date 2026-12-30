@@ -88,10 +88,11 @@ The same document renders in a SvelteKit HMI through the
 
 | Component | Props to bind | Ports |
 |---|---|---|
-| `Tank` | `levelPct` (`shape`: `vessel`, `open` or `pit`; `hatchAt`: where a pit's access hatch sits across its slab, 0 to 1; `marks`: the levels that matter, `[{"label": "Lead on", "tag": "LeadOnSP"}, {"label": "High alarm", "value": 90, "alarm": true}]`, an arrow and its value at each on the vessel's left, or past its scale with `marksSide: "right"`; an `alarm` mark, `true`, `"high"` or `"low"`, is also a dotted line across the vessel and stays grey with a hollow arrow until the level reaches it; `ranges`: a pump's start and stop as one bracket beside the scale (right-hand marks stand beyond them), `[{"label": "Lead", "on": "LeadOnSP", "off": 30}]`, a number in % or a tag at each end, overlapping ranges in columns of their own; `alarm`: a condition that turns the liquid, otherwise a neutral grey, the alarm colour while it holds) | `top`, `left`, `right`, `bottom` |
+| `Tank` | `levelPct` (`shape`: `vessel`, `open` or `pit`; `hatchAt`: where a pit's access hatch sits across its slab, 0 to 1; `marks`: the levels that matter, `[{"label": "Lead on", "tag": "LeadOnSP"}, {"label": "High alarm", "value": 90, "alarm": true}]`, an arrow and its value at each on the vessel's left, or past its scale with `marksSide: "right"`; an `alarm` mark, `true`, `"high"` or `"low"`, is also a dotted line across the vessel and stays grey with a hollow arrow until the level reaches it; `ranges`: a pump's start and stop as one bracket beside the scale (right-hand marks stand beyond them), `[{"label": "Lead", "on": "LeadOnSP", "off": 30}]`, a number in % or a tag at each end, overlapping ranges in columns of their own; `alarm`: a condition that turns the liquid, otherwise a neutral grey, the alarm colour while it holds; `highHigh`, `high`, `low`, `lowLow`: alarm levels in % to bind, each an alarm mark HH, H, L or LL, all replaced by `marks` when that is given) | `top`, `left`, `right`, `bottom` |
 | `Pump` | `running`, `speedPct`, `fault` | `in`, `out` |
 | `Valve` | `openPct`, `fault` | `in`, `out` |
 | `Motor` | `running`, `speedPct`, `fault` | |
+| `Conveyor` | `running`, `fault`; set in `props`: `dir` (the way the belt carries: `right` or `left`) | `in`, `out` |
 | `Loop` | `pv`, `sp`, `outPct`, `mode` (0 manual, 1 auto, 2 cascade), `fault`: a loop's instrument bubble | |
 | `Heater` | `powerPct` | |
 | `Gauge` | `value`, `setpoint` | |
@@ -102,6 +103,8 @@ The same document renders in a SvelteKit HMI through the
 | `OffPage` | `label` (where the line goes on another screen: `TO FILTER GALLERY`), `dir` (the way it points: `right`, `left`, `up`, `down`) | `top`, `left`, `right`, `bottom` |
 
 ## Equipment from a template
+
+*New after v0.24: v0.24 and earlier releases have no `naut equipment add`.*
 
 ```
 naut equipment add Pump
@@ -136,12 +139,12 @@ naut equipment add Valve
 
 puts an on/off valve, XV101, into the project: spring closed, with a limit
 switch at each end. It opens and closes in hand or auto, and faults when it
-does not reach its limit within `TravelSec` seconds, 10 unless you say otherwise.
+does not reach its limit within `TravelTime`, `T#10s` unless you say otherwise.
 A motor-driven valve takes longer; set its own time on its tag in
 `nautilus.yaml`:
 
 ```yaml
-- { name: XV101, role: state, type: Valve, init: { TravelSec: 90 } }
+- { name: XV101, role: state, type: Valve, init: { TravelTime: T#90s } }
 ```
 
 ```
@@ -150,13 +153,40 @@ naut equipment add Motor
 
 puts a motor on a variable-speed drive, M101, into the project. It starts and
 stops in hand or auto, sends the drive the speed `SpeedSpPct` asks for, and
-faults on a drive trip or when it does not report running within `StartSec`
-seconds, 5 unless you say otherwise. A soft start or a long ramp takes longer;
+faults on a drive trip or when it does not report running within `StartTime`,
+`T#5s` unless you say otherwise. A soft start or a long ramp takes longer;
 set its own time on its tag in `nautilus.yaml`:
 
 ```yaml
-- { name: M101, role: state, type: Motor, init: { StartSec: 30 } }
+- { name: M101, role: state, type: Motor, init: { StartTime: T#30s } }
 ```
+
+```
+naut equipment add Tank
+```
+
+puts a storage tank, TK101, into the project. Its level transmitter's signal
+`LTRaw` (4 to 20 mA) is scaled to `LTPct`, and to `LTLevel` in your units
+(0 to 5 m), and it alarms at high-high, high, low and low-low (90, 80, 20 and
+10 %, clearing 2 % back). The limits are setpoints on its page. Set a tank's
+own signal and range on its tag in `nautilus.yaml`:
+
+```yaml
+- { name: TK101, role: state, type: Tank, init: { EuMax: 3.2 } }
+```
+
+```
+naut equipment add Conveyor
+```
+
+puts a belt conveyor, CV101, into the project. It starts and stops in hand or
+auto, and faults when its zero-speed switch (`Moving`) does not see the belt
+move within `StartTime`, 5 seconds unless you say otherwise; set its own time
+on its tag with `init: { StartTime: T#30s }`. A pull cord (`CordOk`) or a belt
+alignment switch (`AlignOk`) trips it, and it stays stopped, in auto too, until
+Reset is pressed with the switch healthy again. Both start TRUE, so wire them
+before you rely on them. This is no substitute for wiring the pull cord into
+the starter's control circuit.
 
 ```
 naut equipment add Loop
@@ -192,7 +222,9 @@ loop's `PvLo` and `PvHi`; the unit it shows is the asset type's, in
 "panel": { "loop": { "pv": "FIC101.Pv", "sp": "FIC101.Sp", "out": "FIC101.OutPct",
   "manual": "FIC101.ManPct", "mode": "FIC101.Mode", "unit": "gpm",
   "lo": "FIC101.PvLo", "hi": "FIC101.PvHi" } }
-``` The Siemens target takes the loop; the
+```
+
+The Siemens target takes the loop; the
 Logix writer has no PID, so a project with a loop fails `--target logix`.
 
 ## Pipes and ports
@@ -561,6 +593,10 @@ the same way, without running them. On a screen that has pipes it also warns
 (`mimics/unpiped`) of a pump or valve that no pipe is anchored to or drawn
 through; `check: disable: [mimics/unpiped]` switches that off, for a screen
 that uses the Pump symbol for something with no line, such as an agitator.
+A port's `x` and `y` are fractions of the box, so a pipe that ends on a port
+more than half a box outside it (a value in pixels) is an error, and one a
+little outside is a warning (`mimics/port-outside`). A port on a `part` is a fraction of the
+part, so it is only warned of, and only when it is that far out.
 Both list what is wrong, each with its
 file and line: a component that names
 a prop `state` and also uses `$state(...)` (Svelte then reads `$state` as

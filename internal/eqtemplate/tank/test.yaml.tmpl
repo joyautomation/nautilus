@@ -1,0 +1,80 @@
+# [[.ID]] on the bench simulator: naut test. The alarm and scaling tests take
+# the simulator out and give the signal, with the limits and range they rely
+# on, so a tank with its own still passes.
+tests:
+  - name: [[.ID]] fills on the simulator, between its alarms
+    steps:
+      - given: { [[.ID]].HighHighPct: 90.0, [[.ID]].HighPct: 80.0, [[.ID]].LowPct: 20.0, [[.ID]].LowLowPct: 10.0 }
+        advance: 5s
+        expect: { [[.ID]].LTPct: { near: 60, tol: 1 }, [[.ID]].Alarm: false }
+
+  - name: [[.ID]] scales its transmitter
+    suspend: [ [[.ID]]_sim ]
+    steps:
+      - given: { [[.ID]].RawMin: 4.0, [[.ID]].RawMax: 20.0, [[.ID]].EuMin: 1.0, [[.ID]].EuMax: 5.0, [[.ID]].LTRaw: 8.0 }
+        advance: 1s
+        expect: { [[.ID]].LTPct: { near: 25, tol: 0.001 }, [[.ID]].LTLevel: { near: 2.0, tol: 0.001 } }
+      - given: { [[.ID]].LTRaw: 22.0 }
+        advance: 1s
+        expect: { [[.ID]].LTPct: { near: 100, tol: 0.001 }, [[.ID]].LTLevel: { near: 5.0, tol: 0.001 } }
+      - given: { [[.ID]].LTRaw: 0.0 }
+        advance: 1s
+        expect: { [[.ID]].LTPct: { near: 0, tol: 0.001 }, [[.ID]].LTLevel: { near: 1.0, tol: 0.001 }, [[.ID]].LowLow: true }
+      - given: { [[.ID]].RawMin: 20.0, [[.ID]].RawMax: 20.0, [[.ID]].LTRaw: 12.0 }
+        advance: 1s
+        expect: { [[.ID]].LTPct: { near: 0, tol: 0.001 } }
+
+  # RawMin 0 and RawMax 100 make the signal the level in %
+  - name: [[.ID]] high alarms, with their deadband
+    suspend: [ [[.ID]]_sim ]
+    steps:
+      - given: { [[.ID]].RawMin: 0.0, [[.ID]].RawMax: 100.0, [[.ID]].HighHighPct: 90.0, [[.ID]].HighPct: 80.0, [[.ID]].LowPct: 20.0, [[.ID]].LowLowPct: 10.0, [[.ID]].DeadbandPct: 2.0, [[.ID]].LTRaw: 79.0 }
+        advance: 1s
+        expect: { [[.ID]].High: false, [[.ID]].HighHigh: false, [[.ID]].Alarm: false }
+      - given: { [[.ID]].LTRaw: 80.0 }
+        advance: 1s
+        expect: { [[.ID]].High: true, [[.ID]].HighHigh: false, [[.ID]].Alarm: true }
+        alarms: { active: ["[[.ID]].High"] }
+      - given: { [[.ID]].LTRaw: 78.5 }
+        advance: 1s
+        expect: { [[.ID]].High: true }
+      - given: { [[.ID]].LTRaw: 77.0 }
+        advance: 1s
+        expect: { [[.ID]].High: false }
+      - given: { [[.ID]].LTRaw: 90.0 }
+        advance: 1s
+        expect: { [[.ID]].HighHigh: true }
+        alarms: { active: ["[[.ID]].High", "[[.ID]].HighHigh"] }
+      - given: { [[.ID]].LTRaw: 88.5 }
+        advance: 1s
+        expect: { [[.ID]].HighHigh: true }
+      - given: { [[.ID]].LTRaw: 87.0 }
+        advance: 1s
+        expect: { [[.ID]].HighHigh: false, [[.ID]].High: true }
+
+  - name: [[.ID]] low alarms, with their deadband
+    suspend: [ [[.ID]]_sim ]
+    steps:
+      - given: { [[.ID]].RawMin: 0.0, [[.ID]].RawMax: 100.0, [[.ID]].HighHighPct: 90.0, [[.ID]].HighPct: 80.0, [[.ID]].LowPct: 20.0, [[.ID]].LowLowPct: 10.0, [[.ID]].DeadbandPct: 2.0, [[.ID]].LTRaw: 21.0 }
+        advance: 1s
+        expect: { [[.ID]].Low: false, [[.ID]].LowLow: false, [[.ID]].Alarm: false }
+      - given: { [[.ID]].LTRaw: 20.0 }
+        advance: 1s
+        expect: { [[.ID]].Low: true, [[.ID]].LowLow: false, [[.ID]].Alarm: true }
+        alarms: { active: ["[[.ID]].Low"] }
+      - given: { [[.ID]].LTRaw: 21.5 }
+        advance: 1s
+        expect: { [[.ID]].Low: true }
+      - given: { [[.ID]].LTRaw: 23.0 }
+        advance: 1s
+        expect: { [[.ID]].Low: false }
+      - given: { [[.ID]].LTRaw: 10.0 }
+        advance: 1s
+        expect: { [[.ID]].LowLow: true }
+        alarms: { active: ["[[.ID]].Low", "[[.ID]].LowLow"] }
+      - given: { [[.ID]].LTRaw: 11.5 }
+        advance: 1s
+        expect: { [[.ID]].LowLow: true }
+      - given: { [[.ID]].LTRaw: 13.0 }
+        advance: 1s
+        expect: { [[.ID]].LowLow: false, [[.ID]].Low: true }

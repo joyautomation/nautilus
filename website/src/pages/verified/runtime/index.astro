@@ -29,7 +29,7 @@ const conformanceTests = (r?.conformance ?? []).reduce((a, f) => a + f.tests, 0)
   frontmatter={{
     title: 'Verified: runtime',
     description:
-      'Every behaviour the nautilus documentation promises about the runtime, languages and drivers, with the tests that prove it in the last green CI run.',
+      'Claims from the nautilus documentation about the runtime, languages and drivers, with the tests that prove them in the last green CI run. Not every documentation page has its claims listed yet.',
     tableOfContents: false,
     head: RUNTIME_LISTED ? [] : [{ tag: 'meta', attrs: { name: 'robots', content: 'noindex' } }],
     prev: false,
@@ -37,8 +37,8 @@ const conformanceTests = (r?.conformance ?? []).reduce((a, f) => a + f.tests, 0)
   }}
 >
   <p class="vf-lede">
-    Every behaviour the documentation promises about the runtime, the languages and the drivers,
-    with the tests that prove it. The verdicts come from the <strong>last green CI run</strong> on
+    Behaviour the documentation promises about the runtime, the languages and the drivers,
+    with the tests that prove it. It covers the pages listed below, not yet every page. The verdicts come from the <strong>last green CI run</strong> on
     <code>main</code>, including the jobs that test against someone else's implementation: the
     Sparkplug TCK, pymodbus, snmpsim, DMTF's Redfish mockup and node_exporter. Claims nothing tests
     yet are listed too, as gaps.
