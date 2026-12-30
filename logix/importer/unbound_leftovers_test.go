@@ -55,9 +55,25 @@ func TestStLeftOutPinRoundTrips(t *testing.T) {
 				t.Errorf("%s: the import adds a 0 line", name)
 			}
 		}
-		if got := string(p.Files["Main.st"]); !strings.Contains(got, "t.TimerEnable := X;") || strings.Contains(got, "TimerEnable := 0") != (name == "old") {
-			t.Errorf("%s: the import lost the pin's statement:\n%s", name, p.Files["Main.st"])
+		// An older naut's 0 stands between the Reset line and the TONR,
+		// which no call says: the timer is left as written.
+		got := string(p.Files["Main.st"])
+		if name == "old" {
+			if !strings.Contains(got, "t.TimerEnable := X;") || !strings.Contains(got, "TimerEnable := 0") || timerRefusals(p) == "" {
+				t.Errorf("old: want the statements kept and refused:\n%s", got)
+			}
+			continue
 		}
+		if !strings.Contains(got, "t.IN := X;") || timerRefusals(p) != "" {
+			t.Errorf("new: the import lost the pin's statement:\n%s", got)
+		}
+		back := opts
+		back.Libs = libsOf(p)
+		out, diags, err := writer.WriteST(got, back)
+		if err != nil || len(diags) > 0 {
+			t.Fatalf("write-back: %v %v\n%s", err, diags, got)
+		}
+		assertSameExport(t, doc, out)
 	}
 }
 
