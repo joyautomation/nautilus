@@ -153,6 +153,13 @@ naut builds the operator screen from the project itself, with no npm, and
   in `var(--good)`, `var(--warn)`, `var(--crit)`. Text as the web asks of
   it: values and body text at 16 px, small labels (units, captions) at
   12 px or more, as drawn in the window.
+- To change what a kit symbol draws, or give a project another style option,
+  copy it first: `naut hmi copy Pump MyPump` (every drawing and asset type
+  that used `Pump` then uses `MyPump`). A component lists its options in
+  `options` of its `{Name}.component.json` and reads them from its `options`
+  prop: 3 to 8 of them, in plain names; ids, once released, are kept; the
+  defaults draw exactly what it drew before. `naut check` names an option
+  that changes nothing.
 - For more than mimics, write an app: `hmi/src/routes/+page.svelte` is `/`,
   components go in `hmi/src/lib`, and `server.hmi: hmi` in the manifest.
   It is SvelteKit's layout, client-side; Go is the only backend.

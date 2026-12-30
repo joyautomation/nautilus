@@ -78,6 +78,9 @@ type Options struct {
 	// force banner to the default app (#719): the project has a checkout:
 	// section. Off, nothing of it is built.
 	Checkout bool
+	// OptionSweep adds OptionsRoute, the page naut check --render tries the
+	// style options of the project's components on. A served screen has none.
+	OptionSweep bool
 	// Confined refuses every file outside Project, which must be set: an
 	// import, a glob, a url() or a static file that leads out of it, by its
 	// path or over a link, fails the build by name, and so does one in a .git
@@ -215,9 +218,15 @@ func build(o Options) (*Result, error) {
 				}
 			}
 			app.addComponentsPage(proj, root, b.inside)
+			if o.OptionSweep {
+				app.addOptionSweep(proj, b.inside)
+			}
 		}
 	} else {
 		app, err = defaultApp(o.Project, o.Title, o.Assets, o.Areas, o.Checkout, b.inside)
+		if err == nil && o.OptionSweep {
+			app.addOptionSweep(o.Project, b.inside)
+		}
 	}
 	if err != nil {
 		return nil, err

@@ -22,12 +22,17 @@ type unpipedEquip struct {
 	Width     float64 `json:"width"`
 	Height    float64 `json:"height"`
 	Label     string  `json:"label"`
+
+	// kind is the kit symbol it draws as: its component, or the one that
+	// component was copied from. ports are the copy's own.
+	kind  string
+	ports []ScreenPort
 }
 
 // box is where the drawing sits: the kit's proportions where no height is
 // given (hmi drawings.ts).
 func (e unpipedEquip) box() (w, h float64) {
-	natural, ok := map[string][2]float64{"Tank": {220, 260}, "Pump": {120, 110}, "Valve": {90, 80}}[e.Component]
+	natural, ok := map[string][2]float64{"Tank": {220, 260}, "Pump": {120, 110}, "Valve": {90, 80}}[e.kind]
 	if !ok {
 		natural = [2]float64{100, 100}
 	}
@@ -46,7 +51,14 @@ func (e unpipedEquip) box() (w, h float64) {
 func (e unpipedEquip) anchor(port string) [2]float64 {
 	w, h := e.box()
 	x, y := e.X, e.Y
-	if e.Component == "Tank" {
+	for _, p := range e.ports {
+		px, okx := p.X.(float64)
+		py, oky := p.Y.(float64)
+		if p.Name == port && p.Part == "" && okx && oky {
+			return [2]float64{x + px*w, y + py*h}
+		}
+	}
+	if e.kind == "Tank" {
 		k := math.Min(w/220, h/260)
 		bottom := 10 * k
 		if e.Label != "" {
@@ -65,7 +77,7 @@ func (e unpipedEquip) anchor(port string) [2]float64 {
 	case "bottom":
 		fy = 1
 	case "out":
-		if e.Component == "Pump" {
+		if e.kind == "Pump" {
 			fy = 0 // the discharge points up
 		} else {
 			fx = 1
@@ -76,7 +88,7 @@ func (e unpipedEquip) anchor(port string) [2]float64 {
 
 // unpipedWarnings names each pump and valve of the screen (units expanded)
 // that no pipe is anchored to or drawn through.
-func unpipedWarnings(file string, raw []byte) []string {
+func unpipedWarnings(file string, raw []byte, own map[string]ScreenComponent) []string {
 	var m struct {
 		Equipment []unpipedEquip `json:"equipment"`
 		Pipes     []struct {
@@ -90,8 +102,12 @@ func unpipedWarnings(file string, raw []byte) []string {
 		return nil
 	}
 	byID := map[string]unpipedEquip{}
-	for _, e := range m.Equipment {
-		byID[e.ID] = e
+	for i, e := range m.Equipment {
+		e.kind = e.Component
+		if c, ok := own[e.Component]; ok && c.Like != "" {
+			e.kind, e.ports = c.Like, c.Ports
+		}
+		m.Equipment[i], byID[e.ID] = e, e
 	}
 	anchored := map[string]bool{}
 	var runs [][][2]float64
@@ -120,14 +136,14 @@ func unpipedWarnings(file string, raw []byte) []string {
 	}
 	var out []string
 	for _, e := range m.Equipment {
-		if (e.Component != "Pump" && e.Component != "Valve") || anchored[e.ID] {
+		if (e.kind != "Pump" && e.kind != "Valve") || anchored[e.ID] {
 			continue
 		}
 		w, h := e.box()
 		if runsMeet(runs, e.X-unpipedSlack, e.Y-unpipedSlack, e.X+w+unpipedSlack, e.Y+h+unpipedSlack) {
 			continue
 		}
-		out = append(out, fmt.Sprintf("%s: %s is a %s at x %g, y %g that no pipe meets, so it stands beside the line: anchor a pipe to its ports (\"from\" or \"to\": {\"equip\": %q, \"port\": \"in\"}) or draw one through it (check: disable: [%s] switches this off)", file, e.ID, e.Component, e.X, e.Y, e.ID, MimicUnpipedRule))
+		out = append(out, fmt.Sprintf("%s: %s is a %s at x %g, y %g that no pipe meets, so it stands beside the line: anchor a pipe to its ports (\"from\" or \"to\": {\"equip\": %q, \"port\": \"in\"}) or draw one through it (check: disable: [%s] switches this off)", file, e.ID, e.kind, e.X, e.Y, e.ID, MimicUnpipedRule))
 	}
 	return out
 }

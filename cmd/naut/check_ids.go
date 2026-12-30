@@ -103,6 +103,7 @@ var checkIDs = []struct{ ID, Fix string }{
 	{"st/shadows-tag", "rename the local, or drop its declaration to use the tag"},
 	{"st/warning", ""},
 	{"streams/warning", ""},
+	{"style/dead-option", "use the option in the component's drawing, or take it out of its .component.json"},
 	{"style/contrast", "choose a colour further in lightness from what it sits on"},
 	{"style/error", ""},
 	{"style/look-alike", "choose colours that are further apart; state colours mean something"},

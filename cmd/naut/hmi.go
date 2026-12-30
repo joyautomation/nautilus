@@ -47,10 +47,20 @@ func buildHMI(proj *project.Project, dir string) (*hmibuild.Result, error) {
 	return buildHMILeavingOut(proj, dir, "")
 }
 
+// buildHMIForCheck is the screen naut check renders: with the options page
+// (hmibuild.Options.OptionSweep), which no served screen has.
+func buildHMIForCheck(proj *project.Project, dir string, sweep bool) (*hmibuild.Result, error) {
+	return buildHMIWith(proj, dir, "", sweep)
+}
+
 // buildHMILeavingOut is buildHMI for naut run --sim-only: with a text it
 // leaves out the pages that need what sim-only does not judge, and they say
 // the text and why (hmibuild.Options.LeaveOut).
 func buildHMILeavingOut(proj *project.Project, dir, text string) (*hmibuild.Result, error) {
+	return buildHMIWith(proj, dir, text, false)
+}
+
+func buildHMIWith(proj *project.Project, dir, text string, sweep bool) (*hmibuild.Result, error) {
 	if hmiSource(proj) == "" {
 		return nil, nil
 	}
@@ -58,7 +68,7 @@ func buildHMILeavingOut(proj *project.Project, dir, text string) (*hmibuild.Resu
 	if err != nil {
 		return nil, err
 	}
-	opts := hmibuild.Options{Project: abs, Title: proj.Name, Minify: true, Checkout: proj.Checkout != nil, OwnFiles: true, Confined: project.SimOnly(), LeaveOut: text}
+	opts := hmibuild.Options{Project: abs, Title: proj.Name, Minify: true, Checkout: proj.Checkout != nil, OwnFiles: true, Confined: project.SimOnly(), LeaveOut: text, OptionSweep: sweep}
 	if opts.Shared, err = hmiShared(runEnv(hmiSharedEnv)); err != nil {
 		return nil, err
 	}
@@ -336,6 +346,7 @@ func printBuildWarnings(w io.Writer, prefix string, warnings []string) {
 
 const hmiUsage = `usage: naut hmi build [-o dir] [project]
        naut hmi scheme [-update] [-area id] [project]   (a process scheme from plant.yaml)
+       naut hmi copy <Symbol> <NewName> [project]       (a kit symbol as your own, to change)
        naut hmi style [--json] [project]                  (what an editor needs to draw with style.yaml)
 
 Build the project's operator screen the way naut run serves it, with no
@@ -351,6 +362,9 @@ carries: ` + "svelte, @joyautomation/nautilus-hmi, @joyautomation/nautilus-hmi-3
 func runHMI(args []string) int {
 	if len(args) > 0 && args[0] == "scheme" {
 		return runHMIScheme(args[1:])
+	}
+	if len(args) > 0 && args[0] == "copy" {
+		return runHMICopy(args[1:], os.Stdout)
 	}
 	if len(args) > 0 && args[0] == "style" {
 		return runHMIStyle(args[1:])
@@ -567,6 +581,9 @@ func renderHMI(file string, proj *project.Project, res *hmibuild.Result, pages [
 		if f.Failed {
 			errs++
 			emit(hmiDiag(file, "hmi/render-failed", sevError, f.String()))
+		} else if f.DeadOption {
+			warns++
+			emit(hmiDiag(file, "style/dead-option", sevWarning, f.String()))
 		} else if f.NoWebGL {
 			errs++
 			emit(hmiDiag(file, "hmi/no-webgl", sevError, f.String()))

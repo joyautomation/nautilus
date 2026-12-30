@@ -85,7 +85,7 @@ func (p *Project) CheckIOList(fsys fs.FS, rt *runtime.Runtime, defs []alarm.Def)
 	// A screen names a tag in a binding, a label or a control: every
 	// identifier in the file counts, which may miss an unused input but
 	// never warns on a used one.
-	mimics, _, _, _ := scanScreens(fsys)
+	mimics, _, _ := scanScreens(fsys)
 	scenes, _ := SceneFiles(fsys)
 	for _, f := range append(mimics, scenes...) {
 		if raw, err := fs.ReadFile(fsys, f); err == nil {
