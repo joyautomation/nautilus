@@ -2,6 +2,7 @@ package st
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -169,6 +170,49 @@ func TestArrayTempResetDoesNotAllocate(t *testing.T) {
 	}
 	if got := render(frame.Slots[0].Arr[0]); got != "(0 false)" {
 		t.Errorf("after a scan: %s", got)
+	}
+}
+
+// Every scan reads a VAR_TEMP aggregate at its value, whatever the last
+// scan wrote into it: elements, members, and arrays inside either.
+func TestArrayTempStartsEveryScanAtItsValue(t *testing.T) {
+	p := mustLowerArray(t, "temp", arrayTypes+`PROGRAM T
+VAR a, b, c, d, e, f : INT; END_VAR
+VAR_TEMP
+  v : ARRAY[1..2] OF INT := [10, 20];
+  s : ARRAY[1..2] OF P := [2((k := 2))];
+  r : ARRAY[1..2] OF ARRAY[1..2] OF INT := [[5]];
+  h : H;
+  z : ARRAY[1..2] OF P;
+END_VAR
+a := v[2];
+b := s[2].k;
+c := r[1][1];
+d := h.a[2];
+e := z[2].k;
+IF z[2].on THEN f := 1; ELSE f := 0; END_IF;
+v[2] := 99;
+s[2].k := 99;
+r[1][1] := 99;
+h.a[2] := 99;
+z[2].k := 99;
+z[2].on := TRUE;
+END_PROGRAM`)
+	if p == nil {
+		return
+	}
+	frame := ir.NewFrame(p)
+	for scan := 1; scan <= 3; scan++ {
+		if err := ir.Run(p, frame, nil); err != nil {
+			t.Fatal(err)
+		}
+		var got []int64
+		for _, v := range frame.Slots[:6] {
+			got = append(got, v.I)
+		}
+		if want := []int64{20, 2, 5, 3, 4, 0}; !slices.Equal(got, want) {
+			t.Errorf("scan %d read %v, want %v", scan, got, want)
+		}
 	}
 }
 

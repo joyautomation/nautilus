@@ -118,8 +118,9 @@ takes nested lists (`[[1, 2], [3, 4]]`) or one flat list in row order
 1.0), 2((X := 2.0))]`). More values than the array holds is an error. An
 array of function block instances takes no list, and neither does a
 `VAR_GLOBAL CONSTANT`. The [Logix](/guides/logix-authoring/) and Siemens
-writers refuse a list written on a variable; the Logix writer does write
-one declared on a `TYPE` member.
+writers refuse a list written on a variable (except on a `FUNCTION`'s
+`VAR_INPUT`, where the Siemens writer leaves it out); the Logix writer does
+write one declared on a `TYPE` member.
 
 `VAR_TEMP` is scratch for one execution: it starts every scan of a program,
 and every call of a function block or function, at its initial value (or

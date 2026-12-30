@@ -7,6 +7,8 @@ import (
 
 // A declaration's `[...]` initial value is not written for TIA yet: every
 // place one can stand is refused, and nothing is emitted.
+// The "INT temp yet" rows are refused for the array temp itself, before its
+// value is looked at.
 func TestArrayInitializerRefused(t *testing.T) {
 	const arr = "ARRAY[0..2] OF INT := [7, 8, 9]"
 	lib := "TYPE\n R : STRUCT a : ARRAY[0..2] OF INT := [7, 8, 9]; END_STRUCT;\n S : STRUCT a : ARRAY[0..2] OF INT; END_STRUCT;\n P2 : STRUCT k : INT; END_STRUCT;\nEND_TYPE\n"
