@@ -135,12 +135,12 @@ naut equipment add Valve
 
 puts an on/off valve, XV101, into the project: spring closed, with a limit
 switch at each end. It opens and closes in hand or auto, and faults when it
-does not reach its limit within `TravelSec` seconds, 10 unless you say otherwise.
+does not reach its limit within `TravelTime`, `T#10s` unless you say otherwise.
 A motor-driven valve takes longer; set its own time on its tag in
 `nautilus.yaml`:
 
 ```yaml
-- { name: XV101, role: state, type: Valve, init: { TravelSec: 90 } }
+- { name: XV101, role: state, type: Valve, init: { TravelTime: T#90s } }
 ```
 
 ```
@@ -149,12 +149,12 @@ naut equipment add Motor
 
 puts a motor on a variable-speed drive, M101, into the project. It starts and
 stops in hand or auto, sends the drive the speed `SpeedSpPct` asks for, and
-faults on a drive trip or when it does not report running within `StartSec`
-seconds, 5 unless you say otherwise. A soft start or a long ramp takes longer;
+faults on a drive trip or when it does not report running within `StartTime`,
+`T#5s` unless you say otherwise. A soft start or a long ramp takes longer;
 set its own time on its tag in `nautilus.yaml`:
 
 ```yaml
-- { name: M101, role: state, type: Motor, init: { StartSec: 30 } }
+- { name: M101, role: state, type: Motor, init: { StartTime: T#30s } }
 ```
 
 ```

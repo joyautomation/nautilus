@@ -1,6 +1,6 @@
 (* naut equipment template: Motor, the bench simulator. It plays the drive:
    running half a second after the run command (inside the shortest
-   StartSec), at the speed asked for, drawing current. Take the
+   StartTime), at the speed asked for, drawing current. Take the
    motor's simulator task out of nautilus.yaml once a real drive is wired. *)
 
 FUNCTION_BLOCK MotorSim

@@ -385,7 +385,7 @@ func TestEquipmentValveTravelTime(t *testing.T) {
 	}
 	stuck("9s", "true")
 	manifest := readProjectFile(t, dir, "nautilus.yaml")
-	slow := strings.Replace(manifest, "type: Valve }", "type: Valve, init: { TravelSec: 90 } }", 1)
+	slow := strings.Replace(manifest, "type: Valve }", "type: Valve, init: { TravelTime: T#90s } }", 1)
 	if slow == manifest {
 		t.Fatalf("no valve tag to set\n%s", manifest)
 	}
@@ -393,7 +393,7 @@ func TestEquipmentValveTravelTime(t *testing.T) {
 	stuck("89s", "true")
 
 	// the bench simulator keeps up with a fast valve
-	fast := strings.Replace(manifest, "type: Valve }", "type: Valve, init: { TravelSec: 1 } }", 1)
+	fast := strings.Replace(manifest, "type: Valve }", "type: Valve, init: { TravelTime: T#1s } }", 1)
 	writeProjectFile(t, dir, "nautilus.yaml", fast)
 	writeProjectFile(t, dir, "travel_test.yaml", `tests:
   - name: a fast valve on the bench
@@ -444,7 +444,7 @@ func TestEquipmentAddMotor(t *testing.T) {
 	stuck("4s")
 	manifest := readProjectFile(t, dir, "nautilus.yaml")
 	setStart := func(sec string) {
-		s := strings.Replace(manifest, "type: Motor }", "type: Motor, init: { StartSec: "+sec+" } }", 1)
+		s := strings.Replace(manifest, "type: Motor }", "type: Motor, init: { StartTime: T#"+sec+"s } }", 1)
 		if s == manifest {
 			t.Fatalf("no motor tag to set\n%s", manifest)
 		}
