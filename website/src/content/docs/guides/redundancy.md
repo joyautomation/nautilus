@@ -633,7 +633,8 @@ mid way through an upgrade; or its layout matches and its source does
 not, as after changing only a program's body on one controller: that
 standby acknowledges nothing, so `PEER_READY()` is FALSE and a
 switchover is refused until both run the same program. An online edit
-the stream carries is no difference), `too-big`, `refused` (an image failed its term check, or
+the stream carries is no difference while it keeps the layout and the
+standby has a retain file), `too-big`, `refused` (an image failed its term check, or
 the retain file already stands after the leader's images), `not-persisted`
 (the retain file cannot be written: a full or read-only disk) or `off`,
 with the newest image's place (term, seq), its age on the standby's

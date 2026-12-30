@@ -917,7 +917,7 @@ func (s *pairStream) take(img *runtime.Image, now time.Time, intervalMs int64, n
 	case len(s.layoutDiffers) > 0:
 		s.state, s.detail = "layout-differs", "this build runs another program for these tasks: a takeover would be cold for them"
 	case len(rep.SourceDiffers) > 0:
-		s.state, s.detail = "layout-differs", fmt.Sprintf("this build runs another source for tasks %v: a takeover would be cold", rep.SourceDiffers)
+		s.state, s.detail = "layout-differs", fmt.Sprintf("this controller runs another source for tasks %v than the leader (another program deployed, or an online edit still running here, which a restart drops): a takeover would be cold", rep.SourceDiffers)
 	case rep.TagsDiffer:
 		s.state, s.detail = "layout-differs", "the leader carries another set of tags (another manifest, other tag types, or a block a global instance holds laid out differently): a takeover would be cold"
 	case rep.TagsMissing:

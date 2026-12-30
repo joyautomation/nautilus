@@ -4,8 +4,6 @@ package runtime
 
 import (
 	"encoding/json"
-
-	"github.com/joyautomation/nautilus/retain"
 )
 
 // sourceDiffers names the tasks that a takeover on img would find running
@@ -20,7 +18,12 @@ func (r *Runtime) sourceDiffers(progs []namedProgram, img *Image) map[string]boo
 		ran[t.Task] = t.Source
 	}
 	var out map[string]bool
-	var lead retain.State
+	// Only the two fields that decide: the section is decoded on every
+	// image for as long as an edit is live.
+	var lead struct {
+		Programs     map[string]string `json:"programs"`
+		ProgramBases map[string]string `json:"programBases"`
+	}
 	read := false
 	for _, np := range progs {
 		src, ok := ran[np.name]
@@ -32,7 +35,7 @@ func (r *Runtime) sourceDiffers(progs []namedProgram, img *Image) map[string]boo
 		if !read && r.retainStore != nil && img.Retain != nil {
 			read = true
 			if err := json.Unmarshal(img.Retain, &lead); err != nil {
-				lead = retain.State{}
+				lead.Programs = nil
 			}
 		}
 		build := np.prog.BootHash()

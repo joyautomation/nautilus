@@ -321,6 +321,41 @@ func TestShadowSaysTheSourceDiffers(t *testing.T) {
 	if rep.InSync() || !reflect.DeepEqual(rep.SourceDiffers, []string{MainTaskName}) || len(rep.LayoutDiffers) != 0 || len(rep.Applied) != 2 {
 		t.Fatalf("report %+v", rep)
 	}
+
+	// The leader's online edit, carried by the image, is a difference all
+	// the same to a standby that would not load it: one on another boot
+	// source (a deploy wins over the edit), and one with no retain store.
+	if _, err := lead.prog.SwapWarm(replaceFirst(t, imgMain, "i := i + 1;", "i := i + 2;")); err != nil {
+		t.Fatal(err)
+	}
+	edited := takeOne(t, lead, clk)
+	edited.Term = 1
+	ret, err := lead.ImageRetain(edited)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited.Retain = ret
+	for name, c := range map[string]struct {
+		src     string
+		store   bool
+		differs bool
+	}{
+		"loads the edit": {imgMain, true, false},
+		"another build":  {body, true, true},
+		"no store":       {imgMain, false, true},
+	} {
+		stby := newImgRuntime(t, clk, c.src)
+		if !c.store {
+			stby.retainStore = nil
+		}
+		rep, err := stby.NewShadow().Apply(edited)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := len(rep.SourceDiffers) != 0; got != c.differs {
+			t.Errorf("%s: report %+v, want differs %v", name, rep, c.differs)
+		}
+	}
 }
 
 // A standby whose program has another layout (an edit not here yet, another
