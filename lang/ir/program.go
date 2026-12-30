@@ -40,10 +40,28 @@ type VarSlot struct {
 // costs no allocation per scan.
 func (s VarSlot) resetInto(dst *Value) {
 	if s.Init.Kind != TypeVoid {
-		*dst = CloneValue(s.Init)
+		resetValue(dst, s.Init)
 		return
 	}
 	resetZero(dst, s.Type)
+}
+
+// resetValue writes a copy of init into *dst, reusing dst's array and
+// struct storage when it already has init's shape.
+func resetValue(dst *Value, init Value) {
+	switch {
+	case init.Kind == TypeArray && dst.Kind == TypeArray && len(dst.Arr) == len(init.Arr):
+		for i := range init.Arr {
+			resetValue(&dst.Arr[i], init.Arr[i])
+		}
+	case init.Kind == TypeStruct && dst.Kind == TypeStruct && len(dst.Fld) == len(init.Fld):
+		for i := range init.Fld {
+			resetValue(&dst.Fld[i], init.Fld[i])
+		}
+		dst.Struct = init.Struct
+	default:
+		*dst = CloneValue(init)
+	}
 }
 
 // resetZero writes Zero(t) into *dst, reusing dst's array and struct

@@ -666,14 +666,6 @@ claims:
     tests:
       - go ./cmd/naut TestCheckRejects/STRING[80]
 
-  - id: ST-056
-    claim: >-
-      Aggregate initializers (:= [1, 2, 3]) in a declaration are a parse
-      error.
-    source: "#not-supported"
-    tests:
-      - go ./cmd/naut TestCheckRejects/array initializer
-
   - id: ST-057
     claim: >-
       SCL's # local prefix is rejected with a message saying to drop the #.
@@ -681,3 +673,45 @@ claims:
     tests:
       - go ./lang/st TestHashPrefixRejectedEverywhere
       - go ./lang/conformance TestHashPrefixDiagnosed
+
+  - id: ST-060
+    claim: >-
+      A declaration's `[...]` list sets an array's elements in order, and the elements it does not reach start at the element type's default.
+    source: "#declarations"
+    tests:
+      - go ./lang/st TestArrayInitialValues
+
+  - id: ST-061
+    claim: >-
+      `n(v)` in an array list repeats a value n times and `n(a, b)` a group.
+    source: "#declarations"
+    tests:
+      - go ./lang/st TestArrayInitialValues
+
+  - id: ST-062
+    claim: >-
+      An array of arrays or of several dimensions takes nested lists or one flat list in row order.
+    source: "#declarations"
+    tests:
+      - go ./lang/st TestArrayInitialValues
+
+  - id: ST-063
+    claim: >-
+      An array of structures takes member lists, and a member a list does not name keeps its declared value.
+    source: "#declarations"
+    tests:
+      - go ./lang/st TestArrayInitialValues
+
+  - id: ST-064
+    claim: >-
+      An array list holds in a FUNCTION: its frame starts there on every call.
+    source: "#declarations"
+    tests:
+      - go ./lang/st TestArrayInitialValueInAFunction
+
+  - id: ST-065
+    claim: >-
+      More values than the array holds, a repeat count that is not a number of 1 or more, and a list on an array of function block instances are errors.
+    source: "#declarations"
+    tests:
+      - go ./lang/st TestArrayInitialValueRefused

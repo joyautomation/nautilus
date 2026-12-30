@@ -864,6 +864,9 @@ func constValue(lib *library, e st.Expression) (string, string) {
 	return constValueOf(lib, e, "")
 }
 
+// arrayInitGap names a declaration's `[...]` value in a refusal.
+const arrayInitGap = "an array initializer in a declaration"
+
 // constValueOf is constValue for a declared type: a REAL or LREAL start
 // value 15 digits cannot reproduce for that type is refused (#1429: TIA
 // keeps 15 significant digits of a literal; a start value is one).
@@ -882,6 +885,8 @@ func constValueOf(lib *library, e st.Expression, typ string) (string, string) {
 		}
 	}
 	switch e.(type) {
+	case *st.ArrayInit:
+		return "", gapMessage(gapOther, arrayInitGap, "")
 	case *st.NumberLit, *st.BoolLit, *st.StringLit, *st.TimeLit, *st.TypedLit:
 	default:
 		return "", gapMessage(gapOther, "an initial value written as an expression", "a start value is one literal in SCL")
