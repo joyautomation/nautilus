@@ -48,10 +48,12 @@ func runDevicesAdd(args []string, w io.Writer) int {
 	if len(pos) == 2 {
 		dir = pos[1]
 	}
+	follow := agentsFollow(dir)
 	if err := addProfile(dir, id, *from, w); err != nil {
 		fmt.Fprintln(os.Stderr, "naut devices add:", err)
 		return 1
 	}
+	follow(w)
 	return 0
 }
 

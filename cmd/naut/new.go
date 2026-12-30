@@ -36,7 +36,8 @@ var templateNames = []string{tmplMinimal, tmplDemo, tmplSDK, tmplSDKDemo}
 // scaffold is the answer set the prompts (or flags) fill in; every template
 // renders against it.
 type scaffold struct {
-	Name     string // directory + program name, kebab-ish
+	Name     string // project + program name, kebab-ish: the last element of Dir
+	Dir      string // where the project is written; empty means ./Name
 	Module   string // Go module path
 	Program  string // PROGRAM identifier derived from Name (PascalCase)
 	Language string // program language: st, fbd, ld, or sfc
@@ -78,6 +79,15 @@ func (s scaffold) Blank() bool { return s.Template == tmplMinimal || s.Template 
 // minimal and sdk; the worked examples are fixed compositions (the demo is
 // the multi-language tour, and the SDK demo's plant program is ST).
 func (s *scaffold) settle() {
+	// The command line takes a path (naut new sites/plant): the project is
+	// written there and named by its last element.
+	if s.Dir == "" {
+		s.Dir = s.Name
+	}
+	if s.Dir != "" {
+		s.Dir = filepath.Clean(s.Dir)
+		s.Name = filepath.Base(s.Dir)
+	}
 	switch s.Template {
 	case tmplDemo:
 		s.Language = "fbd" // control is FBD; sim is ST, interlocks are LD
@@ -226,7 +236,7 @@ func created(sc scaffold) int {
 
   open the folder in VS Code with the "nautilus IEC 61131-3" extension for
   diagnostics, the graphical editors, and live values in program.%s.
-`, sc.Name, what, sc.Name, sc.Name, sc.Language)
+`, sc.Dir, what, sc.Dir, sc.Name, sc.Language)
 		return 0
 	}
 	dep := "pulls github.com/joyautomation/nautilus"
@@ -244,7 +254,7 @@ func created(sc scaffold) int {
 
   open the folder in VS Code with the "nautilus IEC 61131-3" extension for
   compile diagnostics and live tag values in program.%s while it runs.
-`, sc.Name, sc.Name, dep, sc.Language)
+`, sc.Dir, sc.Dir, dep, sc.Language)
 	return 0
 }
 
@@ -364,11 +374,11 @@ func prompt(sc *scaffold) error {
 	return nil
 }
 
-// write renders the template tree into ./<name>.
+// write renders the template tree into the scaffold's Dir.
 func write(sc *scaffold) error {
 	sc.settle() // zero-value scaffolds (tests) get the defaults
-	if _, err := os.Stat(sc.Name); err == nil {
-		return fmt.Errorf("%s already exists", sc.Name)
+	if _, err := os.Stat(sc.Dir); err == nil {
+		return fmt.Errorf("%s already exists", sc.Dir)
 	}
 
 	// Template file → destination. Empty destination = skip unless the
@@ -440,7 +450,7 @@ func write(sc *scaffold) error {
 		if err != nil {
 			return err
 		}
-		dst := filepath.Join(sc.Name, f.dst)
+		dst := filepath.Join(sc.Dir, f.dst)
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return err
 		}
@@ -458,14 +468,14 @@ func write(sc *scaffold) error {
 	}
 
 	if sc.NoGo() {
-		if _, err := agentsWrite(sc.Name, agentsRefuse); err != nil {
+		if _, err := agentsWrite(sc.Dir, agentsRefuse); err != nil {
 			return err
 		}
 	}
 
 	if sc.Git {
 		// Best-effort: a missing git binary shouldn't fail the scaffold.
-		if err := vcs.Init(sc.Name); err != nil {
+		if err := vcs.Init(sc.Dir); err != nil {
 			fmt.Fprintln(os.Stderr, "naut new: git init skipped:", err)
 		}
 	}

@@ -56,7 +56,7 @@ export function agentsOffer(c: AgentsCheck, name: string): AgentsOffer | undefin
       };
     case "stale":
       return {
-        message: `nautilus: ${name}'s AGENTS.md is older than your naut's guidance. Update it? Notes outside the nautilus block are kept.`,
+        message: `nautilus: ${name}'s AGENTS.md does not match your naut's guidance for this project. Update it? Notes outside the nautilus block are kept.`,
         action: "Update AGENTS.md",
         args: ["agents"],
       };

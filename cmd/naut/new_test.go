@@ -428,3 +428,62 @@ func TestScaffoldCIPinsToolchainAndNaut(t *testing.T) {
 		}
 	}
 }
+
+// naut new takes a path: the project is written there and named by its last
+// element, not by the whole path.
+func TestNewNestedPathNamesTheLastElement(t *testing.T) {
+	for _, arg := range []string{"a/b/plant", "a/b/plant/", "a/b/plant/."} {
+		t.Run(arg, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			var code int
+			out := captureStdout(t, func() int { code = runNew([]string{arg, "--no-input", "--deploy"}); return code })
+			if code != 0 {
+				t.Fatalf("naut new %s: exit %d", arg, code)
+			}
+			for _, want := range []string{"created a/b/plant/ ", "cd a/b/plant\n", "emit ./plant "} {
+				if !strings.Contains(out, want) {
+					t.Errorf("next steps lack %q:\n%s", want, out)
+				}
+			}
+			for _, f := range []string{"plant_test.yaml", "AGENTS.md", ".git"} {
+				if _, err := os.Stat(filepath.Join("a", "b", "plant", f)); err != nil {
+					t.Error(err)
+				}
+			}
+			for _, f := range []string{filepath.Join("a", "b", "plant", "a"), "plant"} {
+				if _, err := os.Stat(f); err == nil {
+					t.Errorf("%s was written", f)
+				}
+			}
+			for f, want := range map[string]string{
+				"nautilus.yaml":   "\nname: plant\n",
+				"program.fbd":     "PROGRAM Plant\n",
+				"deploy/k8s.yaml": "\n  name: plant\n",
+				".gitignore":      "\n/plant\n",
+			} {
+				raw, err := os.ReadFile(filepath.Join("a", "b", "plant", f))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(string(raw), want) {
+					t.Errorf("%s lacks %q", f, want)
+				}
+			}
+		})
+	}
+}
+
+// The SDK templates' default Go module is the project's name too.
+func TestNewNestedPathNamesTheGoModule(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if code := quietly(func() int { return runNew([]string{"a/plant", "--template", "sdk", "--no-input"}) }); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	raw, err := os.ReadFile(filepath.Join("a", "plant", "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(raw), "module plant\n") {
+		t.Errorf("go.mod: %s", raw)
+	}
+}
