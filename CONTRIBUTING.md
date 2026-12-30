@@ -59,6 +59,11 @@ the test claims to cover, and watch the test go red, then put it back.
 Say in the PR what you broke and which test caught it. A pure refactor
 adds no test, but every existing test must pass unchanged.
 
+**A user-visible change to the extension or the HMI kit adds a changelog
+fragment,** `tools/vscode-iec/changes/<slug>.md` or `hmi/changes/<slug>.md`,
+not a line in their `CHANGELOG.md` ([RELEASING.md](RELEASING.md), "Changelog
+fragments").
+
 **Respect the context map.** [`docs/design/context-map.md`](docs/design/context-map.md)
 says which package may import which, and `internal/contextmap` enforces
 it. If a change needs a new edge, change the map first, then the rule,
