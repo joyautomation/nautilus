@@ -119,6 +119,9 @@
 		     owns field I/O); additional tasks compute at their own rates. -->
 		<div class="tasks">
 			<span class="label">tasks</span>
+			<!-- the table is wider than a phone: it scrolls here, by keyboard too -->
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div class="scroll" role="region" aria-label="tasks" tabindex="0">
 			<table>
 				<thead>
 					<tr><th>task</th><th class="num">target</th><th class="num">last</th><th class="num">scans</th><th class="num">late</th><th class="num">p99 late</th><th class="num">max late</th><th class="num">faults</th><th>last error</th></tr>
@@ -160,6 +163,7 @@
 					{/each}
 				</tbody>
 			</table>
+			</div>
 		</div>
 	{/if}
 
@@ -189,6 +193,7 @@
 <style>
 	.diag {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 14px;
 	}
 	.label {
@@ -282,6 +287,9 @@
 		border-radius: var(--radius, 8px);
 		padding: 10px 12px;
 	}
+	.scroll {
+		overflow-x: auto;
+	}
 	.tasks table {
 		width: 100%;
 		border-collapse: collapse;
@@ -306,6 +314,9 @@
 	.tasks th.num,
 	.tasks td.num {
 		text-align: right;
+	}
+	.tasks td.num {
+		white-space: nowrap;
 	}
 	.tasks td.bad {
 		color: var(--crit, #e5484d);
