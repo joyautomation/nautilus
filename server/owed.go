@@ -18,9 +18,15 @@ import (
 	"github.com/joyautomation/nautilus/audit"
 )
 
-// owedFlushWait bounds how long FlushAudit and FlushLiveGrants each wait
-// for what is still being written: a stop never hangs on it.
-const owedFlushWait = time.Second
+// owedFlushWait bounds how long FlushAudit waits for entries still on their
+// way to the audit seam, and liveSaveWait how long FlushLiveGrants waits for
+// the live grants file: a stop never hangs on either. The file's is longer:
+// it is synced to disk, which takes over a second on a loaded one, and
+// losing it can lose a revoke.
+const (
+	owedFlushWait = time.Second
+	liveSaveWait  = 5 * time.Second
+)
 
 // owedEntries is what is still being written apart from the caller. Not a
 // WaitGroup: more can come while a stop waits. Its lock is a leaf: nothing
@@ -130,17 +136,19 @@ func (s *Server) waitOwedJournal() {
 	}
 }
 
-// FlushLiveGrants waits, for up to a second, for the live grants file to
+// FlushLiveGrants waits, for up to five seconds, for the live grants file to
 // hold the role changes, and the log history they belong to, that a pair's
 // operator log applied: they are written apart from the apply. Call it on
 // shutdown, once the log applies nothing more. What is not written in time
 // is named in the log.
-func (s *Server) FlushLiveGrants() {
+func (s *Server) FlushLiveGrants() { s.flushLiveGrants(liveSaveWait) }
+
+func (s *Server) flushLiveGrants(d time.Duration) {
 	if s.live == nil || mutServer("grants_save_unwaited") {
 		return
 	}
-	if left := s.live.owed.wait(owedFlushWait); len(left) > 0 {
+	if left := s.live.owed.wait(d); len(left) > 0 {
 		slog.Error("live grants: stopping before the live grants file was written; the next start takes the changes from the operator log, but may hold a name's grants as this controller's alone, or miss a change of a replaced log: check naut auth status then",
-			"waited", owedFlushWait, "file", s.live.path, "owed", left)
+			"waited", d, "file", s.live.path, "owed", left)
 	}
 }

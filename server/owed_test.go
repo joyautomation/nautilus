@@ -148,7 +148,7 @@ func (b *savedBox) stopAndStart(lock interface {
 	released := make(chan struct{})
 	time.AfterFunc(150*time.Millisecond, func() { lock.Unlock(); close(released) })
 	change()
-	b.srv.FlushLiveGrants()
+	b.srv.flushLiveGrants(30 * time.Second) // however slow the disk
 	path := b.srv.live.path
 	left, err := os.ReadFile(path)
 	if err != nil {
@@ -219,10 +219,10 @@ func TestAStopDoesNotHangOnTheLiveGrantsFile(t *testing.T) {
 	b.srv.live.saveMu.Lock()
 	b.apply(grantsEntry(t, 1, "http://other", jsmithRevoke(0)))
 	flushed := make(chan struct{})
-	go func() { b.srv.FlushLiveGrants(); close(flushed) }()
+	go func() { b.srv.flushLiveGrants(100 * time.Millisecond); close(flushed) }()
 	select {
 	case <-flushed:
-	case <-time.After(10 * owedFlushWait):
+	case <-time.After(10 * time.Second):
 		t.Error("the stop hangs on a file that is never written")
 	}
 	b.srv.live.saveMu.Unlock()
