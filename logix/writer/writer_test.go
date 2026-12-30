@@ -663,7 +663,6 @@ func TestUserDefinedTypeRejections(t *testing.T) {
 	cases := []struct{ name, types, ladder, rule, mention string }{
 		{"bad member path", udtTypes, strings.Replace(udtLadder, "P101.Status.Alarm", "P101.Status.Alarmed", 1), ruleMember, "no member Alarmed"},
 		{"index into a scalar", udtTypes, strings.Replace(udtLadder, "P101.Hist[2]", "P101.Speed[2]", 1), ruleMember, "not an array"},
-		{"TIME member", "TYPE\n  T : STRUCT\n    D : TIME;\n  END_STRUCT;\nEND_TYPE\n", "PROGRAM P\nVAR_EXTERNAL\n  X : T;\n  Y : BOOL;\nEND_VAR\nLD\n  RUNG r Y ( Y )\nEND_LD\nEND_PROGRAM\n", ruleType, "TIME"},
 		{"undeclared type", "", "PROGRAM P\nVAR_EXTERNAL\n  X : Mystery;\n  Y : BOOL;\nEND_VAR\nLD\n  RUNG r Y ( Y )\nEND_LD\nEND_PROGRAM\n", ruleType, "Mystery"},
 		{"block inside a type", "TYPE\n  T : STRUCT\n    Tmr : TON;\n  END_STRUCT;\nEND_TYPE\n", "PROGRAM P\nVAR_EXTERNAL\n  X : T;\n  Y : BOOL;\nEND_VAR\nLD\n  RUNG r Y ( Y )\nEND_LD\nEND_PROGRAM\n", ruleType, "TON"},
 	}

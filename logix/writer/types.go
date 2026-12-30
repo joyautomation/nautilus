@@ -2,6 +2,7 @@ package writer
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,8 +24,11 @@ import (
 //
 // v1 UDT members: BOOL, SINT, INT, DINT, REAL, LREAL, another UDT, and
 // one-dimensional arrays of those starting at 0 (BOOL arrays a multiple
-// of 32, as everywhere in Logix), and strings (strings.go). TIME and block
-// instances inside a type are refused, with the type and member named.
+// of 32, as everywhere in Logix), strings (strings.go), and TIME, which has
+// no Logix type and is carried as a DINT of milliseconds (udtMember.Time):
+// its declared start value and init: become milliseconds, and the writer
+// types a read of it as TIME. Block instances inside a type are refused,
+// with the type and member named.
 
 //
 // A type's or member's description is its declaration's trailing comment,
@@ -58,6 +62,7 @@ type udtMember struct {
 	Dim      int
 	Struct   *udt // set for a UDT member
 	Str      bool // a string member (strings.go)
+	Time     bool // a TIME member: a DINT of milliseconds on Logix
 	Desc     string
 	Line     int
 	// ext, radixOv and hidden are the member's @logix pragma ("" and false
@@ -152,6 +157,10 @@ func (lw *lowered) resolveType(name string, line int, use string) (*udt, bool) {
 		if s, isLit := f.Initial.(*st.StringLit); m.Str && f.Initial != nil && (!isLit || s.Value != "") {
 			lw.top().strInits++
 			lw.diag(ruleInit, f.Pos.Line, "", "type %s member %s: a string starts empty on this target (#1842); an initial value is not written", td.Name, f.Name)
+			good = false
+			continue
+		}
+		if m.Time && !lw.checkTimeStart(td.Name, f, m, fieldStart(u.Start, m.Key)) {
 			good = false
 			continue
 		}
@@ -257,8 +266,12 @@ func (lw *lowered) udtMember(typeName string, f st.VarDecl) (udtMember, bool) {
 	switch t := te.(type) {
 	case *st.ScalarType:
 		u := strings.ToUpper(t.Name)
+		if u == "TIME" {
+			m.DataType, m.Time = "DINT", true
+			break
+		}
 		if scalarTypes[u] == "" {
-			lw.diag(ruleType, f.Pos.Line, "", "type %s member %s: %s is not a Logix UDT member type in v1 (BOOL, SINT, INT, DINT, REAL, LREAL or another type)", typeName, f.Name, t.Name)
+			lw.diag(ruleType, f.Pos.Line, "", "type %s member %s: %s is not a Logix UDT member type in v1 (BOOL, SINT, INT, DINT, REAL, LREAL, TIME or another type)", typeName, f.Name, t.Name)
 			return m, false
 		}
 		if u == "BOOL" && m.Dim > 0 && m.Dim%32 != 0 {
@@ -284,6 +297,18 @@ func (lw *lowered) udtMember(typeName string, f st.VarDecl) (udtMember, bool) {
 		return m, false
 	}
 	return m, true
+}
+
+// checkTimeStart refuses a TIME member whose declared start value a DINT of
+// milliseconds does not hold, as a TIME variable's is refused (declInit).
+// An array member declares none: the language has no array initializer in a
+// STRUCT.
+func (lw *lowered) checkTimeStart(typeName string, f st.VarDecl, m udtMember, start ir.Value) bool {
+	if m.Dim == 0 && start.Kind == ir.TypeTime && (start.I < 0 || start.I > math.MaxInt32) {
+		lw.diag(ruleInit, f.Pos.Line, "", "type %s member %s: initial value folds to %d ms; Logix keeps a TIME in a DINT of milliseconds, 0 to about 24.8 days", typeName, f.Name, start.I)
+		return false
+	}
+	return true
 }
 
 func literalBounds(d st.ArrayDim) (lo, hi int, ok bool) {
@@ -428,7 +453,7 @@ func structValue(u *udt, init any, start ir.Value, w func(string, ...any)) {
 			rx := m.radix()
 			w(`<ArrayMember Name="%s" DataType="%s" Dimensions="%d" Radix="%s">`, attr(m.Name), m.DataType, m.Dim, attr(rx))
 			for i := 0; i < m.Dim; i++ {
-				w(`<Element Index="[%d]" Value="%s"/>`, i, spellInRadix(m.DataType, rx, memberValue(m.DataType, listAt(list, i), elemStart(sv, i))))
+				w(`<Element Index="[%d]" Value="%s"/>`, i, spellInRadix(m.DataType, rx, memberValue(m, listAt(list, i), elemStart(sv, i))))
 			}
 			w(`</ArrayMember>`)
 		case m.Dim > 0:
@@ -448,10 +473,10 @@ func structValue(u *udt, init any, start ir.Value, w func(string, ...any)) {
 			structValue(m.Struct, v, sv, w)
 			w(`</StructureMember>`)
 		case m.DataType == "BOOL":
-			w(`<DataValueMember Name="%s" DataType="BOOL" Value="%s"/>`, attr(m.Name), memberValue(m.DataType, v, sv))
+			w(`<DataValueMember Name="%s" DataType="BOOL" Value="%s"/>`, attr(m.Name), memberValue(m, v, sv))
 		default:
 			rx := m.radix()
-			w(`<DataValueMember Name="%s" DataType="%s" Radix="%s" Value="%s"/>`, attr(m.Name), m.DataType, attr(rx), spellInRadix(m.DataType, rx, memberValue(m.DataType, v, sv)))
+			w(`<DataValueMember Name="%s" DataType="%s" Radix="%s" Value="%s"/>`, attr(m.Name), m.DataType, attr(rx), spellInRadix(m.DataType, rx, memberValue(m, v, sv)))
 		}
 	}
 }
@@ -508,9 +533,10 @@ func elemStart(v ir.Value, i int) ir.Value {
 
 // memberValue spells a scalar member's value: the manifest's when given
 // (checkStructInit proved it spells), else its start value, else zero.
-func memberValue(dt string, v any, start ir.Value) string {
+func memberValue(m udtMember, v any, start ir.Value) string {
+	dt := m.DataType
 	if v != nil {
-		if s, ok := literal(dt, fmt.Sprint(v)); ok && s != "" {
+		if s, ok := m.literal(v); ok && s != "" {
 			return s
 		}
 	}
@@ -520,12 +546,53 @@ func memberValue(dt string, v any, start ir.Value) string {
 			return "1"
 		}
 		return "0"
-	case ir.TypeInt:
+	case ir.TypeInt, ir.TypeTime:
 		return strconv.FormatInt(start.I, 10)
 	case ir.TypeReal:
 		return formatReal(start.F)
 	}
 	return zeroOf(dt)
+}
+
+// literal spells an init: value of the member as its Logix value. A TIME
+// member takes what the runtime seeds it from (ir/seed.go): a duration
+// ("T#3s", "3s") or a whole number of milliseconds, 0 to the DINT's limit.
+func (m udtMember) literal(v any) (string, bool) {
+	if !m.Time {
+		return literal(m.DataType, fmt.Sprint(v))
+	}
+	var ms int64
+	switch x := v.(type) {
+	case string:
+		n, err := ir.ParseDurationWhole(x)
+		if err != nil {
+			return "", false
+		}
+		ms = n
+	case float64: // a manifest number may arrive as one (1e+06)
+		if x != math.Trunc(x) || x < 0 || x > math.MaxInt32 {
+			return "", false
+		}
+		ms = int64(x)
+	default:
+		n, ok := parseInt(fmt.Sprint(x))
+		if !ok {
+			return "", false
+		}
+		ms = n
+	}
+	if ms < 0 || ms > math.MaxInt32 {
+		return "", false
+	}
+	return strconv.FormatInt(ms, 10), true
+}
+
+// typeName is the member's type as nautilus declares it, for a diagnostic.
+func (m udtMember) typeName() string {
+	if m.Time {
+		return "TIME member"
+	}
+	return "Logix " + m.DataType
 }
 
 // checkStructInit refuses a manifest init: for a structure tag (dim > 0:
@@ -579,8 +646,8 @@ func (lw *lowered) checkStructInit(name string, u *udt, dim int, init any, line 
 					ep := fmt.Sprintf("%s[%d]", p, i)
 					if m.Struct != nil {
 						good = walk(ep, m.Struct, e) && good
-					} else if s, ok := literal(m.DataType, fmt.Sprint(e)); !ok || s == "" || isComposite(e) {
-						good = bad(ep, fmt.Sprintf("is %v, not a literal a Logix %s carries", e, m.DataType)) && good
+					} else if s, ok := m.literal(e); !ok || s == "" || isComposite(e) {
+						good = bad(ep, fmt.Sprintf("is %v, not a literal a %s carries", e, m.typeName())) && good
 					}
 				}
 				continue
@@ -589,8 +656,8 @@ func (lw *lowered) checkStructInit(name string, u *udt, dim int, init any, line 
 				good = walk(p, m.Struct, mv) && good
 				continue
 			}
-			if s, ok := literal(m.DataType, fmt.Sprint(mv)); !ok || s == "" || isComposite(mv) {
-				good = bad(p, fmt.Sprintf("is %v, not a literal a Logix %s carries", mv, m.DataType)) && good
+			if s, ok := m.literal(mv); !ok || s == "" || isComposite(mv) {
+				good = bad(p, fmt.Sprintf("is %v, not a literal a %s carries", mv, m.typeName())) && good
 			}
 		}
 		return good

@@ -326,7 +326,7 @@ func startOf(v ir.Value, path string, out map[string]float64) {
 		} else {
 			out[path] = 0
 		}
-	case ir.TypeInt:
+	case ir.TypeInt, ir.TypeTime: // a TIME is its milliseconds
 		out[path] = float64(v.I)
 	case ir.TypeReal:
 		out[path] = v.F
