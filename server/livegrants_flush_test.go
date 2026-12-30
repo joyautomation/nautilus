@@ -1,9 +1,7 @@
 package server
 
 import (
-	"bytes"
 	"errors"
-	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -53,7 +51,7 @@ func revokeOnStandby(t *testing.T, hook func()) (*Server, *closingJournal) {
 	t.Helper()
 	j, gl := &closingJournal{}, NewGrantsLog()
 	srv := liveServer(t, t.TempDir(), liveSettings(), map[string]string{}, Options{GrantsLog: gl, Audit: j})
-	srv.grantsJournalHook = hook
+	srv.journalLateHook = hook
 	signIn(t, srv, "jsmith")
 	if done, err := gl.Apply(grantsEntry(t, 1, "http://192.0.2.1:9400", liveChange{V: liveChangeVersion, Name: "jsmith", By: "token"})); !done || err != nil {
 		t.Fatalf("the revoke did not apply: %v, %v", done, err)
@@ -81,22 +79,19 @@ func TestAStopKeepsTheEntriesOfALiveChangeJustApplied(t *testing.T) {
 // An entry that cannot be written in time does not hold the stop: it goes
 // on, and the log names the change whose entries it left.
 func TestAStopDoesNotHangOnALiveChangesEntries(t *testing.T) {
-	var logs bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	logs := captureLog(t)
 	release := make(chan struct{})
 	srv, _ := revokeOnStandby(t, func() { <-release })
 	flushed := make(chan struct{})
 	go func() { srv.FlushAudit(); close(flushed) }()
 	select {
 	case <-flushed:
-	case <-time.After(10 * grantsFlushWait):
+	case <-time.After(10 * owedFlushWait):
 		t.Error("the stop hangs on an entry that is never written")
 	}
 	close(release)
 	<-flushed
-	if left := srv.grantsOwed.wait(10 * time.Second); len(left) != 0 {
+	if left := srv.journalOwed.wait(10 * time.Second); len(left) != 0 {
 		t.Errorf("still owed once written: %v", left)
 	}
 	if out := logs.String(); !strings.Contains(out, "seq 1 user:jsmith") || !strings.Contains(out, "level=ERROR") {
@@ -107,10 +102,7 @@ func TestAStopDoesNotHangOnALiveChangesEntries(t *testing.T) {
 // Entries that come after the journal closed are each named in the log, the
 // ones after the first too, and none is kept for a later that never comes.
 func TestEveryEntryAfterTheJournalClosedIsNamed(t *testing.T) {
-	var logs bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	logs := captureLog(t)
 	j, err := audit.OpenFile(t.TempDir(), audit.FileOptions{})
 	if err != nil {
 		t.Fatal(err)

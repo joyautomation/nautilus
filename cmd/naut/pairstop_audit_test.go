@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -185,7 +186,29 @@ audit:
 // a stop does to the pair: one that lands as it closes is still journalled,
 // through naut run's own teardown, and the stop does not hang on it.
 func TestAPairsStopJournalsAChangeAppliedAsItCloses(t *testing.T) {
+	if got := stopAPairThatApplies(t, false); !slices.Contains(got, "auth.grants-applied user:jsmith") {
+		t.Errorf("the journal holds %q, not the change applied as the pair closed", got)
+	}
+}
+
+// The same change reaches the live grants file when the journal could not
+// be opened.
+func TestAPairsStopSavesTheLiveGrantsWithoutAJournal(t *testing.T) { stopAPairThatApplies(t, true) }
+
+// stopAPairThatApplies stops a pair's controller that applies a live role
+// change as it closes, checks that the change is in the live grants file as
+// naut run returns, and returns the journal's entries.
+func stopAPairThatApplies(t *testing.T, noJournal bool) []string {
+	t.Helper()
 	r := newStopRig(t, pairGoodEnv(t), "jsmith")
+	if noJournal {
+		// a directory under a file cannot be made
+		file := filepath.Join(t.TempDir(), "file")
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r.journal = filepath.Join(file, "audit")
+	}
 	a, b, w := freeAddr(t), freeAddr(t), freeAddr(t)
 	files := pairProject(a, b, w)
 	files["nautilus.yaml"] = &fstest.MapFile{Data: append(files["nautilus.yaml"].Data,
@@ -193,6 +216,21 @@ func TestAPairsStopJournalsAChangeAppliedAsItCloses(t *testing.T) {
 	closing := 0
 	testPairClosing = func(m *pairMember) {
 		closing++
+		// The file's save waits on the users lock, as behind a naut users
+		// command: the stop waits for it.
+		held, unheld := make(chan struct{}), make(chan error, 1)
+		go func() {
+			unheld <- users.UpdatePins(users.PinsPath(filepath.Join(r.state, users.FileName)), "", func(*users.Pins) error {
+				close(held)
+				time.Sleep(time.Second)
+				return errors.New("nothing to change")
+			})
+		}()
+		select {
+		case <-held:
+		case err := <-unheld:
+			t.Errorf("the users lock was not taken: %v", err)
+		}
 		done, err := m.grants.Apply(oplog.Entry{Seq: 1, Term: 1, Kind: oplog.KindGrants, By: "token",
 			Origin: "http://" + b, Value: []byte(`{"v":1,"name":"jsmith","by":"token"}`)})
 		if !done || err != nil {
@@ -201,16 +239,18 @@ func TestAPairsStopJournalsAChangeAppliedAsItCloses(t *testing.T) {
 	}
 	t.Cleanup(func() { testPairClosing = nil })
 	r.start(files)
+	if noJournal {
+		r.journal = t.TempDir() // none to read
+	}
 	got := r.stop()
 	if closing != 1 {
 		t.Fatalf("the pair closed %d times", closing)
 	}
-	// its file is written apart from the apply: before the directory goes
-	pairWait(t, "the live grants file", 5*time.Second, func() bool {
-		_, err := os.Stat(users.LiveGrantsPath(filepath.Join(r.state, users.FileName)))
-		return err == nil
-	})
-	if !slices.Contains(got, "auth.grants-applied user:jsmith") {
-		t.Errorf("the journal holds %q, not the change applied as the pair closed", got)
+	// its file, written apart from the apply, is there as naut run returns
+	if f, err := users.LoadLiveGrants(users.LiveGrantsPath(filepath.Join(r.state, users.FileName))); err != nil {
+		t.Error(err)
+	} else if _, ok := f.Users["jsmith"]; !ok {
+		t.Error("the stop left the live grants file without the change")
 	}
+	return got
 }

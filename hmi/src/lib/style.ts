@@ -5,7 +5,9 @@
 // A screen naut builds calls setStyle() once, before it mounts, with the
 // file as JSON and what it needs to read it (StyleData).
 
+import motorFile from './components/Motor.component.json';
 import pumpFile from './components/Pump.component.json';
+import valveFile from './components/Valve.component.json';
 import projectFile from './project.options.json';
 import roleFile from './roles.json';
 
@@ -51,7 +53,9 @@ export const STYLE_ROLES = Object.keys(ROLE_HEX.dark);
 export const STATE_ROLES = ['good', 'warn', 'serious', 'crit'];
 
 export const KIT_OPTIONS: Record<string, StyleOption[]> = {
-	Pump: pumpFile.options as StyleOption[]
+	Motor: motorFile.options as StyleOption[],
+	Pump: pumpFile.options as StyleOption[],
+	Valve: valveFile.options as StyleOption[]
 };
 
 export const PROJECT_OPTIONS = projectFile.options as StyleOption[];

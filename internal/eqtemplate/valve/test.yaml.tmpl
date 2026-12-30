@@ -1,0 +1,43 @@
+# [[.ID]] on the bench simulator: naut test. Each test gives the travel time it
+# relies on, so a valve with its own TravelSec still passes.
+tests:
+  - name: [[.ID]] opens and closes
+    steps:
+      - given: { [[.ID]].TravelSec: 10, [[.ID]].Open: true }
+        advance: 3s
+        expect: { [[.ID]].OpenCmd: true, [[.ID]].PositionPct: 100.0, [[.ID]].Fault: false }
+      - given: { [[.ID]].Open: false, [[.ID]].Close: true }
+        advance: 3s
+        expect: { [[.ID]].OpenCmd: false, [[.ID]].PositionPct: 0.0, [[.ID]].Fault: false }
+
+  - name: [[.ID]] fails to open, closes and alarms
+    suspend: [ [[.ID]]_sim ]
+    steps:
+      - given: { [[.ID]].TravelSec: 10, [[.ID]].ClosedFb: true, [[.ID]].Auto: true, [[.ID]].AutoOpen: true }
+        advance: 12s
+        expect: { [[.ID]].FailToOpen: true, [[.ID]].OpenCmd: false }
+        alarms: { active: ["[[.ID]].Fault"] }
+      - given: { [[.ID]].AutoOpen: false, [[.ID]].Reset: true }
+        advance: 1s
+        expect: { [[.ID]].FailToOpen: false, [[.ID]].Fault: false }
+
+  - name: [[.ID]] fails to close and alarms
+    suspend: [ [[.ID]]_sim ]
+    steps:
+      - given: { [[.ID]].TravelSec: 10, [[.ID]].ClosedFb: false, [[.ID]].OpenedFb: true }
+        advance: 12s
+        expect: { [[.ID]].FailToClose: true }
+        alarms: { active: ["[[.ID]].Fault"] }
+      - given: { [[.ID]].ClosedFb: true, [[.ID]].OpenedFb: false, [[.ID]].Reset: true }
+        advance: 1s
+        expect: { [[.ID]].FailToClose: false, [[.ID]].Fault: false }
+
+  - name: [[.ID]] with a slower travel time is given that long
+    suspend: [ [[.ID]]_sim ]
+    steps:
+      - given: { [[.ID]].TravelSec: 60, [[.ID]].ClosedFb: true, [[.ID]].Auto: true, [[.ID]].AutoOpen: true }
+        advance: 30s
+        expect: { [[.ID]].OpenCmd: true, [[.ID]].Fault: false }
+      - advance: 40s
+        expect: { [[.ID]].FailToOpen: true }
+        alarms: { active: ["[[.ID]].Fault"] }

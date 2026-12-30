@@ -4,7 +4,11 @@ import shared from './style-cases.json';
 
 /** Option ids a released kit has had. Dropping one orphans values in
  *  people's style.yaml, so it needs a change here, on purpose. */
-const RELEASED: Record<string, string[]> = { Pump: ['running-as', 'body', 'outline-width', 'spin'] };
+const RELEASED: Record<string, string[]> = {
+	Pump: ['running-as', 'body', 'outline-width', 'spin'],
+	Valve: ['open-as', 'body', 'outline-width', 'show-position'],
+	Motor: ['running-as', 'body', 'outline-width', 'show-speed']
+};
 
 describe('style: precedence', () => {
 	for (const c of shared.cases) {
@@ -18,7 +22,7 @@ describe('style: precedence', () => {
 		});
 	}
 	it('a component with no list has no options', () => {
-		expect(resolveOptions(shared.data as StyleData, 'Valve', 'p101')).toBe(undefined);
+		expect(resolveOptions(shared.data as StyleData, 'Heater', 'p101')).toBe(undefined);
 	});
 	it("a project's list replaces the kit's", () => {
 		const data: StyleData = { global: { gloss: 2 }, components: { Pump: [{ id: 'gloss', ui: 'slider', min: 0, max: 1, default: 0 }] } };

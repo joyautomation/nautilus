@@ -1,0 +1,23 @@
+# naut equipment template: Valve. What its page shows, what draws it and what
+# it alarms on. {tag} is the equipment's tag.
+type: Valve
+class: OnOffValve
+component: Valve
+bind:
+  openPct: "{tag}.PositionPct"
+  fault: "{tag}.Fault"
+readings:
+  - { tag: "{tag}.OpenedFb", label: "Open limit", on: Made, off: "Not made" }
+  - { tag: "{tag}.ClosedFb", label: "Closed limit", on: Made, off: "Not made" }
+  - { tag: "{tag}.Fault", label: Fault, on: Faulted, off: Healthy, alarm: true }
+  - { tag: "{tag}.FailToOpen", label: "Fail to open", on: Failed, off: "No", alarm: true }
+  - { tag: "{tag}.FailToClose", label: "Fail to close", on: Failed, off: "No", alarm: true }
+commands:
+  - { tag: "{tag}.Open", label: Open, kind: start }
+  - { tag: "{tag}.Close", label: Close, kind: stop }
+  - { tag: "{tag}.Reset", label: Reset, kind: neutral }
+toggles:
+  - { tag: "{tag}.Auto", label: Auto }
+trend: ["{tag}.PositionPct"]
+alarms:
+  - { member: Fault, name: "{tag} valve fault", priority: high }
