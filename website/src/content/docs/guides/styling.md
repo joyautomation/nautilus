@@ -73,12 +73,6 @@ set for the whole project only, under `global`.
 | `outline-width` | 1 to 6 |
 | `show-speed` | `true` or `false`: whether the speed is written in it |
 
-`body` and `outline-width` under `global` apply to the pump, the valve and the motor, and
-`running-as` to the pump and the motor.
-
-A component of your own lists its options in the `options` key of its
-`{Name}.component.json`, and gets them as one `options` prop.
-
 ## The Tank
 
 | Key | Values |
@@ -86,6 +80,35 @@ A component of your own lists its options in the `options` key of its
 | `body` | the colour of the shell (ISA-101 look) |
 | `outline-width` | 1 to 6 |
 | `show-scale` | `true` or `false`: whether the 0 to 100 scale is drawn beside it |
+
+`body` and `outline-width` under `global` apply to the pump, the valve, the motor and the tank,
+and `running-as` to the pump and the motor.
+
+A component of your own lists its options in the `options` key of its
+`{Name}.component.json`, and gets them as one `options` prop.
+
+## A new option
+
+To let people change something the Pump doesn't offer, copy it into the project and add the
+option there:
+
+```sh
+naut hmi copy Pump MyPump
+```
+
+Any kit symbol can be copied (`Tank`, `Valve`, `Gauge`, …), with options of its own or none.
+
+The copy has the Pump's drawing, ports, options and example states. Every asset type and drawing
+that used `Pump` now uses `MyPump`, and the values in `style.yaml` carry over. **naut no longer
+updates a copy.** It never writes over a file of yours, and lists what it rewrote.
+
+In VS Code, **Ask for another option…** in the Style section does the copy, asks what you want to
+change and opens the request in your AI chat.
+
+`naut check` draws each of your own components at both ends of each option, in each of its
+example states, and names an option that changes nothing (`style/dead-option`). It compares the
+page's markup, so a change drawn only on a `<canvas>` looks like none; list the rule under
+`check: disable:` then.
 
 ## In the mimic editor
 
@@ -118,5 +141,6 @@ the saved file.
 - `style/contrast`: a changed colour is hard to see on the backgrounds.
 - `style/look-alike`: two colours that mean different things look alike, or a
   colour that means nothing looks like one that does.
+- `style/dead-option`: an option of your own component changes nothing (needs a browser).
 
-All three can be listed under `check: disable:`.
+All four can be listed under `check: disable:`.

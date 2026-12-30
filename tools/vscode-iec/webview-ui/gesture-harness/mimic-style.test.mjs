@@ -145,3 +145,14 @@ test('an inherited colour shows in its row and seeds a custom pair', async () =>
 		assert.deepEqual(exceptions(ed), []);
 	});
 });
+
+test('Ask for another option posts the symbol, and says the kit one gets copied', async () => {
+	await withEditor(doc(), async (ed) => {
+		await send(ed, styled(''));
+		await select(ed, 'p1');
+		assert.match(await ed.b.eval(`document.querySelector('.style').textContent`), /copies Pump into your project/);
+		await click(ed, '.style button.ask');
+		assert.deepEqual(await posted(ed, 'askStyleOption'), [{ type: 'askStyleOption', component: 'Pump', kit: true }]);
+		assert.deepEqual(exceptions(ed), []);
+	});
+});

@@ -5,7 +5,7 @@
 	import { KIT_OPTIONS, optionSources, resolveOptions } from '@joyautomation/nautilus-hmi';
 	import type { MimicEquipment, StyleOption } from '@joyautomation/nautilus-hmi';
 	import StyleRow from './StyleRow.svelte';
-	import { editStyleValue, openStyleFile, openStylePage, style, valueAt } from './styleState.svelte';
+	import { askStyleOption, editStyleValue, openStyleFile, openStylePage, style, valueAt } from './styleState.svelte';
 
 	let { eq, onlink }: { eq: MimicEquipment; onlink: (plant: string | null) => void } = $props();
 
@@ -25,6 +25,8 @@
 		return s === 'type' ? `every ${type}` : s ? FROM[s] : '';
 	};
 	const off = $derived(!style.file || !at);
+	// the kit's symbol has to be copied into the project before it can change
+	const kit = $derived(Boolean(KIT_OPTIONS[eq.component]));
 
 	const set = (o: StyleOption, value: unknown) => at && editStyleValue({ ...at, id: o.id }, value);
 
@@ -83,6 +85,10 @@
 			{#each options as o (o.id)}
 				<StyleRow {o} set={raw(o)} shown={shown(o)} value={values[o.id]} from={from(o)} {off} onchange={(v) => set(o, v)} />
 			{/each}
+			<button class="nx-input ask" onclick={() => askStyleOption(eq.component, kit)}>Ask for another option…</button>
+			{#if kit}
+				<p class="note">Asking copies {eq.component} into your project: naut stops updating it.</p>
+			{/if}
 			{#if style.file}
 				<p class="note">Saved to {style.file}: undo there, or reset a row here. <button class="link" onclick={openStyleFile}>Open {style.file}</button> <button class="link" onclick={openStylePage}>Whole project…</button></p>
 			{/if}
@@ -99,5 +105,6 @@
 	.field > span { font-size: 11px; color: var(--nx-muted); }
 	.scope { display: flex; flex-wrap: wrap; gap: 4px; }
 	.scope button.active { outline: 1px solid var(--vscode-focusBorder, #007fd4); }
+	.ask { align-self: flex-start; cursor: pointer; }
 	.link { background: none; border: none; padding: 0; font-size: 11px; color: var(--vscode-textLink-foreground, #3794ff); cursor: pointer; }
 </style>

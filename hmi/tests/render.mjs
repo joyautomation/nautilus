@@ -34,6 +34,7 @@ export async function renderer(component) {
 			contents: `import { render } from 'svelte/server';
 import C from './src/lib/components/${component}.svelte';
 export default (props) => render(C, { props }).body;
+export { C as component };
 export { resolveOptions, setStyle } from './src/lib/style.ts';`,
 			resolveDir: root
 		},
@@ -46,7 +47,7 @@ export { resolveOptions, setStyle } from './src/lib/style.ts';`,
 		logLevel: 'warning'
 	});
 	const mod = await import(pathToFileURL(out).href);
-	return Object.assign(mod.default, { resolveOptions: mod.resolveOptions, setStyle: mod.setStyle });
+	return Object.assign(mod.default, { resolveOptions: mod.resolveOptions, setStyle: mod.setStyle, component: mod.component });
 }
 
 /** Markup with what differs from run to run, and a role's fallback colour,

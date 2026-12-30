@@ -61,6 +61,7 @@ export function editStyleValue(at: StyleAt, value: unknown): void {
 }
 
 export const openStyleFile = () => postToHost({ type: 'openStyle' });
+export const askStyleOption = (component: string, kit: boolean) => postToHost({ type: 'askStyleOption', component, kit });
 export const openStylePage = () => postToHost({ type: 'openStylePage' });
 
 /** The `options` prop one piece of equipment draws with. */

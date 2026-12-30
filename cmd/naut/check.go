@@ -1782,7 +1782,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		}
 	}
 	if src := hmiSource(proj); src != "" {
-		res, err := buildHMI(proj, dir)
+		res, err := buildHMIForCheck(proj, dir, renderScreens)
 		var be *hmibuild.Error
 		switch {
 		case errors.As(err, &be):
