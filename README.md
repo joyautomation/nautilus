@@ -382,7 +382,7 @@ naut test --target logix     # the same acceptance tests, on the controller
 `naut logix import --project <dir> Line.L5X` turns an existing export into
 such a project. This is a proof of concept, verified on one controller
 family at one firmware revision; see the
-[Authoring for Logix guide](website/src/content/docs/guides/logix-authoring.md)
+[Authoring for Logix guide](website/src/content/docs/guides/logix-authoring-start.md)
 and [`docs/design/logix-authoring.md`](docs/design/logix-authoring.md).
 
 ### Talking to Modbus TCP devices
