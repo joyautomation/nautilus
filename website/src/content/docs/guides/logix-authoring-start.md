@@ -157,8 +157,9 @@ first. Both settings are refused by default:
   Read the [plan](/guides/logix-authoring/#the-downloads-plan-and-confirmation)
   and [what a download does with tag values](/guides/logix-authoring/#what-a-download-does-with-tag-values)
   before you run the second one. The controller **stays in Program mode**
-  afterwards, its logic not running, unless the second command has
-  `--run-after`.
+  afterwards, its logic not running. To have a controller that was in Run
+  put back after a verified download, add `--run-after` to both commands
+  (the plan's token covers it).
 
 ## 4. Watch it, and edit from VS Code
 
