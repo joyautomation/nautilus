@@ -356,6 +356,7 @@ func TestPIDTwinEditsAreNoticed(t *testing.T) {
 		"revision":    func(a *l5x.AddOnInstruction) { a.Revision = "2.3" },
 		"a local":     func(a *l5x.AddOnInstruction) { a.LocalTags[1].Value = int64(7) },
 		"description": func(a *l5x.AddOnInstruction) { a.Description = "tuned" },
+		"a parameter's description": func(a *l5x.AddOnInstruction) { param(a, "KP").Description = "gain" },
 	} {
 		a := read()
 		edit(a)
@@ -368,6 +369,10 @@ func TestPIDTwinEditsAreNoticed(t *testing.T) {
 	param(a, "KP").Default = nil // the writer states 0.0
 	param(a, "KP").Radix, param(a, "KP").ExternalAccess = "Float", "Read Only"
 	a.Class = "" // a project with no safety controller states none
+	if a.LocalTags[0].DataType != "FBD_TIMER" {
+		t.Fatal("the first local is", a.LocalTags[0].DataType)
+	}
+	a.LocalTags[0].Value = map[string]any{"EnableIn": true, "PRE": int64(0), "EnableOut": false}
 	if !IsPIDTwin(a) {
 		t.Error("Designer's own stamps make the twin another block")
 	}

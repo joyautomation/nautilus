@@ -44,7 +44,13 @@ func pidTwinText(a *l5x.AddOnInstruction) string {
 		line(p.Name, p.DataType, p.Dimension, p.Usage, p.TagType, p.AliasFor, p.Required, p.Visible, p.Description, nonZero(p.Default))
 	}
 	for _, t := range a.LocalTags {
-		line(t.Name, t.DataType, t.Dimensions, t.Description, nonZero(t.Value))
+		v := nonZero(t.Value)
+		if t.DataType == "FBD_TIMER" {
+			// Designer stores a timer's whole data, EnableIn set on a new
+			// one; the writer states none, and the call sets its preset.
+			v = nil
+		}
+		line(t.Name, t.DataType, t.Dimensions, t.Description, v)
 	}
 	for _, r := range a.Routines {
 		line(r.Name, r.Type)

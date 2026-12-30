@@ -100,7 +100,9 @@ func TestPIDTwinInFBDIsNotCarried(t *testing.T) {
 	}
 	sheet := `Type="FBD"><FBDContent SheetSize="Letter" SheetOrientation="Landscape"><Sheet Number="1">` +
 		`<AddOnInstruction Name="NT_PID" ID="0" X="200" Y="100" Operand="c" VisiblePins="PV SP CV" HideDesc="false"/>` +
-		`</Sheet></FBDContent></Routine>`
+		`</Sheet><Sheet Number="2"><IRef ID="0" X="100" Y="100" Operand="c.CV" HideDesc="false"/>` +
+		`<ORef ID="1" X="300" Y="100" Operand="c.CV_MAN" HideDesc="false"/>` +
+		`<Wire FromID="0" ToID="1"/></Sheet></FBDContent></Routine>`
 	routine := regexp.MustCompile(`(?s)Type="ST">\s*<STContent>.*?</STContent>\s*</Routine>`)
 	// The program's routine is the last ST body: the first is the twin's own.
 	at := routine.FindAllIndex(doc, -1)
