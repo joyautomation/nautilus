@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/joyautomation/nautilus/internal/project"
 )
 
 // naut check --render=false runs nothing from the project and connects to
@@ -57,6 +59,9 @@ func pointAtListener(t *testing.T, dir string, port int) {
 	}
 }
 
+// copyForNoNet copies an example as a fresh clone has it: without the ignored
+// build output a developer's checkout collects. A stale hmi/build would be
+// taken as the project's prebuilt screen, and nothing would be built.
 func copyForNoNet(t *testing.T, from, to string) {
 	t.Helper()
 	err := filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
@@ -65,7 +70,9 @@ func copyForNoNet(t *testing.T, from, to string) {
 		}
 		rel, _ := filepath.Rel(from, path)
 		if d.IsDir() {
-			if d.Name() == "node_modules" || d.Name() == ".git" {
+			switch {
+			case d.Name() == "node_modules", d.Name() == ".git", d.Name() == ".naut", d.Name() == ".svelte-kit",
+				d.Name() == "build" && filepath.Base(filepath.Dir(path)) == "hmi":
 				return filepath.SkipDir
 			}
 			return os.MkdirAll(filepath.Join(to, rel), 0o755)
@@ -78,6 +85,36 @@ func copyForNoNet(t *testing.T, from, to string) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A checkout where an example's screen was once built by hand: the copy the
+// render tests work on still has naut build it from source.
+func TestCopyForNoNetLeavesStaleScreenBuilds(t *testing.T) {
+	stale := t.TempDir()
+	copyForNoNet(t, "../../examples/lift-station", stale)
+	for _, name := range []string{"hmi/build/index.html", ".naut/hmi/index.html", "hmi/.svelte-kit/x"} {
+		p := filepath.Join(stale, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("<!doctype html>stale"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	copyForNoNet(t, stale, dir)
+	proj, err := project.Load(os.DirFS(dir), project.ManifestName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hmiSource(proj) == "" {
+		t.Error("the copy of a checkout with a stale build has no screen source to build")
+	}
+	for _, gone := range []string{"hmi/build", ".naut", "hmi/.svelte-kit"} {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(gone))); err == nil {
+			t.Errorf("%s was copied", gone)
+		}
 	}
 }
 
