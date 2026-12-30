@@ -76,7 +76,7 @@ func readScheme(t *testing.T, b []byte) schemeDoc {
 // component ports when it names none).
 func TestSchemeFromScratch(t *testing.T) {
 	p := schemePlantModel(t, schemePlant)
-	out, notes, err := planScheme(p, p.Areas[0], nil)
+	out, notes, err := planScheme(p, p.Areas[0], nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestSchemeFromScratch(t *testing.T) {
 
 func TestSchemeNothingToDraw(t *testing.T) {
 	p := schemePlantModel(t, "areas: [{ id: Empty }]\nequipment: [{ id: B, area: Empty, device: CONV }]\n")
-	out, notes, err := planScheme(p, p.Areas[0], nil)
+	out, notes, err := planScheme(p, p.Areas[0], nil, nil)
 	if err != nil || out != nil || !strings.Contains(strings.Join(notes, " "), "nothing to draw") {
 		t.Errorf("an area with nothing to draw: %q %v %v", out, notes, err)
 	}
@@ -133,7 +133,7 @@ func TestSchemeNothingToDraw(t *testing.T) {
 // person redrew.
 func TestSchemeUpdateTouchesNothingThatIsThere(t *testing.T) {
 	p := schemePlantModel(t, schemePlant)
-	first, _, _ := planScheme(p, p.Areas[0], nil)
+	first, _, _ := planScheme(p, p.Areas[0], nil, nil)
 	// a person moves P1, adds a key of their own, renames a pipe's route
 	var top map[string]json.RawMessage
 	_ = json.Unmarshal(first, &top)
@@ -155,7 +155,7 @@ func TestSchemeUpdateTouchesNothingThatIsThere(t *testing.T) {
 	top["background"] = json.RawMessage(`"grid"`)
 	edited, _ := json.MarshalIndent(top, "", "  ")
 
-	out, _, err := planScheme(p, p.Areas[0], edited)
+	out, _, err := planScheme(p, p.Areas[0], edited, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestSchemeUpdateTouchesNothingThatIsThere(t *testing.T) {
 		t.Errorf("equipment %v: P2 added back after the others", ids)
 	}
 	// run again: nothing to add, the file is byte for byte the same
-	again, _, _ := planScheme(p, p.Areas[0], out)
+	again, _, _ := planScheme(p, p.Areas[0], out, nil)
 	if !bytes.Equal(again, out) {
 		t.Errorf("a second -update changed the file:\n%s", again)
 	}
@@ -201,9 +201,9 @@ func TestSchemeUpdateTouchesNothingThatIsThere(t *testing.T) {
 
 func TestSchemeUpdateNotesAPlantPieceThatWentAway(t *testing.T) {
 	p := schemePlantModel(t, schemePlant)
-	first, _, _ := planScheme(p, p.Areas[0], nil)
+	first, _, _ := planScheme(p, p.Areas[0], nil, nil)
 	smaller := schemePlantModel(t, strings.Replace(strings.Replace(schemePlant, "  - { id: P2, type: Pump, area: Receiving, tag: P2, nozzles: [N1, N2] }\n", "", 1), "  - { from: P1.N2, to: P2.N1 }\n  - { from: P2.N2, to: R1 }\n", "", 1))
-	_, notes, err := planScheme(smaller, smaller.Areas[0], first)
+	_, notes, err := planScheme(smaller, smaller.Areas[0], first, nil)
 	if err != nil || !strings.Contains(strings.Join(notes, "\n"), `names plant "P2", which the plant no longer has: left as it is`) {
 		t.Errorf("%v %v", notes, err)
 	}
@@ -211,14 +211,14 @@ func TestSchemeUpdateNotesAPlantPieceThatWentAway(t *testing.T) {
 
 func TestSchemeLoopsAndMissingPorts(t *testing.T) {
 	p := schemePlantModel(t, "areas: [{ id: A }]\nequipment:\n  - { id: X, type: Pump, area: A, tag: X, nozzles: [N1, N2] }\n  - { id: Y, type: Pump, area: A, tag: Y, nozzles: [N1, N2] }\n  - { id: Z, type: Tank, area: A, tag: Z }\nflows:\n  - { from: X.N2, to: Y.N1 }\n  - { from: Y.N2, to: X.N1 }\n")
-	out, _, err := planScheme(p, p.Areas[0], nil)
+	out, _, err := planScheme(p, p.Areas[0], nil, nil)
 	if err != nil {
 		t.Fatalf("a loop in the flows: %v", err)
 	}
 	if d := readScheme(t, out); len(d.Equipment) != 3 || len(d.Pipes) != 2 {
 		t.Errorf("a loop is drawn: %+v", d)
 	}
-	if _, _, err := planScheme(p, p.Areas[0], []byte("not json")); err == nil {
+	if _, _, err := planScheme(p, p.Areas[0], []byte("not json"), nil); err == nil {
 		t.Error("a file that is not a mimic must be an error, not overwritten")
 	}
 	// a component the generator knows no ports for and an asset type that names none
@@ -226,7 +226,7 @@ func TestSchemeLoopsAndMissingPorts(t *testing.T) {
 		"plant.yaml":                   {Data: []byte("areas: [{ id: A }]\nequipment:\n  - { id: M1, type: Mixer, area: A, tag: M1 }\n  - { id: M2, type: Mixer, area: A, tag: M2 }\nflows: [{ from: M1, to: M2 }]\n")},
 		"asset-types/Mixer.asset.yaml": {Data: []byte("type: Mixer\ncomponent: Mixer\n")},
 	}, "plant.yaml")
-	out, notes, _ := planScheme(q, q.Areas[0], nil)
+	out, notes, _ := planScheme(q, q.Areas[0], nil, nil)
 	if d := readScheme(t, out); len(d.Pipes) != 0 || !strings.Contains(strings.Join(notes, " "), "no port for") {
 		t.Errorf("a flow with no ports is not drawn, and says so: %v %v", d.Pipes, notes)
 	}
@@ -273,7 +273,7 @@ func TestSchemeCommandLeavesAFileAlone(t *testing.T) {
 // keeps its keys, a file it cannot safely edit is refused.
 func TestSchemeUpdateAfterAPersonEdited(t *testing.T) {
 	p := schemePlantModel(t, schemePlant)
-	first, _, _ := planScheme(p, p.Areas[0], nil)
+	first, _, _ := planScheme(p, p.Areas[0], nil, nil)
 	var top map[string]json.RawMessage
 	_ = json.Unmarshal(first, &top)
 	var eqs []map[string]any
@@ -292,7 +292,7 @@ func TestSchemeUpdateAfterAPersonEdited(t *testing.T) {
 	top["pipes"] = json.RawMessage(`[{"id":"my-feed","routing":"auto","points":[],"from":{"equip":"TK1","port":"right"},"to":{"equip":"pump-a","port":"in"}}]`)
 	top["canvas"] = json.RawMessage(`{"width":5000,"height":3000,"grid":true}`)
 	edited, _ := json.Marshal(top)
-	out, _, err := planScheme(p, p.Areas[0], edited)
+	out, _, err := planScheme(p, p.Areas[0], edited, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +312,7 @@ func TestSchemeUpdateAfterAPersonEdited(t *testing.T) {
 		"units":    `{"units":[{"id":"u"}],"equipment":[],"pipes":[]}`,
 		"not list": `{"equipment":{"a":1},"pipes":[]}`,
 	} {
-		if got, _, err := planScheme(p, p.Areas[0], []byte(doc)); err == nil || got != nil {
+		if got, _, err := planScheme(p, p.Areas[0], []byte(doc), nil); err == nil || got != nil {
 			t.Errorf("%s: %q %v, want a refusal", name, got, err)
 		}
 	}
@@ -320,7 +320,7 @@ func TestSchemeUpdateAfterAPersonEdited(t *testing.T) {
 
 func TestSchemeWritesLabelsAsAPersonWould(t *testing.T) {
 	p := schemePlantModel(t, "areas: [{ id: A }]\nequipment:\n  - { id: T, type: Tank, area: A, tag: T, label: \"Tank & Heater <1>\" }\n")
-	out, _, _ := planScheme(p, p.Areas[0], nil)
+	out, _, _ := planScheme(p, p.Areas[0], nil, nil)
 	if !strings.Contains(string(out), `"Tank & Heater <1>"`) {
 		t.Errorf("label escaped:\n%s", out)
 	}
@@ -328,7 +328,7 @@ func TestSchemeWritesLabelsAsAPersonWould(t *testing.T) {
 
 func TestSchemeSaysWhyAFlowEndIsMissing(t *testing.T) {
 	p := schemePlantModel(t, "areas: [{ id: A }]\nequipment:\n  - { id: T, type: Tank, area: A, tag: T }\n  - { id: B, area: A, device: CONV }\nflows: [{ from: T, to: B }]\n")
-	_, notes, _ := planScheme(p, p.Areas[0], nil)
+	_, notes, _ := planScheme(p, p.Areas[0], nil, nil)
 	if all := strings.Join(notes, "\n"); !strings.Contains(all, "one end is a piece with no component") || strings.Contains(all, "leaves the area") {
 		t.Errorf("notes %q", all)
 	}
@@ -339,14 +339,14 @@ func TestSchemeSaysWhyAFlowEndIsMissing(t *testing.T) {
 // grew the canvas.
 func TestSchemeUpdateSummarisesWhatIsAlreadyThere(t *testing.T) {
 	p := schemePlantModel(t, schemePlant)
-	first, _, _ := planScheme(p, p.Areas[0], nil)
+	first, _, _ := planScheme(p, p.Areas[0], nil, nil)
 	// a person shrinks the canvas below what the drawing needs; the update grows it back
 	var top map[string]json.RawMessage
 	_ = json.Unmarshal(first, &top)
 	top["canvas"] = json.RawMessage(`{"width":100,"height":100}`)
 	top["pipes"] = json.RawMessage(`[]`) // so the update has something to add
 	old, _ := json.Marshal(top)
-	_, notes, err := planScheme(p, p.Areas[0], old)
+	_, notes, err := planScheme(p, p.Areas[0], old, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

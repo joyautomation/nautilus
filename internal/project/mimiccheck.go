@@ -148,7 +148,7 @@ func (p *Project) CheckMimics(fsys fs.FS, rt *runtime.Runtime, strict bool, noRu
 	for _, d := range p.Runtime.Tags {
 		tags[d.Name] = d
 	}
-	files, sources, sidecars, examples := scanScreens(fsys)
+	files, sources, own := scanScreens(fsys)
 	var reports []MimicReport
 	var errs, warns []string
 	unshown := map[string]bool{} // project components without examples, said once
@@ -317,8 +317,8 @@ func (p *Project) CheckMimics(fsys fs.FS, rt *runtime.Runtime, strict bool, noRu
 			} else if len(sources[eq.Component]) == 0 {
 				say("%s is a %s, and there is no %s.svelte in the project (the kit's own are %s)", where, eq.Component, eq.Component, strings.Join(sortedKeys(builtinPorts), ", "))
 			} else {
-				ports[eq.ID] = sidecars[eq.Component]
-				if !examples[eq.Component] && !unshown[eq.Component] {
+				ports[eq.ID] = own[eq.Component].PortNames()
+				if len(own[eq.Component].Examples) == 0 && !unshown[eq.Component] {
 					unshown[eq.Component] = true
 					warns = append(warns, fmt.Sprintf("%s: %s has no examples: give its %s.component.json \"examples\", the props for each state it draws (\"examples\": {\"running\": {...}, \"faulted\": {...}}). The screens' /components page draws each one, and naut check renders it", f, eq.Component, eq.Component))
 				}
@@ -558,16 +558,48 @@ func (p *Project) CheckMimics(fsys fs.FS, rt *runtime.Runtime, strict bool, noRu
 				}
 			}
 		}
-		reports = append(reports, MimicReport{File: f, Equipment: len(m.Equipment), Pipes: len(m.Pipes), Tags: used, Unpiped: unpipedWarnings(f, raw)})
+		reports = append(reports, MimicReport{File: f, Equipment: len(m.Equipment), Pipes: len(m.Pipes), Tags: used, Unpiped: unpipedWarnings(f, raw, own)})
 	}
 	return reports, errs, warns
 }
 
-// scanScreens finds the project's mimics, its {Name}.svelte components,
-// the ports their {Name}.component.json give them, and which give
+// ScreenComponent is what a {Name}.component.json says that naut reads.
+type ScreenComponent struct {
+	// Like is the kit symbol a copy was made from (naut hmi copy).
+	Like     string                     `json:"like"`
+	Ports    []ScreenPort               `json:"ports"`
+	Examples map[string]json.RawMessage `json:"examples"`
+}
+
+// ScreenPort is a sidecar's port. X and Y are fractions of the box, or of
+// Part when it names one.
+type ScreenPort struct {
+	Name string `json:"name"`
+	Part string `json:"part"`
+	X    any    `json:"x"`
+	Y    any    `json:"y"`
+}
+
+// PortNames are the component's ports by name.
+func (c ScreenComponent) PortNames() []string {
+	var out []string
+	for _, p := range c.Ports {
+		out = append(out, p.Name)
+	}
+	return out
+}
+
+// ScreenComponents is each {Name}.component.json of the project by name.
+func ScreenComponents(fsys fs.FS) map[string]ScreenComponent {
+	_, _, own := scanScreens(fsys)
+	return own
+}
+
+// scanScreens finds the project's mimics, its {Name}.svelte components and
+// what their {Name}.component.json say: ports, the kit symbol copied, and
 // examples (named sets of props, one per state the component draws).
-func scanScreens(fsys fs.FS) (mimics []string, sources map[string][]string, ports map[string][]string, examples map[string]bool) {
-	sources, ports, examples = map[string][]string{}, map[string][]string{}, map[string]bool{}
+func scanScreens(fsys fs.FS) (mimics []string, sources map[string][]string, own map[string]ScreenComponent) {
+	sources, own = map[string][]string{}, map[string]ScreenComponent{}
 	_ = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -586,26 +618,15 @@ func scanScreens(fsys fs.FS) (mimics []string, sources map[string][]string, port
 			name := strings.TrimSuffix(n, ".svelte")
 			sources[name] = append(sources[name], p)
 		case strings.HasSuffix(n, ".component.json"):
-			var sc struct {
-				Ports []struct {
-					Name string `json:"name"`
-				} `json:"ports"`
-				Examples map[string]json.RawMessage `json:"examples"`
-			}
+			var sc ScreenComponent
 			if raw, err := fs.ReadFile(fsys, p); err == nil && json.Unmarshal(raw, &sc) == nil {
-				name := strings.TrimSuffix(n, ".component.json")
-				if len(sc.Examples) > 0 {
-					examples[name] = true
-				}
-				for _, pt := range sc.Ports {
-					ports[name] = append(ports[name], pt.Name)
-				}
+				own[strings.TrimSuffix(n, ".component.json")] = sc
 			}
 		}
 		return nil
 	})
 	sort.Strings(mimics)
-	return mimics, sources, ports, examples
+	return mimics, sources, own
 }
 
 func btoi(b bool) int {

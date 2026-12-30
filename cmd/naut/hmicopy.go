@@ -5,6 +5,7 @@ package main
 // and drawings that used the kit's symbol are pointed at the copy.
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -21,6 +22,7 @@ import (
 	"github.com/joyautomation/nautilus/internal/hmibuild"
 	"github.com/joyautomation/nautilus/internal/hmistyle"
 	"github.com/joyautomation/nautilus/internal/project"
+	"gopkg.in/yaml.v3"
 )
 
 const hmiCopyUsage = `Usage: naut hmi copy <Symbol> <NewName> [project-dir]
@@ -139,13 +141,27 @@ func copySymbol(dir, symbol, name string, w io.Writer) error {
 		return err
 	}
 
+	// ownFiles skips folders that are not the project's sources, so look at
+	// the two destinations themselves
+	for _, b := range []string{name + ".svelte", name + ".component.json"} {
+		rel := path.Join(folder, b)
+		if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(rel))); !errors.Is(err, fs.ErrNotExist) {
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("%s already exists: nothing written", rel)
+		}
+	}
+
 	// work out every rewrite before the first write
 	type rewrite struct {
 		file string
+		old  []byte
 		data []byte
 		mode fs.FileMode
 	}
 	var rewrites []rewrite
+	var byHand []string // asset types naming the symbol in a form the rewrite misses
 	for _, f := range files {
 		var re *regexp.Regexp
 		switch {
@@ -165,17 +181,50 @@ func copySymbol(dir, symbol, name string, w io.Writer) error {
 		if err != nil {
 			return err
 		}
+		if strings.HasSuffix(f, ".asset.yaml") {
+			var a struct {
+				Component string `yaml:"component"`
+			}
+			if yaml.Unmarshal(re.ReplaceAll(old, []byte("${1}"+name+"${2}")), &a) == nil && a.Component == symbol {
+				byHand = append(byHand, f)
+			}
+		}
 		if !re.Match(old) {
 			continue
 		}
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("%s is not a plain file (a symlink?): nothing written", f)
 		}
-		rewrites = append(rewrites, rewrite{f, re.ReplaceAll(old, []byte("${1}"+name+"${2}")), info.Mode().Perm()})
+		rewrites = append(rewrites, rewrite{f, old, re.ReplaceAll(old, []byte("${1}"+name+"${2}")), info.Mode().Perm()})
 	}
 
 	if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(folder)), 0o755); err != nil {
 		return err
+	}
+	// a half-done copy could not be run again, so a failed write takes back
+	// what was added and rewritten
+	var added []string
+	tried := 0
+	undo := func(cause error) error {
+		var left []string
+		for _, r := range rewrites[:tried] {
+			full := filepath.Join(dir, filepath.FromSlash(r.file))
+			if now, err := os.ReadFile(full); err == nil && bytes.Equal(now, r.old) {
+				continue
+			}
+			if os.WriteFile(full, r.old, r.mode) != nil {
+				left = append(left, r.file)
+			}
+		}
+		for _, rel := range added {
+			if os.Remove(filepath.Join(dir, filepath.FromSlash(rel))) != nil {
+				left = append(left, rel)
+			}
+		}
+		if len(left) > 0 {
+			return fmt.Errorf("%w\ncould not undo %s: restore it before you try again", cause, strings.Join(left, ", "))
+		}
+		return fmt.Errorf("%w\nnothing changed", cause)
 	}
 	for _, nf := range []struct {
 		name string
@@ -184,29 +233,41 @@ func copySymbol(dir, symbol, name string, w io.Writer) error {
 		rel := path.Join(folder, nf.name)
 		f, err := os.OpenFile(filepath.Join(dir, filepath.FromSlash(rel)), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 		if err != nil {
-			return err
+			return undo(err)
 		}
+		added = append(added, rel)
 		_, err = f.Write(nf.data)
 		if cerr := f.Close(); err == nil {
 			err = cerr
 		}
 		if err != nil {
-			return err
+			return undo(err)
 		}
+	}
+	for _, r := range rewrites {
+		tried++
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(r.file)), r.data, r.mode); err != nil {
+			return undo(err)
+		}
+	}
+	for _, rel := range added {
 		fmt.Fprintln(w, "added", rel)
 	}
 	for _, r := range rewrites {
-		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(r.file)), r.data, r.mode); err != nil {
-			return err
-		}
 		fmt.Fprintln(w, "rewrote", r.file)
 	}
-	if len(rewrites) == 0 {
+	for _, f := range byHand {
+		fmt.Fprintf(w, "%s still names %s: change its component to %s by hand\n", f, symbol, name)
+	}
+	if len(rewrites) == 0 && len(byHand) == 0 {
 		fmt.Fprintf(w, "no asset type or drawing used %s: point one at %s with `component: %s`\n", symbol, name, name)
 	}
 	fmt.Fprintf(w, "%s is the project's own now: naut no longer updates it.\n", name)
 	if folder != "symbols" {
-		fmt.Fprintf(w, "A page of your own app that draws it passes <Mimic registry={{ %s }}>.\n", name)
+		fmt.Fprintf(w, "Your own app won't draw it until each page with a <Mimic> registers it:\n"+
+			"  import %s from '$lib/%s.svelte';\n"+
+			"  <Mimic registry={{ %s }} ...>   (add %s to the registry if there is one)\n"+
+			"An app built with npm also needs the ports of %s.component.json as \"ports\" on each piece.\n", name, name, name, name, name)
 	}
 	return nil
 }
@@ -222,6 +283,12 @@ func ownFiles(dir string) ([]string, error) {
 		if d.IsDir() {
 			if p != "." && (strings.HasPrefix(d.Name(), ".") || d.Name() == "node_modules" || d.Name() == "build" || d.Name() == "dist") {
 				return fs.SkipDir
+			}
+			// a project inside this one has its own symbols and drawings
+			if p != "." {
+				if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(p), project.ManifestName)); err == nil {
+					return fs.SkipDir
+				}
 			}
 			return nil
 		}
@@ -256,7 +323,10 @@ func symbolCopy(symbol, name string, sym copyableSymbol) (source, sidecar []byte
 		Options  []hmistyle.Option `json:"options"`
 		Ports    []map[string]any  `json:"ports"`
 		Examples map[string]any    `json:"examples"`
-	}{hmistyle.KitComponents()[symbol], sym.ports, sym.examples}
+		// Like is the kit symbol it was copied from: naut hmi scheme and
+		// naut check treat it as that one (size, pipes).
+		Like string `json:"like"`
+	}{hmistyle.KitComponents()[symbol], sym.ports, sym.examples, symbol}
 	sidecar, err = json.MarshalIndent(doc, "", "\t")
 	if err != nil {
 		return nil, nil, err

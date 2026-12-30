@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/json"
 	"io/fs"
+	"maps"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -107,6 +109,102 @@ func TestHMICopyRefusals(t *testing.T) {
 	}
 }
 
+// A project inside this one keeps its own drawings, and an asset type whose
+// component the rewrite misses is named, not left in silence.
+func TestHMICopyLeavesNestedProjectsAndNamesByHand(t *testing.T) {
+	dir := pumpScheme(t)
+	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeProjectFile(t, dir, "sub/nautilus.yaml", "name: sub\n")
+	nested := readProjectFile(t, dir, "station.mimic.json")
+	writeProjectFile(t, dir, "sub/sub.mimic.json", nested)
+	writeProjectFile(t, dir, "asset-types/Spaced.asset.yaml", "component : Pump\n")
+	out, code := copyPump(t, dir, "Pump", "MyPump")
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if readProjectFile(t, dir, "sub/sub.mimic.json") != nested || strings.Contains(out, "sub/") {
+		t.Errorf("the nested project was rewritten\n%s", out)
+	}
+	if !strings.Contains(out, "asset-types/Spaced.asset.yaml still names Pump") {
+		t.Errorf("a form the rewrite misses is not named\n%s", out)
+	}
+}
+
+// A write that fails takes back what was written, so the copy can be run again.
+func TestHMICopyUndoesAHalfCopy(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes a read-only file")
+	}
+	dir := pumpScheme(t)
+	full := filepath.Join(dir, "station.mimic.json") // rewritten after the asset type
+	if err := os.Chmod(full, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, dir)
+	out, code := copyPump(t, dir, "Pump", "MyPump")
+	if code == 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if after := snapshot(t, dir); !maps.Equal(before, after) {
+		t.Errorf("the project changed: %d files, then %d", len(before), len(after))
+	}
+	if err := os.Chmod(full, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := copyPump(t, dir, "Pump", "MyPump"); code != 0 {
+		t.Fatalf("again: exit %d\n%s", code, out)
+	}
+}
+
+// A project's own app registers its components itself, and is told how.
+func TestHMICopySaysHowAnAppRegistersIt(t *testing.T) {
+	dir := pumpScheme(t)
+	if err := os.MkdirAll(filepath.Join(dir, "hmi", "src", "routes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := readProjectFile(t, dir, "nautilus.yaml")
+	writeProjectFile(t, dir, "nautilus.yaml", strings.Replace(manifest, "server:\n", "server:\n  hmi: ./hmi\n", 1))
+	out, code := copyPump(t, dir, "Pump", "MyPump")
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	for _, want := range []string{"added hmi/src/lib/MyPump.svelte", "won't draw it until", "import MyPump from '$lib/MyPump.svelte';", "registry={{ MyPump }}"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("copy did not say %q\n%s", want, out)
+		}
+	}
+}
+
+// A scheme written after the copy draws its flows to the copy's ports, at the
+// size of the symbol it was copied from.
+func TestHMICopyKeepsItsFlowsOnAScheme(t *testing.T) {
+	dir := pumpScheme(t)
+	if out, code := copyPump(t, dir, "Pump", "MyPump"); code != 0 {
+		t.Fatalf("copy: exit %d\n%s", code, out)
+	}
+	if out, code := addPump(t, dir); code != 0 {
+		t.Fatalf("add: exit %d\n%s", code, out)
+	}
+	plantFile := readProjectFile(t, dir, "plant.yaml")
+	plantFile = strings.Replace(plantFile, "{ id: P102,", "{ id: P102, area: station,", 1)
+	writeProjectFile(t, dir, "plant.yaml", plantFile+"flows:\n  - { from: P101, to: P102 }\n")
+	if err := os.Remove(filepath.Join(dir, "station.mimic.json")); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := capture(t, func() int { return runHMIScheme([]string{dir}) }); code != 0 {
+		t.Fatalf("scheme: exit %d\n%s", code, out)
+	}
+	d := readScheme(t, []byte(readProjectFile(t, dir, "station.mimic.json")))
+	if len(d.Pipes) != 1 || d.Pipes[0].From.Port != "out" || d.Pipes[0].To.Port != "in" {
+		t.Fatalf("pipes %+v", d.Pipes)
+	}
+	if e := d.Equipment[0]; e.Component != "MyPump" || e.Width != 90 || e.Height != 80 {
+		t.Errorf("equipment %+v", e)
+	}
+}
+
 // The ports of a copy are the kit's own, and every symbol that has options can
 // be copied.
 func TestHMICopyKnowsTheKit(t *testing.T) {
@@ -165,6 +263,24 @@ func TestHMICopyOptionCheck(t *testing.T) {
 	}
 	if out := check(); strings.Contains(out, "changes nothing") {
 		t.Errorf("a fresh copy:\n%s", out)
+	}
+	// options that change only what a reference names, or a control's state,
+	// are drawn too
+	writeProjectFile(t, dir, "symbols/Refs.svelte", `<script>
+	let { options = {} } = $props();
+	let uid = $props.id();
+</script>
+
+<svg width="40" height="40">
+	<linearGradient id="{uid}-a"><stop offset="0" stop-color="#111" /></linearGradient>
+	<linearGradient id="{uid}-b"><stop offset="0" stop-color="#eee" /></linearGradient>
+	<rect width="40" height="40" fill="url(#{uid}-{options.shade ? 'a' : 'b'})" />
+</svg>
+<input type="checkbox" checked={options.tick} />
+`)
+	writeProjectFile(t, dir, "symbols/Refs.component.json", `{"options": [{"id": "shade", "ui": "switch", "name": "Shade", "default": true}, {"id": "tick", "ui": "switch", "name": "Tick", "default": true}], "examples": {"on": {}}}`)
+	if out := check(); strings.Contains(out, "changes nothing") {
+		t.Errorf("a reference or a control:\n%s", out)
 	}
 	const sidecar = "symbols/MyPump.component.json"
 	body := readProjectFile(t, dir, sidecar)

@@ -88,12 +88,20 @@ const optionSweepText = `<script>
 	const write = async () => 'The options page writes nothing';
 	let boxes = [];
 	let dead = $state([]);
-	// ids are made up per instance, so they are no difference
-	const same = (el) =>
-		el.innerHTML
-			.replace(/<!--[\s\S]*?-->/g, '')
-			.replace(/\s(id|aria-labelledby|aria-describedby)="[^"]*"/g, '')
-			.replace(/(url\(|href=)(&quot;|")?#[^")&]*/g, '$1#');
+	// ids are made up per instance, so a reference is compared by the place in
+	// the box of what it names: two gradients stay two. A form control's state
+	// is not in the markup.
+	const same = (el) => {
+		const ids = new Map([...el.querySelectorAll('[id]')].map((n, i) => [n.id, i]));
+		const controls = [...el.querySelectorAll('input, select, textarea')].map((n) => n.value + ':' + n.checked);
+		return (
+			el.innerHTML
+				.replace(/<!--[\s\S]*?-->/g, '')
+				.replace(/\s(id|aria-labelledby|aria-describedby)="[^"]*"/g, '')
+				.replace(/(url\(|href=)(&quot;|")?#([^")&]*)/g, (m, head, quote, id) => head + '#' + (ids.get(id) ?? '')) +
+			JSON.stringify(controls)
+		);
+	};
 	onMount(async () => {
 		await tick();
 		await new Promise((done) => setTimeout(done, 200));
