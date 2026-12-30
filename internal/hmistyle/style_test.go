@@ -18,6 +18,7 @@ const kit = "../../hmi/src/lib/"
 func TestKitCopiesMatch(t *testing.T) {
 	for mine, theirs := range map[string]string{
 		"lists/Motor.component.json": kit + "components/Motor.component.json",
+		"lists/Tank.component.json":  kit + "components/Tank.component.json",
 		"lists/Pump.component.json":  kit + "components/Pump.component.json",
 		"lists/Valve.component.json": kit + "components/Valve.component.json",
 		"lists/project.options.json": kit + "project.options.json",
@@ -77,10 +78,10 @@ func TestDistance(t *testing.T) {
 func testEnv() Env {
 	return Env{
 		Components: KitComponents(),
-		Types:      map[string]Type{"pump": {"Pump", []string{"Pump"}}, "tank": {"Tank", []string{"Tank"}}},
+		Types:      map[string]Type{"pump": {"Pump", []string{"Pump"}}, "heater": {"Heater", []string{"Heater"}}},
 		Equipment: map[string]Equipment{
 			"p101": {"P101", []string{"Pump"}},
-			"t1":   {"T1", []string{"Tank"}},
+			"h1":   {"H1", []string{"Heater"}},
 		},
 		Font: func(p string) error {
 			switch p {
@@ -129,7 +130,7 @@ func TestCheckFindings(t *testing.T) {
 		{"global: { text-size: 90 }", Rule, "under the minimum 100"},
 		{"global: { text-size: big }", Rule, "not a number"},
 		{"types: { Pmup: { spin: true } }", Rule, "did you mean Pump?"},
-		{"types: { Tank: { spin: true } }", Rule, "nothing that draws it has style options"},
+		{"types: { Heater: { spin: true } }", Rule, "nothing that draws it has style options"},
 		{"types: { Pump: { spn: true } }", Rule, "did you mean spin?"},
 		{"types: { Pump: { spin: 3 } }", Rule, "not true or false"},
 		{"types: { Pump: { outline-width: 9 } }", Rule, "over the maximum 6"},
