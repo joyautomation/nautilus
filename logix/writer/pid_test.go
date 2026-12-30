@@ -243,9 +243,19 @@ func TestPIDTwinStartsOverOnFirstScan(t *testing.T) {
 	h.first = true
 	run(kept)
 	twin := h.vals["bCV"].F
+	after := map[string]ir.Value{}
+	for _, n := range pidOuts {
+		after[n] = h.vals["b"+n]
+	}
 	run(ir.NewFrame(prog))
-	if fresh := h.vals["aCV"].F; twin != fresh || twin == ran {
-		t.Errorf("after a restart the twin's CV is %v, nautilus's fresh PID %v (before it, %v)", twin, fresh, ran)
+	if twin == ran {
+		t.Errorf("a restart left the twin's CV at %v", ran)
+	}
+	// Every output: CV alone hides a filter or a flag that was kept.
+	for _, n := range pidOuts {
+		if a, b := h.vals["a"+n], after[n]; a.F != b.F || a.B != b.B {
+			t.Errorf("%s after a restart is %v on the twin, %v on nautilus's fresh PID", n, b.F, a.F)
+		}
 	}
 }
 
@@ -355,7 +365,7 @@ func TestPIDTwinEditsAreNoticed(t *testing.T) {
 	}
 	a := read()
 	a.EditedBy, a.EditedDate, a.SoftwareRevision = "someone", "today", "v37"
-	param(a, "KP").Default = 0.0
+	param(a, "KP").Default = nil // the writer states 0.0
 	param(a, "KP").Radix, param(a, "KP").ExternalAccess = "Float", "Read Only"
 	if !IsPIDTwin(a) {
 		t.Error("Designer's own stamps make the twin another block")
