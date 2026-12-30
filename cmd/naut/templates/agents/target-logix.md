@@ -9,7 +9,7 @@ rules.
 | You want | Logix | Write it as |
 | --- | --- | --- |
 | a sequence, phases, a batch (the table says SFC) | **no SFC** (`.sfc` is refused: "SFC comes later") | a state machine in ST: one BOOL or DINT step tag per step, `IF`/`ELSIF` or `CASE` on it, transitions that set the next step. The sequence **asks** (`ReqFill`); an `.ld` decides |
-| a PID loop (the table says FBD `PID`) | **no PID block**, in FBD or ST (`type PID is not in the Logix v1 subset`) | arithmetic you write: error, proportional + integral with the integral clamped, output clamped to `CV_MIN`..`CV_MAX`, in ST; or a `FUNCTION_BLOCK` in `lib/` (it becomes an Add-On Instruction) |
+| a PID loop (the table says FBD `PID`) | **PID in an ST program only**: not in an FBD or ladder program, not a global instance, not an array | call `PID` from ST; the Logix writer writes it as its Add-On Instruction `NT_PID` |
 | timers, counters, edge detection | `TON`, `TOF`, `CTU` (FBD also: `TONR`, `R_TRIG`, `F_TRIG`, `SR`, `RS`) | as usual |
 | types | `BOOL`, `SINT`, `INT`, `DINT`, `REAL`, `LREAL`, `TON`, `TOF`, `CTU`, library `STRUCT`s and enumerations (as `DINT`), user blocks | nothing else: no `STRING`, no user `FUNCTION` (inline it) |
 

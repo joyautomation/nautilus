@@ -205,11 +205,21 @@ func (a *aoiDef) param(name string) *aoiParam {
 // libraries or the program's own file. ok is false with diagnostics
 // raised when the block cannot be an AOI.
 func (lw *lowered) resolveAOI(name string, line int) (*aoiDef, bool) {
+	if strings.EqualFold(name, pidAOI) && !lw.ownsPIDName() {
+		name = "PID" // the twin asked for by its own name is the same definition
+	}
 	key := strings.ToLower(name)
 	if a, seen := lw.aois[key]; seen {
 		return a, a != nil
 	}
 	lw.aois[key] = nil
+	if isPIDType(name) {
+		if lw.ownsPIDName() {
+			lw.diag(ruleFunctionBlock, line, "", "%s is the name the Logix writer gives nautilus's PID; rename your block or type %s", pidAOI, pidAOI)
+			return nil, false
+		}
+		name = pidAOI // the definition's name; aois stays keyed "pid"
+	}
 	src, lang := lw.blockSource(name)
 	if src == "" {
 		return nil, false
@@ -243,9 +253,31 @@ func (lw *lowered) resolveAOI(name string, line int) (*aoiDef, bool) {
 	return a, true
 }
 
+// ownsPIDName reports that the project has a block or a type of its own
+// under the name the twin takes.
+func (lw *lowered) ownsPIDName() bool {
+	key := strings.ToLower(pidAOI)
+	if _, ok := lw.libs().blocks[key]; ok {
+		return true
+	}
+	if m := lw.top().model; m != nil {
+		for _, b := range m.Blocks {
+			if strings.EqualFold(b.Name, pidAOI) {
+				return true
+			}
+		}
+	}
+	return lw.rawTypes[key] != nil
+}
+
 // blockSource finds the source that declares a FUNCTION_BLOCK: the
 // program's own ladder file first, then each library.
 func (lw *lowered) blockSource(name string) (string, string) {
+	// nautilus resolves its own blocks ahead of a project's of that name,
+	// so PID is always its own, written from pid.st (pid.go).
+	if isPIDType(name) || strings.EqualFold(name, pidAOI) && !lw.ownsPIDName() {
+		return pidST, "st"
+	}
 	if lw.model != nil && !lw.st {
 		for _, b := range lw.model.Blocks {
 			if strings.EqualFold(b.Name, name) {
@@ -743,6 +775,10 @@ func powerPins(params []aoiParam) (in, out string) {
 // operands, copy rungs for output bindings. It returns the instruction
 // text and the continuation contact. partsBefore is the rung's text so far.
 func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool) (text, cont string, bare, ok bool) {
+	if isPIDType(e.Type) || strings.EqualFold(e.Type, pidAOI) && !c.lw.ownsPIDName() {
+		c.lw.diag(ruleFB, c.r.Line, c.r.Name, "%s:%s: the Logix writer does not write a PID in a ladder program yet; call it from an ST program", e.Inst, e.Type)
+		return "", "", false, false
+	}
 	a, ok := c.lw.resolveAOI(e.Type, c.r.Line)
 	if !ok {
 		if c.lw.aois[strings.ToLower(e.Type)] == nil && c.lw.blockSourceMissing(e.Type) {

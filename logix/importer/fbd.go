@@ -12,6 +12,7 @@ import (
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/lang/lint"
 	"github.com/joyautomation/nautilus/logix/fbdmap"
+	"github.com/joyautomation/nautilus/logix/writer"
 )
 
 // A Logix FBD routine becomes a nautilus FBD netlist (lang/fbd): the
@@ -616,6 +617,13 @@ func (fl *fbdLowering) iref(op string) fbdValue {
 
 // operand translates a tag reference and gives its type ("" unknown).
 func (fl *fbdLowering) operand(op string) (string, string, []string) {
+	// A sheet that reads the PID would declare it, and nautilus's PID is
+	// not written back from FBD.
+	if f := fl.rt.sc.lookup(baseOf(op)); f != nil {
+		if a := fl.rt.im.aois[strings.ToLower(f.dtype)]; a != nil && writer.IsPIDTwin(a) {
+			fl.refuse("%s is nautilus's PID, which is written in ST programs only", baseOf(op))
+		}
+	}
 	expr, err := fl.rt.ref(op, "")
 	if err != nil {
 		panic(fbdRefusal{reason: err.Error(), kind: "operand: " + err.reason})
@@ -1123,6 +1131,9 @@ func (fl *fbdLowering) aoi(el *l5x.FBDElement, wires []l5x.FBDWire, byID map[str
 	a := fl.rt.im.aois[strings.ToLower(el.Name)]
 	if a == nil {
 		fl.refuse("Add-On Instruction %s is not in the export", el.Name)
+	}
+	if writer.IsPIDTwin(a) {
+		fl.refuse("%s is nautilus's PID, which is written in ST programs only", el.Name)
 	}
 	f := fl.rt.sc.lookup(el.Operand)
 	if f == nil {

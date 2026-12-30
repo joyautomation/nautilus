@@ -1012,6 +1012,7 @@ func (w *stWriter) aoiCall(c *st.CallExpr, typ string, depth int) {
 		return
 	}
 	bound := map[string]string{}
+	var ahead, read []string // inputs stored ahead of the call; what the values read
 	for _, na := range c.NamedArgs {
 		p := a.param(na.Name)
 		if p == nil || p.Usage == "Output" {
@@ -1024,16 +1025,40 @@ func (w *stWriter) aoiCall(c *st.CallExpr, typ string, depth int) {
 		}
 		// The input is stored into the parameter, as an assignment stores
 		// into a tag: DINT_TO_REAL(a) is written as a.
+		was := len(w.lw.diags)
 		w.rhs, w.dest = na.Value, p.DataType
 		arg, ok := w.aoiArg(na.Value)
 		w.rhs, w.dest = nil, ""
 		if !ok {
-			w.diag(ruleFBPin, w.line, "%s:%s: input %s is bound to an expression; a Logix ST call takes a tag or a literal for each input (an expression fails the build with RxSTX_E_UNEXPECTED_TOKEN), so compute it into a tag first (t := ...;) and bind the tag", c.Name, typ, na.Name)
-			return
+			if len(w.lw.diags) > was {
+				return
+			}
+			if p.Usage != "Input" {
+				w.diag(ruleFBPin, w.line, "%s:%s: VAR_IN_OUT %s takes a tag", c.Name, typ, na.Name)
+				return
+			}
+			// A Logix ST call takes no expression as an operand, so it is
+			// stored into the instance's own parameter ahead of the call,
+			// which then passes that parameter.
+			arg = c.Name + "." + p.Name
+			at := len(w.lines)
+			w.stmt(&st.AssignStmt{TargetExpr: &st.MemberExpr{Object: &st.IdentExpr{Name: c.Name, Pos: c.Pos}, Member: p.Name, Pos: c.Pos}, Value: na.Value, Pos: c.Pos}, depth)
+			ahead = append(ahead, p.Name)
+			read = append(read, w.lines[at:]...)
+		} else {
+			read = append(read, arg)
 		}
 		bound[strings.ToLower(p.Name)] = arg
 		if p.Usage == "InOut" {
 			w.lw.constInOut(na.Value, p.Name, c.Name, w.line, "")
+		}
+	}
+	// nautilus evaluates every value before it stores any, so none may
+	// read a parameter stored ahead of the call.
+	for _, pin := range ahead {
+		if reads(read, c.Name+"."+pin) {
+			w.diag(ruleFBPin, w.line, "%s:%s: the Logix writer does not yet translate a call whose values read %s.%s, an input the same call binds to an expression; copy %s.%s to a tag before the call", c.Name, typ, c.Name, pin, c.Name, pin)
+			return
 		}
 	}
 	// A required Output is an operand too: the call stores the output into
@@ -1123,3 +1148,18 @@ func (w *stWriter) aoiArg(e st.Expression) (string, bool) {
 
 // wholeNumberRe is an integer's text, signed or not.
 var wholeNumberRe = regexp.MustCompile(`^-?[0-9]+$`)
+
+// reads reports whether any of the written texts reads ref: an assignment's
+// right-hand side, or an operand.
+func reads(texts []string, ref string) bool {
+	re := regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_.])` + regexp.QuoteMeta(ref) + `($|[^A-Za-z0-9_])`)
+	for _, t := range texts {
+		if _, rhs, ok := strings.Cut(t, ":="); ok {
+			t = rhs
+		}
+		if re.MatchString(t) {
+			return true
+		}
+	}
+	return false
+}

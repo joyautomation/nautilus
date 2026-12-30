@@ -8485,7 +8485,6 @@ russian
 rva
 rwxrwxrwx
 rxe
-rxstx
 rxtag
 rygmjek
 ryu

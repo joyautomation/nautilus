@@ -33,7 +33,7 @@ func TestAgentsTextIsTargetAware(t *testing.T) {
 	if sec < 0 || table < 0 || sec > table {
 		t.Fatalf("the Logix section (at %d) must come before the language table (at %d)", sec, table)
 	}
-	for _, want := range []string{"no SFC", "no PID block", "overrides the language table"} {
+	for _, want := range []string{"no SFC", "PID in an ST program only", "overrides the language table"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the Logix guidance does not say %q", want)
 		}
@@ -44,15 +44,22 @@ func TestAgentsTextIsTargetAware(t *testing.T) {
 	}
 }
 
-// The section says Logix refuses SFC and PID; the refusals say the same,
+// The section says Logix refuses SFC and a PID outside ST; the writer says the
+// same,
 // so a change to the writer cannot leave the guidance stale unseen.
 func TestAgentsLogixSectionMatchesTheWriter(t *testing.T) {
 	out, code := checkIn(t, map[string]string{
 		"nautilus.yaml": logixManifest + "tasks:\n  - { program: loop.st, scan: 100ms }\n",
 		"loop.st":       "PROGRAM Loop\nVAR\n  tic : PID;\nEND_VAR\ntic(AUTO := TRUE, PV := 1.0, SP := 2.0, KP := 1.0, KI := 0.1, CV_MIN := 0.0, CV_MAX := 100.0, DIRECT := FALSE);\nEND_PROGRAM\n",
 	})
-	if code != 1 || !strings.Contains(out, "type PID is not in the Logix v1 subset") {
-		t.Errorf("Logix no longer refuses PID in ST the way the guidance says (exit %d):\n%s", code, out)
+	if code != 0 {
+		t.Errorf("Logix no longer takes a PID in ST, as the guidance says it does (exit %d):\n%s", code, out)
+	}
+	if out, _ := checkIn(t, map[string]string{
+		"nautilus.yaml": logixManifest,
+		"loop.fbd":      "PROGRAM Loop\nVAR tic : PID; a : REAL; END_VAR\nFBD\n  tic : PID(AUTO := TRUE, PV := 1.0, SP := 2.0)\n  a := tic.CV\nEND_FBD\nEND_PROGRAM\n",
+	}); !strings.Contains(out, "does not write a PID in an FBD program") {
+		t.Errorf("Logix no longer refuses PID in FBD the way the guidance says:\n%s", out)
 	}
 	if out, _ := checkIn(t, map[string]string{
 		"nautilus.yaml": logixManifest,
