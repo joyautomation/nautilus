@@ -389,4 +389,21 @@ func TestEquipmentValveTravelTime(t *testing.T) {
 	}
 	writeProjectFile(t, dir, "nautilus.yaml", slow)
 	stuck("89s", "true")
+
+	// the bench simulator keeps up with a fast valve
+	fast := strings.Replace(manifest, "type: Valve }", "type: Valve, init: { TravelTime: T#1s } }", 1)
+	writeProjectFile(t, dir, "nautilus.yaml", fast)
+	writeProjectFile(t, dir, "travel_test.yaml", `tests:
+  - name: a fast valve on the bench
+    steps:
+      - advance: 3s
+        expect: { XV101.Fault: false }
+      - given: { XV101.Open: true }
+        advance: 3s
+        expect: { XV101.PositionPct: 100.0, XV101.Fault: false }
+`)
+	// the generated test sets its own travel time over the tag's
+	if out, code := capture(t, func() int { return runTest([]string{dir}) }); code != 0 {
+		t.Errorf("fast valve: exit %d\n%s", code, out)
+	}
 }

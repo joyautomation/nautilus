@@ -21,6 +21,17 @@ tests:
         advance: 1s
         expect: { [[.ID]].FailToOpen: false, [[.ID]].Fault: false }
 
+  - name: [[.ID]] fails to close and alarms
+    suspend: [ [[.ID]]_sim ]
+    steps:
+      - given: { [[.ID]].TravelTime: T#10s, [[.ID]].ClosedFb: false, [[.ID]].OpenedFb: true }
+        advance: 12s
+        expect: { [[.ID]].FailToClose: true }
+        alarms: { active: ["[[.ID]].Fault"] }
+      - given: { [[.ID]].ClosedFb: true, [[.ID]].OpenedFb: false, [[.ID]].Reset: true }
+        advance: 1s
+        expect: { [[.ID]].FailToClose: false, [[.ID]].Fault: false }
+
   - name: [[.ID]] with a slower travel time is given that long
     suspend: [ [[.ID]]_sim ]
     steps:
