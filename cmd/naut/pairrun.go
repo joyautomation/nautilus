@@ -885,10 +885,16 @@ func (m *pairMember) untrustedAPIs(allowed []string) []string {
 	return out
 }
 
+// testPairClosing, in tests, runs as a member's Close begins.
+var testPairClosing func(*pairMember)
+
 // Close stops the peer listener, the log and frees the state file. Call it
 // after the election's Run has returned and Release has run: the peer
 // listener answers votes until then.
 func (m *pairMember) Close() {
+	if testPairClosing != nil {
+		testPairClosing(m)
+	}
 	if m.bindStop != nil {
 		m.closeOnce.Do(func() { close(m.bindStop) })
 		<-m.bindDone

@@ -36,6 +36,8 @@ func init() {
 //     applying it (#1568);
 //   - grants_old_peer_taken: a live role change is taken though the
 //     peer's build does not apply it (#1568);
+//   - pair_journal_closed_first: a pair's stop closes the audit journal
+//     before the pair, whose log still applies live role changes (#1568);
 //   - log_sync_not_retried: a leader whose term is not synced is caught up
 //     only by its next write, never by the log's own drive.
 //   - spare_log_runs: a spare's peer listener still answers (votes and the

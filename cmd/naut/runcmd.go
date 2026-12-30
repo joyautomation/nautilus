@@ -336,9 +336,23 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		fprintln(os.Stderr, "naut run: redundancy:", err)
 		return 1
 	}
+	// lastAudit is the audit journal's last flush, copy and close (set
+	// below, once it is open). It runs after everything that still writes
+	// entries on the way out. On a pair that is pair.Close, since until
+	// then its log applies live role changes; alone it is deferred below.
+	var lastAudit func()
+	closeAudit := func() {
+		if lastAudit != nil {
+			lastAudit()
+		}
+	}
 	if pair != nil {
-		// Registered first, so it runs last: the peer listener answers
-		// votes until the election below has stopped and released.
+		if !mutNaut("pair_journal_closed_first") {
+			defer closeAudit()
+		}
+		// Registered before what follows, so it runs after it: the peer
+		// listener answers votes until the election below has stopped and
+		// released.
 		defer pair.Close()
 		for _, h := range pair.untrustedAPIs(append(server.EnvAllowedHosts(), proj.Server.AllowedHosts...)) {
 			fprintf(os.Stderr, "naut run: redundancy: the pair advertises a tag API at %s, which NAUTILUS_ALLOWED_HOSTS does not list: a browser HMI that follows the leader there is refused (403). Add it to NAUTILUS_ALLOWED_HOSTS on both controllers, or name the controllers by IP in redundancy.peers\n", h)
@@ -660,6 +674,12 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 			defer ns.Close()
 		}
 	}
+	if pair == nil || mutNaut("pair_journal_closed_first") {
+		// Registered before the checkout and the live I/O configuration, so
+		// it runs after both: letting a checkout force go and reverting an
+		// apply are journalled as they stop.
+		defer closeAudit()
+	}
 	// The I/O checkout (#719), only for a project that turned it on: a
 	// controller on its own keeps its runs in a file in the state directory.
 	// A pair refuses it (the server says so) until the results go through
@@ -799,11 +819,11 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		// What the seam still owes (open refusal windows, entries kept
 		// through a failure) is written before the journal closes, and
 		// then copied.
-		defer func() {
+		lastAudit = func() {
 			srv.FlushAudit()
 			stopCopy()
 			j.Close()
-		}()
+		}
 	}
 	journalInsecureChannels(proj, srv)
 	go srv.Run(ctx)
