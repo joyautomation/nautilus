@@ -2,6 +2,7 @@ package writer
 
 import (
 	_ "embed"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -29,25 +30,60 @@ const pidAOI = "NT_PID"
 // isPIDType reports whether a block type is nautilus's PID.
 func isPIDType(typ string) bool { return strings.EqualFold(typ, "PID") }
 
-// pidTwinText is what of the twin's definition an import compares: the
-// interface, the local tags and the logic, marker line included.
+// pidTwinText is what of the twin's definition an import compares:
+// everything an edit in Logix Designer could change and the writer would
+// write back its own way. What Designer stamps by itself (dates, authors,
+// software revision, radix, access) is left out, and a default of zero is
+// the same as none.
 func pidTwinText(a *l5x.AddOnInstruction) string {
 	var b strings.Builder
+	line := func(v ...any) { fmt.Fprintln(&b, v...) }
+	line(a.Revision, a.Vendor, a.Class, a.Description, a.ExecutePrescan, a.ExecutePostscan, a.ExecuteEnableInFalse)
 	for _, p := range a.Parameters {
-		b.WriteString(p.Name + " " + p.DataType + " " + p.Usage + "\n")
+		line(p.Name, p.DataType, p.Dimension, p.Usage, p.TagType, p.AliasFor, p.Required, p.Visible, p.Description, nonZero(p.Default))
 	}
 	for _, t := range a.LocalTags {
-		b.WriteString(t.Name + " " + t.DataType + " " + t.Dimensions + "\n")
+		line(t.Name, t.DataType, t.Dimensions, t.Description, nonZero(t.Value))
 	}
 	for _, r := range a.Routines {
-		b.WriteString(r.Name + " " + r.Type + "\n")
+		line(r.Name, r.Type)
 		for _, l := range strings.Split(r.Text, "\n") {
 			if l = strings.TrimSpace(l); l != "" {
-				b.WriteString(l + "\n")
+				line(l)
 			}
 		}
 	}
 	return b.String()
+}
+
+// nonZero is a stored value without what is at zero: nil for all of it.
+func nonZero(v any) any {
+	switch v := v.(type) {
+	case bool:
+		if !v {
+			return nil
+		}
+	case int64:
+		if v == 0 {
+			return nil
+		}
+	case float64:
+		if v == 0 {
+			return nil
+		}
+	case map[string]any:
+		out := map[string]any{}
+		for k, m := range v {
+			if m = nonZero(m); m != nil {
+				out[k] = m
+			}
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	}
+	return v
 }
 
 // writtenPIDTwins is pidTwinText of the definition as this writer writes
@@ -73,7 +109,7 @@ var writtenPIDTwins = sync.OnceValue(func() []string {
 })
 
 // IsPIDTwin reports whether an Add-On Instruction is nautilus's PID as
-// this writer writes it: its name, marker and body. An edited copy is a
+// this writer writes it: its name and definition. An edited copy is a
 // block of its own.
 func IsPIDTwin(a *l5x.AddOnInstruction) bool {
 	return a.Name == pidAOI && slices.Contains(writtenPIDTwins(), pidTwinText(a))

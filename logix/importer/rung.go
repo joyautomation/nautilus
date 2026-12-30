@@ -13,6 +13,7 @@ import (
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/lang/ld"
 	"github.com/joyautomation/nautilus/logix/pragma"
+	"github.com/joyautomation/nautilus/logix/writer"
 )
 
 // parsed is one Logix rung with its term tree.
@@ -3389,6 +3390,9 @@ func ownParam(v, inst string, p *l5x.Parameter) bool {
 // writer continues power from.
 func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound bool, err *refusal) {
 	a := rt.im.aois[strings.ToLower(in.Mnemonic)]
+	if writer.IsPIDTwin(a) {
+		return "", "", false, refuse("AOI", "%s is nautilus's PID, which is written in ST programs only", a.Name)
+	}
 	if len(in.Args) < 1 {
 		return "", "", false, refuse("AOI", "%s: no instance operand", a.Name)
 	}

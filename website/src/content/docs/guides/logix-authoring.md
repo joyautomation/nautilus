@@ -141,7 +141,7 @@ below). SFC is not in the subset yet.
 | STRUCT types in a library | UDTs |
 | enumerations (`TYPE Mode : (Idle := 1, Run := 10);`) | `DINT` tags; a member (`Run`, `Mode#Run`) is its value, `10` — Logix has no enumerated type |
 | user FUNCTION_BLOCKs (ladder or ST) | Add-On Instructions; a parameter's declared initial value is its default, and an input a call leaves out keeps its value ([what a call passes](#what-a-call-of-a-block-passes)). The blocks a block is built on, and the types only it uses, are written with it |
-| `PID` | an Add-On Instruction `NT_PID`, nautilus's own PID in ST ([below](#pid)). A global instance and an array are not translated yet |
+| `PID` | an Add-On Instruction `NT_PID`, nautilus's own PID in ST ([below](#pid)). Called from ST only; a global instance and an array are not translated yet |
 | an instance's initializer, `s : Scaler := (RawMax := 27648.0)` | the Add-On Instruction tag's data: every input and output, from the initializer, else the block's declared value, else zero. A download writes it and still keeps a running tag's values ([below](#what-a-download-does-with-tag-values)); an online edit never writes it over a tag the controller has |
 | a global instance, `VAR_EXTERNAL Mix1 : Scaler` (its `init:` in the manifest) | a controller-scoped Add-On Instruction tag with that data; a global `TON`, `TOF` or `CTU` is a controller-scoped timer or counter (a global timer's `init:` is `PT`, `ET`, `IN` and `Q`, written as its `PRE`, `ACC`, `EN` and `DN`, with `TT` = `IN` and not `Q`; whole milliseconds or a TIME literal, 0 to 2147483647. A download writes it; an online edit never touches values) |
 | ladder `rd:READ(ID := 'line2', VAR_1 := 'Remote', RD_1 := Local)`, `WRITE` likewise with `SD_1` | `MSG(rd)` on a `MESSAGE` tag of type CIP Data Table Read / Write, its path from the `cip` channel `line2` (`2, host[, 1, slot]`); `rd.NDR`/`DONE`→`rd.DN`, `rd.ERROR`→`rd.ER`, `rd.STATUS`→`rd.ERR`. Written back from an import and checked by round trip; not yet run on a controller |
@@ -465,8 +465,9 @@ now.
 Neither Logix instruction behaves like nautilus's `PID`, so the writer
 writes nautilus's own as an Add-On Instruction, `NT_PID` (`PID` is a Logix
 mnemonic), with the same pins. An import of the controller reads it back as
-`PID`, as long as it is as the writer wrote it: an edited `NT_PID` is a block
-of your own. A native `PID` or `PIDE` of the controller's is not turned into
+`PID`, as long as it is as the writer wrote it. An edited `NT_PID` is a block
+of your own, and for now that import does not compile: the importer does not
+yet translate the `S:FS` line in its body. A native `PID` or `PIDE` of the controller's is not turned into
 it.
 
 On the controller a `REAL` is 32 bits, not 64 as in nautilus, so a very small
@@ -475,7 +476,11 @@ the PID over, as in nautilus, and with `DT` unbound it measures the time
 with a timer of its own. A PID whose call is skipped on that first scan (inside
 an `IF`) keeps what it had. The block is checked against nautilus's in
 nautilus's VM; it has not yet been built in Studio 5000 or run on
-a controller. `PID` in an FBD program is not translated yet.
+a controller.
+
+`PID` is written from ST only: in an FBD or a ladder program it is not
+translated yet, and a rung or a sheet that runs `NT_PID`, added in Logix
+Designer, is not translated on import.
 
 ## Attributes on members, parameters and blocks: `@logix`
 

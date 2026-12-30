@@ -221,6 +221,7 @@ func TestPIDTwinStartsOverOnFirstScan(t *testing.T) {
 		h.vals["gAUTO"], h.vals["gPV"], h.vals["gSP"] = ir.BoolVal(true), ir.RealVal(10), ir.RealVal(50)
 		h.vals["gKP"], h.vals["gKI"], h.vals["gKD"] = ir.RealVal(1), ir.RealVal(1), ir.RealVal(1)
 		h.vals["gCV_MAN"] = ir.RealVal(30)
+		h.vals["gDT"] = ir.RealVal(1)
 	}
 	set()
 	for _, n := range pidOuts {
@@ -267,5 +268,96 @@ func TestPIDTwinRecognisedAsWritten(t *testing.T) {
 		if len(f.Controller.AOIs) != 1 || !IsPIDTwin(f.Controller.AOIs[0]) {
 			t.Errorf("%s: NT_PID is not recognised", name)
 		}
+	}
+}
+
+func messages(ds []Diag) string {
+	var all []string
+	for _, d := range ds {
+		all = append(all, d.Message)
+	}
+	return strings.Join(all, "\n")
+}
+
+// A block or a type of the project's own called NT_PID stays the project's,
+// and cannot share the name with a PID.
+func TestPIDLeavesAProjectsOwnNTPIDAlone(t *testing.T) {
+	const block = "FUNCTION_BLOCK NT_PID\nVAR_INPUT x : BOOL; END_VAR\nVAR_OUTPUT y : BOOL; END_VAR\nLD\n  RUNG one\n    x ( y )\nEND_LD\nEND_FUNCTION_BLOCK\n\n"
+	prog := func(vars string) string {
+		return block + "PROGRAM p\nVAR c : NT_PID; r : BOOL; " + vars + "END_VAR\nLD\n  RUNG one\n    c:NT_PID() ( r )\nEND_LD\nEND_PROGRAM\n"
+	}
+	doc, diags, err := Write(prog(""), Options{})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, messages(diags))
+	}
+	if strings.Contains(string(doc), "naut-pid-twin") || strings.Contains(string(doc), "SAT_HI") {
+		t.Error("the project's own NT_PID was replaced by the PID")
+	}
+	_, diags, err = Write(prog("t : PID; "), Options{})
+	if err != nil || !strings.Contains(messages(diags), "rename your block") {
+		t.Errorf("a ladder block NT_PID beside a PID: %v %s", err, messages(diags))
+	}
+	_, diags, err = WriteST("PROGRAM p\nVAR c : PID; s : NT_PID; END_VAR\nc();\nEND_PROGRAM\n",
+		Options{Libs: []string{"TYPE NT_PID : STRUCT a : REAL; END_STRUCT; END_TYPE\n"}})
+	if err != nil || !strings.Contains(messages(diags), "rename your block or type") {
+		t.Errorf("a type NT_PID beside a PID: %v %s", err, messages(diags))
+	}
+}
+
+// A ladder PID is refused: never the controller's own PID instruction with
+// the Add-On Instruction's operands.
+func TestPIDInLadderIsRefused(t *testing.T) {
+	for _, typ := range []string{"PID", "NT_PID"} {
+		src := "PROGRAM p\nVAR c : " + typ + "; Run : BOOL; PV : REAL; END_VAR\nLD\n  RUNG one\n    Run c:" + typ + "(PV := PV, SP := 50.0)\nEND_LD\nEND_PROGRAM\n"
+		_, diags, err := Write(src, Options{})
+		if err != nil || !strings.Contains(messages(diags), "PID in a ladder program") {
+			t.Errorf("%s: %v %s", typ, err, messages(diags))
+		}
+	}
+}
+
+// Anything Logix Designer can change in the definition makes it a block of
+// its own; what Designer stamps by itself, and stored zeroes, do not.
+func TestPIDTwinEditsAreNoticed(t *testing.T) {
+	doc, diags, err := WriteST("PROGRAM p\nVAR c : PID; END_VAR\nc();\nEND_PROGRAM\n", Options{})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	read := func() *l5x.AddOnInstruction {
+		f, err := l5x.Parse(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f.Controller.AOIs[0]
+	}
+	param := func(a *l5x.AddOnInstruction, name string) *l5x.Parameter {
+		for i := range a.Parameters {
+			if a.Parameters[i].Name == name {
+				return &a.Parameters[i]
+			}
+		}
+		t.Fatal("no parameter " + name)
+		return nil
+	}
+	for name, edit := range map[string]func(*l5x.AddOnInstruction){
+		"a default":   func(a *l5x.AddOnInstruction) { param(a, "KP").Default = 2.0 },
+		"required":    func(a *l5x.AddOnInstruction) { param(a, "KD").Required = false },
+		"visible":     func(a *l5x.AddOnInstruction) { param(a, "KD").Visible = !param(a, "KD").Visible },
+		"revision":    func(a *l5x.AddOnInstruction) { a.Revision = "2.3" },
+		"a local":     func(a *l5x.AddOnInstruction) { a.LocalTags[1].Value = int64(7) },
+		"description": func(a *l5x.AddOnInstruction) { a.Description = "tuned" },
+	} {
+		a := read()
+		edit(a)
+		if IsPIDTwin(a) {
+			t.Errorf("%s: an edited NT_PID is taken for the twin", name)
+		}
+	}
+	a := read()
+	a.EditedBy, a.EditedDate, a.SoftwareRevision = "someone", "today", "v37"
+	param(a, "KP").Default = 0.0
+	param(a, "KP").Radix, param(a, "KP").ExternalAccess = "Float", "Read Only"
+	if !IsPIDTwin(a) {
+		t.Error("Designer's own stamps make the twin another block")
 	}
 }

@@ -1514,16 +1514,17 @@ func controllerAttributes(c *l5x.Controller) [][2]string {
 	return out
 }
 
-// pidTwinType finds the twin used as a type: a declaration's (`x : NT_PID`)
-// or a ladder call's (`x:NT_PID(`).
-var pidTwinType = regexp.MustCompile(`(:\s*)NT_PID\b`)
+// pidTwinType finds the twin as a declaration's type (`x : NT_PID;`), and
+// nothing else: a comment or a rung kept verbatim names it as the
+// controller does.
+var pidTwinType = regexp.MustCompile(`(?m)^(\s*\w+\s*:\s*(?:ARRAY\s*\[[^\]\n]*\]\s*OF\s+)?)NT_PID(\s*(?:;|:=))`)
 
 // nautilusPID spells the twin's instances in the imported sources as
 // nautilus's PID, which the writer writes as the twin again.
 func nautilusPID(files map[string][]byte) {
 	for name, src := range files {
 		if strings.HasSuffix(name, ".st") || strings.HasSuffix(name, ".ld") {
-			files[name] = pidTwinType.ReplaceAll(src, []byte("${1}PID"))
+			files[name] = pidTwinType.ReplaceAll(src, []byte("${1}PID${2}"))
 		}
 	}
 }

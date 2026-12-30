@@ -55,3 +55,78 @@ func TestPIDTwinImportsAsPID(t *testing.T) {
 		t.Fatalf("%d lines, written back %d", len(a), len(b))
 	}
 }
+
+// A rung or a sheet that runs NT_PID, added in Logix Designer, is not
+// translated: it stays as the controller has it, and the rest says PID.
+func TestPIDTwinInLadderStaysVerbatim(t *testing.T) {
+	doc, diags, err := writer.WriteST("PROGRAM Main\nVAR c : PID; END_VAR\nc();\nEND_PROGRAM\n", writer.Options{})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	f, err := l5x.Parse(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const rung = "NT_PID(c,c.AUTO,c.PV,c.SP,c.KP,c.KI,c.KD,c.CV_MAN,c.CV_MIN,c.CV_MAX,c.DIRECT,c.DT,c.DB,c.RESET);"
+	r := f.Controller.Programs[0].Routines[0]
+	r.Type, r.Text = "RLL", ""
+	r.Rungs = []l5x.Rung{{Text: rung, Comment: "see also : NT_PID"}}
+	p, err := Import(f, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ladder string
+	for name, body := range p.Files {
+		if strings.HasSuffix(name, ".ld") {
+			ladder += string(body)
+		}
+	}
+	if !regexp.MustCompile(`(?m)^\s*c\s*:\s*PID\b`).MatchString(ladder) {
+		t.Errorf("no c : PID in:\n%s", ladder)
+	}
+	if !strings.Contains(ladder, rung) || strings.Contains(ladder, "c:PID(") {
+		t.Errorf("the rung is not kept verbatim:\n%s", ladder)
+	}
+	if !strings.Contains(ladder, "see also : NT_PID") {
+		t.Errorf("the comment was rewritten:\n%s", ladder)
+	}
+}
+
+// The same for a sheet: not carried, and the project still loads.
+func TestPIDTwinInFBDIsNotCarried(t *testing.T) {
+	doc, diags, err := writer.WriteST("PROGRAM Main\nVAR c : PID; END_VAR\nc();\nEND_PROGRAM\n", writer.Options{})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	sheet := `Type="FBD"><FBDContent SheetSize="Letter" SheetOrientation="Landscape"><Sheet Number="1">` +
+		`<AddOnInstruction Name="NT_PID" ID="0" X="200" Y="100" Operand="c" VisiblePins="PV SP CV" HideDesc="false"/>` +
+		`</Sheet></FBDContent></Routine>`
+	routine := regexp.MustCompile(`(?s)Type="ST">\s*<STContent>.*?</STContent>\s*</Routine>`)
+	// The program's routine is the last ST body: the first is the twin's own.
+	at := routine.FindAllIndex(doc, -1)
+	if len(at) != 2 {
+		t.Fatalf("%d ST routines", len(at))
+	}
+	last := at[1]
+	f, err := l5x.Parse([]byte(string(doc[:last[0]]) + sheet + string(doc[last[1]:])))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Import(f, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loads(t, p)
+	var all string
+	for name, body := range p.Files {
+		if strings.HasSuffix(name, ".fbd") {
+			all += string(body)
+		}
+	}
+	if regexp.MustCompile(`c\s*:\s*NT_PID`).MatchString(all) && !strings.Contains(all, "(*") {
+		t.Errorf("the sheet runs a block that no file declares:\n%s", all)
+	}
+	if !strings.Contains(all, "written in ST programs only") {
+		t.Errorf("the refusal does not say why:\n%s", all)
+	}
+}
