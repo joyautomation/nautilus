@@ -122,8 +122,8 @@ release. It also produces the footage and stills for launch content.
   - The content repo's episode scripts and `verify.sh` files, which name
     example paths. grep `content/` before renaming.
 - One PR per project. Extension or CLI bugs found while building get their
-  own PRs: extension PRs go under CHANGELOG `[Unreleased]`, and a release PR
-  bumps 0.11.x (see `RELEASING.md`).
+  own PRs: extension PRs add a changelog fragment, and a release PR
+  joins them and bumps 0.11.x (see `RELEASING.md`).
 
 ## Dogfooding protocol
 

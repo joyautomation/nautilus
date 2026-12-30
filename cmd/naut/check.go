@@ -1506,12 +1506,19 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	}
 	sparkplugOpen := writable.Patterns(proj.SparkplugWritable())
 	for _, d := range proj.Runtime.Tags {
-		allowUnbound, notes := entryAllows(loc.comments[ir.NameKey(d.Name)])
+		allows, notes := entryAllows(loc.comments[ir.NameKey(d.Name)])
 		for _, n := range notes {
 			warns++
 			emit(Diag{File: loc.tag(d.Name), Sev: sevWarning, ID: n.Rule, Msg: n.Message, ShowID: true})
 		}
-		if allowUnbound || bound[ir.NameKey(d.Name)] {
+		if !allows[bareTimeRule] {
+			_, ranged := rt.Tags().Range(d.Name)
+			for _, msg := range bareTimes(d.Name, rt.Tags().TypeOf(d.Name), d.Init, ranged) {
+				warns++
+				dwf(loc.tag(d.Name), "tags/time-bare-number", "%s", msg)
+			}
+		}
+		if allows[unboundRule] || bound[ir.NameKey(d.Name)] {
 			continue
 		}
 		// An INPUT no program binds is not a defect: the driver fills it and
