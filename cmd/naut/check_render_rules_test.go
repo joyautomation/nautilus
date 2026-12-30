@@ -197,16 +197,35 @@ func TestCheckRenderRuleIDsAndAllow(t *testing.T) {
 }
 
 // A reasonless @allow in a program warns, and check: disable: switches that
-// off too, as it does for a screen's file.
+// off too, as it does for a screen's file, from folders below the manifest.
 func TestCheckDisableSilencesAllowNoReason(t *testing.T) {
 	for _, c := range []struct {
-		disable string
-		want    int
-	}{{"", 1}, {"check:\n  disable: [lint/allow-no-reason]\n", 0}} {
-		r, _, _ := checkJSONIn(t, map[string]string{
-			"nautilus.yaml": "tasks:\n  - program: program.st\n" + c.disable + "tags:\n  - { name: Out, role: output, type: REAL }\n",
-			"program.st":    "PROGRAM Main (* @allow LD001 *)\nOut := 1.0;\nEND_PROGRAM\n",
-		})
+		file, disable string
+		want          int
+	}{
+		{"program.st", "", 1},
+		{"program.st", "check:\n  disable: [lint/allow-no-reason]\n", 0},
+		{"programs/sub/program.st", "", 1},
+		{"programs/sub/program.st", "check:\n  disable: [lint/allow-no-reason]\n", 0},
+	} {
+		dir := t.TempDir()
+		for name, body := range map[string]string{
+			"nautilus.yaml": "tasks:\n  - program: " + c.file + "\n" + c.disable + "tags:\n  - { name: Out, role: output, type: REAL }\n",
+			c.file:          "PROGRAM Main (* @allow LD001 *)\nOut := 1.0;\nEND_PROGRAM\n",
+		} {
+			p := filepath.Join(dir, filepath.FromSlash(name))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out := captureStdout(t, func() int { return runCheck([]string{"--json", "-render=false", dir}) })
+		var r checkReport
+		if err := json.Unmarshal([]byte(out), &r); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
 		n := 0
 		for _, d := range r.Diagnostics {
 			if d.ID == lint.NoReasonRule {
@@ -214,7 +233,7 @@ func TestCheckDisableSilencesAllowNoReason(t *testing.T) {
 			}
 		}
 		if n != c.want || r.Warnings != c.want {
-			t.Errorf("%q: %d said, %d counted, want %d: %+v", c.disable, n, r.Warnings, c.want, r.Diagnostics)
+			t.Errorf("%s %q: %d said, %d counted, want %d: %+v", c.file, c.disable, n, r.Warnings, c.want, r.Diagnostics)
 		}
 	}
 }

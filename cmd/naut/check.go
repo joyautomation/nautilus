@@ -449,7 +449,7 @@ func runCheckBody(args []string) int {
 		// library by the composition, which reports it.)
 		if strings.EqualFold(filepath.Ext(f), ".sfc") && strings.TrimSpace(source) == "" {
 			// Said before checkManifest reads check: disable:.
-			if checkDisables(stproject.ProjectRoot(f), *manifest, "diagram/empty-chart") {
+			if fileDisables(f, *manifest, "diagram/empty-chart") {
 				chk.silence("diagram/empty-chart", filepath.ToSlash(f))
 				continue
 			}
@@ -695,7 +695,7 @@ func runCheckBody(args []string) int {
 		// An @allow pragma says why (lint.NoReasonRule); one that does not
 		// still takes effect.
 		for _, rf := range lint.ReasonFindings(original) {
-			if checkDisables(stproject.ProjectRoot(f), *manifest, lint.NoReasonRule) {
+			if fileDisables(f, *manifest, lint.NoReasonRule) {
 				break
 			}
 			blankWarns++
@@ -2663,6 +2663,13 @@ func checkDocsIntro(loc manifestLoc, dir string, proj *project.Project) int {
 		}
 	}
 	return n
+}
+
+// fileDisables is checkDisables for the manifest that governs file, which may
+// sit folders above it.
+func fileDisables(file, manifestName, id string) bool {
+	root, name, ok := project.GoverningManifest(file, manifestName)
+	return ok && checkDisables(root, name, id)
 }
 
 // checkDisables reports whether the manifest in dir lists id under check:
