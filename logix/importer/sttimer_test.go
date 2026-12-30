@@ -227,6 +227,7 @@ func TestSTTimerUsesWithNoNautilusFormAreRefused(t *testing.T) {
 		"no operand after OR":    {"t.TimerEnable := x;\nt.Reset := NOT (x) OR ;\nTONR(t);", "or `NOT (the input) OR (the reset)`"},
 		"no operand after NOT":   {"t.TimerEnable := x;\nt.Reset := NOT ;\nTONR(t);", "not `NOT (the input)`"},
 		"a held enable":          {"TOFR(on);", "starts with IN off"},
+		"a held enable read":     {"on.TimerEnable := on.TimerEnable OR x;\nTOFR(on);", "is read and its tag holds it set"},
 		"a held preset":          {"TOFR(held);", "no PRE and its tag holds one"},
 	} {
 		t.Run(name, func(t *testing.T) {

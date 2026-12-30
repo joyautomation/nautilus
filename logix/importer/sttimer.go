@@ -119,7 +119,8 @@ func (rw *stRewrite) timerPass(text string, resolve func(string) string, p *pou)
 		// statements leave stay blank.
 		return strings.ReplaceAll(strings.ReplaceAll(splice(text[from:to], in), "\r", ""), "\n", " ")
 	}
-	inGroup := map[int]bool{} // token indexes of folded statements
+	inGroup := map[int]bool{}   // token indexes of folded statements
+	heldReset := map[int]bool{} // and of a Reset line negating the timer's own
 	type fold struct {
 		tm                *stTimer
 		stmts             []stStmt
@@ -188,6 +189,9 @@ func (rw *stRewrite) timerPass(text string, resolve func(string) string, p *pou)
 				continue
 			}
 		}
+		if held {
+			heldReset[seen[0]] = true
+		}
 		if s, ok := ends[at]; ok && assigns(s, tm, "PRE") {
 			fd.pre = s
 			fd.stmts = append(fd.stmts, s)
@@ -240,6 +244,12 @@ func (rw *stRewrite) timerPass(text string, resolve func(string) string, p *pou)
 			continue
 		case next == st.TokenDot || next == st.TokenLBracket:
 			tm.refuse(line, "a bit of %s.%s has no nautilus form", tm.name, member)
+			continue
+		}
+		// Held set by the controller, read before the logic writes it:
+		// nautilus's IN would start off.
+		if next != st.TokenAssign && strings.EqualFold(member, "TimerEnable") && !(inGroup[i] && heldReset[i]) && stored(tm.f, "TimerEnable") {
+			tm.refuse(line, "%s.TimerEnable is read and its tag holds it set; a nautilus timer starts with IN off", tm.name)
 			continue
 		}
 		var to string

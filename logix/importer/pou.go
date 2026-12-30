@@ -1000,7 +1000,7 @@ func sharedRefusal(f *found) *refusal {
 	what := "an Add-On Instruction instance"
 	switch strings.ToUpper(f.dtype) {
 	case "FBD_TIMER":
-		what = "an ST routine's timer"
+		what = "a function block timer (FBD_TIMER)"
 	case "TIMER":
 		what = "a timer other than a plain TON"
 	case "COUNTER":
