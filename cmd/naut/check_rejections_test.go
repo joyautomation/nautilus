@@ -66,8 +66,6 @@ func TestCheckRejects(t *testing.T) {
 			want: `unexpected token "*"`},
 		{name: "STRING[80]", file: "p.st", src: stVars + "  s : STRING[80];\n" + stTail,
 			want: `var decl: line 5: expected an identifier, got "["`},
-		{name: "array initializer", file: "p.st", src: stVars + "  a : ARRAY[0..2] OF INT := [1, 2, 3];\n" + stTail,
-			want: `var decl initial: line 5: unexpected token "["`},
 
 		// Ladder (LD-015, LD-027 .. LD-031, NS-001, NS-002, NS-008)
 		{name: "JMP", file: "p.ld", src: ldHead + "  RUNG r1\n    A JMP(skip) ( B )\n" + ldTail, want: `unknown function "JMP"`},

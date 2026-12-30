@@ -297,7 +297,7 @@ func populateFBSignature(fbDecl *FunctionBlockDecl, def *ir.FBDef, env *lowerer)
 			}
 			slot := ir.FBSlot{Name: vd.Name, Type: t, Constant: vb.Constant, Temp: vb.Kind == "VAR_TEMP",
 				Retain: vb.Retain && !vb.Constant}
-			if si, ok := vd.Initial.(*StructInit); ok && vb.Kind != "VAR_IN_OUT" {
+			if needsSignatures(vd.Initial, t) && vb.Kind != "VAR_IN_OUT" {
 				// A structured initializer builds an instance or a structure
 				// of types this pass may not have finished yet (an FB declared
 				// further down): it is applied once every signature is
@@ -313,7 +313,7 @@ func populateFBSignature(fbDecl *FunctionBlockDecl, def *ir.FBDef, env *lowerer)
 				}
 				vd, t := vd, t
 				env.deferInit(def, t, func() error {
-					v, err := sig.constValue(si, t)
+					v, err := sig.constValue(vd.Initial, t)
 					if err != nil {
 						return errAt(vd.Pos, fmt.Errorf("FUNCTION_BLOCK %s VAR %s initial: %w", fbDecl.Name, vd.Name, err))
 					}
@@ -984,7 +984,7 @@ func (l *lowerer) collectType(td TypeDecl, done map[string]bool, chain []string)
 			if err != nil {
 				return errAt(f.Pos, fmt.Errorf("TYPE %s field %q: %w", td.Name, f.Name, err))
 			}
-			if _, ok := f.Initial.(*StructInit); ok {
+			if needsSignatures(f.Initial, ft) {
 				// A (Name := ...) list folds over the member type's own
 				// members, so that TYPE is resolved first, wherever it is
 				// declared.
@@ -1404,8 +1404,11 @@ func evalConstValue(e Expression, t *ir.Type) (ir.Value, error) {
 // else — a named constant, an enumeration member, arithmetic on constants
 // (`N_TANKS * 2`) — is lowered and must fold to a constant.
 func (l *lowerer) constValue(e Expression, t *ir.Type) (ir.Value, error) {
-	if si, ok := e.(*StructInit); ok {
-		return l.structInit(si, t)
+	switch x := e.(type) {
+	case *StructInit:
+		return l.structInit(x, t)
+	case *ArrayInit:
+		return l.arrayInit(x, t)
 	}
 	l.warnIntLiteralAsTime(e, t, "initial value")
 	if t == nil || t.Enum == nil {
@@ -1437,6 +1440,98 @@ func (l *lowerer) constValue(e Expression, t *ir.Type) (ir.Value, error) {
 		v = ir.CoerceValue(v, t)
 	}
 	return v, initInRange(e, t, v)
+}
+
+// needsSignatures reports whether an initial value of type t builds a
+// structure, whose TYPE and block signatures must be resolved first.
+func needsSignatures(e Expression, t *ir.Type) bool {
+	switch e.(type) {
+	case *StructInit:
+		return true
+	case *ArrayInit:
+		for t != nil && t.Kind == ir.TypeArray {
+			t = t.Elem
+		}
+		return t != nil && (t.Kind == ir.TypeStruct || t.Kind == ir.TypeFB)
+	}
+	return false
+}
+
+// arrayInit folds an array initialization to the array it starts as. The
+// elements the list does not reach take their type's default. An array of
+// arrays takes nested lists, or one flat list in row order.
+func (l *lowerer) arrayInit(ai *ArrayInit, t *ir.Type) (ir.Value, error) {
+	if t == nil || t.Kind != ir.TypeArray {
+		return ir.Value{}, errNode(ai, fmt.Errorf("a [...] initial value is for an array, not a %s", t))
+	}
+	leaf, total := t, 1
+	for leaf.Kind == ir.TypeArray {
+		total *= leaf.ArrLen
+		leaf = leaf.Elem
+	}
+	if leaf.Kind == ir.TypeFB {
+		return ir.Value{}, errNode(ai, fmt.Errorf("an array of function-block instances takes no initial value"))
+	}
+	elem, flat := t.Elem, t.Elem.Kind == ir.TypeArray
+	for _, it := range ai.Items {
+		for _, v := range it.Values {
+			if _, nested := v.(*ArrayInit); nested {
+				flat = false
+			}
+		}
+	}
+	if flat {
+		elem = leaf
+	} else {
+		total = t.ArrLen
+	}
+	// Count before anything is built: a repeat count can be any size.
+	room := total
+	for _, it := range ai.Items {
+		if it.Count > room/len(it.Values) {
+			return ir.Value{}, errNode(ai, fmt.Errorf("the initial value lists more than the %d elements the array holds", total))
+		}
+		room -= it.Count * len(it.Values)
+	}
+	out := ir.Zero(t)
+	slots := make([]*ir.Value, 0, total)
+	var collect func(v *ir.Value)
+	collect = func(v *ir.Value) {
+		for i := range v.Arr {
+			if flat && v.Arr[i].Kind == ir.TypeArray {
+				collect(&v.Arr[i])
+			} else {
+				slots = append(slots, &v.Arr[i])
+			}
+		}
+	}
+	collect(&out)
+	next := 0
+	for _, it := range ai.Items {
+		vals := make([]ir.Value, len(it.Values))
+		for i, e := range it.Values {
+			if c, ok := e.(*CallExpr); ok {
+				if _, _, isConst := ir.Lookup(l.consts, c.Name); isConst {
+					return ir.Value{}, errNode(e, fmt.Errorf("%s(...): a repeat count is written as a number, not a constant", c.Name))
+				}
+			}
+			v, err := l.constValue(e, elem)
+			if err != nil {
+				return ir.Value{}, err
+			}
+			if v.Kind != elem.Kind {
+				return ir.Value{}, errNode(e, fmt.Errorf("cannot initialise a %s with a %s", elem, v.Kind))
+			}
+			vals[i] = v
+		}
+		for range it.Count {
+			for _, v := range vals {
+				*slots[next] = ir.CloneValue(v)
+				next++
+			}
+		}
+	}
+	return out, nil
 }
 
 // initInRange refuses an integer initial value its declared type cannot

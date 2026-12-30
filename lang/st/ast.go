@@ -434,7 +434,7 @@ type StructInit struct {
 }
 
 // FieldInit is one `Name := value` of a StructInit; Value may itself be
-// a StructInit (a STRUCT member of a STRUCT).
+// a StructInit (a STRUCT member of a STRUCT) or an ArrayInit.
 type FieldInit struct {
 	Name  string
 	Value Expression
@@ -444,6 +444,24 @@ type FieldInit struct {
 func (e *StructInit) nodeType() string { return "StructInit" }
 func (e *StructInit) exprNode()        {}
 func (e *StructInit) NodePos() Pos     { return e.Pos }
+
+// ArrayInit is an array initialization, `[1, 2, 3(0)]` (IEC 61131-3):
+// only a declaration's initial value is one.
+type ArrayInit struct {
+	Items []ArrayItem
+	Pos   Pos
+}
+
+// ArrayItem is one entry of an ArrayInit: its Values once, or, written
+// `n(a, b)`, Count times over.
+type ArrayItem struct {
+	Count  int
+	Values []Expression
+}
+
+func (e *ArrayInit) nodeType() string { return "ArrayInit" }
+func (e *ArrayInit) exprNode()        {}
+func (e *ArrayInit) NodePos() Pos     { return e.Pos }
 
 // StringLit is a string literal.
 type StringLit struct {

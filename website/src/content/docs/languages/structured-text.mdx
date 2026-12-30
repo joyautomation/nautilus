@@ -108,6 +108,20 @@ structure is declared (`o : Outer := (i := (n := 1));`). Like any initial value 
 online edit that adds or changes one keeps the running instance's values,
 and the new initializer takes effect at the next cold start or download.
 
+An array starts from a list, in a `PROGRAM`, a `FUNCTION_BLOCK`, a
+`FUNCTION` or a `TYPE` member: `history : ARRAY[1..5] OF INT := [10, 20];`
+sets the first two elements, and the rest start at the element type's
+default. `n(v)` repeats a value and `n(a, b)` a group (`[3(0), 2(1, 2)]`),
+with `n` written as a number. An array of arrays or of several dimensions
+takes nested lists (`[[1, 2], [3, 4]]`) or one flat list in row order
+(`[1, 2, 3, 4]`), and an array of structures takes member lists (`[(X :=
+1.0), 2((X := 2.0))]`). More values than the array holds is an error. An
+array of function block instances takes no list, and neither does a
+`VAR_GLOBAL CONSTANT`. The [Logix](/guides/logix-authoring/) and Siemens
+writers refuse a list written on a variable (except on a `FUNCTION`'s
+`VAR_INPUT`, where the Siemens writer leaves it out); the Logix writer does
+write one declared on a `TYPE` member.
+
 `VAR_TEMP` is scratch for one execution: it starts every scan of a program,
 and every call of a function block or function, at its initial value (or
 zero), never at what the last one left. `VAR CONSTANT` is a named value,
@@ -442,8 +456,6 @@ pull --check` fails a build when a controller holds edits nobody pulled back.
 - **Exponentiation with `**`.** Use `EXPT(base, exp)` instead.
 - **Length-qualified strings.** `STRING[80]` is a parse error; `STRING` holds
   any length.
-- **Aggregate initializers.** `:= [1, 2, 3]` in a declaration is a parse error;
-  assign the elements in the body.
 - **SCL's `#` local prefix.** `#state` is rejected with a message saying to drop
   the `#`.
 
