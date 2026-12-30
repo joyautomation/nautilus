@@ -1,6 +1,5 @@
 FUNCTION_BLOCK NT_PID
-(* naut-pid-twin: nautilus's PID, written by naut. Do not edit: an edited
-   copy imports as a block of your own. *)
+(* nautilus's PID for Logix (pid.go). *)
 VAR_INPUT
     AUTO : BOOL;
     PV : REAL;
@@ -35,6 +34,7 @@ VAR
     havePrev : BOOL;
     prevAuto : BOOL;
     nowMs : DINT;
+    sinceMs : DINT;
     loLim : REAL;
     hiLim : REAL;
     swap : REAL;
@@ -57,6 +57,7 @@ VAR
     out : REAL;
 END_VAR
 
+(* naut-pid-twin: nautilus's PID, written by naut. *)
 (* A restart starts the PID over, as nautilus does. *)
 IF FIRST_SCAN() THEN
     called := FALSE;
@@ -85,7 +86,8 @@ clk(IN := TRUE, PT := T#20d);
 nowMs := TIME_TO_DINT(clk.ET);
 meas := 0.0;
 IF called AND nowMs > lastMs THEN
-    meas := DINT_TO_REAL(nowMs - lastMs) / 1000.0;
+    sinceMs := nowMs - lastMs;
+    meas := DINT_TO_REAL(sinceMs) / 1000.0;
 END_IF;
 called := TRUE;
 lastMs := nowMs;

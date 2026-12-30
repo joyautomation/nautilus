@@ -374,29 +374,9 @@ func TestSTBlockCallInputs(t *testing.T) {
 	wrap := func(call string) string {
 		return "PROGRAM P\nVAR\n  a : DINT; d : DINT; r : REAL; k : DINT; pr : Pair; arr : ARRAY [0..3] OF REAL; p : PassR;\nEND_VAR\n" + call + "\nEND_PROGRAM\n"
 	}
-	for _, call := range []string{
-		"p(x := a / d, y => r);",
-		"p(x := a / 2, y => r);",
-		"p(x := a + 1, y => r);",
-		"p(x := -a, y => r);",
-		"p(x := ABS(r), y => r);",
-		"p(x := r * 2.0, y => r);",
-	} {
-		t.Run(call, func(t *testing.T) {
-			diags, err := CheckST(wrap(call), lib)
-			if err != nil {
-				t.Fatalf("parse: %v", err)
-			}
-			found := false
-			for _, d := range diags {
-				if d.Rule == ruleFBPin && strings.Contains(d.Message, "a tag or a literal") {
-					found = true
-				}
-			}
-			if !found {
-				t.Errorf("want %s, got %s", ruleFBPin, joinDiags(diags))
-			}
-		})
+	// The value is stored by the assignment's rules, its refusals too.
+	if diags, err := CheckST(wrap("p(x := a / d, y => r);"), lib); err != nil || len(diags) != 1 || diags[0].Rule != ruleConversion {
+		t.Errorf("an integer quotient into a REAL input: %v %s", err, joinDiags(diags))
 	}
 	for _, c := range []struct{ call, want string }{
 		{"p(x := a, y => r);", "PassR(p, a);"},
@@ -408,6 +388,12 @@ func TestSTBlockCallInputs(t *testing.T) {
 		{"p(x := arr[k], y => r);", "PassR(p, arr[k]);"},
 		{"p(x := DINT_TO_REAL(a), y => r);", "PassR(p, a);"},
 		{"p(x := Run, y => r);", "PassR(p, 1);"},
+		// An expression is no operand: it is stored into the parameter
+		// ahead of the call, which passes that.
+		{"p(x := a + 1, y => r);", "p.x := (a + 1);\nPassR(p, p.x);"},
+		{"p(x := -a, y => r);", "p.x := - (a);\nPassR(p, p.x);"},
+		{"p(x := ABS(r), y => r);", "p.x := ABS(r);\nPassR(p, p.x);"},
+		{"p(x := r * 2.0, y => r);", "p.x := (r * 2.0);\nPassR(p, p.x);"},
 	} {
 		t.Run(c.call, func(t *testing.T) {
 			doc, diags, err := WriteST(wrap(c.call), Options{Controller: "C", Libs: []string{lib}})

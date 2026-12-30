@@ -1,6 +1,12 @@
 package writer
 
-import _ "embed"
+import (
+	_ "embed"
+	"strings"
+	"sync"
+
+	"github.com/joyautomation/nautilus/lang/l5x"
+)
 
 // nautilus's PID on Logix.
 //
@@ -18,3 +24,52 @@ var pidST string
 
 // pidAOI is the Add-On Instruction's name: PID is a Logix mnemonic.
 const pidAOI = "NT_PID"
+
+// isPIDType reports whether a block type is nautilus's PID.
+func isPIDType(typ string) bool { return strings.EqualFold(typ, "PID") }
+
+// pidTwinText is what of the twin's definition an import compares: the
+// interface, the local tags and the logic, marker line included.
+func pidTwinText(a *l5x.AddOnInstruction) string {
+	var b strings.Builder
+	for _, p := range a.Parameters {
+		b.WriteString(p.Name + " " + p.DataType + " " + p.Usage + "\n")
+	}
+	for _, t := range a.LocalTags {
+		b.WriteString(t.Name + " " + t.DataType + " " + t.Dimensions + "\n")
+	}
+	for _, r := range a.Routines {
+		b.WriteString(r.Name + " " + r.Type + "\n")
+		for _, l := range strings.Split(r.Text, "\n") {
+			if l = strings.TrimSpace(l); l != "" {
+				b.WriteString(l + "\n")
+			}
+		}
+	}
+	return b.String()
+}
+
+// writtenPIDTwin is pidTwinText of the definition this writer writes.
+var writtenPIDTwin = sync.OnceValue(func() string {
+	doc, diags, err := WriteST("PROGRAM p\nVAR c : PID; END_VAR\nc();\nEND_PROGRAM\n", Options{})
+	if err != nil || len(diags) > 0 {
+		return ""
+	}
+	f, err := l5x.Parse(doc)
+	if err != nil {
+		return ""
+	}
+	for _, a := range f.Controller.AOIs {
+		if a.Name == pidAOI {
+			return pidTwinText(a)
+		}
+	}
+	return ""
+})
+
+// IsPIDTwin reports whether an Add-On Instruction is nautilus's PID as
+// this writer writes it: its name, marker and body. An edited copy is a
+// block of its own.
+func IsPIDTwin(a *l5x.AddOnInstruction) bool {
+	return a.Name == pidAOI && writtenPIDTwin() != "" && pidTwinText(a) == writtenPIDTwin()
+}

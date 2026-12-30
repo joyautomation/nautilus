@@ -431,7 +431,8 @@ on two different runtimes. The gaps found in the language survey:
 - **`STRING`** — nautilus UTF-8 Go strings and their builtins vs Logix's
   fixed-length `DINT LEN + SINT DATA[82]` UDT.
 - **The `PID` builtin FB** vs Logix PID/PIDE — entirely different tag
-  structures, no mechanical mapping.
+  structures, no mechanical mapping. The writer therefore writes nautilus's
+  own PID as an Add-On Instruction (`logix/writer/pid.st`).
 - **SFC** is already flattened to ST with generated retained state before it
   reaches the IR; emitting from that would produce unreadable ST, not a Logix
   SFC routine. A real SFC emitter must consume `lang/sfc/graph.go`.

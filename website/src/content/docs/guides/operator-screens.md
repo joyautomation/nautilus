@@ -224,8 +224,8 @@ loop's `PvLo` and `PvHi`; the unit it shows is the asset type's, in
   "lo": "FIC101.PvLo", "hi": "FIC101.PvHi" } }
 ```
 
-The Siemens target takes the loop; the
-Logix writer has no PID, so a project with a loop fails `--target logix`.
+The Siemens and Logix targets both take
+the loop.
 
 ## Pipes and ports
 

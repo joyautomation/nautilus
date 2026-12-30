@@ -1079,6 +1079,10 @@ func (lw *lowered) declare(v ld.VarDecl) {
 			lw.diag(ruleArrayShape, v.Line, "", "%s: an array of %s instances is not in the subset; declare one instance per element", v.Name, typ)
 			return
 		}
+		if external && isPIDType(typ) {
+			lw.diag(ruleGlobalInstance, v.Line, "", "%s : PID is a global instance, which the Logix writer does not translate yet; declare it VAR in the program that calls it", v.Name)
+			return
+		}
 		a, ok := lw.resolveAOI(typ, v.Line)
 		if !ok {
 			return

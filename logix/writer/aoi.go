@@ -205,11 +205,21 @@ func (a *aoiDef) param(name string) *aoiParam {
 // libraries or the program's own file. ok is false with diagnostics
 // raised when the block cannot be an AOI.
 func (lw *lowered) resolveAOI(name string, line int) (*aoiDef, bool) {
+	if strings.EqualFold(name, pidAOI) && lw.libs().blocks[strings.ToLower(pidAOI)] == (libBlock{}) {
+		name = "PID" // the twin asked for by its own name is the same definition
+	}
 	key := strings.ToLower(name)
 	if a, seen := lw.aois[key]; seen {
 		return a, a != nil
 	}
 	lw.aois[key] = nil
+	if isPIDType(name) {
+		if _, taken := lw.libs().blocks[strings.ToLower(pidAOI)]; taken {
+			lw.diag(ruleFunctionBlock, line, "", "%s is the name the Logix writer gives nautilus's PID; rename your block %s", pidAOI, pidAOI)
+			return nil, false
+		}
+		name = pidAOI // the definition's name; aois stays keyed "pid"
+	}
 	src, lang := lw.blockSource(name)
 	if src == "" {
 		return nil, false
@@ -246,6 +256,11 @@ func (lw *lowered) resolveAOI(name string, line int) (*aoiDef, bool) {
 // blockSource finds the source that declares a FUNCTION_BLOCK: the
 // program's own ladder file first, then each library.
 func (lw *lowered) blockSource(name string) (string, string) {
+	// nautilus resolves its own blocks ahead of a project's of that name,
+	// so PID is always its own, written from pid.st (pid.go).
+	if isPIDType(name) || strings.EqualFold(name, pidAOI) && lw.libs().blocks[strings.ToLower(pidAOI)] == (libBlock{}) {
+		return pidST, "st"
+	}
 	if lw.model != nil && !lw.st {
 		for _, b := range lw.model.Blocks {
 			if strings.EqualFold(b.Name, name) {
@@ -909,7 +924,11 @@ func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool)
 			return "", "", false, false
 		}
 	}
-	text = e.Type + "(" + strings.Join(operands, ",") + ")"
+	instr := e.Type
+	if isPIDType(instr) {
+		instr = a.Name // PID is a Logix mnemonic (pid.go)
+	}
+	text = instr + "(" + strings.Join(operands, ",") + ")"
 	switch {
 	case a.enableOut:
 		// Power leaves on EnableOut, which is the call's own: the rung
