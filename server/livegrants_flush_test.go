@@ -103,3 +103,31 @@ func TestAStopDoesNotHangOnALiveChangesEntries(t *testing.T) {
 		t.Errorf("the log does not name the change left behind: %q", out)
 	}
 }
+
+// Entries that come after the journal closed are each named in the log, the
+// ones after the first too, and none is kept for a later that never comes.
+func TestEveryEntryAfterTheJournalClosedIsNamed(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	j, err := audit.OpenFile(t.TempDir(), audit.FileOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newAuditor(j, nil)
+	j.Close()
+	for _, target := range []string{"Late1", "Late2", "Late3"} {
+		a.record(audit.Entry{User: "system", Action: "tag.write", Target: target, Result: audit.ResultOK})
+	}
+	a.recordBatch([]audit.Entry{{User: "system", Action: "tag.write", Target: "Late4", Result: audit.ResultOK},
+		{User: "system", Action: "tag.write", Target: "Late5", Result: audit.ResultOK}})
+	for _, target := range []string{"Late1", "Late2", "Late3", "Late4", "Late5"} {
+		if n := strings.Count(logs.String(), "target="+target+" "); n != 1 {
+			t.Errorf("the log names %s %d times, want once", target, n)
+		}
+	}
+	if len(a.pending) != 0 {
+		t.Errorf("%d entries kept for a closed journal", len(a.pending))
+	}
+}

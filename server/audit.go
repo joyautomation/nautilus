@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -358,7 +359,9 @@ func (a *auditor) recordBatch(es []audit.Entry) {
 	got := keep
 	if a.retryLocked() {
 		out, err := br.RecordBatch(keep)
-		if err != nil {
+		if errors.Is(err, audit.ErrClosed) {
+			// the journal named each entry, and takes no more
+		} else if err != nil {
 			for _, e := range keep {
 				a.keepLocked(e, err)
 			}
@@ -524,7 +527,9 @@ func (a *auditor) writeLocked(e audit.Entry) {
 		var err error
 		if got, err = a.rec.Record(e); err != nil {
 			got = e
-			a.keepLocked(e, err)
+			if !errors.Is(err, audit.ErrClosed) { // closed: it named the entry, and takes no more
+				a.keepLocked(e, err)
+			}
 		}
 	} else {
 		a.keepLocked(e, nil)
@@ -535,10 +540,19 @@ func (a *auditor) writeLocked(e audit.Entry) {
 }
 
 // retryLocked writes the kept entries in order and reports whether none
-// is left.
+// is left. A closed journal names each entry it refuses and never takes it
+// later, so none is kept for it.
 func (a *auditor) retryLocked() bool {
 	for len(a.pending) > 0 {
-		if _, err := a.rec.Record(a.pending[0]); err != nil {
+		_, err := a.rec.Record(a.pending[0])
+		if errors.Is(err, audit.ErrClosed) {
+			a.pending = a.pending[1:]
+			if len(a.pending) == 0 {
+				return true
+			}
+			continue
+		}
+		if err != nil {
 			a.failErr = err.Error()
 			a.health.Store(&journalHealth{since: a.failAt, err: a.failErr, pending: len(a.pending), dropped: a.dropped})
 			return false

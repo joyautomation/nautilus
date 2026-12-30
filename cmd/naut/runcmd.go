@@ -336,17 +336,18 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		fprintln(os.Stderr, "naut run: redundancy:", err)
 		return 1
 	}
-	// closeAudit, on a pair, is the audit journal's last flush, copy and
-	// close (set below, once it is open). It runs after pair.Close: until
-	// then the pair's log still applies live role changes, whose entries
-	// this controller owes the journal.
-	var closeAudit func()
-	if pair != nil {
-		defer func() {
-			if closeAudit != nil {
-				closeAudit()
-			}
-		}()
+	// lastAudit is the audit journal's last flush, copy and close (set
+	// below, once it is open). It runs after everything that still writes
+	// entries on the way out. On a pair that is pair.Close, since until
+	// then its log applies live role changes; alone it is deferred below.
+	var lastAudit func()
+	closeAudit := func() {
+		if lastAudit != nil {
+			lastAudit()
+		}
+	}
+	if pair != nil && !mutNaut("pair_journal_closed_first") {
+		defer closeAudit()
 		// Registered before what follows, so it runs after it: the peer
 		// listener answers votes until the election below has stopped and
 		// released.
@@ -671,6 +672,12 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 			defer ns.Close()
 		}
 	}
+	if pair == nil || mutNaut("pair_journal_closed_first") {
+		// Registered before the checkout and the live I/O configuration, so
+		// it runs after both: letting a checkout force go and reverting an
+		// apply are journalled as they stop.
+		defer closeAudit()
+	}
 	// The I/O checkout (#719), only for a project that turned it on: a
 	// controller on its own keeps its runs in a file in the state directory.
 	// A pair refuses it (the server says so) until the results go through
@@ -810,15 +817,10 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		// What the seam still owes (open refusal windows, entries kept
 		// through a failure) is written before the journal closes, and
 		// then copied.
-		last := func() {
+		lastAudit = func() {
 			srv.FlushAudit()
 			stopCopy()
 			j.Close()
-		}
-		if pair != nil && !mutNaut("pair_journal_closed_first") {
-			closeAudit = last
-		} else {
-			defer last()
 		}
 	}
 	journalInsecureChannels(proj, srv)
