@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **The equipment panel shows struct members** (`P101.Auto`, `P101.SpeedSP`): the `<Mimic>` click panel and `<SetpointGroup>` looked them up as flat tag names, so a pump's Auto toggle was drawn faded with a dash (hard to read in the light theme, which `naut check` reported) and a member setpoint showed no value.
+
 ### Added
 
 - **Style options**: `setStyle()`, `resolveOptions()` and `globalCss()` read a project's `style.yaml`. `<Pump>` takes an `options` prop (`running-as`, `body`, `outline-width`, `spin`) and draws as before without one; `<Mimic>` hands each piece the values for its `plant:`. The spacing tokens are now multiples of `--space-unit`, with the same values.

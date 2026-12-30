@@ -1083,7 +1083,7 @@ project's value without a word.
 ## Writing a project back onto the controller's export
 
 ```bash
-naut logix upload ./line -o now.L5X
+naut logix upload -o now.L5X ./line
 naut logix write --project ./line --onto now.L5X -o line-new.L5X
 ```
 

@@ -92,6 +92,20 @@ func TestLogixUploadNamesItsController(t *testing.T) {
 		t.Errorf("asked the agent %v with no controller named", f.seen)
 	}
 
+	// A project that names no controller is told which key is missing, on one
+	// line (the VS Code compare shows the last line only), not the usage.
+	bare := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bare, "nautilus.yaml"), []byte(fillManifest(url, "")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bare, "Fill.ld"), []byte(fillLadder), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	msg, code := captureStderr(t, func() int { return runLogixUpload([]string{bare}) })
+	if code != 2 || !strings.Contains(msg, "target.logix.comm-path") || strings.Contains(msg, "usage:") {
+		t.Errorf("a project without comm-path: exit %d, %q", code, msg)
+	}
+
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(fillManifest(url, "    comm-path: AB_ETH-1\\192.0.2.10\n")), 0o644); err != nil {
 		t.Fatal(err)
@@ -99,7 +113,7 @@ func TestLogixUploadNamesItsController(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "Fill.ld"), []byte(fillLadder), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	msg, code := captureStderr(t, func() int {
+	msg, code = captureStderr(t, func() int {
 		return runLogixUpload([]string{"--comm-path", `AB_ETH-1\192.0.2.99`, dir})
 	})
 	if code != 2 || !strings.Contains(msg, "not the project's") {
@@ -116,6 +130,17 @@ func TestLogixUploadNamesItsController(t *testing.T) {
 	}
 	if got := f.uploadToNew["commPath"]; got != `AB_ETH-1\192.0.2.10` {
 		t.Errorf("uploaded from %v, want the project's comm path", got)
+	}
+
+	// Flags may follow the directory, as the guide and the project tasks
+	// have written it.
+	after := filepath.Join(t.TempDir(), "after.L5X")
+	msg, code = captureStderr(t, func() int { return runLogixUpload([]string{dir, "-o", after, "--keep-acd"}) })
+	if code != 0 {
+		t.Fatalf("flags after the directory: exit %d, %q", code, msg)
+	}
+	if raw, err := os.ReadFile(after); err != nil || string(raw) != uploadedL5X {
+		t.Errorf("flags after the directory wrote %q (%v)", raw, err)
 	}
 }
 
