@@ -234,7 +234,6 @@ claims:
       - go ./siemens/live TestImportTakesTagTableTagsAndListsDataBlocks
       - go ./siemens/live TestImportRootWalksTheNamedBlock
       - go ./cmd/naut TestSiemensImportLoadsAndReads
-      - go ./cmd/naut TestWriteGeneratedPairRemovesANewFirstFile
   - id: S7T-023
     claim: >-
       `--all-dbs` imports every data block, and one that refuses to browse is
@@ -265,7 +264,6 @@ claims:
     source: "#generating-the-manifest-naut-siemens-import"
     tests:
       - go ./cmd/naut TestSiemensImportLoadsAndReads
-      - go ./cmd/naut TestWriteGeneratedPairRemovesANewFirstFile
       - go ./cmd/naut TestSiemensImportIsByteIdentical
   - id: S7T-026
     claim: >-
