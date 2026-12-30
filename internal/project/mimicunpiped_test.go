@@ -37,15 +37,15 @@ func TestUnpipedWarnings(t *testing.T) {
 }
 
 // A copy of the Pump is a pump: it is named when no pipe meets it, and an
-// anchored pipe leaves it at the copy's own port.
+// anchored pipe leaves it at the copy's own port, so it meets the valve there.
 func TestUnpipedKnowsACopy(t *testing.T) {
 	own := map[string]ScreenComponent{"MyPump": {Like: "Pump", Ports: []ScreenPort{{Name: "drain", X: 0.5, Y: 1.0}}}}
 	const equip = `"equipment": [
 		{"id": "P", "component": "MyPump", "x": 0, "y": 0, "width": 90, "height": 80},
 		{"id": "Q", "component": "MyPump", "x": 500, "y": 500},
-		{"id": "V", "component": "Valve", "x": 30, "y": 130}
+		{"id": "V", "component": "Valve", "x": 60, "y": 86, "width": 30}
 	]`
-	got := unpipedWarnings("s.mimic.json", []byte("{"+equip+`, "pipes": [{"from": {"equip": "P", "port": "drain"}, "points": [[45, 300]]}]}`), own)
+	got := unpipedWarnings("s.mimic.json", []byte("{"+equip+`, "pipes": [{"from": {"equip": "P", "port": "drain"}, "points": [[300, 80]]}]}`), own)
 	if len(got) != 1 || !strings.HasPrefix(got[0], "s.mimic.json: Q is a Pump") {
 		t.Errorf("warned %q", got)
 	}
