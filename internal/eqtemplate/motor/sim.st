@@ -13,8 +13,8 @@ VAR
 END_VAR
 
 delay := T#1s;
-IF m.StartSec > 0 THEN
-    delay := MIN(T#1s, DINT_TO_TIME(m.StartSec * 1000) - T#500ms);
+IF m.StartSec = 1 THEN
+    delay := T#500ms;
 END_IF;
 spinUp(IN := m.RunCmd AND NOT m.Tripped, PT := delay);
 m.Running := spinUp.Q;

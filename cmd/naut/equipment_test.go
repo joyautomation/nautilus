@@ -388,6 +388,21 @@ func TestEquipmentAddMotor(t *testing.T) {
 	setStart("40")
 	stuck("39s")
 
+	// the drive is never asked for more than full speed or less than none
+	writeProjectFile(t, dir, "start_test.yaml", `tests:
+  - name: the speed reference is clamped
+    steps:
+      - given: { M101.Start: true, M101.SpeedSpPct: 150.0 }
+        advance: 1s
+        expect: { M101.SpeedCmdPct: 100.0 }
+      - given: { M101.SpeedSpPct: -10.0 }
+        advance: 1s
+        expect: { M101.SpeedCmdPct: 0.0 }
+`)
+	if out, code := capture(t, func() int { return runTest([]string{dir}) }); code != 0 {
+		t.Errorf("speed clamp: exit %d\n%s", code, out)
+	}
+
 	// the bench simulator keeps up with a short start time
 	setStart("1")
 	writeProjectFile(t, dir, "start_test.yaml", `tests:

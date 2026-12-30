@@ -1,6 +1,8 @@
 (* naut equipment template: Motor. A copy that is now the project's own:
-   change what your motors need. A motor on a variable-speed drive. For one on
-   a plain contactor, leave SpeedSpPct, SpeedCmdPct and SpeedPct out. *)
+   change what your motors need. A motor on a variable-speed drive. One on a
+   plain contactor has no speed: take SpeedSpPct, SpeedCmdPct and SpeedPct out
+   of this file, lib/MotorSim.st, the asset type (bind, reading, setpoint,
+   trend) and the test. *)
 
 TYPE
   Motor : STRUCT
@@ -38,7 +40,7 @@ VAR
     start   : R_TRIG; (* a held button acts once *)
     reset   : R_TRIG;
     noRun   : TON;
-    limit   : TIME;
+    startIn : TIME; (* StartSec as a TIME *)
 END_VAR
 
 start(CLK := m.Start);
@@ -55,11 +57,11 @@ IF reset.Q AND NOT m.Tripped THEN
     m.FailToRun := FALSE;
 END_IF;
 IF m.StartSec > 0 THEN
-    limit := DINT_TO_TIME(m.StartSec * 1000);
+    startIn := DINT_TO_TIME(m.StartSec * 1000);
 ELSE
-    limit := T#5s;
+    startIn := T#5s;
 END_IF;
-noRun(IN := m.RunCmd AND NOT m.Running, PT := limit);
+noRun(IN := m.RunCmd AND NOT m.Running, PT := startIn);
 IF noRun.Q THEN
     m.FailToRun := TRUE;
 END_IF;
@@ -69,8 +71,13 @@ IF m.Fault THEN
 END_IF;
 m.RunCmd := request;
 IF m.RunCmd THEN
-    m.SpeedCmdPct := LIMIT(0.0, m.SpeedSpPct, 100.0);
+    m.SpeedCmdPct := m.SpeedSpPct;
 ELSE
+    m.SpeedCmdPct := 0.0;
+END_IF;
+IF m.SpeedCmdPct > 100.0 THEN
+    m.SpeedCmdPct := 100.0;
+ELSIF m.SpeedCmdPct < 0.0 THEN
     m.SpeedCmdPct := 0.0;
 END_IF;
 END_FUNCTION_BLOCK
