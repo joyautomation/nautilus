@@ -162,6 +162,12 @@ func TestCheckRenderRuleIDsAndAllow(t *testing.T) {
 	if said, silenced := run(dir, hmicheck.RuleSideways); said != 0 || !silenced {
 		t.Errorf("@allow in +page.svelte: said=%d silenced=%v", said, silenced)
 	}
+	// in an app project a mimic's "allow" is read by nothing, and said so
+	dir = app()
+	add(filepath.Join(dir, "big.mimic.json"), `{"allow": ["render/sideways: x"], "canvas": {"width": 800, "height": 600}, "equipment": []}`)
+	if said, _ := run(dir, "@allow"); said != 1 {
+		t.Errorf("app project: want one warning that the mimic's allow is not read, got %d", said)
+	}
 	if said, _ := run(mimic(""), hmicheck.RuleSmallDrawing); said != 1 {
 		t.Errorf("mimic: want one render/small-drawing, got %d", said)
 	}
