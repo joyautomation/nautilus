@@ -278,6 +278,8 @@ claims:
       - go ./cmd/naut TestSiemensImportFailsClosed
       - go ./cmd/naut TestSiemensImportLoadsAndReads
       - go ./cmd/naut TestWriteGeneratedPairRemovesANewFirstFile
+      - go ./cmd/naut TestWriteGeneratedPairRefusesOneFile
+      - go ./cmd/naut TestWriteGeneratedPairWritesThroughLinks
   - id: S7T-027
     claim: >-
       The import takes the host, user, pin and password route from the
@@ -430,3 +432,12 @@ claims:
     tests:
       - go ./internal/project TestSiemensDriverOnSiemensTarget
       - go ./cmd/naut TestCheckRefusesSiemensDriverOnSiemensTarget
+  - id: S7T-042
+    claim: >-
+      An import keeps a symlinked target's link and writes the file it points
+      at, and a `--tags-out` that names the manifest is refused.
+    source: "#generating-the-manifest-naut-siemens-import"
+    tests:
+      - go ./cmd/naut TestWriteGeneratedPairRefusesOneFile
+      - go ./cmd/naut TestWriteGeneratedPairWritesThroughLinks
+      - go ./cmd/naut TestWriteGeneratedPairWritesThroughALinkedTagFile

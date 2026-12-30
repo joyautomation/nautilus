@@ -165,7 +165,8 @@ and `--prefix` goes in front of every name. Narrowing never renames a tag.
 `import` writes `siemens_manifest.yaml` and `tags/siemens.yaml` (change the
 second with `--tags-out`). Both are generated, carry a header saying so, and
 are byte-identical on a re-run against an unchanged CPU. A failed import
-writes neither file. When the import's scan settings would fail `naut check`,
+writes neither file. A symlinked target keeps its link, and a `--tags-out`
+that names the manifest is refused. When the import's scan settings would fail `naut check`,
 it says so before you find out.
 
 The tag file declares every tag as `role: input` and adds the two
