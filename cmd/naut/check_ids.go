@@ -116,6 +116,7 @@ var checkIDs = []struct{ ID, Fix string }{
 	{"tags/output-untyped", "give the output an init: or a type:"},
 	{"tags/output-untyped-maybe", "give the output an init: or a type:"},
 	{"tags/read-undeclared", ""},
+	{"tags/time-bare-number", "write the unit (10s, T#10s, 10ms); to keep the number, comment the tag's entry # (* @allow tags/time-bare-number: why *)"},
 	{"tags/written-undeclared", ""},
 	{"target/devices-unsupported", ""},
 	{"target/station-problem", ""},

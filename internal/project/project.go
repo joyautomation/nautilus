@@ -285,6 +285,7 @@ var ManifestWarnings = map[string]bool{
 	"tag-meta/unknown-tag":          true,
 	"tags/alias-undelivered":        true,
 	"tags/declared-unbound":         true,
+	"tags/time-bare-number":         true,
 	"tags/output-untyped-maybe":     true,
 	"tags/written-undeclared":       true,
 	"tests/skip-expired":            true,

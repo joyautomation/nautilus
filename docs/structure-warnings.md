@@ -113,7 +113,7 @@ threshold is a manifest error. `naut check` and the editor both read this
 section.
 
 `disable:` also takes a warning `naut check` says about the project as a
-whole, by its ID (no pragma reaches one, except `tags/declared-unbound`, below). It switches off every warning of
+whole, by its ID (no pragma reaches one, except `tags/declared-unbound` and `tags/time-bare-number`, below). It switches off every warning of
 that ID, so one like `driver/warning` or `wiring/warning` silences all of its
 kind. It never switches off an error. The IDs:
 
@@ -129,9 +129,17 @@ kind. It never switches off an error. The IDs:
 `scenes/warning`, `sim/screen-not-judged`,
 `sparkplug/writable`, `sparkplug/write-grant-missing`, `streams/warning`,
 `substitutes/ack-unread`, `tags/alias-undelivered`, `tags/declared-unbound`,
-`tags/output-untyped-maybe`, `tags/written-undeclared`,
+`tags/output-untyped-maybe`, `tags/time-bare-number`,
+`tags/written-undeclared`,
 `tests/skip-expired`, `wiring/expr-shadows-tag`,
 `wiring/retained-memory-unkept`, `wiring/warning`.
+
+`tags/time-bare-number` warns of a manifest `init:` that gives a `TIME` (a
+tag, a member or an element) a bare number under 1000: `TravelTime: 10` is 10
+milliseconds, not 10 seconds. Write the unit (`10s`, `T#10s`, `10ms`), or keep
+the number and say so on the tag's entry with
+`# (* @allow tags/time-bare-number: why *)`, as below. A number of 1000 or more
+(a recipe step of `90000`) is read as the milliseconds it says, silently.
 
 `tags/declared-unbound` can also be switched off for one tag. A tag is used,
 and not warned of, when a program, a screen or an alarm names it, or
