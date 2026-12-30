@@ -38,6 +38,10 @@ func IsBuiltinSymbol(name string) bool {
 	return ok
 }
 
+// BuiltinProps are the props the kit's symbol takes, nil when naut doesn't
+// know them.
+func BuiltinProps(name string) []string { return builtinProps[name] }
+
 // builtinProps are the props each kit component takes (beyond label,
 // width, height, look and write, which <Mimic> hands every one). A bind or
 // a prop it doesn't take shows nothing.
@@ -326,7 +330,12 @@ func (p *Project) CheckMimics(fsys fs.FS, rt *runtime.Runtime, strict bool, noRu
 			for _, prop := range sortedKeys(eq.Bind) {
 				tag(where+"'s "+prop, eq.Bind[prop])
 			}
-			if eq.Component == "SetpointGroup" {
+			// a copy of a kit symbol reads and writes tags as that one does
+			kind := eq.Component
+			if like := own[kind].Like; like != "" && !IsBuiltinSymbol(kind) {
+				kind = like
+			}
+			if kind == "SetpointGroup" {
 				items, _ := eq.Props["items"].([]any)
 				if len(items) == 0 {
 					say("%s is a SetpointGroup with no items (props.items: [{\"tag\": ..., \"label\": ...}])", where)
@@ -343,7 +352,7 @@ func (p *Project) CheckMimics(fsys fs.FS, rt *runtime.Runtime, strict bool, noRu
 					}
 				}
 			}
-			if eq.Component == "Tank" {
+			if kind == "Tank" {
 				marks, _ := eq.Props["marks"].([]any)
 				for i, it := range marks {
 					m, _ := it.(map[string]any)
@@ -384,7 +393,7 @@ func (p *Project) CheckMimics(fsys fs.FS, rt *runtime.Runtime, strict bool, noRu
 					}
 				}
 			}
-			if writers[eq.Component] {
+			if writers[kind] {
 				t, _ := eq.Props["tag"].(string)
 				if t == "" {
 					say("%s is a %s with no tag to write (props.tag)", where, eq.Component)

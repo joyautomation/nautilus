@@ -2,16 +2,17 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/joyautomation/nautilus/internal/hmicheck"
 	"github.com/joyautomation/nautilus/internal/hmistyle"
+	"github.com/joyautomation/nautilus/internal/project"
 )
 
 // pumpScheme is a project with a pump, a scheme over it and style values for
@@ -205,38 +206,74 @@ func TestHMICopyKeepsItsFlowsOnAScheme(t *testing.T) {
 	}
 }
 
-// The ports of a copy are the kit's own, and every symbol that has options can
-// be copied.
+// Every symbol of the kit's source can be copied from the kit naut carries,
+// with the kit's ports.
 func TestHMICopyKnowsTheKit(t *testing.T) {
 	ts, err := os.ReadFile("../../hmi/src/lib/mimic.ts")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, table, ok := strings.Cut(string(ts), "BUILTIN_PORTS")
-	if !ok {
-		t.Fatal("no BUILTIN_PORTS")
+	want := kitPorts(strings.Replace(string(ts), "BUILTIN_PORTS: Record<string, MimicPort[]> =", "BUILTIN_PORTS =", 1))
+	got, err := copyable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(want) < 5 || len(want["Valve"]) != 2 || want["Valve"][1]["x"] != 1.0 {
+		t.Fatalf("read of mimic.ts: %v", want)
+	}
+	for name, ports := range want {
+		if sym, ok := got[name]; !ok || copyNum(sym.ports) != copyNum(ports) || len(sym.examples) == 0 {
+			t.Errorf("%s: %+v, the kit has %v", name, got[name], ports)
+		}
 	}
 	for name := range hmistyle.KitComponents() {
-		sym, ok := copyable[name]
-		if !ok {
+		if _, ok := got[name]; !ok {
 			t.Errorf("%s has style options and naut hmi copy can't copy it", name)
-			continue
 		}
-		block := regexp.MustCompile(`(?s)\n\t` + name + `: \[(.*?)\n\t\]`).FindStringSubmatch(table)
-		if block == nil {
-			t.Fatalf("no ports of %s in mimic.ts", name)
+	}
+}
+
+// kitScreen is a project with one of every kit symbol on a screen, each then
+// copied to My{Name}.
+func kitScreen(t *testing.T) string {
+	t.Helper()
+	dir := newMinimal(t)
+	syms, err := copyable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var equipment []string
+	for i, name := range copyableNames() {
+		equipment = append(equipment, fmt.Sprintf(`{"id": "E%d", "component": %q, "x": %d, "y": 20, "width": 90, "height": 80}`, i, name, 20+i*120))
+	}
+	writeProjectFile(t, dir, "kit.mimic.json", fmt.Sprintf(`{"canvas": {"width": %d, "height": 200}, "equipment": [%s]}`, len(syms)*120, strings.Join(equipment, ",\n")))
+	for name := range syms {
+		if out, code := copyPump(t, dir, name, "My"+name); code != 0 {
+			t.Fatalf("copy %s: exit %d\n%s", name, code, out)
 		}
-		entries := regexp.MustCompile(`\{ name: '(\w+)', part: '(\w+)', x: ([\d.]+), y: ([\d.]+) \}`).FindAllStringSubmatch(block[1], -1)
-		if len(entries) != len(sym.ports) {
-			t.Fatalf("%s: kit has %d ports, copy %d", name, len(entries), len(sym.ports))
+	}
+	return dir
+}
+
+// A symbol other than the Pump copies too, keeps the kit's tag checks and is
+// known as what it was copied from.
+func TestHMICopyAnyKitSymbol(t *testing.T) {
+	dir := kitScreen(t)
+	if got := readProjectFile(t, dir, "kit.mimic.json"); !strings.Contains(got, `"MyValve"`) || strings.Contains(got, `"component": "Valve"`) {
+		t.Errorf("the drawing:\n%s", got)
+	}
+	own := project.ScreenComponents(os.DirFS(dir))
+	if v := own["MyValve"]; v.Like != "Valve" || strings.Join(v.PortNames(), " ") != "in out" || len(v.Examples) == 0 {
+		t.Errorf("MyValve's sidecar: %+v", v)
+	}
+	out, _ := capture(t, func() int { return runCheck([]string{"-render=false", dir}) })
+	for _, want := range []string{"is a SetpointGroup with no items", "is a MyWriteToggle with no tag to write"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("check of the copies did not say %q\n%s", want, out)
 		}
-		for i, e := range entries {
-			p := sym.ports[i]
-			got := []string{p["name"].(string), p["part"].(string), copyNum(p["x"]), copyNum(p["y"])}
-			if strings.Join(got, " ") != strings.Join(e[1:], " ") {
-				t.Errorf("%s port %d: copy %v, kit %v", name, i, got, e[1:])
-			}
-		}
+	}
+	if strings.Contains(out, "has no examples") {
+		t.Errorf("a copy without examples:\n%s", out)
 	}
 }
 
@@ -253,6 +290,17 @@ func TestHMICopyOptionCheck(t *testing.T) {
 	dir := pumpScheme(t)
 	if out, code := copyPump(t, dir, "Pump", "MyPump"); code != 0 {
 		t.Fatalf("copy: exit %d\n%s", code, out)
+	}
+	kit := kitScreen(t)
+	writeProjectFile(t, kit, "nautilus.yaml", strings.Replace(readProjectFile(t, kit, "nautilus.yaml"), "tags:\n", "tags:\n  - { name: CopyFlag, type: BOOL, role: setpoint, init: false }\n", 1))
+	writeProjectFile(t, kit, "kit.mimic.json", strings.NewReplacer(
+		`"MySparkline",`, `"MySparkline", "props": {"values": [1, 3, 2]},`,
+		`"MySetpointGroup",`, `"MySetpointGroup", "props": {"items": [{"tag": "CopyFlag"}]},`,
+		`"MyWriteToggle",`, `"MyWriteToggle", "props": {"tag": "CopyFlag"},`,
+		`"MyCommandButton",`, `"MyCommandButton", "props": {"tag": "CopyFlag"},`,
+	).Replace(readProjectFile(t, kit, "kit.mimic.json")))
+	if out, code := capture(t, func() int { return runCheck([]string{kit}) }); code != 0 || !strings.Contains(out, "rendered") || strings.Contains(out, "changes nothing") || strings.Contains(out, "render-error") {
+		t.Errorf("every symbol copied: exit %d\n%s", code, out)
 	}
 	check := func() string {
 		out, code := capture(t, func() int { return runCheck([]string{dir}) })

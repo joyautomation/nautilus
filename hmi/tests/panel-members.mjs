@@ -34,4 +34,15 @@ assert.doesNotMatch(html.match(/<input[^>]*>/)[0], /disabled/, 'the member setpo
 const half = structuredClone(doc);
 half.equipment[0].panel = { toggles: [{ label: 'Half' }], setpoints: [{ label: 'Half' }] };
 assert.match(panel({ doc: half, selected: 'P101', tags: {} }), />Half</);
+
+// a project's copy of the SetpointGroup (naut hmi copy) reads the tags its
+// items name, as the kit's does
+const mimic = await renderer('Mimic');
+const group = await renderer('SetpointGroup');
+const copied = {
+	canvas: { width: 400, height: 200 },
+	equipment: [{ id: 'S1', component: 'MyGroup', x: 0, y: 0, props: { items: [{ tag: 'Level.SP', label: 'Level' }] } }]
+};
+const drawn = mimic({ doc: copied, registry: { MyGroup: group.component }, tags: { Level: { SP: 37 } } });
+assert.match(drawn, /value="37"/, 'a copy of the group shows its setpoint');
 console.log('panel members: ok');

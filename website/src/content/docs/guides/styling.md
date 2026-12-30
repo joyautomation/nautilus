@@ -67,6 +67,8 @@ option there:
 naut hmi copy Pump MyPump
 ```
 
+Any kit symbol can be copied (`Tank`, `Valve`, `Gauge`, …), with options of its own or none.
+
 The copy has the Pump's drawing, ports, options and example states. Every asset type and drawing
 that used `Pump` now uses `MyPump`, and the values in `style.yaml` carry over. **naut no longer
 updates a copy.** It never writes over a file of yours, and lists what it rewrote.

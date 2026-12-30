@@ -12,11 +12,13 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/joyautomation/nautilus/internal/hmibuild"
@@ -38,37 +40,108 @@ Symbols: %s
 const kitPackage = "@joyautomation/nautilus-hmi"
 
 // copyableSymbol is what a copy of a kit symbol needs besides its source: the
-// ports pipes meet (the kit's BUILTIN_PORTS) and the states it is drawn in,
-// which naut check --render uses to try each option.
+// ports pipes meet and the states it is drawn in, which naut check --render
+// uses to try each option.
 type copyableSymbol struct {
 	ports    []map[string]any
 	examples map[string]any
 }
 
-// copyable is every symbol that ships style options.
-var copyable = map[string]copyableSymbol{
-	"Pump": {
-		ports: []map[string]any{
-			{"name": "in", "part": "suction", "x": 0, "y": 0.5},
-			{"name": "out", "part": "discharge", "x": 0.5, "y": 0},
-		},
-		examples: map[string]any{
-			"stopped": map[string]any{"running": false, "speedPct": 0},
-			"running": map[string]any{"running": true, "speedPct": 80},
-			"faulted": map[string]any{"fault": true},
-		},
-	},
+// copyable is every symbol of the kit, read from the kit naut carries, so a
+// new symbol needs nothing here: its ports are its entry in BUILTIN_PORTS, its
+// options and, if it gives any, its examples are its {Name}.component.json.
+func copyable() (map[string]copyableSymbol, error) {
+	js, err := hmibuild.PackFile(kitPackage + "/dist/mimic.js")
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]copyableSymbol{}
+	for name, ports := range kitPorts(string(js)) {
+		sym := copyableSymbol{ports: ports}
+		if raw, err := hmibuild.PackFile(kitPackage + "/dist/components/" + name + ".component.json"); err == nil {
+			var sc struct{ Examples map[string]any }
+			if err := json.Unmarshal(raw, &sc); err != nil {
+				return nil, fmt.Errorf("%s.component.json: %w", name, err)
+			}
+			sym.examples = sc.Examples
+		}
+		if len(sym.examples) == 0 {
+			sym.examples = stateExamples(project.BuiltinProps(name))
+		}
+		out[name] = sym
+	}
+	if len(out) == 0 {
+		return nil, errors.New("the kit naut carries lists no symbols")
+	}
+	return out, nil
+}
+
+var (
+	portTableRe = regexp.MustCompile(`(?s)BUILTIN_PORTS = \{(.*?)\n\};`)
+	portListRe  = regexp.MustCompile(`(?s)(\w+): \[(.*?)\]`)
+	portRe      = regexp.MustCompile(`\{([^}]*)\}`)
+	portFieldRe = regexp.MustCompile(`(\w+): (?:'([^']*)'|([\d.]+))`)
+	lineNoteRe  = regexp.MustCompile(`(?m)^\s*//.*$`)
+)
+
+// kitPorts is the kit's BUILTIN_PORTS table, symbol by symbol.
+func kitPorts(js string) map[string][]map[string]any {
+	out := map[string][]map[string]any{}
+	table := portTableRe.FindStringSubmatch(lineNoteRe.ReplaceAllString(js, ""))
+	if table == nil {
+		return out
+	}
+	for _, list := range portListRe.FindAllStringSubmatch(table[1], -1) {
+		ports := []map[string]any{}
+		for _, p := range portRe.FindAllStringSubmatch(list[2], -1) {
+			port := map[string]any{}
+			for _, f := range portFieldRe.FindAllStringSubmatch(p[1], -1) {
+				if n, err := strconv.ParseFloat(f[3], 64); err == nil {
+					port[f[1]] = n
+				} else {
+					port[f[1]] = f[2]
+				}
+			}
+			ports = append(ports, port)
+		}
+		out[list[1]] = ports
+	}
+	return out
+}
+
+// stateExamples are a symbol's example states, from the props it takes: each
+// state gives the ones of its values the symbol has.
+func stateExamples(takes []string) map[string]any {
+	out := map[string]any{}
+	for state, values := range map[string]map[string]any{
+		"off":     {"running": false, "speedPct": 0, "openPct": 0, "levelPct": 10, "powerPct": 0, "value": 0, "values": []int{0, 0, 0}},
+		"on":      {"running": true, "speedPct": 80, "openPct": 100, "levelPct": 70, "powerPct": 80, "value": 60, "values": []int{20, 60, 45, 80}},
+		"faulted": {"fault": true},
+	} {
+		props := map[string]any{}
+		for _, p := range takes {
+			if v, ok := values[p]; ok {
+				props[p] = v
+			}
+		}
+		if len(props) > 0 {
+			out[state] = props
+		}
+	}
+	if len(out) == 0 {
+		out["default"] = map[string]any{}
+	}
+	return out
 }
 
 var symbolNameRe = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
 
 func copyableNames() []string {
-	var out []string
-	for n := range copyable {
-		out = append(out, n)
+	syms, err := copyable()
+	if err != nil {
+		return nil
 	}
-	slices.Sort(out)
-	return out
+	return slices.Sorted(maps.Keys(syms))
 }
 
 func runHMICopy(args []string, w io.Writer) int {
@@ -95,14 +168,18 @@ func runHMICopy(args []string, w io.Writer) int {
 }
 
 func copySymbol(dir, symbol, name string, w io.Writer) error {
-	sym, ok := copyable[symbol]
+	syms, err := copyable()
+	if err != nil {
+		return err
+	}
+	sym, ok := syms[symbol]
 	if !ok {
 		return fmt.Errorf("naut can copy %s, not %q", strings.Join(copyableNames(), ", "), symbol)
 	}
 	if !symbolNameRe.MatchString(name) {
 		return fmt.Errorf("%q: a symbol's name is letters and digits and starts with a capital (MyPump)", name)
 	}
-	if project.IsBuiltinSymbol(name) {
+	if _, taken := syms[name]; taken || project.IsBuiltinSymbol(name) {
 		return fmt.Errorf("%s is a kit symbol's name: pick another (My%s)", name, symbol)
 	}
 	m, err := project.ReadManifest(project.DirFS(dir), project.ManifestName)
@@ -320,7 +397,7 @@ func symbolCopy(symbol, name string, sym copyableSymbol) (source, sidecar []byte
 	text = text[:at[1]] + header + text[at[1]:]
 
 	doc := struct {
-		Options  []hmistyle.Option `json:"options"`
+		Options  []hmistyle.Option `json:"options,omitempty"`
 		Ports    []map[string]any  `json:"ports"`
 		Examples map[string]any    `json:"examples"`
 		// Like is the kit symbol it was copied from: naut hmi scheme and

@@ -200,8 +200,9 @@
 		...(eq.label !== undefined ? { label: eq.label } : {}),
 		...(eq.props ?? {}),
 		...resolveBindings(eq.bind, tags),
-		// a SetpointGroup reads the tags its items name
-		...(eq.component === 'SetpointGroup' || (eq.component === 'Tank' && eq.props?.marks) ? { tags } : {}),
+		// a SetpointGroup reads the tags its items name, a Tank those of its
+		// marks, and so does a project's copy of either
+		...(eq.props?.items || eq.props?.marks ? { tags } : {}),
 		write: write ?? readOnly
 	});
 	/** How a label / equipment is qualified: the worst of the tags it reads. */
