@@ -263,6 +263,89 @@ func TestWriteGeneratedPairRemovesANewFirstFile(t *testing.T) {
 	}
 }
 
+// --tags-out that names the manifest, however it is spelled, is refused
+// before anything is written.
+func TestWriteGeneratedPairRefusesOneFile(t *testing.T) {
+	for name, tc := range map[string]struct {
+		exists      bool
+		link        func(dir string) error
+		first, then string
+	}{
+		"same name":          {first: "m", then: "m"},
+		"dot segments":       {first: "m", then: "sub/.././m"},
+		"link to it":         {exists: true, first: "m", then: "l", link: func(d string) error { return os.Symlink("m", filepath.Join(d, "l")) }},
+		"link before it is":  {first: "m", then: "l", link: func(d string) error { return os.Symlink("m", filepath.Join(d, "l")) }},
+		"linked directory":   {first: "m", then: "d/m", link: func(d string) error { return os.Symlink(".", filepath.Join(d, "d")) }},
+		"manifest is a link": {first: "l", then: "m", link: func(d string) error { return os.Symlink("m", filepath.Join(d, "l")) }},
+		"hard link":          {exists: true, first: "m", then: "h", link: func(d string) error { return os.Link(filepath.Join(d, "m"), filepath.Join(d, "h")) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.exists {
+				os.WriteFile(filepath.Join(dir, "m"), []byte("old"), 0o644)
+			}
+			if tc.link != nil {
+				if err := tc.link(dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, _ := os.ReadDir(dir)
+			// Not filepath.Join, which would clean the spelling away.
+			err := writeGeneratedPair(dir+"/"+tc.first, []byte("a"), dir+"/"+tc.then, []byte("b"))
+			if err == nil || !strings.Contains(err.Error(), "are the same file") {
+				t.Fatalf("err = %v", err)
+			}
+			if after, _ := os.ReadDir(dir); len(after) != len(before) {
+				t.Errorf("entries %v, were %v", after, before)
+			}
+			if got, _ := os.ReadFile(filepath.Join(dir, "m")); tc.exists && string(got) != "old" {
+				t.Errorf("the file was written: %q", got)
+			}
+		})
+	}
+}
+
+// A symlinked target keeps its link and the file it points at is written,
+// whether or not that file is there yet, and a failure puts it back.
+func TestWriteGeneratedPairWritesThroughLinks(t *testing.T) {
+	for name, exists := range map[string]bool{"existing": true, "dangling": false} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			os.Mkdir(filepath.Join(dir, "real"), 0o755)
+			os.Mkdir(filepath.Join(dir, "taken"), 0o755)
+			target, link := filepath.Join(dir, "real/m"), filepath.Join(dir, "m")
+			if exists {
+				os.WriteFile(target, []byte("old"), 0o644)
+			}
+			if err := os.Symlink("real/m", link); err != nil {
+				t.Fatal(err)
+			}
+			check := func(want string) {
+				t.Helper()
+				if dest, err := os.Readlink(link); dest != "real/m" {
+					t.Errorf("the link is gone: %q, %v", dest, err)
+				}
+				got, err := os.ReadFile(target)
+				if want == "" && !errors.Is(err, os.ErrNotExist) || want != "" && string(got) != want {
+					t.Errorf("target = %q, %v; want %q", got, err, want)
+				}
+			}
+			before := ""
+			if exists {
+				before = "old"
+			}
+			if err := writeGeneratedPair(link, []byte("a"), filepath.Join(dir, "taken"), []byte("b")); err == nil {
+				t.Fatal("no error")
+			}
+			check(before)
+			if err := writeGeneratedPair(link, []byte("a"), filepath.Join(dir, "t"), []byte("b")); err != nil {
+				t.Fatal(err)
+			}
+			check("a")
+		})
+	}
+}
+
 // The floor note uses the driver's own check: a scan-rate the generated
 // tags cannot meet is warned about before naut check refuses it.
 func TestSiemensImportWarnsAboutTheFloor(t *testing.T) {

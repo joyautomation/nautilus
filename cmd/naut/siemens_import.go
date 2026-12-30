@@ -432,7 +432,9 @@ func matchesAnyGlob(name string, pats []string) bool {
 
 // writeGeneratedPair stages both files beside their targets and renames
 // them in only when both are staged. If the second rename fails, the first
-// file is put back, so a failure leaves both old files as they were.
+// file is put back, so a failure leaves both old files as they were. A
+// symlinked target keeps its link: the file it points at is written. Two
+// paths that name one file are refused.
 func writeGeneratedPair(path1 string, data1 []byte, path2 string, data2 []byte) error {
 	var staged []string
 	cleanup := func() {
@@ -440,10 +442,21 @@ func writeGeneratedPair(path1 string, data1 []byte, path2 string, data2 []byte) 
 			os.Remove(s)
 		}
 	}
+	real1, err := resolveTarget(path1)
+	if err != nil {
+		return fmt.Errorf("%w; nothing was written", err)
+	}
+	real2, err := resolveTarget(path2)
+	if err != nil {
+		return fmt.Errorf("%w; nothing was written", err)
+	}
+	if sameTarget(real1, real2) {
+		return fmt.Errorf("%s and %s are the same file, so one would overwrite the other; nothing was written", path1, path2)
+	}
 	for _, f := range []struct {
 		path string
 		data []byte
-	}{{path1, data1}, {path2, data2}} {
+	}{{real1, data1}, {real2, data2}} {
 		if err := os.MkdirAll(filepath.Dir(f.path), 0o755); err != nil {
 			cleanup()
 			return fmt.Errorf("%w; nothing was written", err)
@@ -461,22 +474,22 @@ func writeGeneratedPair(path1 string, data1 []byte, path2 string, data2 []byte) 
 			return fmt.Errorf("%w; nothing was written", err)
 		}
 	}
-	old, readErr := os.ReadFile(path1)
+	old, readErr := os.ReadFile(real1)
 	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 		cleanup()
 		return fmt.Errorf("%w; nothing was written", readErr)
 	}
-	if err := os.Rename(staged[0], path1); err != nil {
+	if err := os.Rename(staged[0], real1); err != nil {
 		cleanup()
 		return fmt.Errorf("%w; nothing was written", err)
 	}
-	if err := os.Rename(staged[1], path2); err != nil {
+	if err := os.Rename(staged[1], real2); err != nil {
 		os.Remove(staged[1])
 		var undo error
 		if readErr == nil {
-			undo = writeFileAtomic(path1, old)
+			undo = writeFileAtomic(real1, old)
 		} else {
-			undo = os.Remove(path1)
+			undo = os.Remove(real1)
 		}
 		if undo != nil {
 			return fmt.Errorf("%s was written but %s was not: %w; putting the old %s back failed too: %v; run the import again", path1, path2, err, path1, undo)
@@ -484,6 +497,49 @@ func writeGeneratedPair(path1 string, data1 []byte, path2 string, data2 []byte) 
 		return fmt.Errorf("%w; nothing was written", err)
 	}
 	return nil
+}
+
+// resolveTarget is the file a write to path lands on: path with every
+// symlink followed, including a link to a file that does not exist yet and
+// linked directories above it.
+func resolveTarget(path string) (string, error) {
+	p := filepath.Clean(path)
+	for range 40 {
+		dir, rest := filepath.Dir(p), filepath.Base(p)
+		// Resolve the nearest directory that exists; the rest is to be made.
+		for {
+			r, err := filepath.EvalSymlinks(dir)
+			if err == nil {
+				dir = r
+				break
+			}
+			if filepath.Dir(dir) == dir {
+				break
+			}
+			dir, rest = filepath.Dir(dir), filepath.Join(filepath.Base(dir), rest)
+		}
+		p = filepath.Join(dir, rest)
+		dest, err := os.Readlink(p)
+		if err != nil { // not a link, or not there
+			return p, nil
+		}
+		if !filepath.IsAbs(dest) {
+			dest = filepath.Join(filepath.Dir(p), dest)
+		}
+		p = dest
+	}
+	return "", fmt.Errorf("%s: too many levels of symbolic links", path)
+}
+
+// sameTarget reports whether two resolved paths are one file: the same
+// name, or two names (a hard link, another case) of an existing file.
+func sameTarget(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ai, aerr := os.Stat(a)
+	bi, berr := os.Stat(b)
+	return aerr == nil && berr == nil && os.SameFile(ai, bi)
 }
 
 // writeGenerated writes a generated file atomically (writeFileAtomic),
