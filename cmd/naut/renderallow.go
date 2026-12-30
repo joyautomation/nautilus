@@ -18,6 +18,10 @@ import (
 // renderWarningRule is every render/ warning at once.
 const renderWarningRule = "hmi/render-warning"
 
+// allowUnusedRule warns of an allow in a screen's file that switches nothing
+// off.
+const allowUnusedRule = "render/allow-unused"
+
 // unreadMimicAllows warns of an "allow" in a mimic no screen reads it from: a
 // project with its own app draws a mimic inside its +page.svelte, and that
 // file is the screen's.
@@ -37,7 +41,7 @@ func unreadMimicAllows(dir string, sources map[string]string) (warns int) {
 			continue
 		}
 		warns++
-		emit(Diag{File: file, Sev: sevWarning, ID: lint.PragmaRule, ShowID: true,
+		emit(Diag{File: file, Sev: sevWarning, ID: allowUnusedRule, ShowID: true,
 			Msg: `"allow" is not read in a project with its own hmi/ app, so it switches nothing off: put <!-- (* @allow render/...: why *) --> in the +page.svelte that draws this mimic`})
 	}
 	return warns
@@ -53,7 +57,7 @@ func pageAllowable(id string) bool {
 // route id): what each switches off, by route, and warns of a pragma with no
 // reason (which still takes effect) or an ID it can't switch off. It returns
 // how many warnings it gave.
-func pageAllows(sources map[string]string, pages []hmicheck.Page) (allowed map[string]map[string]bool, errs, warns int) {
+func pageAllows(sources map[string]string, pages []hmicheck.Page) (allowed map[string]map[string]bool, warns int) {
 	allowed = map[string]map[string]bool{}
 	for _, p := range pages {
 		file := sources[p.ID]
@@ -67,9 +71,9 @@ func pageAllows(sources map[string]string, pages []hmicheck.Page) (allowed map[s
 		allowed[p.ID] = map[string]bool{}
 		var given []pageAllow
 		if strings.HasSuffix(file, ".mimic.json") {
-			var bad int
-			given, bad = mimicAllows(file, raw)
-			errs += bad
+			var n int
+			given, n = mimicAllows(file, raw)
+			warns += n
 		} else {
 			for _, a := range lint.TargetAllows(string(raw)) {
 				for _, t := range a.IDs {
@@ -87,11 +91,11 @@ func pageAllows(sources map[string]string, pages []hmicheck.Page) (allowed map[s
 				continue
 			}
 			warns++
-			emit(Diag{File: file, Line: g.line, Col: g.col, Sev: sevWarning, ID: lint.PragmaRule, ShowID: true,
+			emit(Diag{File: file, Line: g.line, Col: g.col, Sev: sevWarning, ID: allowUnusedRule, ShowID: true,
 				Msg: "@allow " + g.id + ": in a screen's file only its render/ warnings (and hmi/render-blocked) can be switched off, so this switches nothing off"})
 		}
 	}
-	return allowed, errs, warns
+	return allowed, warns
 }
 
 // pageAllow is one ID a screen's file switches off, and where it says so.
@@ -102,8 +106,8 @@ type pageAllow struct {
 
 // mimicAllows reads a mimic's "allow": ["render/sideways: why"], JSON having
 // no comment for a pragma to sit in. Each entry is read as the text of an
-// @allow pragma, and one with no reason is an error that switches nothing off.
-func mimicAllows(file string, raw []byte) (out []pageAllow, errs int) {
+// @allow pragma, so one with no reason warns and still takes effect.
+func mimicAllows(file string, raw []byte) (out []pageAllow, warns int) {
 	var doc struct {
 		Allow json.RawMessage `json:"allow"`
 	}
@@ -114,35 +118,33 @@ func mimicAllows(file string, raw []byte) (out []pageAllow, errs int) {
 		i := max(bytes.Index(raw, []byte(s)), 0)
 		return 1 + bytes.Count(raw[:i], []byte("\n")), i - bytes.LastIndexByte(raw[:i], '\n')
 	}
-	bad := func(where, msg string) {
+	warn := func(where, rule, msg string) {
 		line, col := at(where)
-		errs++
-		emit(Diag{File: file, Line: line, Col: col, Sev: sevError, ID: lint.NoReasonRule, Msg: msg, ShowID: true})
+		warns++
+		emit(Diag{File: file, Line: line, Col: col, Sev: sevWarning, ID: rule, Msg: msg, ShowID: true})
 	}
+	const shape = `"allow" is a list of "rule: why" strings, as ["render/sideways: a wide table, scrolled on purpose"], so this switches nothing off`
 	var entries []string
 	if json.Unmarshal(doc.Allow, &entries) != nil {
-		bad(`"allow"`, `"allow" is a list of "rule: why" strings, as ["render/sideways: a wide table, scrolled on purpose"]`)
-		return nil, errs
+		warn(`"allow"`, allowUnusedRule, shape)
+		return nil, warns
 	}
 	for _, e := range entries {
-		var ids []string
-		reason := false
+		line, col := at(e)
+		n := len(out)
 		for _, a := range lint.TargetAllows("(* @allow " + e + " *)") {
-			reason = a.Reason
 			for _, t := range a.IDs {
-				ids = append(ids, t.ID)
+				out = append(out, pageAllow{t.ID, line, col})
+			}
+			if !a.Reason {
+				warn(e, lint.NoReasonRule, fmt.Sprintf(`"allow" entry %q gives no reason: write why, as "render/sideways: why"`, e))
 			}
 		}
-		if !reason || len(ids) == 0 {
-			bad(e, fmt.Sprintf(`"allow" entry %q needs a rule and a reason, as "render/sideways: why"`, e))
-			continue
-		}
-		line, col := at(e)
-		for _, id := range ids {
-			out = append(out, pageAllow{id, line, col})
+		if len(out) == n {
+			warn(e, allowUnusedRule, fmt.Sprintf(`"allow" entry %q names no rule: %s`, e, shape))
 		}
 	}
-	return out, errs
+	return out, warns
 }
 
 // renderWarning says one finding about a screen's look, unless check:

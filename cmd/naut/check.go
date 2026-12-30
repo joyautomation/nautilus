@@ -695,6 +695,9 @@ func runCheckBody(args []string) int {
 		// An @allow pragma says why (lint.NoReasonRule); one that does not
 		// still takes effect.
 		for _, rf := range lint.ReasonFindings(original) {
+			if checkDisables(stproject.ProjectRoot(f), *manifest, lint.NoReasonRule) {
+				break
+			}
 			blankWarns++
 			emit(Diag{File: f, Line: rf.Line, Col: rf.Col, Sev: sevWarning, ID: rf.Rule, Msg: rf.Message, ShowID: true})
 		}

@@ -536,7 +536,7 @@ func pagesOf(res *hmibuild.Result) []hmicheck.Page {
 // its initial value) and looks at each of pages (pagesOf) in the machine's browser, at
 // desktop and phone size. No browser is a note, not a failure.
 func renderHMI(file string, proj *project.Project, res *hmibuild.Result, pages []hmicheck.Page, quietBlocked bool) (errs, warns int) {
-	allowed, errs, warns := pageAllows(res.Sources, pages)
+	allowed, warns := pageAllows(res.Sources, pages)
 	warns += unreadMimicAllows(filepath.Dir(file), res.Sources)
 	path := hmicheck.FindBrowser()
 	if path == "" {

@@ -74,6 +74,7 @@ instances/no-alarms-section
 io-list/problem
 ld/transpile
 ld/verbatim-rung
+lint/allow-no-reason
 logix/alias-shared
 logix/alias-shared-input
 logix/array-init
@@ -147,6 +148,7 @@ plant/warning
 project/global-instance-gap
 project/library-dir-program
 redundancy/lease
+render/allow-unused
 render/below-fold
 render/contrast
 render/crossed-pipe

@@ -12,6 +12,7 @@ import (
 
 	"github.com/joyautomation/nautilus/internal/hmicheck"
 	"github.com/joyautomation/nautilus/internal/project"
+	"github.com/joyautomation/nautilus/lang/lint"
 )
 
 // Every warning about how a screen looks has an ID that check: disable: takes
@@ -53,12 +54,31 @@ func TestRenderWarningsAreSilenceable(t *testing.T) {
 	for _, id := range []string{"/", "/m", "/bad", "/str", "/no", "/built-in"} {
 		pages = append(pages, hmicheck.Page{ID: id})
 	}
-	allowed, errs, warns := pageAllows(sources, pages)
-	// bad: an entry with no reason is an error; the two IDs it can't switch
-	// off are warnings. str: not a list is an error.
-	if errs != 2 || warns != 2 {
-		t.Errorf("errs=%d warns=%d %+v", errs, warns, chk.diags)
+	allowed, warns := pageAllows(sources, pages)
+	// bad: one entry with no reason (which still takes effect) and two IDs it
+	// can't switch off. str: not a list.
+	said := func() (out []string) {
+		for _, d := range chk.diags {
+			if d.Severity != sevWarning {
+				t.Errorf("not a warning: %+v", d)
+			}
+			out = append(out, d.ID)
+		}
+		slices.Sort(out)
+		return out
 	}
+	want := []string{lint.NoReasonRule, allowUnusedRule, allowUnusedRule, allowUnusedRule}
+	if got := said(); warns != 4 || !slices.Equal(got, want) {
+		t.Errorf("warns=%d said %v", warns, got)
+	}
+	// and check: disable: switches each of the two off
+	chk = &checkSink{out: io.Discard, json: true, off: (&project.CheckConfig{Disable: []string{lint.NoReasonRule, allowUnusedRule}}).WarningsDisabled()}
+	pageAllows(sources, pages)
+	unreadMimicAllows(dir, map[string]string{"/": sources["/"]})
+	if len(chk.diags) != 0 || chk.dropped != 7 {
+		t.Errorf("disabled: %d said, %d dropped", len(chk.diags), chk.dropped)
+	}
+	chk = &checkSink{out: io.Discard, json: true}
 	for _, c := range []struct {
 		page, rule string
 		quiet      bool
@@ -68,7 +88,7 @@ func TestRenderWarningsAreSilenceable(t *testing.T) {
 		{"/m", hmicheck.RuleContrast, true},
 		{"/m", hmicheck.RuleOverlap, true},
 		{"/m", hmicheck.RuleSideways, false},
-		{"/bad", hmicheck.RuleSideways, false},
+		{"/bad", hmicheck.RuleSideways, true},
 		{"/str", hmicheck.RuleSideways, false},
 		{"/no", hmicheck.RuleSideways, false},
 		{"/built-in", hmicheck.RuleSideways, false},
@@ -165,7 +185,7 @@ func TestCheckRenderRuleIDsAndAllow(t *testing.T) {
 	// in an app project a mimic's "allow" is read by nothing, and said so
 	dir = app()
 	add(filepath.Join(dir, "big.mimic.json"), `{"allow": ["render/sideways: x"], "canvas": {"width": 800, "height": 600}, "equipment": []}`)
-	if said, _ := run(dir, "@allow"); said != 1 {
+	if said, _ := run(dir, allowUnusedRule); said != 1 {
 		t.Errorf("app project: want one warning that the mimic's allow is not read, got %d", said)
 	}
 	if said, _ := run(mimic(""), hmicheck.RuleSmallDrawing); said != 1 {
@@ -173,5 +193,28 @@ func TestCheckRenderRuleIDsAndAllow(t *testing.T) {
 	}
 	if said, silenced := run(mimic(`"allow": ["render/small-drawing: a wall display"], `), hmicheck.RuleSmallDrawing); said != 0 || !silenced {
 		t.Errorf("mimic allow: said=%d silenced=%v", said, silenced)
+	}
+}
+
+// A reasonless @allow in a program warns, and check: disable: switches that
+// off too, as it does for a screen's file.
+func TestCheckDisableSilencesAllowNoReason(t *testing.T) {
+	for _, c := range []struct {
+		disable string
+		want    int
+	}{{"", 1}, {"check:\n  disable: [lint/allow-no-reason]\n", 0}} {
+		r, _, _ := checkJSONIn(t, map[string]string{
+			"nautilus.yaml": "tasks:\n  - program: program.st\n" + c.disable + "tags:\n  - { name: Out, role: output, type: REAL }\n",
+			"program.st":    "PROGRAM Main (* @allow LD001 *)\nOut := 1.0;\nEND_PROGRAM\n",
+		})
+		n := 0
+		for _, d := range r.Diagnostics {
+			if d.ID == lint.NoReasonRule {
+				n++
+			}
+		}
+		if n != c.want || r.Warnings != c.want {
+			t.Errorf("%q: %d said, %d counted, want %d: %+v", c.disable, n, r.Warnings, c.want, r.Diagnostics)
+		}
 	}
 }

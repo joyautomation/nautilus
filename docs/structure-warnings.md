@@ -164,12 +164,16 @@ reason. In a `+page.svelte`:
 
 The `<!-- -->` keeps it off the screen. A project with no `hmi/` app, where each
 mimic is a screen, says it in the `*.mimic.json` instead, which can't hold a
-comment, as a list; an entry with no reason is an error (with its own app, a
-mimic's `"allow"` is not read, and `check` says so):
+comment, as a list:
 
 ```json
 { "allow": ["render/small-drawing: read on the wall display only"] }
 ```
+
+An allow with no reason still takes effect and warns
+(`lint/allow-no-reason`). One that switches nothing off, because of a wrong ID
+or a mimic in a project with its own app, warns too (`render/allow-unused`).
+`disable:` takes both.
 
 A screen naut generates itself (`/diagnostics`, the asset pages) has no file:
 use `disable:`.
@@ -219,7 +223,8 @@ tagged `[@allow]`. That warning cannot be disabled: fix the typo.
 
 A pragma with no reason after its IDs still works, and `naut check` warns
 about it (`lint/allow-no-reason`, at the pragma's line), in ladder, FBD, SFC
-and ST files alike. Write why: `(* @allow LD003: the vendor's rungs *)`.
+and ST files alike. Write why: `(* @allow LD003: the vendor's rungs *)`. `check:
+disable: [lint/allow-no-reason]` switches that warning off.
 
 Prefer fixing the structure. A pragma is for code you do not own, or for a
 rule that truly does not fit, and the reason belongs in it.
