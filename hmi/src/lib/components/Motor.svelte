@@ -44,6 +44,8 @@
 	let frame = $derived(
 		fault ? 'var(--eq-state-fault, #d03b3b)' : real ? `url(#${uid}-steel)` : running ? solid : body
 	);
+	// terminal box, feet and shaft: `body` is the ISA-101 look's alone
+	let metal = $derived(real ? '#9a9ea3' : body);
 	// the letter and speed sit on the frame, so they follow its fill
 	let ink = $derived(fault ? '#ffffff' : real ? '#15181b' : running ? 'var(--bg, #0d0d0d)' : 'var(--ink-2, #c3c2b7)');
 	let edge = $derived(real ? '#2e3134' : 'var(--edge, #7a7973)');
@@ -71,9 +73,9 @@
 
 	<g transform="translate({(w - 90 * k) / 2} {(h - 90 * k) / 2}) scale({k})">
 		<!-- terminal box, feet and shaft -->
-		<rect x="30" y="4" width="24" height="12" rx="2" fill={body} stroke={edge} stroke-width={outline / 2} />
-		<path d="M 20 70 L 26 56 H 58 L 64 70 Z" fill={body} stroke={edge} stroke-width={outline / 2} stroke-linejoin="round" />
-		<rect data-part="shaft" x="68" y="36" width="18" height="8" fill={real ? '#9a9ea3' : body} stroke={edge} stroke-width={outline / 2} />
+		<rect x="30" y="4" width="24" height="12" rx="2" fill={metal} stroke={edge} stroke-width={outline / 2} />
+		<path d="M 20 70 L 26 56 H 58 L 64 70 Z" fill={metal} stroke={edge} stroke-width={outline / 2} stroke-linejoin="round" />
+		<rect data-part="shaft" x="68" y="36" width="18" height="8" fill={metal} stroke={edge} stroke-width={outline / 2} />
 
 		<circle class="frame" cx="42" cy="40" r="28" fill={frame} stroke={edge} stroke-width={outline} />
 		<text x="42" y={speed ? 42 : 48} text-anchor="middle" font-size="22" font-weight="700" fill={ink}>M</text>

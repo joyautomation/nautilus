@@ -64,7 +64,7 @@ set for the whole project only, under `global`.
 | `outline-width` | 1 to 6 |
 | `show-speed` | `true` or `false`: whether the speed is written in it |
 
-`body` and `outline-width` under `global` apply to the pump and the motor.
+`running-as`, `body` and `outline-width` under `global` apply to the pump and the motor.
 
 A component of your own lists its options in the `options` key of its
 `{Name}.component.json`, and gets them as one `options` prop.

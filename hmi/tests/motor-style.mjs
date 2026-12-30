@@ -26,4 +26,9 @@ for (const look of ['isa101', 'realistic'])
 		assert.match(html.match(frame)[0], /fill="var\(--eq-state-fault/, `fault colour, ${look} running=${running}`);
 		assert.match(html, /aria-label="Motor : faulted"/, 'fault in words');
 	}
+// `body` colours nothing in the realistic look
+assert.equal(
+	normalize(motor({ look: 'realistic', options: styled({ body: 's1' }) })),
+	normalize(motor({ look: 'realistic' }))
+);
 console.log('motor style: ok');
