@@ -275,10 +275,11 @@ func TestHMICopyOptionCheck(t *testing.T) {
 	<linearGradient id="{uid}-a"><stop offset="0" stop-color="#111" /></linearGradient>
 	<linearGradient id="{uid}-b"><stop offset="0" stop-color="#eee" /></linearGradient>
 	<rect width="40" height="40" fill="url(#{uid}-{options.shade ? 'a' : 'b'})" />
+	<use href="#{options.round ? 'round' : 'square'}" />
 </svg>
 <input type="checkbox" checked={options.tick} />
 `)
-	writeProjectFile(t, dir, "symbols/Refs.component.json", `{"options": [{"id": "shade", "ui": "switch", "name": "Shade", "default": true}, {"id": "tick", "ui": "switch", "name": "Tick", "default": true}], "examples": {"on": {}}}`)
+	writeProjectFile(t, dir, "symbols/Refs.component.json", `{"options": [{"id": "shade", "ui": "switch", "name": "Shade", "default": true}, {"id": "tick", "ui": "switch", "name": "Tick", "default": true}, {"id": "round", "ui": "switch", "name": "Round", "default": true}], "examples": {"on": {}}}`)
 	if out := check(); strings.Contains(out, "changes nothing") {
 		t.Errorf("a reference or a control:\n%s", out)
 	}

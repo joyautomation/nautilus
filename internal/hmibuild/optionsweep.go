@@ -98,7 +98,7 @@ const optionSweepText = `<script>
 			el.innerHTML
 				.replace(/<!--[\s\S]*?-->/g, '')
 				.replace(/\s(id|aria-labelledby|aria-describedby)="[^"]*"/g, '')
-				.replace(/(url\(|href=)(&quot;|")?#([^")&]*)/g, (m, head, quote, id) => head + '#' + (ids.get(id) ?? '')) +
+				.replace(/(url\(|href=)(&quot;|")?#([^")&]*)/g, (m, head, quote, id) => head + '#' + (ids.get(id) ?? id)) +
 			JSON.stringify(controls)
 		);
 	};
