@@ -160,9 +160,10 @@ func TestLiveRevokeOnAPairAppliesOnBothControllers(t *testing.T) {
 		e, ok := liveFileOf(t, gp.dirs[1]).Users["jsmith"]
 		return ok && e.Seq != 0 && e.Hist == gp.hist(1) && len(e.Grants) == 0 && e.By == "token"
 	})
-	if j := journalled(b, "auth.grants-applied", "user:jsmith"); j == nil {
-		t.Error("the standby did not journal the change it applied")
-	}
+	// journalled apart from the log's apply path too
+	eventually(t, "the standby journals the change it applied", func() bool {
+		return journalled(b, "auth.grants-applied", "user:jsmith") != nil
+	})
 	eventually(t, "the standby journals the session it ended", func() bool {
 		j := journalled(b, "auth.grants-sessions-ended", "user:jsmith")
 		if j == nil {
