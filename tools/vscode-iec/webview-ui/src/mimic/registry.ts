@@ -39,7 +39,7 @@ export const DEMO_PROPS: Record<string, Record<string, unknown>> = {
 
 /** Tag-bindable prop suggestions, per component (pipes use the "pipe" key). */
 export const BIND_HINTS: Record<string, string[]> = {
-	Tank: ['levelPct'],
+	Tank: ['levelPct', 'highHigh', 'high', 'low', 'lowLow', 'alarm'],
 	Heater: ['powerPct'],
 	Pump: ['running', 'speedPct', 'fault'],
 	Valve: ['openPct', 'fault'],
