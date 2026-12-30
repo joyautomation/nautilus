@@ -123,7 +123,8 @@ func TestPIDTwinInFBDIsNotCarried(t *testing.T) {
 			all += string(body)
 		}
 	}
-	if regexp.MustCompile(`c\s*:\s*NT_PID`).MatchString(all) && !strings.Contains(all, "(*") {
+	code := regexp.MustCompile(`(?s)\(\*.*?\*\)|//[^\n]*`).ReplaceAllString(all, "")
+	if strings.Contains(code, "NT_PID") {
 		t.Errorf("the sheet runs a block that no file declares:\n%s", all)
 	}
 	if !strings.Contains(all, "written in ST programs only") {

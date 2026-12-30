@@ -38,7 +38,8 @@ func isPIDType(typ string) bool { return strings.EqualFold(typ, "PID") }
 func pidTwinText(a *l5x.AddOnInstruction) string {
 	var b strings.Builder
 	line := func(v ...any) { fmt.Fprintln(&b, v...) }
-	line(a.Revision, a.Vendor, a.Class, a.Description, a.ExecutePrescan, a.ExecutePostscan, a.ExecuteEnableInFalse)
+	// Standard is what a definition with no Class is.
+	line(a.Revision, a.Vendor, strings.TrimPrefix(a.Class, "Standard"), a.Description, a.ExecutePrescan, a.ExecutePostscan, a.ExecuteEnableInFalse)
 	for _, p := range a.Parameters {
 		line(p.Name, p.DataType, p.Dimension, p.Usage, p.TagType, p.AliasFor, p.Required, p.Visible, p.Description, nonZero(p.Default))
 	}

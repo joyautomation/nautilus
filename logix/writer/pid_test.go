@@ -367,6 +367,7 @@ func TestPIDTwinEditsAreNoticed(t *testing.T) {
 	a.EditedBy, a.EditedDate, a.SoftwareRevision = "someone", "today", "v37"
 	param(a, "KP").Default = nil // the writer states 0.0
 	param(a, "KP").Radix, param(a, "KP").ExternalAccess = "Float", "Read Only"
+	a.Class = "" // a project with no safety controller states none
 	if !IsPIDTwin(a) {
 		t.Error("Designer's own stamps make the twin another block")
 	}
