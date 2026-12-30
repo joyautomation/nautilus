@@ -234,3 +234,56 @@ func TestSTCounterHeldValuesTheCallWrites(t *testing.T) {
 		}
 	}
 }
+
+// An alias of a timer or counter is the same one: folding it under its own
+// name would make two.
+func TestSTBlockAliasIsRefused(t *testing.T) {
+	for typ, body := range map[string]string{
+		"FBD_COUNTER": "CTUD(c);\nCTUD(al);",
+		"FBD_TIMER":   "TOFR(t);\nTOFR(al);",
+	} {
+		target := map[string]string{"FBD_COUNTER": "c", "FBD_TIMER": "t"}[typ]
+		doc := strings.Replace(string(stCounterDoc(body)), "<Programs>",
+			`<Tags><Tag Name="al" TagType="Alias" AliasFor="`+target+`"/><Tag Name="`+target+`" TagType="Base" DataType="`+typ+`"/></Tags><Programs>`, 1)
+		// The routine's own c and t would shadow the controller's.
+		doc = strings.Replace(doc, `<Tag Name="`+target+`" TagType="Base" DataType="`+typ+`"/>
+`, "", 1)
+		p := mustImport(t, []byte(doc))
+		why := counterRefusals(p) + timerRefusals(p)
+		if r := p.RoutineResults[0]; r.Complete || !strings.Contains(why, "al is an alias of "+target) {
+			t.Errorf("%s: complete=%t, want the alias refused, got %q\n%s", typ, r.Complete, why, p.Files[r.File])
+		}
+	}
+}
+
+// Logix writes PRE before the input. Where one reads what the other writes,
+// the call says PRE first too, and the export comes back the same.
+func TestSTBlockPresetLeadsWhenTheInputReadsIt(t *testing.T) {
+	p, doc, out := timerWriteBack(t, `PROGRAM Calc
+VAR
+    n : DINT;
+    c : CTU;
+    t : TON;
+END_VAR
+c(PV := n, CU := c.PV > c.CV);
+t(PT := DINT_TO_TIME(n), IN := TIME_TO_DINT(t.PT) > 0);
+END_PROGRAM
+`)
+	assertSameExport(t, doc, out)
+	text := string(p.Files["Calc.st"])
+	for _, want := range []string{"c(PV := n, CU := ", "t(PT := DINT_TO_TIME(n), IN := "} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in\n%s", want, text)
+		}
+	}
+}
+
+// The other way round, which only hand-written Logix says: a preset read
+// from the input sees the last call's, as long as it leads.
+func TestSTBlockPresetReadingTheInputLeads(t *testing.T) {
+	p := mustImport(t, stCounterDoc("c.PRE := c.CUEnable;\nc.CUEnable := x;\nCTUD(c);"))
+	r := p.RoutineResults[0]
+	if body := string(p.Files[r.File]); !r.Complete || !strings.Contains(body, "c(PV := c.CU, CU := x);") {
+		t.Errorf("complete=%t, want the preset first:\n%s", r.Complete, body)
+	}
+}

@@ -432,6 +432,11 @@ func (rw *stRewrite) timerPass(text string, resolve func(string) string, p *pou)
 				tm.refuse(at, "%s is run with no TimerEnable and its tag holds it set; a nautilus timer starts with IN off", tm.name)
 			}
 		}
+		// The state is kept by the name written, so the alias and its
+		// target would be two in nautilus and are one in Logix.
+		if tm.f.tag != nil && tm.f.tag.AliasFor != "" {
+			tm.why, tm.line = fmt.Sprintf("%s is an alias of %s; a nautilus %s under each name would be two of them", tm.name, tm.f.tag.AliasFor, tm.noun()), first
+		}
 		if tm.why == "" && !rw.im.declareFound(rw.sc, p, tm.f, tm.block) {
 			tm.refuse(first, "%s cannot be declared a %s", tm.name, tm.block)
 		}
@@ -481,9 +486,6 @@ func (rw *stRewrite) timerPass(text string, resolve func(string) string, p *pou)
 			}
 			return v
 		}
-		if fd.hasEnable {
-			args = append(args, enable+" := "+input(fd.enable))
-		}
 		if s := fd.pre; s.semi != 0 {
 			v := expr(s.from+4, s.semi)
 			if fd.tm.counter {
@@ -492,6 +494,20 @@ func (rw *stRewrite) timerPass(text string, resolve func(string) string, p *pou)
 				args = append(args, "PT := T#"+v+"ms")
 			} else {
 				args = append(args, "PT := DINT_TO_TIME("+v+")")
+			}
+		}
+		// The call's arguments are stored in the order written, and Logix
+		// writes PRE first. That only shows when one of the two reads what
+		// the other writes: the preset then leads.
+		if fd.hasEnable {
+			arg := enable + " := " + input(fd.enable)
+			reads := func(a, member string) bool {
+				return strings.Contains(strings.ToLower(a), strings.ToLower(fd.tm.f.name+"."+member))
+			}
+			if len(args) > 0 && (reads(arg, preset) || reads(args[0], enable)) {
+				args = append(args, arg)
+			} else {
+				args = append([]string{arg}, args...)
 			}
 		}
 		if fd.hasRst {
