@@ -1,6 +1,6 @@
 (* naut equipment template: Motor, the bench simulator. It plays the drive:
-   running a second after the run command (half a second under its StartSec
-   when that is sooner), at the speed asked for, drawing current. Take the
+   running half a second after the run command (inside the shortest
+   StartSec), at the speed asked for, drawing current. Take the
    motor's simulator task out of nautilus.yaml once a real drive is wired. *)
 
 FUNCTION_BLOCK MotorSim
@@ -9,14 +9,9 @@ VAR_IN_OUT
 END_VAR
 VAR
     spinUp : TON;
-    delay  : TIME;
 END_VAR
 
-delay := T#1s;
-IF m.StartSec = 1 THEN
-    delay := T#500ms;
-END_IF;
-spinUp(IN := m.RunCmd AND NOT m.Tripped, PT := delay);
+spinUp(IN := m.RunCmd AND NOT m.Tripped, PT := T#500ms);
 m.Running := spinUp.Q;
 IF m.Running THEN
     m.SpeedPct := m.SpeedCmdPct;
