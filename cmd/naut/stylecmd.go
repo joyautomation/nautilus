@@ -108,6 +108,22 @@ func readStyle(proj *project.Project, dir string) (*projectStyle, error) {
 			}
 			out.env.Equipment[strings.ToLower(e.ID)] = eq
 		}
+		// a base's values reach its kinds' drawings, with or without an
+		// asset type file of its own
+		for kind, base := range plantBases(proj) {
+			key := strings.ToLower(base)
+			typ, ok := out.env.Types[key]
+			if !ok {
+				typ = hmistyle.Type{Name: base}
+			}
+			typ.Components = slices.Clone(typ.Components)
+			for _, c := range out.env.Types[strings.ToLower(kind)].Components {
+				if !slices.Contains(typ.Components, c) {
+					typ.Components = append(typ.Components, c)
+				}
+			}
+			out.env.Types[key] = typ
+		}
 	}
 	out.env.Font = func(p string) error {
 		_, err := readFont(dir, p)
@@ -188,9 +204,10 @@ func styleData(proj *project.Project, dir string) (json.RawMessage, error) {
 	data := struct {
 		*hmistyle.Style
 		Plant      map[string]string            `json:"plant,omitempty"`
+		Bases      map[string]string            `json:"bases,omitempty"`
 		Components map[string][]hmistyle.Option `json:"components,omitempty"`
 		Fonts      map[string]string            `json:"fonts,omitempty"`
-	}{Style: ps.style, Plant: plantTypes(proj), Components: ps.own, Fonts: map[string]string{}}
+	}{Style: ps.style, Plant: plantTypes(proj), Bases: plantBases(proj), Components: ps.own, Fonts: map[string]string{}}
 	for _, f := range ps.style.FontFiles() {
 		url, err := fontURL(dir, f)
 		if err != nil {
@@ -199,6 +216,19 @@ func styleData(proj *project.Project, dir string) (json.RawMessage, error) {
 		data.Fonts[f] = url
 	}
 	return json.Marshal(data)
+}
+
+// plantBases is each asset type's base:, for those that have one.
+func plantBases(proj *project.Project) map[string]string {
+	out := map[string]string{}
+	if pl := proj.Plant; pl != nil {
+		for _, t := range pl.Types {
+			if base, _ := pl.Base(t); base != "" {
+				out[t.Type] = base
+			}
+		}
+	}
+	return out
 }
 
 // plantTypes is each plant id's asset type, by the id in lower case.

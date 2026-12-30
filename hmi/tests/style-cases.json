@@ -1,15 +1,18 @@
 {
 	"data": {
 		"global": { "outline-width": 4, "spin": false, "body": "s1" },
-		"types": { "Pump": { "outline-width": 5, "body": "s2", "running-as": "state colour" }, "Tank": { "outline-width": 1 } },
+		"types": { "Pump": { "outline-width": 5, "body": "s2", "running-as": "state colour" }, "Tank": { "outline-width": 1 }, "Motor": { "outline-width": 2, "body": "s2", "running-as": "state colour" }, "DOLMotor": { "body": "s3" } },
 		"equipment": { "P101": { "outline-width": 6, "spin": "yes" }, "P103": { "body": { "dark": "#112233", "light": "#445566" } }, "Lift1": { "body": "s3" } },
-		"plant": { "p101": "Pump", "P102": "pump", "p103": "Pump", "t1": "Tank" }
+		"plant": { "p101": "Pump", "P102": "pump", "p103": "Pump", "t1": "Tank", "m1": "DOLMotor", "m2": "Motor" },
+		"bases": { "dolmotor": "motor" }
 	},
 	"cases": [
 		{ "name": "no plant takes global only", "component": "Pump", "want": { "outline-width": 4, "spin": false, "body": "var(--s1, #3987e5)", "running-as": "solid" }, "from": { "outline-width": "global", "spin": "global", "body": "global", "running-as": "default" } },
 		{ "name": "equipment beats type beats global", "component": "Pump", "plant": "P101", "want": { "outline-width": 6, "spin": false, "body": "var(--s2, #c98500)", "running-as": "state colour" }, "from": { "outline-width": "equipment", "spin": "global", "body": "type", "running-as": "type" } },
 		{ "name": "ids and types fold case", "component": "Pump", "plant": "p102", "want": { "outline-width": 5, "spin": false, "body": "var(--s2, #c98500)", "running-as": "state colour" }, "from": { "outline-width": "type", "spin": "global", "body": "type", "running-as": "type" } },
 		{ "name": "a pair follows the theme", "component": "Pump", "plant": "p103", "want": { "outline-width": 5, "spin": false, "body": "light-dark(#445566, #112233)", "running-as": "state colour" }, "from": { "outline-width": "type", "spin": "global", "body": "equipment", "running-as": "type" } },
-		{ "name": "a row with no type is styled alone", "component": "Pump", "plant": "LIFT1", "want": { "outline-width": 4, "spin": false, "body": "var(--s3, #199e70)", "running-as": "solid" }, "from": { "outline-width": "global", "spin": "global", "body": "equipment", "running-as": "default" } }
+		{ "name": "a row with no type is styled alone", "component": "Pump", "plant": "LIFT1", "want": { "outline-width": 4, "spin": false, "body": "var(--s3, #199e70)", "running-as": "solid" }, "from": { "outline-width": "global", "spin": "global", "body": "equipment", "running-as": "default" } },
+		{ "name": "a kind takes its base's look under its own", "component": "Motor", "plant": "m1", "want": { "outline-width": 2, "body": "var(--s3, #199e70)", "running-as": "state colour", "show-speed": true }, "from": { "outline-width": "base", "body": "type", "running-as": "base", "show-speed": "default" } },
+		{ "name": "the base itself takes no kind's values", "component": "Motor", "plant": "m2", "want": { "outline-width": 2, "body": "var(--s2, #c98500)", "running-as": "state colour", "show-speed": true }, "from": { "outline-width": "type", "body": "type", "running-as": "type", "show-speed": "default" } }
 	]
 }

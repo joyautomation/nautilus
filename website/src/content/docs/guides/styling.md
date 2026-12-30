@@ -30,6 +30,12 @@ type (`types`), or to one piece by its plant id (`equipment`). The most
 specific wins, option by option. A piece of equipment with no `plant:` in its
 drawing takes the `global` values only.
 
+An asset type that is a kind of another names it with `base:`, and takes its
+look: `types: Motor` reaches a contactor-started motor (`DOLMotor`) too, and
+`types: DOLMotor` wins over it. The order, option by option, is `global`, then
+`types` for the base, then `types` for the piece's own type, then `equipment`.
+A base is one level, and it needs no asset type file of its own.
+
 ## Colours
 
 A colour is a role name, which follows dark and light by itself (`s1`, `s2`,

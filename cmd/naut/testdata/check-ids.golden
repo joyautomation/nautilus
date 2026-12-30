@@ -143,6 +143,7 @@ mimics/unpiped
 mimics/warning
 opcua/anonymous-writes
 opcua/writable
+plant/asset-base
 plant/error
 plant/no-alarms
 plant/warning

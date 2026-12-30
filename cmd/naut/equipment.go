@@ -27,7 +27,7 @@ import (
 	"github.com/joyautomation/nautilus/runtime"
 )
 
-const equipmentUsage = `Usage: naut equipment add <template> [project-dir] [--id P101]
+const equipmentUsage = `Usage: naut equipment add <template> [project-dir] [--id P101] [--kind K]
 
 Copy an equipment template into a project: its data type and control block,
 asset type, bench simulator and test, and write its tag, tasks and plant row
@@ -35,16 +35,17 @@ into nautilus.yaml and the plant file. The copies are the project's own; no
 file is replaced.
 
 Templates: %s
+Kinds (--kind): %s
 `
 
 func runEquipment(args []string) int {
-	usage := func() { fmt.Fprintf(os.Stderr, equipmentUsage, strings.Join(eqtemplate.Names(), ", ")) }
+	usage := func() { fmt.Fprint(os.Stderr, equipmentHelp()) }
 	if len(args) > 0 {
 		switch args[0] {
 		case "add":
 			return runEquipmentAdd(args[1:], os.Stdout)
 		case "help", "-h", "--help":
-			fmt.Printf(equipmentUsage, strings.Join(eqtemplate.Names(), ", "))
+			fmt.Print(equipmentHelp())
 			return 0
 		}
 	}
@@ -52,9 +53,20 @@ func runEquipment(args []string) int {
 	return 2
 }
 
+func equipmentHelp() string {
+	var kinds []string
+	for _, n := range eqtemplate.Names() {
+		if k := eqtemplate.Kinds(n); len(k) > 0 {
+			kinds = append(kinds, n+" "+strings.Join(k, ", "))
+		}
+	}
+	return fmt.Sprintf(equipmentUsage, strings.Join(eqtemplate.Names(), ", "), strings.Join(kinds, "; "))
+}
+
 func runEquipmentAdd(args []string, w io.Writer) int {
 	fl := flag.NewFlagSet("equipment add", flag.ContinueOnError)
 	id := fl.String("id", "", "the equipment's id (default: the first free one, P101, M101, CV101, TK101 or XV101)")
+	kind := fl.String("kind", "", "a kind of the template: Motor has dol, a contactor-started motor")
 	var pos []string
 	for rest := args; ; {
 		if err := fl.Parse(rest); err != nil {
@@ -67,7 +79,7 @@ func runEquipmentAdd(args []string, w io.Writer) int {
 		rest = fl.Args()[1:]
 	}
 	if len(pos) < 1 || len(pos) > 2 {
-		fmt.Fprintf(os.Stderr, equipmentUsage, strings.Join(eqtemplate.Names(), ", "))
+		fmt.Fprint(os.Stderr, equipmentHelp())
 		return 2
 	}
 	dir := "."
@@ -75,7 +87,7 @@ func runEquipmentAdd(args []string, w io.Writer) int {
 		dir = pos[1]
 	}
 	follow := agentsFollow(dir)
-	if err := addEquipment(dir, pos[0], *id, w); err != nil {
+	if err := addEquipment(dir, pos[0], *kind, *id, w); err != nil {
 		fmt.Fprintln(os.Stderr, "naut equipment add:", err)
 		return 1
 	}
@@ -85,10 +97,19 @@ func runEquipmentAdd(args []string, w io.Writer) int {
 
 var equipmentID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 
-func addEquipment(dir, name, id string, w io.Writer) error {
+func addEquipment(dir, name, kind, id string, w io.Writer) error {
 	tpl, ok := eqtemplate.Get(name)
 	if !ok {
 		return fmt.Errorf("no equipment template %q (there is %s)", name, strings.Join(eqtemplate.Names(), ", "))
+	}
+	if kind != "" {
+		base := tpl.Name
+		if tpl, ok = eqtemplate.GetKind(base, kind); !ok {
+			if have := eqtemplate.Kinds(base); len(have) > 0 {
+				return fmt.Errorf("the %s template has no kind %q (there is %s)", base, kind, strings.Join(have, ", "))
+			}
+			return fmt.Errorf("the %s template has no kinds", base)
+		}
 	}
 	m, err := project.ReadManifest(project.DirFS(dir), project.ManifestName)
 	if errors.Is(err, fs.ErrNotExist) {

@@ -81,6 +81,10 @@ func ParseRef(s string) Ref {
 type AssetType struct {
 	Type  string `yaml:"type"`
 	Class string `yaml:"class"`
+	// Base is the asset type this one is a kind of: a style value for the
+	// base reaches it too (hmi/src/lib/style.ts). Nothing else is taken from
+	// the base, which need not have a file.
+	Base string `yaml:"base"`
 	// Component is the HMI component that draws this type on a process
 	// scheme ("Pump", "Tank": a kit component or the project's own); Ports
 	// maps a nozzle name to the component's port it meets; Bind maps the
@@ -236,6 +240,25 @@ func Read(fsys fs.FS, name string) (*Plant, error) {
 
 // Type is the asset type a name means, case aside.
 func (p *Plant) Type(name string) *AssetType { return p.Types[strings.ToLower(name)] }
+
+// Base is the asset type t takes its look from, "" for none. problem says
+// why a base: that t names is ignored: a base is one level only.
+func (p *Plant) Base(t *AssetType) (base, problem string) {
+	switch {
+	case t.Base == "":
+		return "", ""
+	case strings.EqualFold(t.Base, t.Type):
+		return "", fmt.Sprintf("asset type %s names itself as its base:, so base: is ignored", t.Type)
+	}
+	b := p.Type(t.Base)
+	if b == nil {
+		return t.Base, ""
+	}
+	if b.Base != "" {
+		return "", fmt.Sprintf("asset type %s has base: %s, which has a base: of its own, so %s's is ignored: name the kind's first base", t.Type, b.Type, t.Type)
+	}
+	return b.Type, ""
+}
 
 // Find is the equipment with the id, case aside.
 func (p *Plant) Find(id string) (Equipment, bool) {

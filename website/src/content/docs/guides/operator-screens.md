@@ -161,6 +161,17 @@ set its own time on its tag in `nautilus.yaml`:
 ```
 
 ```
+naut equipment add Motor --kind dol
+```
+
+puts in a motor started direct on line by a contactor instead: the next free
+M id, of the type `DOLMotor`, with no speed. It starts, stops, trips and fails
+to run as the drive's motor does, and takes the `types: Motor` style values.
+
+The pump and both motors run on one shared block, `lib/StartStop.st`. It is
+the project's copy: a change there changes all of them.
+
+```
 naut equipment add Tank
 ```
 
