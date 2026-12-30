@@ -83,7 +83,7 @@ naut check
 ```
 
 ```
-nautilus.yaml: warning: AGENTS.md's nautilus guidance is older than this naut's — run naut agents to update it (notes outside the nautilus text are kept)
+nautilus.yaml: warning: AGENTS.md's nautilus guidance does not cover requirements, which the project now uses — run naut agents to update it (notes outside the nautilus text are kept)
 requirements.yaml:19:1: warning: requirement R3 (High sensor alarm) is not covered: no test's name starts with R3 [REQ005]
 nautilus.yaml: requirements: 5 requirements, 4 leaves
 naut check: 1 file(s), 0 with errors, 2 warning(s)

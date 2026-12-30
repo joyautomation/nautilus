@@ -45,6 +45,9 @@ finds the two sides agree again (then the same values set later show again). It 
 
 ### Fixed
 
+- `naut hmi scheme`, `equipment add` and `devices add` bring an untouched `AGENTS.md` up to date when
+  their files add a section to it, and the warning about one no longer calls it "older than this
+  naut's" when it is not. Needs a naut newer than 0.24.1.
 - `naut new a/b/plant` now names the project `plant` (its `name:`, PROGRAM, test file and build
   output, and `PROGRAM Plant` where it was `ABPlant`), not the whole path. Needs a naut newer than
   0.24.1.

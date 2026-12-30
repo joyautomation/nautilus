@@ -200,7 +200,7 @@ func TestAgentsWarnings(t *testing.T) {
 		{"current", agentsBlock(agentsAll), claudeText(), nil},
 		{"current, claude has no import", agentsBlock(agentsAll), "Be terse.\n", []string{"CLAUDE.md does not import"}},
 		{"own file, claude has no import", "# ours\n", "Be terse.\n", nil},
-		{"stale", strings.Replace(agentsBlock(agentsAll), "# AGENTS.md", "# old", 1), claudeText(), []string{"older than this naut"}},
+		{"stale", strings.Replace(agentsBlock(agentsAll), "# AGENTS.md", "# old", 1), claudeText(), []string{"is not what this naut writes"}},
 		{"broken", agentsBeginMark + " -->\nx\n", "", []string{"no nautilus:end"}},
 	}
 	for _, c := range cases {

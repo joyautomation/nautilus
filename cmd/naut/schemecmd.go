@@ -58,6 +58,8 @@ func runHMIScheme(args []string) int {
 		}
 		return 1
 	}
+	follow := agentsFollow(dir)
+	defer follow(os.Stdout)
 	wrote, exit := 0, 0
 	for _, a := range proj.Plant.Areas {
 		if *only != "" && !strings.EqualFold(*only, a.ID) {

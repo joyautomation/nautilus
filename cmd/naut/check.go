@@ -1059,8 +1059,8 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		emit(Diag{Raw: w, Sev: sevWarning, ID: "tests/skip-expired", Msg: w})
 	}
 
-	// The project's guidance for AI assistants is older than this naut's,
-	// conflicted, or not imported by CLAUDE.md (agents.go; a missing or
+	// The project's guidance for AI assistants is not this naut's text for
+	// the project, conflicted, or not imported by CLAUDE.md (agents.go; a missing or
 	// home-grown AGENTS.md is deliberately not a warning).
 	for _, w := range agentsWarnings(dir) {
 		warns++

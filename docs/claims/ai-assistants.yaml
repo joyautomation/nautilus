@@ -81,8 +81,9 @@ claims:
       - go ./cmd/naut TestClaudeRender
   - id: AI-007
     claim: >-
-      naut check warns when a project's nautilus guidance is older than the
-      naut's, and gives no warning for a project with no AGENTS.md.
+      naut check warns when a project's nautilus guidance is not what the
+      naut writes for the project, and gives no warning for a project with no
+      AGENTS.md.
     source: "#keeping-it-current"
     tests:
       - go ./cmd/naut TestAgentsWarnings
