@@ -19,8 +19,8 @@ import (
 )
 
 // owedFlushWait bounds how long FlushAudit waits for entries still on their
-// way to the audit seam, and liveSaveWait how long FlushLiveGrants waits for
-// the live grants file: a stop never hangs on either. The file's is longer:
+// way to the audit seam, and liveSaveWait how long it then waits for the
+// live grants file: a stop never hangs on either. The file's is longer:
 // it is synced to disk, which takes over a second on a loaded one, and
 // losing it can lose a revoke.
 const (
@@ -136,13 +136,10 @@ func (s *Server) waitOwedJournal() {
 	}
 }
 
-// FlushLiveGrants waits, for up to five seconds, for the live grants file to
-// hold the role changes, and the log history they belong to, that a pair's
-// operator log applied: they are written apart from the apply. Call it on
-// shutdown, once the log applies nothing more. What is not written in time
-// is named in the log.
-func (s *Server) FlushLiveGrants() { s.flushLiveGrants(liveSaveWait) }
-
+// flushLiveGrants waits, within d, for the live grants file to hold the role
+// changes, and the log history they belong to, that a pair's operator log
+// applied: they are written apart from the apply. What is not written in
+// time is named in the log.
 func (s *Server) flushLiveGrants(d time.Duration) {
 	if s.live == nil || mutServer("grants_save_unwaited") {
 		return

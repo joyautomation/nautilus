@@ -337,25 +337,18 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		return 1
 	}
 	// lastAudit is the audit journal's last flush, copy and close (set
-	// below, once it is open). It runs after everything that still writes
-	// entries on the way out. On a pair that is pair.Close, since until
-	// then its log applies live role changes; alone it is deferred below.
+	// below, once there is a server; without a journal the flush alone,
+	// which waits for the live grants file too). It runs after everything
+	// that still writes entries on the way out. On a pair that is
+	// pair.Close, since until then its log applies live role changes; alone
+	// it is deferred below.
 	var lastAudit func()
 	closeAudit := func() {
 		if lastAudit != nil {
 			lastAudit()
 		}
 	}
-	// lastSave waits for the live grants file, which a pair's log writes
-	// apart from its applies (set below, once there is a server), with or
-	// without a journal.
-	var lastSave func()
 	if pair != nil {
-		defer func() {
-			if lastSave != nil && !mutNaut("pair_live_grants_unflushed") {
-				lastSave()
-			}
-		}()
 		if !mutNaut("pair_journal_closed_first") {
 			defer closeAudit()
 		}
@@ -824,14 +817,15 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	sopts.Push = pushOptions(proj, alarmStateDir, proj.Runtime.Coordinator != nil, os.Stderr)
 	srv := server.New(rt, sopts)
 	srvRef.Store(srv)
-	lastSave = srv.FlushLiveGrants
-	if j != nil {
-		// What the seam still owes (open refusal windows, entries kept
-		// through a failure) is written before the journal closes, and
-		// then copied.
-		lastAudit = func() {
-			srv.FlushAudit()
-			stopCopy()
+	// What the seam still owes (open refusal windows, entries kept through
+	// a failure) is written before the journal closes, and then copied.
+	lastAudit = func() {
+		if j == nil && mutNaut("pair_stop_flush_needs_journal") {
+			return
+		}
+		srv.FlushAudit()
+		stopCopy()
+		if j != nil {
 			j.Close()
 		}
 	}
@@ -1048,7 +1042,7 @@ func bindAPI(addr, dir string, redundant bool) (net.Listener, string, error) {
 // last scan and retain save (a ConfigMap save already under way can take
 // longer, up to its PUT and POST timeouts; the exit then cuts it short), leaving the driver teardown after it room
 // inside a supervisor's stop timeout: the groov EPIC unit's
-// TimeoutStopSec=10, Kubernetes' 30 s grace period, systemd's default 90 s.
+// TimeoutStopSec=15, Kubernetes' 30 s grace period, systemd's default 90 s.
 const runStopTimeout = 5 * time.Second
 
 // systemAlarms are the alarms nautilus raises itself for proj, beside the

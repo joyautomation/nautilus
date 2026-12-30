@@ -557,7 +557,7 @@ ExecStart=/home/<shell-user>/nautilus/naut run .
 Restart=always
 RestartSec=2
 AmbientCapabilities=CAP_SYS_NICE
-TimeoutStopSec=10
+TimeoutStopSec=15
 
 [Install]
 WantedBy=multi-user.target

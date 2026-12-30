@@ -54,3 +54,7 @@ type owedEntries struct{}
 
 func (s *Server) recordLater(audit.Entry) {}
 func (s *Server) waitOwedJournal()        {}
+
+const liveSaveWait = 0
+
+func (s *Server) flushLiveGrants(time.Duration) {}

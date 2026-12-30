@@ -1024,7 +1024,7 @@ var table = []mutation{
 	{"grants_not_applied", []string{"TestPairKeepsALiveRevokeAcrossATakeover"}},
 	{"grants_old_peer_taken", []string{"TestPairLiveGrantsWaitForThePeersBuild"}},
 	{"pair_journal_closed_first", []string{"TestAPairsStopJournalsAChangeAppliedAsItCloses"}},
-	{"pair_live_grants_unflushed", []string{"TestAPairsStopJournalsAChangeAppliedAsItCloses"}},
+	{"pair_stop_flush_needs_journal", []string{"TestAPairsStopSavesTheLiveGrantsWithoutAJournal"}},
 	{"handback_no_standdown_wait", []string{"TestPairHandBackEndsTheResignersHold"}},
 	// The #1230 review.
 	{"peer_bind_gives_up", []string{"TestPairPeerPortWaitsForItsAddress"}},
@@ -1433,7 +1433,7 @@ var rowPkgs = map[string][]string{
 	"grants_not_applied":                {"./cmd/naut"},
 	"grants_old_peer_taken":             {"./cmd/naut"},
 	"pair_journal_closed_first":         {"./cmd/naut"},
-	"pair_live_grants_unflushed":        {"./cmd/naut"},
+	"pair_stop_flush_needs_journal":     {"./cmd/naut"},
 	"log_sync_not_retried":              {"./cmd/naut"},
 	"spare_log_runs":                    {"./cmd/naut"},
 	"ack_clear_off":                     {"./cmd/naut"},

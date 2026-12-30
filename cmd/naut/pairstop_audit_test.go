@@ -186,7 +186,29 @@ audit:
 // a stop does to the pair: one that lands as it closes is still journalled,
 // through naut run's own teardown, and the stop does not hang on it.
 func TestAPairsStopJournalsAChangeAppliedAsItCloses(t *testing.T) {
+	if got := stopAPairThatApplies(t, false); !slices.Contains(got, "auth.grants-applied user:jsmith") {
+		t.Errorf("the journal holds %q, not the change applied as the pair closed", got)
+	}
+}
+
+// The same change reaches the live grants file when the journal could not
+// be opened.
+func TestAPairsStopSavesTheLiveGrantsWithoutAJournal(t *testing.T) { stopAPairThatApplies(t, true) }
+
+// stopAPairThatApplies stops a pair's controller that applies a live role
+// change as it closes, checks that the change is in the live grants file as
+// naut run returns, and returns the journal's entries.
+func stopAPairThatApplies(t *testing.T, noJournal bool) []string {
+	t.Helper()
 	r := newStopRig(t, pairGoodEnv(t), "jsmith")
+	if noJournal {
+		// a directory under a file cannot be made
+		file := filepath.Join(t.TempDir(), "file")
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r.journal = filepath.Join(file, "audit")
+	}
 	a, b, w := freeAddr(t), freeAddr(t), freeAddr(t)
 	files := pairProject(a, b, w)
 	files["nautilus.yaml"] = &fstest.MapFile{Data: append(files["nautilus.yaml"].Data,
@@ -217,6 +239,9 @@ func TestAPairsStopJournalsAChangeAppliedAsItCloses(t *testing.T) {
 	}
 	t.Cleanup(func() { testPairClosing = nil })
 	r.start(files)
+	if noJournal {
+		r.journal = t.TempDir() // none to read
+	}
 	got := r.stop()
 	if closing != 1 {
 		t.Fatalf("the pair closed %d times", closing)
@@ -227,7 +252,5 @@ func TestAPairsStopJournalsAChangeAppliedAsItCloses(t *testing.T) {
 	} else if _, ok := f.Users["jsmith"]; !ok {
 		t.Error("the stop left the live grants file without the change")
 	}
-	if !slices.Contains(got, "auth.grants-applied user:jsmith") {
-		t.Errorf("the journal holds %q, not the change applied as the pair closed", got)
-	}
+	return got
 }

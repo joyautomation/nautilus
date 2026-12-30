@@ -469,7 +469,7 @@ var Mutations = []string{
 	"grants_not_applied",                // naut: the pair's log keeps a live role change without applying it (#1568)
 	"grants_old_peer_taken",             // naut: a live role change is taken though the peer's build does not apply it (#1568)
 	"pair_journal_closed_first",         // naut: a pair's stop closes the audit journal before the pair, whose log still applies live role changes (#1568)
-	"pair_live_grants_unflushed",        // naut: a pair's stop ends without waiting for the live grants file (#1568)
+	"pair_stop_flush_needs_journal",     // naut: a stop without a journal does not wait for the live grants file (#1568)
 	"propose_sender_unbound",            // oplog: a forwarded proposal is taken from another member than its Origin by certificate, or from the witness (auth batch)
 	"handback_no_standdown_wait",        // naut: a hand-back's judge refuses while its runtime has not yet stood down from a lead its elector no longer holds (#710 per-box keys, test race)
 	"peer_tls_default_off",              // naut: a pair and a witness run plain HTTP unless peer TLS is asked for (#710)
