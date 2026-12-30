@@ -1,0 +1,30 @@
+# naut equipment template: Tank. What its page shows, what draws it and what
+# it alarms on. {tag} is the equipment's tag.
+type: Tank
+class: StorageTank
+component: Tank
+bind:
+  levelPct: "{tag}.LTPct"
+  highHigh: "{tag}.HighHighPct"
+  high: "{tag}.HighPct"
+  low: "{tag}.LowPct"
+  lowLow: "{tag}.LowLowPct"
+  alarm: "{tag}.Alarm"
+readings:
+  - { tag: "{tag}.LTPct", label: Level, unit: "%", decimals: 0 }
+  - { tag: "{tag}.LTLevel", label: Depth, unit: m, decimals: 2 }
+  - { tag: "{tag}.HighHigh", label: "High-high", on: Alarm, off: "No", alarm: true }
+  - { tag: "{tag}.High", label: High, on: Alarm, off: "No", alarm: true }
+  - { tag: "{tag}.Low", label: Low, on: Alarm, off: "No", alarm: true }
+  - { tag: "{tag}.LowLow", label: "Low-low", on: Alarm, off: "No", alarm: true }
+setpoints:
+  - { tag: "{tag}.HighHighPct", label: "High-high limit", unit: "%", decimals: 0, step: 1, min: 0, max: 100 }
+  - { tag: "{tag}.HighPct", label: "High limit", unit: "%", decimals: 0, step: 1, min: 0, max: 100 }
+  - { tag: "{tag}.LowPct", label: "Low limit", unit: "%", decimals: 0, step: 1, min: 0, max: 100 }
+  - { tag: "{tag}.LowLowPct", label: "Low-low limit", unit: "%", decimals: 0, step: 1, min: 0, max: 100 }
+trend: ["{tag}.LTPct"]
+alarms:
+  - { member: HighHigh, name: "{tag} level high-high", priority: high }
+  - { member: High, name: "{tag} level high", priority: medium }
+  - { member: Low, name: "{tag} level low", priority: medium }
+  - { member: LowLow, name: "{tag} level low-low", priority: high }

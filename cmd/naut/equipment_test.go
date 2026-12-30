@@ -59,10 +59,11 @@ func TestEquipmentAddEachTemplate(t *testing.T) {
 		{"Pump", "P101", "P101 starts, trips and alarms"},
 		{"Valve", "XV101", "XV101 fails to open, closes and alarms"},
 		{"Motor", "M101", "M101 starts, follows its speed, trips and alarms"},
+		{"Tank", "TK101", "TK101 high alarms, with their deadband"},
 	} {
 		t.Run(c.typ, func(t *testing.T) { addCheckAndBreakAlarm(t, c.typ, c.id, c.tested) })
 	}
-	if len(eqtemplate.Names()) != 3 {
+	if len(eqtemplate.Names()) != 4 {
 		t.Errorf("a template has no case here: %v", eqtemplate.Names())
 	}
 }
@@ -478,5 +479,37 @@ func TestEquipmentAddMotor(t *testing.T) {
 `)
 	if out, code := capture(t, func() int { return runTest([]string{dir}) }); code != 0 {
 		t.Errorf("quick motor: exit %d\n%s", code, out)
+	}
+}
+
+// A tank's range and limits are the project's to set, on its tag, and its
+// tests still pass: they give what they rely on. The simulator writes the
+// signal in the tank's own range.
+func TestEquipmentAddTank(t *testing.T) {
+	dir := newMinimal(t)
+	if out, code := capture(t, func() int { return runEquipment([]string{"add", "tank", dir}) }); code != 0 {
+		t.Fatalf("add: exit %d\n%s", code, out)
+	}
+	manifest := readProjectFile(t, dir, "nautilus.yaml")
+	own := strings.Replace(manifest, "type: Tank }", "type: Tank, init: { RawMin: 0.0, RawMax: 1000.0, EuMax: 3.2, HighPct: 55.0, LowPct: 45.0 } }", 1)
+	if own == manifest {
+		t.Fatalf("no tank tag to set\n%s", manifest)
+	}
+	writeProjectFile(t, dir, "nautilus.yaml", own)
+	check, cc, test, tc := checkAndTest(t, dir)
+	if cc != 0 || strings.Contains(check, "warning:") {
+		t.Errorf("check: exit %d\n%s", cc, check)
+	}
+	if tc != 0 {
+		t.Errorf("test: exit %d\n%s", tc, test)
+	}
+	writeProjectFile(t, dir, "own_test.yaml", `tests:
+  - name: the bench signal is in the tank's own range
+    steps:
+      - advance: 5s
+        expect: { TK101.LTRaw: { near: 600, tol: 10 }, TK101.LTLevel: { near: 1.92, tol: 0.05 }, TK101.High: true }
+`)
+	if out, code := capture(t, func() int { return runTest([]string{dir}) }); code != 0 {
+		t.Errorf("own range: exit %d\n%s", code, out)
 	}
 }

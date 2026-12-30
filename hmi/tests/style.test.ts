@@ -7,7 +7,8 @@ import shared from './style-cases.json';
 const RELEASED: Record<string, string[]> = {
 	Pump: ['running-as', 'body', 'outline-width', 'spin'],
 	Valve: ['open-as', 'body', 'outline-width', 'show-position'],
-	Motor: ['running-as', 'body', 'outline-width', 'show-speed']
+	Motor: ['running-as', 'body', 'outline-width', 'show-speed'],
+	Tank: ['body', 'outline-width', 'show-scale']
 };
 
 describe('style: precedence', () => {

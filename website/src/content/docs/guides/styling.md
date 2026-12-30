@@ -79,6 +79,14 @@ set for the whole project only, under `global`.
 A component of your own lists its options in the `options` key of its
 `{Name}.component.json`, and gets them as one `options` prop.
 
+## The Tank
+
+| Key | Values |
+|---|---|
+| `body` | the colour of the shell (ISA-101 look) |
+| `outline-width` | 1 to 6 |
+| `show-scale` | `true` or `false`: whether the 0 to 100 scale is drawn beside it |
+
 ## In the mimic editor
 
 The VS Code mimic editor draws each symbol with these values, from `style.yaml` as it is in the
