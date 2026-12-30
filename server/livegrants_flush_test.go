@@ -1,9 +1,7 @@
 package server
 
 import (
-	"bytes"
 	"errors"
-	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -81,10 +79,7 @@ func TestAStopKeepsTheEntriesOfALiveChangeJustApplied(t *testing.T) {
 // An entry that cannot be written in time does not hold the stop: it goes
 // on, and the log names the change whose entries it left.
 func TestAStopDoesNotHangOnALiveChangesEntries(t *testing.T) {
-	var logs bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	logs := captureLog(t)
 	release := make(chan struct{})
 	srv, _ := revokeOnStandby(t, func() { <-release })
 	flushed := make(chan struct{})
@@ -107,10 +102,7 @@ func TestAStopDoesNotHangOnALiveChangesEntries(t *testing.T) {
 // Entries that come after the journal closed are each named in the log, the
 // ones after the first too, and none is kept for a later that never comes.
 func TestEveryEntryAfterTheJournalClosedIsNamed(t *testing.T) {
-	var logs bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	logs := captureLog(t)
 	j, err := audit.OpenFile(t.TempDir(), audit.FileOptions{})
 	if err != nil {
 		t.Fatal(err)

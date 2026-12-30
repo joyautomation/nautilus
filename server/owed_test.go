@@ -1,9 +1,7 @@
 package server
 
 import (
-	"bytes"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"os"
 	"slices"
@@ -216,10 +214,7 @@ func TestAStopKeepsTheLiveChangesSharedAfterAVouch(t *testing.T) {
 // A save that cannot be written in time does not hold the stop, and the log
 // names the file.
 func TestAStopDoesNotHangOnTheLiveGrantsFile(t *testing.T) {
-	var logs bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	logs := captureLog(t)
 	b := newSavedBox(t)
 	b.srv.live.saveMu.Lock()
 	b.apply(grantsEntry(t, 1, "http://other", jsmithRevoke(0)))
