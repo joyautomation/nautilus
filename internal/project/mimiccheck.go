@@ -42,8 +42,8 @@ const (
 // a pipe may end on these without a .component.json.
 var builtinPorts = map[string][]string{
 	"Tank": {"top", "left", "right", "bottom"}, "Pump": {"in", "out"}, "Valve": {"in", "out"},
-	"Conveyor": {"in", "out"},
-	"Heater":   nil, "Motor": nil, "Loop": nil, "Gauge": nil, "Sparkline": nil, "CommandButton": nil, "WriteToggle": nil,
+	"Conveyor": {"in", "out"}, "PeristalticPump": {"in", "out"},
+	"Heater": nil, "Motor": nil, "Loop": nil, "Gauge": nil, "Sparkline": nil, "CommandButton": nil, "WriteToggle": nil,
 	"OffPage":       {"top", "left", "right", "bottom"},
 	"SetpointGroup": nil,
 }
@@ -62,7 +62,7 @@ func BuiltinProps(name string) []string { return builtinProps[name] }
 // width, height, look and write, which <Mimic> hands every one). A bind or
 // a prop it doesn't take shows nothing.
 var builtinProps = map[string][]string{
-	"Tank": {"levelPct", "scale", "shape", "marks", "ranges", "marksSide", "alarm", "hatchAt", "highHigh", "high", "low", "lowLow"}, "Pump": {"running", "speedPct", "fault"}, "Valve": {"openPct", "fault"},
+	"Tank": {"levelPct", "scale", "shape", "marks", "ranges", "marksSide", "alarm", "hatchAt", "highHigh", "high", "low", "lowLow"}, "Pump": {"running", "speedPct", "fault"}, "PeristalticPump": {"running", "speedPct", "fault"}, "Valve": {"openPct", "fault"},
 	"Heater": {"powerPct"}, "Conveyor": {"running", "fault", "dir"}, "Motor": {"running", "speedPct", "fault"}, "Loop": {"pv", "sp", "outPct", "mode", "fault"}, "Gauge": {"value", "min", "max", "unit", "color", "setpoint", "decimals", "sweep", "gap", "thickness"},
 	"Sparkline":     {"values", "color", "yMin", "yMax", "endIndex", "windowSize", "compact"},
 	"CommandButton": {"tag", "kind", "pulseMs", "held", "disabled", "disabledReason"},

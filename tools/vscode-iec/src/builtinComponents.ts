@@ -37,6 +37,10 @@ export const BUILTIN_COMPONENT_PORTS: Record<string, Port[]> = {
     { name: "in", part: "suction", x: 0, y: 0.5 },
     { name: "out", part: "discharge", x: 0.5, y: 0 },
   ],
+  PeristalticPump: [
+    { name: "in", part: "suction", x: 0, y: 0.5 },
+    { name: "out", part: "discharge", x: 0.5, y: 0 },
+  ],
   Valve: [
     { name: "in", part: "body", x: 0, y: 0.5 },
     { name: "out", part: "body", x: 1, y: 0.5 },
@@ -64,6 +68,7 @@ export const BUILTIN_DEMO_PROPS: Record<string, Record<string, unknown>> = {
   Tank: { levelPct: 62 },
   Heater: { powerPct: 60 },
   Pump: { running: true },
+  PeristalticPump: { running: true },
   Motor: { running: true, speedPct: 60 },
   Conveyor: { running: true },
   Loop: { pv: 52.4, sp: 50, outPct: 45, mode: 1 },

@@ -147,6 +147,10 @@ export const BUILTIN_PORTS: Record<string, MimicPort[]> = {
 		{ name: 'in', part: 'suction', x: 0, y: 0.5 },
 		{ name: 'out', part: 'discharge', x: 0.5, y: 0 }
 	],
+	PeristalticPump: [
+		{ name: 'in', part: 'suction', x: 0, y: 0.5 },
+		{ name: 'out', part: 'discharge', x: 0.5, y: 0 }
+	],
 	Valve: [
 		{ name: 'in', part: 'body', x: 0, y: 0.5 },
 		{ name: 'out', part: 'body', x: 1, y: 0.5 }

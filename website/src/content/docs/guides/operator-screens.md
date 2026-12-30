@@ -169,7 +169,34 @@ puts in a motor started direct on line by a contactor instead: the next free
 M id, of the type `DOLMotor`, with no speed. It starts, stops, trips and fails
 to run as the drive's motor does, and takes the `types: Motor` style values.
 
-The pump and both motors added this way run on one shared block,
+```
+naut equipment add Pump --kind peristaltic
+```
+
+puts in a peristaltic (tube) pump on a variable-speed drive: the next free P id,
+of the type `PeristalticPump`, with its own symbol. It takes the `types: Pump`
+style values. On top of the pump's start, stop and fail to run it has:
+
+- a speed setpoint and feedback, as the drive's motor does;
+- a flow in L/h **calculated** from the speed, `MaxRpm` and `MlPerRev` (set
+  them with `init:` on the tag). It is not measured: a worn or burst tube makes
+  it wrong;
+- a leak trip from a leak detector, held until Reset with the head dry (the
+  hold is not kept across a restart);
+- a count of the tube's turns, `P101_TubeRevs`, and a low alarm once it passes
+  `TubeLifeRevs`. That never stops the pump. "Tube changed" zeroes the count
+  while the pump is stopped.
+
+A tube pump may run dry, so there is no dry-run trip. This is general
+engineering practice, not taken from a datasheet: check it against your pump's.
+
+The turns are kept across a restart where `nautilus.yaml` has a `retain:`
+section when the pump is added. Without one they reset on restart until you add
+`retain: {}` and `retain: true` on the `P101_TubeRevs` tag. The section also
+keeps every setpoint and online edit across restarts. The pump's own tag is
+not retained: it comes back stopped.
+
+The pumps and both motors added this way run on one shared block,
 `lib/EquipmentStartStop.st`. It is the project's copy: a change there changes
 all of them. A `lib/Pump.st` or `lib/Motor.st` that an earlier naut added is
 kept as it is, with its own start and stop logic.
