@@ -247,3 +247,25 @@ func TestPIDTwinStartsOverOnFirstScan(t *testing.T) {
 		t.Errorf("after a restart the twin's CV is %v, nautilus's fresh PID %v (before it, %v)", twin, fresh, ran)
 	}
 }
+
+// TestPIDTwinRecognisedAsWritten: every way the writer writes NT_PID is
+// taken back as PID; one it did not recognise would import as a block of
+// the project's.
+func TestPIDTwinRecognisedAsWritten(t *testing.T) {
+	for name, o := range map[string]Options{
+		"own text": {}, "tree": {TreeSTBlocks: true}, "v36": {MajorRev: "36", MinorRev: "11"},
+		"another processor": {ProcessorType: "5069-L320ER"},
+	} {
+		doc, diags, err := WriteST("PROGRAM p\nVAR c : PID; END_VAR\nc();\nEND_PROGRAM\n", o)
+		if err != nil || len(diags) > 0 {
+			t.Fatal(name, err, diags)
+		}
+		f, err := l5x.Parse(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(f.Controller.AOIs) != 1 || !IsPIDTwin(f.Controller.AOIs[0]) {
+			t.Errorf("%s: NT_PID is not recognised", name)
+		}
+	}
+}

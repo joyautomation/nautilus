@@ -2,6 +2,7 @@ package writer
 
 import (
 	_ "embed"
+	"slices"
 	"strings"
 	"sync"
 
@@ -49,27 +50,31 @@ func pidTwinText(a *l5x.AddOnInstruction) string {
 	return b.String()
 }
 
-// writtenPIDTwin is pidTwinText of the definition this writer writes.
-var writtenPIDTwin = sync.OnceValue(func() string {
-	doc, diags, err := WriteST("PROGRAM p\nVAR c : PID; END_VAR\nc();\nEND_PROGRAM\n", Options{})
-	if err != nil || len(diags) > 0 {
-		return ""
-	}
-	f, err := l5x.Parse(doc)
-	if err != nil {
-		return ""
-	}
-	for _, a := range f.Controller.AOIs {
-		if a.Name == pidAOI {
-			return pidTwinText(a)
+// writtenPIDTwins is pidTwinText of the definition as this writer writes
+// it: with the block's own text, and as the tree renders it (TreeSTBlocks).
+var writtenPIDTwins = sync.OnceValue(func() []string {
+	var out []string
+	for _, tree := range []bool{false, true} {
+		doc, diags, err := WriteST("PROGRAM p\nVAR c : PID; END_VAR\nc();\nEND_PROGRAM\n", Options{TreeSTBlocks: tree})
+		if err != nil || len(diags) > 0 {
+			continue
+		}
+		f, err := l5x.Parse(doc)
+		if err != nil {
+			continue
+		}
+		for _, a := range f.Controller.AOIs {
+			if a.Name == pidAOI {
+				out = append(out, pidTwinText(a))
+			}
 		}
 	}
-	return ""
+	return out
 })
 
 // IsPIDTwin reports whether an Add-On Instruction is nautilus's PID as
 // this writer writes it: its name, marker and body. An edited copy is a
 // block of its own.
 func IsPIDTwin(a *l5x.AddOnInstruction) bool {
-	return a.Name == pidAOI && writtenPIDTwin() != "" && pidTwinText(a) == writtenPIDTwin()
+	return a.Name == pidAOI && slices.Contains(writtenPIDTwins(), pidTwinText(a))
 }
