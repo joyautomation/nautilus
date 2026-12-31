@@ -155,6 +155,10 @@ func (n *Node) birth() error {
 	}
 	n.log.Info("sparkplug: born", "group", n.cfg.GroupID, "node", n.cfg.EdgeNode,
 		"bdSeq", bd, "nodeMetrics", len(nodeTags), "devices", len(births))
+	if n.background && !n.saidUp { // Start could not say it: it did not wait
+		n.saidUp = true
+		n.log.Info("sparkplug up")
+	}
 	return nil
 }
 

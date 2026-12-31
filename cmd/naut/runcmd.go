@@ -578,7 +578,13 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	// Sparkplug B retransmission, when the manifest asks for it. Under
 	// redundancy only the leader holds the edge node's session (#798,
 	// sparkplugpair.go).
-	spNode, err := proj.Sparkplug(rt, sparkplugPairOptions(el, pair, rt)...)
+	spOpts := sparkplugPairOptions(el, pair, rt)
+	if el == nil {
+		// The tag API does not wait for the broker, and one that is away
+		// at start is tried until it is there.
+		spOpts = append(spOpts, sparkplug.WithBackgroundConnect())
+	}
+	spNode, err := proj.Sparkplug(rt, spOpts...)
 	if err != nil {
 		// Its errors name sparkplug already ("sparkplug: …"); add it only
 		// to one that does not.
@@ -835,7 +841,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	// naut run alone renews a self-signed certificate, daily while it runs.
 	go keepSelfSignedFresh(ctx, tlsRun, dir, runEnv, time.Now, tlsRun.say)
 
-	sparkplugUp := false
+	sparkplugLed := false
 	if spNode != nil {
 		// With an auth: block, a command writes only what auth.sparkplug
 		// allows, and every command write is journalled, source sparkplug
@@ -850,13 +856,12 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 			// out) before the gate is released, as the defer above runs
 			// after this one.
 			defer startSparkplugLeader(spNode, el, pair, rt)()
-			sparkplugUp = true
+			sparkplugLed = true
 		default:
 			if err := spNode.Start(ctx); err != nil {
 				fprintln(os.Stderr, "sparkplug:", err, "(continuing without it)")
 			} else {
 				defer spNode.Stop()
-				sparkplugUp = true
 			}
 		}
 	}
@@ -908,12 +913,9 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		banner = append(banner, tagAPI)
 		warnStaleHMI("naut run", fsys, proj, os.Stderr)
 	}
-	if sparkplugUp {
-		if el != nil {
-			banner = append(banner, "sparkplug on the leader")
-		} else {
-			banner = append(banner, "sparkplug up")
-		}
+	// Without a pair the node says "sparkplug up" itself, once born.
+	if sparkplugLed {
+		banner = append(banner, "sparkplug on the leader")
 	}
 	if opc != nil && opc.Status().Listening {
 		on := "opc ua on " + opc.URL()

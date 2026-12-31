@@ -19,6 +19,7 @@ type Proxy struct {
 	mu      sync.Mutex
 	conns   []net.Conn
 	refused bool
+	hung    bool // accept and say nothing (Hang)
 	// stalled black-holes the bytes of the open connections without
 	// closing them.
 	stalled atomic.Bool
@@ -62,11 +63,21 @@ func (p *Proxy) Stall() {
 	p.stalled.Store(true)
 }
 
+// Hang accepts new connections and never answers them, as a broker that is
+// frozen does, until Restore. Open ones are not touched.
+func (p *Proxy) Hang() {
+	p.mu.Lock()
+	p.hung = true
+	p.mu.Unlock()
+}
+
 // Restore lets connections through again. A connection that lost bytes to
-// a Stall stays silent: it is no use to either side.
+// a Stall, or was accepted during a Hang, stays silent: it is no use to
+// either side.
 func (p *Proxy) Restore() {
 	p.mu.Lock()
 	p.refused = false
+	p.hung = false
 	p.mu.Unlock()
 	p.stalled.Store(false)
 }
@@ -89,6 +100,11 @@ func (p *Proxy) serve() {
 		}
 		p.mu.Lock()
 		refused := p.refused
+		if p.hung && !refused {
+			p.conns = append(p.conns, down)
+			p.mu.Unlock()
+			continue
+		}
 		p.mu.Unlock()
 		if refused {
 			_ = down.Close()

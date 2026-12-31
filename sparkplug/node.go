@@ -209,6 +209,10 @@ type Node struct {
 
 	cancel context.CancelFunc
 	done   chan struct{}
+
+	background     bool          // WithBackgroundConnect
+	connectTimeout time.Duration // one connect attempt, handshake included
+	saidUp         bool          // under pubMu: "sparkplug up" has been logged
 }
 
 const (
@@ -249,6 +253,16 @@ func WithDevice(d Device) Option {
 	return func(n *Node) { n.devices = append(n.devices, d) }
 }
 
+// WithBackgroundConnect makes Start begin the first connect and return
+// without waiting for the broker. A broker that is away, or that answers
+// nothing, is retried as after a lost connection, and the node births once
+// it is reached. Start then fails only for what is wrong on this box (the
+// store-and-forward file), so a nil return does not mean connected: see
+// Status.
+func WithBackgroundConnect() Option {
+	return func(n *Node) { n.background = true }
+}
+
 // New builds an edge node over a runtime. Publish policy (classes, devices)
 // is supplied via options.
 func New(rt *runtime.Runtime, cfg Config, opts ...Option) (*Node, error) {
@@ -282,9 +296,10 @@ func New(rt *runtime.Runtime, cfg Config, opts ...Option) (*Node, error) {
 		devPartialSince: map[string]time.Time{},
 		tagOwner:        map[string]string{},
 
-		tokenTimeout:  tokenTimeout,
-		retryInterval: sessionRetryInterval,
-		lost:          make(chan struct{}),
+		connectTimeout: connectTimeout,
+		tokenTimeout:   tokenTimeout,
+		retryInterval:  sessionRetryInterval,
+		lost:           make(chan struct{}),
 	}
 	for _, o := range opts {
 		o(n)
@@ -383,8 +398,9 @@ func (n *Node) deviceTopic(msgType, device string) string {
 
 // ── lifecycle ─────────────────────────────────────────────────────────────
 
-// Start connects to the broker and runs the node until ctx is cancelled or
-// Stop is called. A lost connection is a new session: a new client whose
+// Start connects to the broker (in the background with
+// WithBackgroundConnect) and runs the node until ctx is cancelled or Stop
+// is called. A lost connection is a new session: a new client whose
 // will carries the next bdSeq (newSession), not paho's auto-reconnect.
 func (n *Node) Start(ctx context.Context) error {
 	ctx, n.cancel = context.WithCancel(ctx)
@@ -414,12 +430,21 @@ func (n *Node) Start(ctx context.Context) error {
 	if err != nil {
 		return n.failStart(err)
 	}
+	if n.background {
+		n.retryConnect(opts)
+		opts.SetConnectionNotificationHandler(n.firstConnect())
+		n.log.Info("sparkplug: connecting to " + ShownBrokerURL(n.cfg.BrokerURL))
+	}
 	cli := mqtt.NewClient(opts)
 	n.mu.Lock()
 	n.cli = cli
 	n.mu.Unlock()
 	tok := cli.Connect()
-	if !tok.WaitTimeout(connectTimeout) {
+	if n.background {
+		go n.run(ctx) // onConnect births, whenever the broker answers
+		return nil
+	}
+	if !tok.WaitTimeout(n.connectTimeout) {
 		return n.failStart(fmt.Errorf("sparkplug: connect %s: timed out", ShownBrokerURL(n.cfg.BrokerURL)))
 	}
 	if tok.Error() != nil {
@@ -428,6 +453,29 @@ func (n *Node) Start(ctx context.Context) error {
 
 	go n.run(ctx)
 	return nil
+}
+
+// retryConnect makes a client try until the broker accepts, the first
+// attempt at once.
+func (n *Node) retryConnect(opts *mqtt.ClientOptions) {
+	n.mu.Lock()
+	retry := n.retryInterval
+	n.mu.Unlock()
+	opts.SetConnectRetry(true).SetConnectRetryInterval(retry)
+}
+
+// firstConnect logs what the first, unwaited connect meets: paho retries
+// silently. The first failure is logged and no later one, so a broker that
+// stays away is one line, not one every retry.
+func (n *Node) firstConnect() mqtt.ConnectionNotificationHandler {
+	said := false // paho calls the handler from its one connect goroutine
+	broker := ShownBrokerURL(n.cfg.BrokerURL)
+	return func(_ mqtt.Client, note mqtt.ConnectionNotification) {
+		if x, ok := note.(mqtt.ConnectionNotificationFailed); ok && !said {
+			said = true
+			n.log.Warn("sparkplug: cannot connect to the broker; still trying", "broker", broker, "error", x.Reason)
+		}
+	}
 }
 
 // failStart undoes a Start that did not connect, so the node can be
@@ -477,7 +525,7 @@ func (n *Node) clientOptions() (*mqtt.ClientOptions, error) {
 		SetKeepAlive(n.cfg.Keepalive).
 		SetCleanSession(true).
 		SetAutoReconnect(false).
-		SetConnectTimeout(30*time.Second).
+		SetConnectTimeout(n.connectTimeout).
 		SetOrderMatters(true).
 		SetBinaryWill(willTopic, willPayload, 1, false).
 		SetOnConnectHandler(n.onConnect).
@@ -661,7 +709,6 @@ func (n *Node) newSession(old mqtt.Client, sayDeath bool) {
 
 	n.mu.Lock()
 	n.bdSeq = n.avoidBdSeq((n.bdSeq + 1) % 256)
-	retry := n.retryInterval
 	n.mu.Unlock()
 	opts, err := n.clientOptions()
 	if err != nil {
@@ -671,7 +718,7 @@ func (n *Node) newSession(old mqtt.Client, sayDeath bool) {
 	}
 	// Retry until the broker accepts: after a lost connection it is likely
 	// still down. The first attempt is immediate.
-	opts.SetConnectRetry(true).SetConnectRetryInterval(retry)
+	n.retryConnect(opts)
 	cli := mqtt.NewClient(opts)
 	n.mu.Lock()
 	n.cli = cli
