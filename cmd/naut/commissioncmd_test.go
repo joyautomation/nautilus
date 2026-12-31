@@ -54,7 +54,7 @@ func TestNewPairWritesEachBoxsEnvFile(t *testing.T) {
 		t.Fatalf("the token: a %q, b %q, witness %v", tok, b["NAUTILUS_PEER_TOKEN"], w)
 	case strings.Contains(out.String(), tok):
 		t.Fatalf("the token was printed:\n%s", out.String())
-	case !strings.Contains(out.String(), a["NAUTILUS_CLUSTER"]) || !strings.Contains(out.String(), "naut redundancy commission"):
+	case !strings.Contains(out.String(), a["NAUTILUS_CLUSTER"]) || !strings.Contains(out.String(), "naut redundancy --url <either controller> commission"):
 		t.Fatalf("the output doesn't give the cluster ID and the next step:\n%s", out.String())
 	}
 	before, _ := os.ReadFile(filepath.Join(dir, "a.env"))
@@ -64,6 +64,14 @@ func TestNewPairWritesEachBoxsEnvFile(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(filepath.Join(dir, "a.env")); !bytes.Equal(after, before) {
 		t.Fatal("a.env was overwritten")
+	}
+	missing := filepath.Join(t.TempDir(), "pair", "env")
+	out.Reset()
+	if code := redundancyMain([]string{"new-pair", "--dir", missing}, func(string) string { return "" }, &out, &out); code != 0 {
+		t.Fatalf("new-pair into a missing directory: exit %d\n%s", code, out.String())
+	}
+	if _, err := os.Stat(filepath.Join(missing, "witness.env")); err != nil {
+		t.Fatal(err)
 	}
 	other := t.TempDir()
 	out.Reset()

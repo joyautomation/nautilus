@@ -296,7 +296,7 @@ never computes.
   own OPC UA server: its ApplicationUri is the configured (or default) one with
   `-a` or `-b` appended. Each reports `RedundancySupport` (Cold), `ServerUriArray`
   (both URIs) and a live `ServiceLevel`: 250 for the leader, 200 for a leader
-  with a standing warning (a pair always has one until state streaming), 100 for a
+  with a standing warning, 100 for a
   standby that knows the leader and has a synced log, 1 for any other standby, and
   0 for a spare or a copy held by a duplicate mark. A client that holds a session
   to each keeps the higher. A write to a standby stays refused (`Bad_InvalidState`).
@@ -1236,19 +1236,29 @@ where its state is kept.
    naut redundancy new-pair --dir ./pair-env
    ```
 
-   It writes `a.env`, `b.env` and `witness.env` (mode 0600) and prints
+   It writes `a.env`, `b.env` and `witness.env` (mode 0600), making the
+   directory if it is missing, and prints
    their paths and the cluster ID, never the token. It refuses to write
    over an existing file. Copy each file to its box's `/etc/nautilus/env`
    and delete the copies here: `NAUTILUS_PEER_TOKEN` is the pair's shared
    secret. (`--print-secrets` prints all three to the terminal instead,
    and writes nothing.)
+
+   `new-pair` writes no `NAUTILUS_TOKEN`. Without an `auth:` block,
+   `commission` needs `NAUTILUS_TOKEN` on the controllers (the same value
+   on both) and in your shell. Add the same `NAUTILUS_TOKEN=...` line to
+   `a.env` and `b.env` and keep the token for step 3.
 2. **Start** both controllers and the witness. A new pair waits for the
    operator: it elects no leader until it is commissioned.
-3. **Commission**, on either controller:
+3. **Commission**, from your machine, pointed at either controller:
 
    ```sh
-   naut redundancy commission
+   export NAUTILUS_TOKEN=...   # or a personal access token under auth:
+   naut redundancy --url http://192.0.2.11:8080 commission
    ```
+
+   Without `--url` (or `NAUTILUS_URL`) it talks to `localhost:8080`, so
+   run it that way on a controller only.
 
    Every member must answer, and neither controller may have been
    commissioned before. A member that started less than a lease and a

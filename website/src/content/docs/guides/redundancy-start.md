@@ -92,7 +92,7 @@ naut check
 ### 2. Draw the pair's secrets
 
 ```sh
-mkdir pair-env
+mkdir -p pair-env
 naut redundancy new-pair --dir ./pair-env
 t=$(openssl rand -hex 32)
 echo "NAUTILUS_TOKEN=$t" >> pair-env/a.env
@@ -214,7 +214,7 @@ plan a window and keep the time between steps 3 and 5 short.
    ```
 
 4. Run `status` on b and wait for `state stream: in-sync`. If this version
-   changes the tags, the tasks or a program's variables, it says
+   changes the tags, the tasks, or a program's variables or its code, it says
    `layout-differs` until the leader is updated too: read the reason it prints,
    and expect a cold takeover. Stop and fix anything else.
 5. If this is a new nautilus release, and its notes name no other order,
