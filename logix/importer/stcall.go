@@ -165,3 +165,20 @@ func (rw *stRewrite) aoiStatement(a *l5x.AddOnInstruction, args []string, resolv
 	}
 	return inst + "(" + strings.Join(binds, ", ") + ");", ""
 }
+
+// firstScanPass spells the status flag S:FS as the runtime's FIRST_SCAN(),
+// which the writer writes back as S:FS (writer/system.go): a ladder contact's
+// rule, for ST. Comments and strings are left as written. The other status
+// flags have no nautilus form and stay for `naut check` to report.
+func firstScanPass(text string) string {
+	toks, offs := tokens(text)
+	var edits []textEdit
+	for i := 0; i+2 < len(toks); i++ {
+		s, colon, fs := toks[i], toks[i+1], toks[i+2]
+		if s.Type == st.TokenIdent && strings.EqualFold(s.Literal, "S") && colon.Type == st.TokenColon &&
+			fs.Type == st.TokenIdent && strings.EqualFold(fs.Literal, "FS") && (i == 0 || toks[i-1].Type != st.TokenDot && toks[i-1].Type != st.TokenColon) {
+			edits = append(edits, textEdit{offs[i], offs[i+2] + len(fs.Literal), "FIRST_SCAN()"})
+		}
+	}
+	return splice(text, edits)
+}
