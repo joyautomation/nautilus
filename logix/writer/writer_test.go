@@ -382,7 +382,7 @@ func TestRejections(t *testing.T) {
 		{"array lower bound", wrap("A : ARRAY [1..4] OF INT; X : BOOL; Y : BOOL;", "RUNG r X ( Y )"), ruleArrayShape, "starts at 1"},
 		{"array multi-dim", wrap("A : ARRAY [0..1, 0..1] OF INT; X : BOOL; Y : BOOL;", "RUNG r X ( Y )"), ruleArrayShape, "multi-dimensional"},
 		{"bool array x32", wrap("A : ARRAY [0..7] OF BOOL; X : BOOL; Y : BOOL;", "RUNG r X ( Y )"), ruleArrayShape, "multiple of 32"},
-		{"array init", wrap("A : ARRAY [0..1] OF INT := [1, 2]; X : BOOL; Y : BOOL;", "RUNG r X ( Y )"), ruleArrayInit, "initializer"},
+		{"array init", wrap("A : ARRAY [0..1] OF TIME := [T#1s, T#2s]; X : BOOL; Y : BOOL;", "RUNG r X ( Y )"), ruleArrayInit, "initializer"},
 		{"init", wrap("N : INT := 'x'; X : BOOL; Y : BOOL;", "RUNG r X ( Y )"), ruleInit, "'x'"},
 		{"name length", wrap("A_very_long_tag_name_that_logix_will_not_take_at_all : BOOL; Y : BOOL;", "RUNG r A_very_long_tag_name_that_logix_will_not_take_at_all ( Y )"), ruleName, "40"},
 		{"name underscores", wrap("Bad__Name : BOOL; Y : BOOL;", "RUNG r Bad__Name ( Y )"), ruleName, "consecutive"},

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -43,8 +44,8 @@ func TestLogixPromotedTagsSurviveAClashOrAnSTProgram(t *testing.T) {
 		{"timer, program tag Main_Tp, ST", asSTRoutine(addProgramTag(timer("XIC(Go)OTE(Out);"), fmt.Sprintf(lostDint, "Main_Tp")), "Out := Go;"), "Main.st", false, "Tp (TIMER): the export's PRE=2000"},
 		{"structure, program tag Main_H", addProgramTag(progScopeStructL5X(t), fmt.Sprintf(lostDint, "Main_H")), "Main.ld", false, "H ("},
 		{"structure, program tag main_h (BOOL)", addProgramTag(progScopeStructL5X(t), fmt.Sprintf(lostBool, "main_h")), "Main.ld", false, "H ("},
-		{"array, program tag Main_Is", addProgramTag(progScopeArraysL5X(), fmt.Sprintf(lostDint, "Main_Is")), "Main.ld", false, "Is ("},
-		{"array, program tag main_IS (BOOL)", addProgramTag(progScopeArraysL5X(), fmt.Sprintf(lostBool, "main_IS")), "Main.ld", false, "Is ("},
+		{"array, program tag Main_Is", addProgramTag(progScopeArraysL5X(), fmt.Sprintf(lostDint, "Main_Is")), "Main.ld", false, ""},
+		{"array, program tag main_IS (BOOL)", addProgramTag(progScopeArraysL5X(), fmt.Sprintf(lostBool, "main_IS")), "Main.ld", false, ""},
 	}
 	for _, r := range rows {
 		r := r
@@ -61,6 +62,13 @@ func TestLogixPromotedTagsSurviveAClashOrAnSTProgram(t *testing.T) {
 				t.Errorf("the import does not say %q:\n%s", r.note, said)
 			}
 			diffRun(t, proj, up)
+			if strings.HasPrefix(r.name, "array") {
+				// The array stays the program's VAR, with its values.
+				if prog := readText(t, filepath.Join(proj, r.main)); !strings.Contains(prog, ":= [0, 300];") || strings.Contains(said, "Is (") {
+					t.Errorf("Is's values are not in the VAR, or are noted lost:\n%s\n%s", prog, said)
+				}
+				wantSame(t, proj, up, "Main.Is")
+			}
 			out := filepath.Join(t.TempDir(), "back.L5X")
 			if said, code := capture(t, func() int { return runLogix([]string{"write", "-o", out, filepath.Join(proj, r.main)}) }); code != 0 {
 				t.Fatalf("write: exit %d\n%s", code, said)
@@ -76,5 +84,21 @@ func TestLogixPromotedTagsSurviveAClashOrAnSTProgram(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// wantSame: `naut logix diff -v` of the project against the export lists
+// each tag as SAME.
+func wantSame(t *testing.T, dir, upload string, tags ...string) {
+	t.Helper()
+	var out string
+	errOut, _ := captureStderr(t, func() int {
+		out = captureStdout(t, func() int { return runLogixDiff([]string{"-v", "--project", dir, upload}) })
+		return 0
+	})
+	for _, tag := range tags {
+		if !regexp.MustCompile(`(?m)^SAME +tag ` + regexp.QuoteMeta(tag) + `$`).MatchString(out) {
+			t.Errorf("naut logix diff does not read %s as SAME:\n%s%s", tag, out, errOut)
+		}
 	}
 }

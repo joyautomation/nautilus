@@ -220,6 +220,11 @@ func declInit(file *st.Program, blocks []st.VarBlock, v st.VarDecl, libs []*st.P
 	if _, ok := e.(*st.StructInit); ok {
 		return exprText(e), ""
 	}
+	if _, ok := e.(*st.ArrayInit); ok {
+		if m := arrayRe.FindStringSubmatch(strings.TrimSpace(v.Datatype)); m == nil || m[3] != "" || scalarTypes[strings.ToUpper(m[4])] == "" {
+			return "[]", "" // no list the writer carries: declare() refuses it
+		}
+	}
 	val, err := st.ConstInit(file, blocks, v, libs...)
 	if err != nil {
 		if le, ok := st.AsLowerError(err); ok {
@@ -231,6 +236,22 @@ func declInit(file *st.Program, blocks []st.VarBlock, v st.VarDecl, libs []*st.P
 		}
 		return "", why
 	}
+	if val.Kind == ir.TypeArray {
+		m := arrayRe.FindStringSubmatch(strings.TrimSpace(v.Datatype))
+		parts := make([]string, len(val.Arr))
+		for i, x := range val.Arr {
+			if parts[i], why = initValueText(x, m[4]); why != "" {
+				return "", fmt.Sprintf("element %d: %s", i, why)
+			}
+		}
+		return "[" + strings.Join(parts, ", ") + "]", ""
+	}
+	return initValueText(val, v.Datatype)
+}
+
+// initValueText is one folded value as literal text, or why no Logix tag
+// of IEC type typ holds it.
+func initValueText(val ir.Value, typ string) (init, why string) {
 	switch val.Kind {
 	case ir.TypeBool:
 		if val.B {
@@ -243,7 +264,7 @@ func declInit(file *st.Program, blocks []st.VarBlock, v st.VarDecl, libs []*st.P
 		}
 		return strconv.FormatInt(val.I, 10), ""
 	case ir.TypeReal:
-		if why := realWhy(val.F, v.Datatype); why != "" {
+		if why := realWhy(val.F, typ); why != "" {
 			return "", "initial value folds to " + why
 		}
 		return strconv.FormatFloat(val.F, 'g', -1, 64), ""

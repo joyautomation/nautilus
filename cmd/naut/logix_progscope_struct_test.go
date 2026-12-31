@@ -397,16 +397,18 @@ func TestLogixProgramScopeArraysOfOtherKindsStayAsTheyWere(t *testing.T) {
 }
 
 // A program array named like the controller tag it would become stays the
-// program's VAR, noted; in a project of two programs it is noted too.
+// program's VAR, with its values in a [...] list; so does every one in a
+// project of two programs.
 func TestLogixProgramScopeArrayClashAndTwoPrograms(t *testing.T) {
 	clash := strings.Replace(progScopeArraysL5X(), "<Tags>\n<Tag Name=\"Flags\"", `<Tags>
 <Tag Name="Main_Is" TagType="Base" DataType="DINT" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"><Data Format="Decorated"><DataValue DataType="DINT" Radix="Decimal" Value="0"/></Data></Tag>
 <Tag Name="Flags"`, 1)
-	proj, _, said := progScopeImport(t, clash)
+	proj, up, said := progScopeImport(t, clash)
 	tags := readText(t, filepath.Join(proj, "tags", "logix.yaml"))
-	if !strings.Contains(said, "Is (INT[3]): the export's start values are not carried, because Main_Is is a controller tag's name (Main_Is)") || !strings.Contains(tags, "- { name: Main_Is, role: input, type: DINT, init: 0 }") || !strings.Contains(tags, "Main_Bs") {
+	if strings.Contains(said, "Is (INT[3])") || !strings.Contains(readText(t, filepath.Join(proj, "Main.ld")), ":= [0, 300];") || !strings.Contains(tags, "- { name: Main_Is, role: input, type: DINT, init: 0 }") || !strings.Contains(tags, "Main_Bs") {
 		t.Errorf("the clash:\n%s\n%s", said, tags)
 	}
+	wantSame(t, proj, up, "Main.Is")
 	two := strings.Replace(progScopeArraysL5X(), "</Programs>", `<Program Name="Aux" TestEdits="false" MainRoutineName="MainRoutine" Disabled="false" UseAsFolder="false">
 <Routines><Routine Name="MainRoutine" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text><![CDATA[OTE(Lamp);]]></Text></Rung></RLLContent></Routine></Routines>
 </Program>
@@ -416,10 +418,14 @@ func TestLogixProgramScopeArrayClashAndTwoPrograms(t *testing.T) {
 	if tags := readText(t, filepath.Join(proj, "tags", "logix.yaml")); strings.Contains(tags, "Main_Bs") {
 		t.Errorf("promoted in a project of two programs:\n%s", tags)
 	}
-	for _, want := range []string{"Bs (BOOL[32]): the export's start values are not carried, as the project has more than one program", "Rs (REAL[3]): the export's start values are not carried, as the project has more than one program"} {
-		if !strings.Contains(said, want) {
-			t.Errorf("the import does not say %q:\n%s", want, said)
+	prog := strings.Join(strings.Fields(readText(t, filepath.Join(proj, "Main.ld"))), " ")
+	for _, want := range []string{"Bs : ARRAY [0..31] OF BOOL := [FALSE, FALSE, FALSE, TRUE];", "Rs : ARRAY [0..2] OF REAL := [0.0, 1.5];"} {
+		if !strings.Contains(prog, want) {
+			t.Errorf("the program lacks %q:\n%s", want, prog)
 		}
+	}
+	if strings.Contains(said, "start values are not carried") {
+		t.Errorf("a note where nothing is lost:\n%s", said)
 	}
 }
 

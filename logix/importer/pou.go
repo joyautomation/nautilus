@@ -497,7 +497,11 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile
 		} else {
 			for _, t := range prog.Tags {
 				// (An idle timer's loss is said by noteLostPresets.)
-				if starts[strings.ToLower(t.Name)] && !strings.EqualFold(t.DataType, "TIMER") {
+				// (An array the program's VAR declares with its values is
+				// not lost.)
+				_, carried := varList(t.Value, t.DataType, t.Dimensions)
+				carried = carried && len(logic) == 1 && logic[0].Type != "FBD"
+				if starts[strings.ToLower(t.Name)] && !carried && !strings.EqualFold(t.DataType, "TIMER") {
 					im.proj.note(prog.Name, -1, "init", t.Name+" ("+logixTypeOf(t)+"): the export's start values are not carried, as "+why+"; the tag starts at zero")
 				}
 			}
@@ -1438,7 +1442,12 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 			im.proj.note(sc.owner, -1, "init", d.Name+": a string's value is carried, but an Add-On Instruction's string local is written empty, so `naut logix write` refuses it by name (#1842)")
 		}
 		if list, ok := f.tag.Value.([]any); ok && !allZero(list) {
-			im.proj.note(sc.owner, -1, "init", d.Name+": a program's array starts at zero in nautilus; the export's values for it are not carried")
+			init, carried := varList(f.tag.Value, f.dtype, f.dims)
+			if carried && sc.routine != nil && sc.routine.Type != "FBD" && !strings.HasPrefix(sc.owner, "AOI:") {
+				d.Init = init
+			} else {
+				im.proj.note(sc.owner, -1, "init", d.Name+": a program's array starts at zero in nautilus; the export's values for it are not carried")
+			}
 		}
 	}
 	d.Pragma = localPragma(sc, f)
