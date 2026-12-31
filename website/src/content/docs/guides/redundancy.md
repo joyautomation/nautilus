@@ -1,7 +1,10 @@
 ---
-title: Redundancy & retained state
+title: "Redundancy & retained state: reference"
 description: Run two controllers and a witness that elect one scanning leader and keep retained state across a takeover, or run replicas on Kubernetes; and keep setpoints and online edits across restarts.
 ---
+
+This is the reference. For the steps to set up, check, fail over and deploy,
+start at [Redundancy](/guides/redundancy-start/).
 
 Two manifest sections turn a single controller into something you can
 restart and replicate:

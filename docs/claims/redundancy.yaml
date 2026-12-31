@@ -1,5 +1,5 @@
 page: website/src/content/docs/guides/redundancy.md
-title: Redundancy and retained state
+title: "Redundancy and retained state: reference"
 prefix: RED
 claims:
   - id: RED-001
