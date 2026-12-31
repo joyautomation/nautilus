@@ -167,7 +167,12 @@ set its own time on its tag in `nautilus.yaml`:
 ```
 
 The motor's page and panel show and change the start time the same way, with
-either kind of motor.
+either kind of motor. Neither screen takes less than 0.5 s.
+
+A project that added its valve or motor with an earlier nautilus keeps its
+`asset-types/` files: add the rows there to get them. An app's own HMI also
+needs a kit (`@joyautomation/nautilus-hmi`) that knows `scale`, or it shows
+and writes milliseconds.
 
 ```
 naut equipment add Motor --kind dol
