@@ -85,10 +85,7 @@ export default defineConfig({
             { label: 'Playground (in your browser)', link: '/playground/' },
           ],
         },
-        {
-          label: 'The whole stack',
-          items: [{ slug: 'guides/whole-stack' }],
-        },
+        { slug: 'guides/whole-stack' },
         {
           label: 'Programming',
           items: [
@@ -119,7 +116,6 @@ export default defineConfig({
             { slug: 'guides/opcua-server' },
             { slug: 'guides/opcua-client' },
             { slug: 'guides/ethernet-ip' },
-            { slug: 'guides/siemens-tags' },
             { slug: 'guides/sparkplug' },
             { slug: 'guides/sparkplug-host' },
             { slug: 'guides/profinet' },
@@ -160,12 +156,9 @@ export default defineConfig({
           items: [{ slug: 'guides/ai-assistants' }, { slug: 'guides/machine-output' }],
         },
         {
-          label: 'Coming from…',
+          label: 'Allen-Bradley Logix',
           items: [
-            { slug: 'coming-from/scada' },
             { slug: 'coming-from/studio-5000' },
-            { slug: 'coming-from/tia-portal' },
-            { slug: 'coming-from/codesys' },
             { slug: 'guides/logix' },
             { slug: 'guides/logix-authoring-start' },
             { slug: 'guides/logix-authoring' },
@@ -173,12 +166,23 @@ export default defineConfig({
           ],
         },
         {
+          label: 'Siemens S7-1500',
+          items: [
+            { slug: 'coming-from/tia-portal' },
+            { slug: 'guides/siemens' },
+            { slug: 'guides/siemens-tags' },
+          ],
+        },
+        {
+          label: 'Coming from…',
+          items: [{ slug: 'coming-from/scada' }, { slug: 'coming-from/codesys' }],
+        },
+        {
           label: 'Hardware targets',
           items: [
             { slug: 'guides/plcnext' },
             { slug: 'guides/groov-epic' },
             { slug: 'guides/verdin' },
-            { slug: 'guides/siemens' },
           ],
         },
         {

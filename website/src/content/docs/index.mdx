@@ -20,6 +20,8 @@ hero:
 ---
 
 import { Card, CardGrid } from '@astrojs/starlight/components';
+import { Image } from 'astro:assets';
+import ladder from '../../assets/editors/ladder.png';
 import { isCovered, loadVerified } from '../../lib/verified';
 
 export const v = loadVerified();
@@ -68,3 +70,30 @@ export const verifiedOn = Number.isNaN(when.getTime())
     [See the evidence](/verified/).
   </Card>
 </CardGrid>
+
+## Running Logix or Siemens?
+
+Keep the controller and put its logic in git, or write the program in
+nautilus and send it to the PLC.
+
+<CardGrid>
+  <Card title="Allen-Bradley Logix" icon="seti:plan">
+    Read L5X exports as ladder and IEC types with no Rockwell software. With
+    an agent beside a licensed Studio 5000, compile in CI, check the
+    controller for drift and push a rung edit. Writing the program in
+    nautilus and generating the Logix project is experimental.
+    [Logix tooling](/guides/logix/) ·
+    [Coming from Studio 5000](/coming-from/studio-5000/)
+  </Card>
+  <Card title="Siemens S7-1500" icon="setting">
+    Experimental: write the program in nautilus, and an agent on Windows
+    builds and downloads it through TIA Portal Openness. Or leave the program
+    in the CPU and read and write its tags.
+    [Siemens target](/guides/siemens/) · [S7-1500 tags](/guides/siemens-tags/) ·
+    [Coming from TIA Portal](/coming-from/tia-portal/)
+  </Card>
+</CardGrid>
+
+<Image src={ladder} alt="A ladder file in VS Code: text on the left with live values, the same rungs drawn on the right with power flow from the running controller" />
+
+A nautilus ladder file in VS Code, live from the running controller.
