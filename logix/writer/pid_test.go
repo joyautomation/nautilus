@@ -22,6 +22,12 @@ var (
 // inputs, each output of each in a global of its own.
 func pidPair(t *testing.T) *ir.Program {
 	t.Helper()
+	return pidPairOf(t, pidST)
+}
+
+// pidPairOf is pidPair with the twin taken from the given source.
+func pidPairOf(t *testing.T, twin string) *ir.Program {
+	t.Helper()
 	var decl, binds, body strings.Builder
 	for _, n := range pidReals {
 		decl.WriteString("  g" + n + " : REAL;\n")
@@ -40,7 +46,7 @@ func pidPair(t *testing.T) *ir.Program {
 		decl.WriteString("  a" + n + " : " + typ + "; b" + n + " : " + typ + ";\n")
 		body.WriteString("a" + n + " := a." + n + "; b" + n + " := b." + n + ";\n")
 	}
-	src := pidST + "PROGRAM P\nVAR_EXTERNAL\n" + decl.String() + "END_VAR\nVAR a : PID; b : NT_PID; END_VAR\n" +
+	src := twin + "PROGRAM P\nVAR_EXTERNAL\n" + decl.String() + "END_VAR\nVAR a : PID; b : NT_PID; END_VAR\n" +
 		"a(" + args + ");\nb(" + args + ");\n" + body.String() + "END_PROGRAM\n"
 	ast, err := st.Parse(src)
 	if err != nil {
@@ -130,11 +136,43 @@ func TestPIDTwinMatchesNautilus(t *testing.T) {
 	}
 }
 
+// lateTON is a timer that counts, on the scan that enables it, the time
+// since it was last called. nautilus's TON reads 0 there; a controller's TONR
+// has not been measured.
+const lateTON = `FUNCTION_BLOCK LateTON
+VAR_INPUT IN : BOOL; PT : TIME; END_VAR
+VAR_OUTPUT ET : TIME; END_VAR
+VAR free : TON; last : TIME; END_VAR
+free(IN := TRUE, PT := T#100000d);
+IF IN THEN
+    ET := ET + (free.ET - last);
+ELSE
+    ET := T#0s;
+END_IF;
+last := free.ET;
+END_FUNCTION_BLOCK
+`
+
 // Gaps long enough that the twin's two timers take over from each other
-// several times, with ordinary scans between: DT unbound, so every output
-// hangs on the measured time.
+// many times, with DT unbound so every output hangs on the measured time. The
+// scan that hands over, and the one after it, each get a 0 ms step, a long
+// gap and a change of mode. The answer is the same whether the timer taking
+// over reads 0 on its first scan or the time since the scan before.
 func TestPIDTwinTimersTakeTurns(t *testing.T) {
-	prog := pidPair(t)
+	late := pidST
+	for _, name := range []string{"clk", "clk2"} {
+		decl := "    " + name + " : TON;"
+		if !strings.Contains(late, decl) {
+			t.Fatal("pid.st no longer declares " + name)
+		}
+		late = strings.Replace(late, decl, "    "+name+" : LateTON;", 1)
+	}
+	for name, twin := range map[string]string{"TON": pidST, "late TON": lateTON + late} {
+		t.Run(name, func(t *testing.T) { timersTakeTurns(t, pidPairOf(t, twin)) })
+	}
+}
+
+func timersTakeTurns(t *testing.T, prog *ir.Program) {
 	h := &scanHost{vals: map[string]ir.Value{}, now: 1000}
 	for _, n := range pidReals {
 		h.vals["g"+n] = ir.RealVal(0)
@@ -145,16 +183,43 @@ func TestPIDTwinTimersTakeTurns(t *testing.T) {
 	for _, n := range pidOuts {
 		h.vals["a"+n], h.vals["b"+n] = ir.RealVal(0), ir.RealVal(0)
 	}
-	h.vals["gAUTO"], h.vals["gSP"] = ir.BoolVal(true), ir.RealVal(50)
+	h.vals["gSP"], h.vals["gCV_MAN"] = ir.RealVal(50), ir.RealVal(5)
 	h.vals["gKP"], h.vals["gKI"], h.vals["gKD"] = ir.RealVal(1), ir.RealVal(1e-9), ir.RealVal(1e5)
 	h.vals["gCV_MIN"], h.vals["gCV_MAX"] = ir.RealVal(-1e12), ir.RealVal(1e12)
 	fr := ir.NewFrame(prog)
-	for scan := range 120 {
-		step := int64(100 + scan%7)
-		if scan%3 == 0 {
-			step = 200_000_000
-		}
+	r := rand.New(rand.NewSource(1))
+	// since mirrors the twin's lastMs, to tell which scans hand over.
+	var since int64
+	auto, after := true, false
+	seen := map[string]int{}
+	for scan := range 2000 {
+		step := []int64{0, 100, 107, 200_000_000, 200_000_000, 400_000_000}[r.Intn(6)]
+		was := auto
+		auto = r.Intn(4) != 0
 		h.now += step
+		hand := since > 500_000_000
+		if scan > 0 {
+			since += step
+		}
+		if hand {
+			since = 0
+		}
+		for where, ok := range map[string]bool{"handover": hand, "after": after} {
+			if !ok {
+				continue
+			}
+			if step == 0 {
+				seen[where+", 0 ms"]++
+			}
+			if step >= 200_000_000 {
+				seen[where+", long gap"]++
+			}
+			if auto != was {
+				seen[where+", mode change"]++
+			}
+		}
+		after = hand
+		h.vals["gAUTO"] = ir.BoolVal(auto)
 		h.vals["gPV"] = ir.RealVal(float64(scan%11) * 3)
 		if err := ir.Run(prog, fr, h); err != nil {
 			t.Fatal(err)
@@ -164,6 +229,9 @@ func TestPIDTwinTimersTakeTurns(t *testing.T) {
 				t.Fatalf("scan %d: %s is %v on nautilus, %v on the twin", scan, n, a.F, b.F)
 			}
 		}
+	}
+	if len(seen) != 6 {
+		t.Fatalf("handover shapes reached: %v", seen)
 	}
 }
 

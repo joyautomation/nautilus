@@ -435,7 +435,10 @@ it.
 On the controller a `REAL` is 32 bits, not 64 as in nautilus, so a very small
 error over a scan stops moving a large integral. A restart (`S:FS`) starts
 the PID over, as in nautilus, and with `DT` unbound it measures the time
-with two timers of its own, which take turns. A PID whose call is skipped on that first scan (inside
+with two timers of its own, which take turns. A controller's timer must be
+scanned regularly to stay right: a PID left uncalled for a long time (over an
+hour, say) can measure the wrong time there, so keep it called or bind `DT`
+(not measured on a controller). A PID whose call is skipped on that first scan (inside
 an `IF`) keeps what it had. The block is checked against nautilus's in
 nautilus's VM and builds in Studio 5000 v38 with no errors or
 warnings; it has not yet been run on a controller.

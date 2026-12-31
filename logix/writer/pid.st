@@ -85,8 +85,9 @@ END_IF;
 
 (* The time since this instance's last call, from a timer of its own. Before
    a DINT of milliseconds runs out, the other timer takes over: it starts on
-   the call that last reads this one, so no interval is lost. One call of each
-   timer: Logix Designer warns about a second one. *)
+   the call that last reads this one, and the next call measures from what it
+   read on that one, so no interval is lost. One call of each timer: Logix
+   Designer warns about a second one. *)
 handOver := lastMs > 500000000;
 clk(IN := NOT useClk2 OR handOver, PT := T#20d);
 clk2(IN := useClk2 OR handOver, PT := T#20d);
@@ -104,7 +105,11 @@ called := TRUE;
 lastMs := nowMs;
 IF handOver THEN
     useClk2 := NOT useClk2;
-    lastMs := 0;
+    IF useClk2 THEN
+        lastMs := TIME_TO_DINT(clk2.ET);
+    ELSE
+        lastMs := TIME_TO_DINT(clk.ET);
+    END_IF;
 END_IF;
 IF DT > 0.0 THEN
     step := DT;
