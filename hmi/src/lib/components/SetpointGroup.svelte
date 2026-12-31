@@ -45,13 +45,12 @@
 		return scaled(typeof n === 'number' ? n : Number(n), scale);
 	};
 	const noWrite = async () => 'This screen is read-only';
-	// A scaled row refuses what is outside its `min` and `max`: typed seconds
-	// become a TIME, where 0 or less means something else to the block, and a
-	// huge one means its alarm never comes.
+	// A row refuses what is outside its `min` and `max`, scaled or not: the
+	// input's own `min` and `max` don't stop a typed number being written.
 	const send = async (it: Item, name: string, v: number) => {
-		const said = (n: number) => [n, it.unit].filter(Boolean).join(' ');
-		if (it.scale && it.min !== undefined && v < it.min) return `${said(it.min)} or more`;
-		if (it.scale && it.max !== undefined && v > it.max) return `${said(it.max)} or less`;
+		const said = (n: number) => (it.unit ? `${n} ${it.unit}` : `${n}`);
+		if (it.min !== undefined && v < it.min) return `${said(it.min)} or more`;
+		if (it.max !== undefined && v > it.max) return `${said(it.max)} or less`;
 		return (write ?? noWrite)(name, unscaled(v, it.scale));
 	};
 	// With no `decimals`, a field shows its value as precisely as it is (up
