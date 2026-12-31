@@ -371,8 +371,7 @@ bumpless. Set the range (`PvLo`, `PvHi`, `RawLo`, `RawHi`), the tuning (`Gain`,
 
 The asset type's `loop:` names the tags its faceplate draws; the value, the
 setpoint and the limits are in your units. The faceplate's range follows each
-loop's `PvLo` and `PvHi`, and it refuses a typed setpoint outside that range,
-or a manual output outside 0 to 100; the unit it shows is the asset type's, in
+loop's `PvLo` and `PvHi`; the unit it shows is the asset type's, in
 `asset-types/Loop.asset.yaml`. A panel you write by hand takes the same key:
 
 ```json
@@ -380,6 +379,11 @@ or a manual output outside 0 to 100; the unit it shows is the asset type's, in
   "manual": "FIC101.ManPct", "mode": "FIC101.Mode", "unit": "gpm",
   "lo": "FIC101.PvLo", "hi": "FIC101.PvHi" } }
 ```
+
+Name `lo` and `hi` to have the faceplate refuse a typed setpoint outside them.
+Without them, or while their tags can't be read, the setpoint is written as
+typed, though the bars still draw 0 to 100. A manual output outside 0 to 100 is
+always refused.
 
 The Siemens and Logix targets both take
 the loop.

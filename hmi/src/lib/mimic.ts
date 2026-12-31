@@ -286,7 +286,8 @@ export interface MimicPanelLoop {
 	mode: string;
 	/** Of the value and setpoint. */
 	unit?: string;
-	/** Tags of the value's and setpoint's range. Without, 0..100. */
+	/** Tags of the value's and setpoint's range. Without, the bars are 0..100
+	 * and a typed setpoint is not limited; name them to have it refused. */
 	lo?: string;
 	hi?: string;
 }

@@ -52,11 +52,11 @@
 	let error = $state('');
 
 	// An entry refuses what is outside its range: the input's own `min` and
-	// `max` don't stop a typed number being written. A range that is named but
-	// can't be read refuses nothing, rather than guess 0..100.
-	const limit = (t: string | undefined, d: number) => {
-		if (!t) return d;
-		const v = num(t);
+	// `max` don't stop a typed number being written. A setpoint limit holds
+	// only when the panel names its tag and it reads: the bars' 0..100 is a
+	// guess about a panel's units, and would refuse a real setpoint.
+	const limit = (t: string | undefined) => {
+		const v = t ? num(t) : Number.NaN;
 		return Number.isFinite(v) ? v : undefined;
 	};
 	const within = (min?: number, max?: number, u?: string) => async (name: string, v: number) =>
@@ -104,7 +104,7 @@
 			step={1}
 			min={lo}
 			max={hi}
-			write={within(limit(loop.lo, 0), limit(loop.hi, 100), unit)}
+			write={within(limit(loop.lo), limit(loop.hi), unit)}
 		/>
 	{:else if mode === 0}
 		<WriteNumber

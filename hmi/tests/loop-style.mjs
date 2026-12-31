@@ -70,9 +70,9 @@ assert.deepEqual(
 	[['-50 gpm or more', null, null, null, '150 gpm or less'], [-50, 0, 150]],
 	'setpoint follows the loop range'
 );
-assert.deepEqual(await typed(1, [-5, 0], { ...wiring, hi: 'F.Hi' }, { 'F.Hi': -10 }), [['0 or more', '-10 or less'], []], 'a named high, the low one 0');
-assert.deepEqual(await typed(1, [-1, 101], wiring), [['0 or more', '100 or less'], []], 'no range named is 0..100');
-// A range that is named but can't be read is no limit: 0..100 would be a guess.
+assert.deepEqual(await typed(1, [-40, -10, 0], { ...wiring, hi: 'F.Hi' }, { 'F.Hi': -10 }), [[null, null, '-10 or less'], [-40, -10]], 'only a high named');
+// No range named, or named but unreadable, is no limit: 0..100 would be a guess.
+assert.deepEqual(await typed(1, [-5, 200], wiring), [[null, null], [-5, 200]], 'no range named');
 assert.deepEqual(await typed(1, [-5, 450], ranged), [[null, null], [-5, 450]], 'unread range');
 assert.deepEqual(await typed(1, [450, -1], ranged, { 'F.Lo': 0 }), [[null, '0 gpm or more'], [450]], 'only the low end read');
 console.log('loop style: ok');
