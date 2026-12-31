@@ -276,6 +276,10 @@ func TestOnlyAnAppliedValueHeals(t *testing.T) {
 	if q := d.Quality(); q["A"] != nio.Bad || q["M1"] != nio.Bad {
 		t.Errorf("healed by values that were not applied: %v", q)
 	}
+	// Nor does it clear the member's own verdict.
+	if !d.misfits["M1"]["Run"] {
+		t.Errorf("Run's verdict cleared by a value that was not applied: %v", d.misfits)
+	}
 	send(good...)
 	if q := d.Quality(); len(q) != 0 {
 		t.Errorf("after good values: %v", q)
