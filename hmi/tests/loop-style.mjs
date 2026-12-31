@@ -48,4 +48,31 @@ for (const [mode, name, has, not] of [
 	assert.ok(!html.includes(not) && (mode !== 2 || !html.includes('Output (CV)')), `mode ${mode} hides the other entry`);
 	assert.match(html, new RegExp(`aria-pressed="true"[^>]*>(<!--[^>]*-->)*${name}`), `mode ${mode} pressed`);
 }
+// Both entries refuse what is outside their range and write nothing; the
+// input's own `min` and `max` don't stop a typed number.
+const answers = [];
+const writes = [];
+globalThis.answers = answers;
+const keep = (name, v) => (writes.push([name, v]), Promise.resolve(null));
+async function typed(mode, values, loopWiring, extra = {}) {
+	answers.length = writes.length = 0;
+	const stub = await renderer('LoopFaceplate', {
+		'WriteNumber.svelte': `<script>let { tag, write } = $props(); for (const v of ${JSON.stringify(values)}) globalThis.answers.push(write(tag, v));</script>`
+	});
+	stub({ loop: loopWiring, tags: { ...tags(mode), ...extra }, write: keep });
+	return [await Promise.all(answers), writes.map(([, v]) => v)];
+}
+
+assert.deepEqual(await typed(0, [-5, 0, 100, 100.5], wiring), [['0 % or more', null, null, '100 % or less'], [0, 100]], 'output');
+const ranged = { ...wiring, unit: 'gpm', lo: 'F.Lo', hi: 'F.Hi' };
+assert.deepEqual(
+	await typed(1, [-50.5, -50, 0, 150, 150.5], ranged, { 'F.Lo': -50, 'F.Hi': 150 }),
+	[['-50 gpm or more', null, null, null, '150 gpm or less'], [-50, 0, 150]],
+	'setpoint follows the loop range'
+);
+assert.deepEqual(await typed(1, [-5, 0], { ...wiring, hi: 'F.Hi' }, { 'F.Hi': -10 }), [['0 or more', '-10 or less'], []], 'a named high, the low one 0');
+assert.deepEqual(await typed(1, [-1, 101], wiring), [['0 or more', '100 or less'], []], 'no range named is 0..100');
+// A range that is named but can't be read is no limit: 0..100 would be a guess.
+assert.deepEqual(await typed(1, [-5, 450], ranged), [[null, null], [-5, 450]], 'unread range');
+assert.deepEqual(await typed(1, [450, -1], ranged, { 'F.Lo': 0 }), [[null, '0 gpm or more'], [450]], 'only the low end read');
 console.log('loop style: ok');

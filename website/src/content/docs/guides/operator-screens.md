@@ -371,7 +371,8 @@ bumpless. Set the range (`PvLo`, `PvHi`, `RawLo`, `RawHi`), the tuning (`Gain`,
 
 The asset type's `loop:` names the tags its faceplate draws; the value, the
 setpoint and the limits are in your units. The faceplate's range follows each
-loop's `PvLo` and `PvHi`; the unit it shows is the asset type's, in
+loop's `PvLo` and `PvHi`, and it refuses a typed setpoint outside that range,
+or a manual output outside 0 to 100; the unit it shows is the asset type's, in
 `asset-types/Loop.asset.yaml`. A panel you write by hand takes the same key:
 
 ```json

@@ -11,7 +11,7 @@
 	//       { "tag": "BW_RunHoursSP", "label": "Run time", "unit": "h", "decimals": 0 } ] } }
 	// In an app, pass `tags` (the frame's tag values) and `write` yourself.
 	import type { MimicLook } from '../mimic.js';
-	import { hasTag, scaled, tagValue, unscaled } from '../asset.js';
+	import { hasTag, outsideLimits, scaled, tagValue, unscaled } from '../asset.js';
 	import WriteNumber from './WriteNumber.svelte';
 
 	type Item = { tag: string; label?: string; unit?: string; decimals?: number; step?: number; min?: number; max?: number; scale?: number };
@@ -47,12 +47,8 @@
 	const noWrite = async () => 'This screen is read-only';
 	// A row refuses what is outside its `min` and `max`, scaled or not: the
 	// input's own `min` and `max` don't stop a typed number being written.
-	const send = async (it: Item, name: string, v: number) => {
-		const said = (n: number) => (it.unit ? `${n} ${it.unit}` : `${n}`);
-		if (it.min !== undefined && v < it.min) return `${said(it.min)} or more`;
-		if (it.max !== undefined && v > it.max) return `${said(it.max)} or less`;
-		return (write ?? noWrite)(name, unscaled(v, it.scale));
-	};
+	const send = async (it: Item, name: string, v: number) =>
+		outsideLimits(v, it.min, it.max, it.unit) ?? (write ?? noWrite)(name, unscaled(v, it.scale));
 	// With no `decimals`, a field shows its value as precisely as it is (up
 	// to 4 places): a gain of 4.25 reads 4.25 and 0.07 reads 0.07, never
 	// rounded to a number the controller doesn't hold.

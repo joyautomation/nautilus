@@ -101,6 +101,16 @@ plain({ items: [{ tag: 'XV.TravelTime', unit: 'ft', min: 0 }], tags: xv, write: 
 assert.deepEqual(await Promise.all(answers), ['0 or more', '100 or less', null, null, '0 ft or more', null, null, null]);
 assert.deepEqual(writes, [['XV.TravelTime', 0], ['XV.TravelTime', 100], ['XV.TravelTime', 500], ['XV.TravelTime', 0], ['XV.TravelTime', 100]]);
 
+// a `max` alone, below 0, is a limit too
+writes.length = 0;
+answers.length = 0;
+const below = await renderer('SetpointGroup', {
+	'WriteNumber.svelte': '<script>let { tag, write } = $props(); for (const v of [0, -9.5, -10, -40]) globalThis.answers.push(write(tag, v));</script>'
+});
+below({ items: [{ tag: 'XV.TravelTime', max: -10 }], tags: xv, write: keep });
+assert.deepEqual(await Promise.all(answers), ['-10 or less', '-10 or less', null, null]);
+assert.deepEqual(writes, [['XV.TravelTime', -10], ['XV.TravelTime', -40]]);
+
 // an asset page shows a scaled reading, and trends it, in shown units
 const series = [];
 globalThis.series = series;

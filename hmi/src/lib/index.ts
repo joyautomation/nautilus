@@ -434,6 +434,7 @@ export {
 	areaRows,
 	indexAssets,
 	assetFromEquipment,
+	outsideLimits,
 	trendTags,
 	writableTags,
 	tagValue,

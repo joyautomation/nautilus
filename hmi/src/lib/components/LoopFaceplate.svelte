@@ -7,7 +7,7 @@
 	// A role that may not write a tag sees that control disabled, and why
 	// (#708; a convenience: the controller decides).
 	import { deniedFor } from '../auth.svelte.js';
-	import { hasTag, tagValue } from '../asset.js';
+	import { hasTag, outsideLimits, tagValue } from '../asset.js';
 	import type { MimicPanelLoop } from '../mimic.js';
 	import WriteNumber from './WriteNumber.svelte';
 
@@ -51,6 +51,17 @@
 	const noWrite = async () => 'This screen is read-only';
 	let error = $state('');
 
+	// An entry refuses what is outside its range: the input's own `min` and
+	// `max` don't stop a typed number being written. A range that is named but
+	// can't be read refuses nothing, rather than guess 0..100.
+	const limit = (t: string | undefined, d: number) => {
+		if (!t) return d;
+		const v = num(t);
+		return Number.isFinite(v) ? v : undefined;
+	};
+	const within = (min?: number, max?: number, u?: string) => async (name: string, v: number) =>
+		outsideLimits(v, min, max, u) ?? (write ?? noWrite)(name, v);
+
 	async function setMode(n: number) {
 		if (denied || n === mode) return;
 		error = (await (write ?? noWrite)(loop.mode, n)) ?? '';
@@ -93,7 +104,7 @@
 			step={1}
 			min={lo}
 			max={hi}
-			write={write ?? noWrite}
+			write={within(limit(loop.lo, 0), limit(loop.hi, 100), unit)}
 		/>
 	{:else if mode === 0}
 		<WriteNumber
@@ -106,7 +117,7 @@
 			step={1}
 			min={0}
 			max={100}
-			write={write ?? noWrite}
+			write={within(0, 100, '%')}
 		/>
 	{:else if mode === 2}
 		<p class="note">The setpoint comes from the controller above this one.</p>
