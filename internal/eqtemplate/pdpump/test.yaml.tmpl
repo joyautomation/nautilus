@@ -3,7 +3,7 @@
 tests:
   - name: [[.ID]] follows its speed within its limits
     steps:
-      - given: { [[.ID]].StartTime: T#5s, [[.ID]].MinSpeedPct: 20.0, [[.ID]].MaxSpeedPct: 80.0, [[.ID]].SpeedSpPct: 10.0, [[.ID]].MinFlow: 0.0, [[.ID]].MaxPressure: 0.0, [[.ID]].Start: true }
+      - given: { [[.ID]].Auto: false, [[.ID]].StartTime: T#5s, [[.ID]].MinSpeedPct: 20.0, [[.ID]].MaxSpeedPct: 80.0, [[.ID]].SpeedSpPct: 10.0, [[.ID]].MinFlow: 0.0, [[.ID]].MaxPressure: 0.0, [[.ID]].Start: true }
         advance: 3s
         expect: { [[.ID]].Running: true, [[.ID]].SpeedCmdPct: 20.0, [[.ID]].Fault: false }
       - given: { [[.ID]].SpeedSpPct: 100.0 }
@@ -13,7 +13,7 @@ tests:
   - name: [[.ID]] trips on high pressure, and Reset waits for it to fall
     suspend: [ [[.ID]]_sim ]
     steps:
-      - given: { [[.ID]].StartTime: T#5s, [[.ID]].MaxPressure: 3.0, [[.ID]].MinFlow: 0.0, [[.ID]].Running: true, [[.ID]].Pressure: 4.0, [[.ID]].Start: true }
+      - given: { [[.ID]].Auto: false, [[.ID]].StartTime: T#5s, [[.ID]].MaxPressure: 3.0, [[.ID]].PressTripTime: T#500ms, [[.ID]].MinFlow: 0.0, [[.ID]].Running: true, [[.ID]].Pressure: 4.0, [[.ID]].Start: true }
         advance: 2s
         expect: { [[.ID]].HighPressTrip: true, [[.ID]].RunCmd: false, [[.ID]].Fault: true }
         alarms: { active: ["[[.ID]].Fault"] }
@@ -30,7 +30,7 @@ tests:
   - name: [[.ID]] trips on low flow while running
     suspend: [ [[.ID]]_sim ]
     steps:
-      - given: { [[.ID]].StartTime: T#5s, [[.ID]].MinFlow: 80.0, [[.ID]].LowFlowTime: T#5s, [[.ID]].MaxPressure: 0.0, [[.ID]].Running: true, [[.ID]].Flow: 10.0, [[.ID]].Start: true }
+      - given: { [[.ID]].Auto: false, [[.ID]].StartTime: T#5s, [[.ID]].MinFlow: 80.0, [[.ID]].LowFlowTime: T#5s, [[.ID]].MaxPressure: 0.0, [[.ID]].Running: true, [[.ID]].Flow: 10.0, [[.ID]].Start: true }
         advance: 7s
         expect: { [[.ID]].LowFlowTrip: true, [[.ID]].RunCmd: false, [[.ID]].Fault: true }
       - given: { [[.ID]].Start: false, [[.ID]].Running: false, [[.ID]].Reset: true }

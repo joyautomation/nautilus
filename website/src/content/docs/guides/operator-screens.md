@@ -306,7 +306,7 @@ than a drive can stop it: the trip below is not the protection.
   is not retained: in auto it starts again if `AutoRun` is on.
 
 ```yaml
-- { name: P101, role: state, type: PDPump, init: { MaxPressure: 3.0, MinFlow: 5.0 } }
+- { name: P101, role: state, type: PDPump, init: { MaxPressure: 6.0, MinFlow: 5.0 } }
 ```
 
 This is general engineering practice, not taken from a datasheet: check it

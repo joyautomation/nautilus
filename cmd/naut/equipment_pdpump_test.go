@@ -229,3 +229,19 @@ func TestEquipmentPDRestart(t *testing.T) {
 		t.Errorf("after the restart RunCmd is %s", got)
 	}
 }
+
+// The shipped test gives the settings it relies on: a pump with its own still
+// passes it.
+func TestEquipmentPDOwnSettings(t *testing.T) {
+	dir := newMinimal(t)
+	addPD(t, dir)
+	m := readProjectFile(t, dir, "nautilus.yaml")
+	own := strings.Replace(m, "type: PDPump }", "type: PDPump, init: { Auto: true, PressTripTime: T#5s } }", 1)
+	if own == m {
+		t.Fatal("no tag to set")
+	}
+	writeProjectFile(t, dir, "nautilus.yaml", own)
+	if _, _, test, code := checkAndTest(t, dir); code != 0 {
+		t.Errorf("test: exit %d\n%s", code, test)
+	}
+}
