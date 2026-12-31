@@ -467,3 +467,27 @@ func TestNoSwitchoverDuringTheStartPass(t *testing.T) {
 		t.Error("the final image has a task that never scanned")
 	}
 }
+
+// A scheduler of your own runs no pass unless it asks for one (ScanStart),
+// so the pass New owes Run never holds back its switchover.
+func TestSwitchoverUnderAnOwnSchedulerOwesNoPass(t *testing.T) {
+	coord := &keepTerm{}
+	coord.term.Store(4)
+	coord.lead.Store(true)
+	o := passOptions(&passDriver{})
+	o.Coordinator = coord
+	rt := newPass(t, o)
+	rt.Scan()
+	for _, task := range []string{"a", "b"} {
+		if err := rt.ScanTask(task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantOrder(t, rt, 1, 2, 3)
+	if err := rt.BeginSwitch(context.Background(), 4); err != nil {
+		t.Fatalf("a switchover without Run: %v", err)
+	}
+	if rt.Switching() != 4 {
+		t.Fatalf("switching %d, want term 4", rt.Switching())
+	}
+}
