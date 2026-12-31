@@ -55,10 +55,10 @@ func (h *kickHook) kick(t *testing.T, n *Node, cl *mqttsrv.Client) (*mqttsrv.Cli
 	return next, time.Since(start)
 }
 
-// shortHolds makes the hold-off fast enough to test: 200 ms doubling to
-// 800 ms, forgotten after a 2 s session.
+// shortHolds makes the hold-off fast enough to test: 400 ms doubling to
+// 1.6 s, forgotten after a 4 s session.
 func shortHolds(n *Node) {
-	n.hold.base, n.hold.max, n.hold.stable = 200*time.Millisecond, 800*time.Millisecond, 2*time.Second
+	n.hold.base, n.hold.max, n.hold.stable = 400*time.Millisecond, 1600*time.Millisecond, 4*time.Second
 }
 
 func TestSessionsThatDoNotLastAreHeldOff(t *testing.T) {
@@ -68,21 +68,21 @@ func TestSessionsThatDoNotLastAreHeldOff(t *testing.T) {
 	n, _ := startProxiedNode(t, addr, Config{Log: log}, shortHolds)
 	const said = "another client is probably using this MQTT client id"
 
-	// atOnce is well under the first hold (150 ms with its jitter).
-	const atOnce = 120 * time.Millisecond
+	// atOnce is under the first hold (300 ms with its jitter).
+	const atOnce = 250 * time.Millisecond
 	cl, away := hook.kick(t, n, hook.next(t))
 	if away > atOnce {
 		t.Errorf("first loss: away %v, want a reconnect at once", away)
 	}
 	// Each floor is the hold less its jitter.
-	for i, floor := range []time.Duration{150, 300, 600, 600} {
+	for i, floor := range []time.Duration{300, 600, 1200, 1200} {
 		floor *= time.Millisecond
 		cl, away = hook.kick(t, n, cl)
 		if away < floor {
 			t.Errorf("loss %d: away %v, want at least %v", i+2, away, floor)
 		}
-		if away > 2*time.Second {
-			t.Errorf("loss %d: away %v, want the hold capped at 800ms", i+2, away)
+		if away > 3*time.Second {
+			t.Errorf("loss %d: away %v, want the hold capped at 1.6s", i+2, away)
 		}
 	}
 	if got := strings.Count(buf.String(), said); got != 1 {
@@ -96,14 +96,14 @@ func TestSessionsThatDoNotLastAreHeldOff(t *testing.T) {
 
 	// A session longer than any hold but shorter than stable is still short:
 	// with two nodes on one id, that is how long the other one stays away.
-	time.Sleep(1200 * time.Millisecond)
-	if cl, away = hook.kick(t, n, cl); away < 600*time.Millisecond {
-		t.Errorf("after a 1.2s session: away %v, want it still held off", away)
+	time.Sleep(2200 * time.Millisecond)
+	if cl, away = hook.kick(t, n, cl); away < 1200*time.Millisecond {
+		t.Errorf("after a 2.2s session: away %v, want it still held off", away)
 	}
 
 	// A session that lasts clears it, and a new run of short ones is
 	// reported again.
-	time.Sleep(2200 * time.Millisecond)
+	time.Sleep(4200 * time.Millisecond)
 	if cl, away = hook.kick(t, n, cl); away > atOnce {
 		t.Errorf("after a lasting session: away %v, want a reconnect at once", away)
 	}
@@ -112,6 +112,23 @@ func TestSessionsThatDoNotLastAreHeldOff(t *testing.T) {
 	}
 	if got := strings.Count(buf.String(), said); got != 2 {
 		t.Errorf("reported %d times after a second run, want 2", got)
+	}
+
+	// A lasting session the node ends itself (a primary host gone offline)
+	// clears the count too: the loss after it is a first one.
+	waitFor(t, "the node to birth", func() bool { return n.Status().Born })
+	time.Sleep(4200 * time.Millisecond)
+	n.mu.Lock()
+	cur := n.cli
+	n.mu.Unlock()
+	n.newSession(cur, true, 0)
+	cl = hook.next(t)
+	cl, away = hook.kick(t, n, cl)
+	if away > atOnce {
+		t.Errorf("after a lasting session the node ended: away %v, want a reconnect at once", away)
+	}
+	if _, away = hook.kick(t, n, cl); away < 300*time.Millisecond {
+		t.Errorf("the second loss after it: away %v, want it held off", away)
 	}
 	waitFor(t, "the node to stay born", func() bool { return n.Status().Born })
 }

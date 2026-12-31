@@ -41,7 +41,7 @@ type holdoff struct {
 // long to hold off the next connect, and how many sessions in a row have
 // been short. Callers hold Node.mu.
 func (h *holdoff) lost() (wait time.Duration, short int) {
-	if !h.up.IsZero() && time.Since(h.up) >= h.stable {
+	if h.lasted() {
 		h.short = 0
 	} else {
 		h.short++
@@ -56,6 +56,20 @@ func (h *holdoff) lost() (wait time.Duration, short int) {
 	wait = min(wait, h.max)
 	// ±25%: two nodes on one id run the same code and must not stay in step.
 	return wait*3/4 + rand.N(wait/2+1), h.short
+}
+
+func (h *holdoff) lasted() bool {
+	return !h.up.IsZero() && time.Since(h.up) >= h.stable
+}
+
+// ended forgets the current session. One that lasted clears the count,
+// however it ended: the node also ends sessions itself (a primary host gone
+// offline), and those never reach lost. Callers hold Node.mu.
+func (h *holdoff) ended() {
+	if h.lasted() {
+		h.short = 0
+	}
+	h.up = time.Time{}
 }
 
 // connectAfter connects cli, the client of the session newSession just made,

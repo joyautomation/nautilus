@@ -568,11 +568,14 @@ func (n *Node) Stop() {
 	// take mu themselves to do their own bookkeeping.
 	n.mu.Lock()
 	n.stopping = true
+	n.mu.Unlock()
+	n.inflight.Wait()
+	// After the wait: a newSession that was in flight may just have set it.
+	n.mu.Lock()
 	if n.hold.timer != nil {
 		n.hold.timer.Stop()
 	}
 	n.mu.Unlock()
-	n.inflight.Wait()
 
 	n.cancel()
 	<-n.done
@@ -766,7 +769,7 @@ func (n *Node) newSession(old mqtt.Client, sayDeath bool, wait time.Duration) {
 	cli := mqtt.NewClient(opts)
 	n.mu.Lock()
 	n.cli = cli
-	n.hold.up = time.Time{}
+	n.hold.ended()
 	bd, level := n.bdSeq, slog.LevelInfo
 	if wait > 0 && n.hold.short >= sharedIDAfter {
 		level = slog.LevelDebug
