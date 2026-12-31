@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/logix/writer"
 )
 
@@ -105,9 +106,17 @@ func TestLogixImportTypesAControllerScopedPID(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		tag := regexp.MustCompile(`(?s)<Tag Name="c" .*?</Tag>`).FindString(string(doc))
-		if !strings.Contains(tag, `DataType="NT_PID"`) || !strings.Contains(tag, `Name="KP" DataType="REAL" Radix="Float" Value="2.5"`) {
-			t.Errorf("c written back as:\n%s", tag)
+		tag := regexp.MustCompile(`(?s)<Tag Name="c" .*?</Tag>`)
+		was, now := tag.FindString(pidTagL5X(t, "PV := PV;", "")), tag.FindString(string(doc))
+		if was != now {
+			t.Errorf("c was:\n%s\nwritten back as:\n%s", was, now)
+		}
+		f, err := l5x.Parse(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a := f.Controller.AOIs; len(a) != 1 || !writer.IsPIDTwin(a[0]) {
+			t.Errorf("the write back does not define NT_PID: %d definitions", len(a))
 		}
 	})
 }
