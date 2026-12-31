@@ -14,7 +14,7 @@ import (
 	"text/template"
 )
 
-//go:embed conveyor dolmotor loop motor peristalticpump pump shared tank valve vfdpump
+//go:embed conveyor dolmotor grinderpump loop motor peristalticpump pump shared tank valve vfdpump
 var files embed.FS
 
 // File is one file of a template, by its path in the project.
@@ -38,18 +38,23 @@ type Template struct {
 	// are kept across a restart. The equipment's own tag is not: a pump must
 	// not come back running.
 	Retained []Tag
-	// Note is a line add prints: what the equipment does not do until it is
-	// set up.
+	// Note is what add says of the equipment beyond its files: what to wire,
+	// what it does by itself, what it does not do until set up. {id} is the id.
 	Note string
 }
 
 // Tag is a tag's name suffix and type.
-type Tag struct{ Name, Type string }
+type Tag struct{ Name, Type, What string }
 
 var templates = []Template{
 	{Name: "Pump", IDPrefix: "P", Class: "CentrifugalPump", StartStop: true},
 	{Name: "PeristalticPump", IDPrefix: "P", Class: "PeristalticPump", Kind: "peristaltic", Of: "Pump", StartStop: true,
-		Retained: []Tag{{Name: "TubeRevs", Type: "DINT"}}},
+		Retained: []Tag{{Name: "TubeRevs", Type: "DINT", What: "tube wear"}}},
+	{Name: "GrinderPump", IDPrefix: "P", Class: "Grinder", Kind: "grinder", Of: "Pump", StartStop: true,
+		Retained: []Tag{{Name: "JamCount", Type: "DINT", What: "jam count"}},
+		Note: "{id}: after a jam it reverses and restarts by itself up to 3 times.\n" +
+			"Wire {id}.RevCmd to the reverse contactor, interlocked in the starter too. " +
+			"There is no jam protection until {id}.JamAmps is set (init: on its tag)."},
 	{Name: "VFDPump", IDPrefix: "P", Class: "CentrifugalPump", Kind: "vfd", Of: "Pump", StartStop: true,
 		Note: "Low-flow and high-pressure trips are off until MinFlow / MaxPressure are set, so this pump has no dry-run protection yet."},
 	{Name: "Valve", IDPrefix: "XV", Class: "OnOffValve"},
