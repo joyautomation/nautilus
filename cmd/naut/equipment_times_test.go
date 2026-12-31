@@ -34,7 +34,7 @@ func TestEquipmentScreensShowTheirTimes(t *testing.T) {
 		var panel struct {
 			Readings, Setpoints []struct {
 				Tag, Unit  string
-				Scale, Min float64
+				Scale, Min, Max float64
 			}
 		}
 		if err := json.Unmarshal(b, &panel); err != nil {
@@ -47,7 +47,7 @@ func TestEquipmentScreensShowTheirTimes(t *testing.T) {
 		}
 		for _, s := range panel.Setpoints {
 			// 0 means the block's default: the screen does not offer it.
-			write = write || s.Tag == tag && s.Unit == "s" && s.Scale == 1000 && s.Min > 0
+			write = write || s.Tag == tag && s.Unit == "s" && s.Scale == 1000 && s.Min > 0 && s.Max == 600
 		}
 		if !read || !write {
 			t.Errorf("%s: reading %v, setpoint %v of %s: %s", name, read, write, tag, b)

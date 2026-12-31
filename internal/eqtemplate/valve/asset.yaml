@@ -14,7 +14,7 @@ readings:
   - { tag: "{tag}.FailToClose", label: "Fail to close", on: Failed, off: "No", alarm: true }
   - { tag: "{tag}.TravelTime", label: "Travel time", unit: s, decimals: 1, scale: 1000 }
 setpoints:
-  - { tag: "{tag}.TravelTime", label: "Travel time", unit: s, decimals: 1, step: 0.5, min: 0.5, scale: 1000 }
+  - { tag: "{tag}.TravelTime", label: "Travel time", unit: s, decimals: 1, step: 0.5, min: 0.5, max: 600, scale: 1000 }
 commands:
   - { tag: "{tag}.Open", label: Open, kind: start }
   - { tag: "{tag}.Close", label: Close, kind: stop }

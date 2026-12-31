@@ -80,6 +80,26 @@ low({ items: [{ tag: 'XV.TravelTime', unit: 's', min: 0.5, scale: 1000 }], tags:
 assert.deepEqual(await Promise.all(answers), ['0.5 s or more', '0.5 s or more', null]);
 assert.deepEqual(writes, [['XV.TravelTime', 500]]);
 
+// and what is above its `max`
+writes.length = 0;
+answers.length = 0;
+const high = await renderer('SetpointGroup', {
+	'WriteNumber.svelte': '<script>let { tag, write } = $props(); for (const v of [5000000, 600.1, 600]) globalThis.answers.push(write(tag, v));</script>'
+});
+high({ items: [{ tag: 'XV.TravelTime', unit: 's', max: 600, scale: 1000 }], tags: xv, write: keep });
+assert.deepEqual(await Promise.all(answers), ['600 s or less', '600 s or less', null]);
+assert.deepEqual(writes, [['XV.TravelTime', 600000]]);
+
+// a row without a scale leaves `min` and `max` to the field, as before
+writes.length = 0;
+answers.length = 0;
+const plain = await renderer('SetpointGroup', {
+	'WriteNumber.svelte': '<script>let { tag, write } = $props(); for (const v of [-50, 500]) globalThis.answers.push(write(tag, v));</script>'
+});
+plain({ items: [{ tag: 'XV.TravelTime', min: 0, max: 100 }], tags: xv, write: keep });
+await Promise.all(answers);
+assert.deepEqual(writes, [['XV.TravelTime', -50], ['XV.TravelTime', 500]]);
+
 // an asset page shows a scaled reading, and trends it, in shown units
 const series = [];
 globalThis.series = series;

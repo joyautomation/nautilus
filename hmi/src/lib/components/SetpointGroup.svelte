@@ -45,10 +45,15 @@
 		return scaled(typeof n === 'number' ? n : Number(n), scale);
 	};
 	const noWrite = async () => 'This screen is read-only';
-	// A scaled row refuses what is below its `min`: typed seconds become a
-	// TIME, where 0 or less means something else to the block.
-	const send = async (it: Item, name: string, v: number) =>
-		it.scale && it.min !== undefined && v < it.min ? `${[it.min, it.unit].filter(Boolean).join(' ')} or more` : (write ?? noWrite)(name, unscaled(v, it.scale));
+	// A scaled row refuses what is outside its `min` and `max`: typed seconds
+	// become a TIME, where 0 or less means something else to the block, and a
+	// huge one means its alarm never comes.
+	const send = async (it: Item, name: string, v: number) => {
+		const said = (n: number) => [n, it.unit].filter(Boolean).join(' ');
+		if (it.scale && it.min !== undefined && v < it.min) return `${said(it.min)} or more`;
+		if (it.scale && it.max !== undefined && v > it.max) return `${said(it.max)} or less`;
+		return (write ?? noWrite)(name, unscaled(v, it.scale));
+	};
 	// With no `decimals`, a field shows its value as precisely as it is (up
 	// to 4 places): a gain of 4.25 reads 4.25 and 0.07 reads 0.07, never
 	// rounded to a number the controller doesn't hold.
