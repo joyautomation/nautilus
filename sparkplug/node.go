@@ -191,6 +191,8 @@ type Node struct {
 	// a token orphaned by a teardown is abandoned the moment paho reports the
 	// loss instead of at tokenTimeout.
 	lost chan struct{}
+	// hold delays the next connect while sessions do not last (holdoff.go).
+	hold holdoff
 	// births counts birth() completions. A publish that started before a
 	// birth and failed after it must not hand its seq back into the new
 	// sequence; the count is what tells the two apart.
@@ -300,6 +302,7 @@ func New(rt *runtime.Runtime, cfg Config, opts ...Option) (*Node, error) {
 		connectTimeout: connectTimeout,
 		tokenTimeout:   tokenTimeout,
 		retryInterval:  sessionRetryInterval,
+		hold:           holdoff{base: holdBase, max: holdMax, stable: stableAfter},
 		lost:           make(chan struct{}),
 	}
 	for _, o := range opts {
@@ -420,6 +423,7 @@ func (n *Node) Start(ctx context.Context) error {
 	n.started = true
 	n.stopping = false // clear any stop from a previous session (Node is reused across Start/Stop)
 	n.ownsClient = true
+	n.hold.up, n.hold.short = time.Time{}, 0
 	n.mu.Unlock()
 
 	// The store-and-forward file: a backlog a previous process left there
@@ -564,6 +568,9 @@ func (n *Node) Stop() {
 	// take mu themselves to do their own bookkeeping.
 	n.mu.Lock()
 	n.stopping = true
+	if n.hold.timer != nil {
+		n.hold.timer.Stop()
+	}
 	n.mu.Unlock()
 	n.inflight.Wait()
 
@@ -611,6 +618,11 @@ func (n *Node) closeStoreForward() {
 // clean session, so this is where NCMD, DCMD and STATE are re-established
 // after a reconnect.
 func (n *Node) onConnect(c mqtt.Client) {
+	n.mu.Lock()
+	if c == n.cli {
+		n.hold.up = time.Now()
+	}
+	n.mu.Unlock()
 	c.Subscribe(n.topic("NCMD"), 1, n.handleCommand)
 	c.Subscribe(n.deviceTopic("DCMD", "+"), 1, n.handleCommand)
 	n.subscribeHost(c)   // no-op when no primary host configured
@@ -629,7 +641,8 @@ func (n *Node) onConnect(c mqtt.Client) {
 // died. Besides clearing born it retires n.lost, which abandons any wait on a
 // token issued on the connection that just died. Then, for the node's own
 // client, it starts the next session (newSession): bdSeq+1 in a new will,
-// and the birth that follows carries the same bdSeq.
+// and the birth that follows carries the same bdSeq. While sessions do not
+// last, that client's connect is held off (holdoff.go).
 //
 // A loss reported by a client that is no longer n.cli belongs to a session
 // already ended; born, lost and bdSeq are the current session's, so it is
@@ -654,10 +667,25 @@ func (n *Node) connectionLost(c mqtt.Client, e error) {
 	close(n.lost)
 	n.lost = make(chan struct{})
 	owns := n.ownsClient
-	n.mu.Unlock()
-	n.log.Warn("sparkplug: connection lost", "error", e)
+	var wait time.Duration
+	var short int
 	if owns {
-		n.newSession(c, false)
+		wait, short = n.hold.lost()
+	}
+	n.mu.Unlock()
+	// Said once: while sessions stay short, the losses that follow are
+	// only debug lines.
+	switch {
+	case short < sharedIDAfter:
+		n.log.Warn("sparkplug: connection lost", "error", e)
+	case short == sharedIDAfter:
+		n.log.Warn("sparkplug: the connection keeps dropping soon after it is made; another client is probably using this MQTT client id (a copy of this project running elsewhere?). Reconnecting less often until a connection lasts",
+			"clientID", n.cfg.ClientID, "error", e)
+	default:
+		n.log.Debug("sparkplug: connection lost", "error", e, "retryIn", wait)
+	}
+	if owns {
+		n.newSession(c, false, wait)
 	}
 }
 
@@ -670,8 +698,8 @@ func (n *Node) connectionLost(c mqtt.Client, e error) {
 // bdSeq increments on every new MQTT CONNECT
 // (tck-id-topics-nbirth-bdseq-increment), and paho fixes the will when a
 // client is made, so the next session is a new client whose will carries
-// bdSeq+1 — persisted to bdseq-file by clientOptions. It connects with retry
-// and is not waited on: its onConnect subscribes and births. The birth reads
+// bdSeq+1 — persisted to bdseq-file by clientOptions. It connects after wait
+// (holdoff.go; 0 at once), with retry, and is not waited on: its onConnect subscribes and births. The birth reads
 // the same n.bdSeq the will was built from, because bdSeq and the client
 // change together here, under pubMu, which every birth holds from the moment
 // it reads bdSeq until its NBIRTH is handed to the client. So the will the
@@ -686,7 +714,7 @@ func (n *Node) connectionLost(c mqtt.Client, e error) {
 // It registers as in-flight so Stop waits for it rather than racing the
 // client swap, and is a no-op once old is no longer n.cli (that session has
 // already been ended).
-func (n *Node) newSession(old mqtt.Client, sayDeath bool) {
+func (n *Node) newSession(old mqtt.Client, sayDeath bool, wait time.Duration) {
 	if !n.beginInflight() {
 		return // Stop is in progress; it ends the session itself
 	}
@@ -738,14 +766,15 @@ func (n *Node) newSession(old mqtt.Client, sayDeath bool) {
 	cli := mqtt.NewClient(opts)
 	n.mu.Lock()
 	n.cli = cli
-	bd := n.bdSeq
+	n.hold.up = time.Time{}
+	bd, level := n.bdSeq, slog.LevelInfo
+	if wait > 0 && n.hold.short >= sharedIDAfter {
+		level = slog.LevelDebug
+	}
 	n.mu.Unlock()
 	n.pubMu.Unlock()
-	n.log.Info("sparkplug: new session", "bdSeq", bd)
-
-	// Not waited on: with connect retry the token completes only once the
-	// broker accepts, and Stop must not wait that long. onConnect births.
-	cli.Connect()
+	n.log.Log(context.Background(), level, "sparkplug: new session", "bdSeq", bd)
+	n.connectAfter(cli, wait)
 }
 
 // beginInflight registers an in-flight birth/rebirth attempt and reports
