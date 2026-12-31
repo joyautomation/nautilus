@@ -1,6 +1,10 @@
 package sparkplug
 
 import (
+	"bytes"
+	"log/slog"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -84,4 +88,40 @@ func TestBackgroundConnectStops(t *testing.T) {
 			w.waitCount(t, "NBIRTH", 1)
 		})
 	}
+}
+
+// The retries are silent but for one line: the first failure, with why.
+func TestBackgroundConnectLogsOneFailure(t *testing.T) {
+	var out syncBuffer
+	n, err := New(newRuntimeForGate(t), Config{BrokerURL: "tcp://127.0.0.1:1", GroupID: "Plant", EdgeNode: "Edge1",
+		Log: slog.New(slog.NewTextHandler(&out, nil))}, WithBackgroundConnect())
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.retryInterval = 20 * time.Millisecond
+	if err := n.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond) // many retries
+	n.Stop()
+	if got := strings.Count(out.String(), "cannot connect to the broker"); got != 1 {
+		t.Errorf("%d failure lines, want 1:\n%s", got, out.String())
+	}
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
