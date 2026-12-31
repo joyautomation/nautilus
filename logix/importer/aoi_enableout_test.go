@@ -431,3 +431,23 @@ func TestConditionedCallKeepsAStoredOutput(t *testing.T) {
 		}
 	}
 }
+
+// The body writes Pass on every run, but no program calls a controller tag
+// left in the tag file, so nothing here rewrites it: its stored value is its
+// start value, and a write-back gives it back.
+func TestUncalledTagKeepsAStoredOutput(t *testing.T) {
+	spare := `<Tag Name="Spare" TagType="Base" DataType="Tally" Constant="false" ExternalAccess="Read/Write">
+<Data Format="Decorated"><Structure DataType="Tally">
+<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/>
+<DataValueMember Name="EnableOut" DataType="BOOL" Value="0"/>
+<DataValueMember Name="N" DataType="DINT" Radix="Decimal" Value="0"/>
+<DataValueMember Name="Pass" DataType="BOOL" Value="1"/>
+</Structure></Data>
+</Tag>`
+	d := strings.Replace(strings.Replace(enoDoc, "@LOGIC@", enoRLL, 1), "@MAIN@", enoMain, 1)
+	d = strings.Replace(d, `<Tag Name="A" `, spare+"\n<Tag Name=\"A\" ", 1)
+	tags := string(mustImport(t, []byte(d)).Files["tags/logix.yaml"])
+	if !regexp.MustCompile(`name: Spare, .*init: \{[^}]*Pass: true`).MatchString(tags) {
+		t.Errorf("the stored Pass is not the tag's start value:\n%s", tags)
+	}
+}

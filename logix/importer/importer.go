@@ -481,7 +481,10 @@ func (im *importer) finish() (*Project, error) {
 				// parameters' defaults, as the writer's init: reads it.
 				// A tag holds a block instance only as role: state.
 				t.Role = "state"
-				_, _, vals := aoiCarried(a, src.Value, im, held)
+				// No program declares a tag file's instance, so no call
+				// here rewrites an output: its stored value is kept, a
+				// snapshot or not (aoisnap.go).
+				_, _, vals := aoiCarried(a, src.Value, im, held, true)
 				if len(vals) > 0 {
 					init := map[string]any{}
 					for k, v := range vals {

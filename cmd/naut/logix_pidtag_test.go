@@ -12,7 +12,7 @@ import (
 )
 
 // pidTagL5X is the writer's own export of a PID, with the instance moved to
-// controller scope (KP 2.5, SP 40) and, when show is not "", a second program
+// controller scope (KP 2.5, SP 40, CV 7.5) and, when show is not "", a second program
 // beside it: main and show are their routines' one ST line.
 func pidTagL5X(t *testing.T, main, show string) string {
 	t.Helper()
@@ -31,6 +31,7 @@ func pidTagL5X(t *testing.T, main, show string) string {
 	x = strings.Replace(x, tag, "", 1)
 	tag = strings.Replace(tag, `Name="KP" DataType="REAL" Radix="Float" Value="0.0"`, `Name="KP" DataType="REAL" Radix="Float" Value="2.5"`, 1)
 	tag = strings.Replace(tag, `Name="SP" DataType="REAL" Radix="Float" Value="0.0"`, `Name="SP" DataType="REAL" Radix="Float" Value="40.0"`, 1)
+	tag = strings.Replace(tag, `Name="CV" DataType="REAL" Radix="Float" Value="0.0"`, `Name="CV" DataType="REAL" Radix="Float" Value="7.5"`, 1)
 	x = strings.Replace(x, "<Tags/>", "<Tags>\n"+tag+`<Tag Name="Out" TagType="Base" DataType="REAL" Radix="Float" Constant="false" ExternalAccess="Read/Write"/>`+"\n</Tags>", 1)
 	x = strings.Replace(x, call, strings.ReplaceAll(main, "CALL", call), 1)
 	if show == "" {
@@ -111,6 +112,12 @@ func TestLogixImportTypesAControllerScopedPID(t *testing.T) {
 		was, now := tag.FindString(pidTagL5X(t, "PV := PV;", "")), tag.FindString(string(doc))
 		if was != now {
 			t.Errorf("c was:\n%s\nwritten back as:\n%s", was, now)
+		}
+		// CV is an output the logic writes: its stored value goes back too.
+		if out, code := capture(t, func() int {
+			return runLogix([]string{"diff", "--project", proj, filepath.Join(dir, "C.L5X")})
+		}); code != 0 {
+			t.Errorf("diff: exit %d\n%s", code, out)
 		}
 		f, err := l5x.Parse(doc)
 		if err != nil {
