@@ -99,7 +99,7 @@ The same document renders in a SvelteKit HMI through the
 | `Sparkline` | `values` | |
 | `CommandButton` | `held`, `disabled`, `disabledReason`; set in `props`: `tag` (the tag it writes), `label`, `kind` (`start`, `stop` or `neutral`: green, red, plain) and `pulseMs` | |
 | `WriteToggle` | `value`; the tag it writes is the `tag` prop | |
-| `SetpointGroup` | `title`, `items` (`[{"tag": "Kp", "label": "Gain", "unit": "", "decimals": 2}]`), `columns`; an item takes `scale` (the field shows the tag divided by it and writes what you type times it: `1000` shows a TIME in seconds): it reads and writes the items' tags itself; give it a width, never a height | |
+| `SetpointGroup` | `title`, `items` (`[{"tag": "Kp", "label": "Gain", "unit": "", "decimals": 2}]`), `columns`; an item takes `scale` (the field shows the tag divided by it and writes what you type times it: `1000` shows a TIME in seconds), and `min` and `max` (a typed value outside them is refused and not written): it reads and writes the items' tags itself; give it a width, never a height | |
 | `OffPage` | `label` (where the line goes on another screen: `TO FILTER GALLERY`), `dir` (the way it points: `right`, `left`, `up`, `down`) | `top`, `left`, `right`, `bottom` |
 
 ## Equipment from a template
