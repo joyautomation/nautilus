@@ -518,7 +518,9 @@ func (s *stSource) qualifies(stmt st.Statement, rendered []string) bool {
 		}
 		// FIRST_SCAN() is S:FS there, so the source's own text, sign and
 		// parentheses included, goes out with that one call spelled so.
-		if end, ok := s.firstScanCall(a[i]); ok && isFlag(b[j:]) {
+		// Not in nautilus's PID, which every PID user's controller already
+		// has as the tree writes that IF.
+		if end, ok := s.firstScanCall(a[i]); ok && s.src != pidST && isFlag(b[j:]) {
 			found[a[i].Off] = edit{a[i].Off, end, firstScanFlag}
 			j += 3
 			continue

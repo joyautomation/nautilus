@@ -2,6 +2,7 @@ package writer
 
 import (
 	"math/rand"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -375,5 +376,27 @@ func TestPIDTwinEditsAreNoticed(t *testing.T) {
 	a.LocalTags[0].Value = map[string]any{"EnableIn": true, "PRE": int64(0), "EnableOut": false}
 	if !IsPIDTwin(a) {
 		t.Error("Designer's own stamps make the twin another block")
+	}
+}
+
+// The NT_PID body is what controllers already hold: a change to how it is
+// written shows up there as a changed Add-On Instruction, so it is pinned.
+// Change the golden only with a change to pid.st or a deliberate one here.
+func TestPIDTwinBodyIsPinned(t *testing.T) {
+	doc, diags, err := WriteST(pidSTProg, Options{})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	f, err := l5x.Parse(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := f.Controller.AOIs[0].Routines[0].Text + "\n"
+	want, err := os.ReadFile("testdata/nt_pid_body.golden.st")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		t.Errorf("the NT_PID body changed:\n%s", got)
 	}
 }
