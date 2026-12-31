@@ -197,3 +197,36 @@ func TestBirthWithoutTheMetricIsNotGood(t *testing.T) {
 func i64(name string, v int64) sparkplug.Metric {
 	return typedMetric(name, spb.DataType_Int64, v)
 }
+
+// A nautilus edge sends a ULINT above 2^63 as an Int64 with the same bits:
+// an unsigned 64-bit tag takes them. A narrower metric's negative, and a
+// UInt64 that large for a signed tag, do not fit.
+func TestIntFitsUnsigned64(t *testing.T) {
+	const big = int64(-9223372036854775803) // 2^63+5
+	for _, c := range []struct {
+		n        int64
+		born     spb.DataType
+		typ, iec string
+		fits     bool
+	}{
+		{big, spb.DataType_Int64, "Int64", "ULINT", true},
+		{big, spb.DataType_Int64, "Int64", "LWORD", true},
+		{big, spb.DataType_Int64, "UInt64", "", true},
+		{big, spb.DataType_UInt64, "UInt64", "", true},
+		{big, spb.DataType_UInt64, "Int64", "", false},
+		{big, spb.DataType_UInt64, "Int64", "LINT", false},
+		{big, spb.DataType_Int64, "Int64", "", true},
+		{-1, spb.DataType_Int32, "UInt64", "", false},
+		{-1, spb.DataType_Int16, "Int64", "ULINT", false},
+		{-1, spb.DataType_Int64, "UInt32", "", false},
+		{-1, spb.DataType_Int64, "Int64", "UDINT", false},
+		{-1, spb.DataType_Int64, "Int64", "UINT", false},
+		{-1, spb.DataType_Int64, "Int64", "USINT", false},
+		{4294967295, spb.DataType_Int64, "Int64", "UDINT", true},
+		{4294967296, spb.DataType_Int64, "Int64", "UDINT", false},
+	} {
+		if got := intFits(c.n, c.born, c.typ, c.iec); got != c.fits {
+			t.Errorf("%d born %v into %s/%s: %v, want %v", c.n, c.born, c.typ, c.iec, got, c.fits)
+		}
+	}
+}

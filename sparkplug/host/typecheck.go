@@ -47,9 +47,8 @@ func datatypeFits(born, want spb.DataType) bool {
 	return b != "" && b == w
 }
 
-// intRanges are the integer types narrower than 64 bits, and the unsigned
-// ones, by their Sparkplug and IEC names. Every other integer type holds any
-// int64.
+// intRanges are the integer types narrower than 64 bits, by their Sparkplug
+// and IEC names. A 64-bit type holds any int64 (intFits).
 var intRanges = map[string][2]int64{
 	"Int8": {math.MinInt8, math.MaxInt8}, "SINT": {math.MinInt8, math.MaxInt8},
 	"Int16": {math.MinInt16, math.MaxInt16}, "INT": {math.MinInt16, math.MaxInt16},
@@ -57,19 +56,25 @@ var intRanges = map[string][2]int64{
 	"UInt8": {0, math.MaxUint8}, "USINT": {0, math.MaxUint8},
 	"UInt16": {0, math.MaxUint16}, "UINT": {0, math.MaxUint16},
 	"UInt32": {0, math.MaxUint32}, "UDINT": {0, math.MaxUint32},
-	"UInt64": {0, math.MaxInt64}, "ULINT": {0, math.MaxInt64},
 }
 
 // intFits says n, as born carried it, is a value of the declared type (its
 // IEC type where the manifest names one).
 func intFits(n int64, born spb.DataType, typ, iec string) bool {
+	if iec == "ULINT" || iec == "LWORD" || iec == "" && (typ == "UInt64" || typ == "ULINT") {
+		// Every int is held in 64 bits, so a value above 2^63 is negative
+		// here. A nautilus edge sends it as Int64 with those bits, so in
+		// 64 bits they are the unsigned value; a narrower signed metric's
+		// negative is a real negative.
+		return n >= 0 || born == spb.DataType_Int64 || born == spb.DataType_UInt64
+	}
+	// A UInt64 above 2^63 arrives negative: only an unsigned 64-bit holds it.
+	if born == spb.DataType_UInt64 && n < 0 {
+		return false
+	}
 	r, ok := intRanges[iec]
 	if !ok {
 		r, ok = intRanges[typ]
-	}
-	// A UInt64 above 2^63 arrives negative: only a UInt64 holds it.
-	if born == spb.DataType_UInt64 && n < 0 {
-		return typ == "UInt64"
 	}
 	return !ok || (n >= r[0] && n <= r[1])
 }
