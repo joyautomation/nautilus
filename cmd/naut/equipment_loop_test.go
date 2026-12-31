@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/joyautomation/nautilus/internal/assetpages"
@@ -20,6 +21,11 @@ func TestEquipmentLoopNamesItsOutputLimits(t *testing.T) {
 	at, err := plant.ParseAssetType(f.Data, f.Path)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// the manifest's tags are checked against these
+	named := strings.Join(at.Templates(), " ")
+	if !strings.Contains(named, "{tag}.OutMin") || !strings.Contains(named, "{tag}.OutMax") {
+		t.Errorf("the type does not name its output limits: %s", named)
 	}
 	b, err := json.Marshal(assetpages.TypePanel(at, "EQ1"))
 	if err != nil {
