@@ -438,6 +438,8 @@ func TestAMainHangAfterAnotherTasksIsPaged(t *testing.T) {
 	t.Parallel()
 	h := &scanHang{at: "logic", hung: make(chan struct{}), gate: make(chan struct{})}
 	rt, alarms := hungRig(t, hungProject("Side"), h)
+	// Past the start, where the side task's first scan is part of main's.
+	pairWait(t, "the side task on its own loop", 10*time.Second, func() bool { return rt.Stats().Tasks[0].Count > 1 })
 	h.armed.Store(true)
 	<-h.hung
 	pairWait(t, "the side task's page", 10*time.Second, func() bool { return len(levels(t, alarms, ScanHungAlarmID)) == 1 })
