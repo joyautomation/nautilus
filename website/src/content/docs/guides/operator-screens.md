@@ -247,6 +247,41 @@ the `FIC101_sim` task out, or the loop goes on controlling its own simulated
 process. Then tune the loop, and change or remove `p101_test.yaml`: it expects
 the pump to stand alone, and the loop's alarms now show beside the pump's.
 
+```
+naut equipment add Pump --kind grinder
+```
+
+puts in a grinder pump on a reversing contactor starter: the next free P id, of
+the type `GrinderPump`, drawn with the pump's symbol. **After a jam it reverses
+and restarts by itself up to 3 times.** A jam is current above `JamAmps` for
+`JamTime` (`T#2s`), not looked for during `StartDelay` (`T#5s`) after a forward
+start. The pump stops, waits `DeadTime` (`T#2s`), reverses for `ReverseTime`
+(`T#5s`), waits again and runs forward. A jam after `MaxRetries` (3) reversals
+latches `JamTrip` until Reset. `ClearTime` (`T#1m`) of clean running forgets the
+reversals.
+
+- **There is no jam protection until `JamAmps` is set.** It is 0, off, as added.
+  Set it for each pump with `init:` on its tag.
+- Wire `P101.RevCmd` to the reverse contactor. The block never has it on with
+  `RunCmd`, but interlock the two contactors in the starter as well.
+- A stop or a fault during the retries ends them. After that, and after a jam
+  trip, auto is held off (`Held`): it starts again once `AutoRun` has dropped, or
+  from hand. Reset alone does not start it.
+- Stop is a hand button, as with the other pumps, except that in auto it also
+  acts from a jam until `ClearTime` of clean running has forgotten it.
+- A restart of the controller forgets `JamTrip`, `Held` and the retries: in
+  auto the pump starts again if `AutoRun` is on.
+- Reversing is not watched for a jam.
+
+```yaml
+- { name: P101, role: state, type: GrinderPump, init: { JamAmps: 18.0 } }
+```
+
+The count of jams, `P101_JamCount`, is kept across a restart where
+`nautilus.yaml` has a `retain:` section, as the peristaltic pump's turns are.
+The pump's own tag is not: it comes back stopped. This is general engineering
+practice, not taken from a datasheet: check it against your pump's.
+
 The pumps and both motors added this way run on one shared block,
 `lib/EquipmentStartStop.st`. It is the project's copy: a change there changes
 all of them. A `lib/Pump.st` or `lib/Motor.st` that an earlier naut added is

@@ -1,0 +1,46 @@
+# [[.ID]] on the bench: naut test. Each test gives the settings it relies on,
+# so a pump with its own still passes. The simulator is suspended where the
+# test plays the current.
+tests:
+  - name: [[.ID]] starts on the simulator and stops
+    steps:
+      - given: { [[.ID]].JamAmps: 20.0, [[.ID]].Start: true }
+        advance: 10s
+        expect: { [[.ID]].RunCmd: true, [[.ID]].RevCmd: false, [[.ID]].Running: true, [[.ID]].Retries: 0 }
+      - given: { [[.ID]].Start: false, [[.ID]].Stop: true }
+        advance: 1s
+        expect: { [[.ID]].RunCmd: false, [[.ID]].RevCmd: false }
+
+  - name: [[.ID]] reverses on a jam and runs on
+    suspend: [ [[.ID]]_sim ]
+    steps:
+      - given: { [[.ID]].JamAmps: 20.0, [[.ID]].JamTime: T#2s, [[.ID]].StartDelay: T#5s, [[.ID]].DeadTime: T#2s, [[.ID]].ReverseTime: T#5s, [[.ID]].MaxRetries: 3, [[.ID]].Running: true, [[.ID]].Amps: 30.0, [[.ID]].Start: true }
+        advance: 8s
+        expect: { [[.ID]].RunCmd: false, [[.ID]].Retries: 1 }
+      - given: { [[.ID]].Start: false, [[.ID]].Amps: 10.0 }
+        advance: 3s
+        expect: { [[.ID]].RevCmd: true, [[.ID]].RunCmd: false }
+      - advance: 8s
+        expect: { [[.ID]].RunCmd: true, [[.ID]].RevCmd: false, [[.ID]].Fault: false }
+
+  - name: [[.ID]] trips when the jam does not clear, and alarms
+    suspend: [ [[.ID]]_sim ]
+    steps:
+      - given: { [[.ID]].JamAmps: 20.0, [[.ID]].JamTime: T#2s, [[.ID]].StartDelay: T#5s, [[.ID]].DeadTime: T#2s, [[.ID]].ReverseTime: T#5s, [[.ID]].MaxRetries: 3, [[.ID]].Running: true, [[.ID]].Amps: 30.0, [[.ID]].Start: true }
+        advance: 90s
+        expect: { [[.ID]].JamTrip: true, [[.ID]].Fault: true, [[.ID]].RunCmd: false, [[.ID]].RevCmd: false }
+        alarms: { active: ["[[.ID]].Fault"] }
+      - given: { [[.ID]].Start: false, [[.ID]].Reset: true }
+        advance: 1s
+        expect: { [[.ID]].JamTrip: false, [[.ID]].Fault: false, [[.ID]].RunCmd: false }
+
+  - name: [[.ID]] fails to run, and Reset clears it
+    suspend: [ [[.ID]]_sim ]
+    steps:
+      - given: { [[.ID]].Auto: true, [[.ID]].AutoRun: true }
+        advance: 7s
+        expect: { [[.ID]].FailToRun: true, [[.ID]].RunCmd: false }
+        alarms: { active: ["[[.ID]].Fault"] }
+      - given: { [[.ID]].AutoRun: false, [[.ID]].Reset: true }
+        advance: 1s
+        expect: { [[.ID]].FailToRun: false, [[.ID]].Fault: false }

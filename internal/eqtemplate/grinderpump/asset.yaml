@@ -1,0 +1,33 @@
+# naut equipment template: GrinderPump. What its page shows, what draws it and
+# what it alarms on. {tag} is the equipment's tag. base: takes the Pump's
+# look: a types: Pump value in style.yaml styles this kind too. After a jam it
+# reverses and restarts by itself up to 3 times. General engineering practice,
+# not taken from a datasheet.
+type: GrinderPump
+base: Pump
+class: Grinder
+component: Pump
+bind:
+  running: "{tag}.Running"
+  speedPct: "{tag}.SpeedPct"
+  fault: "{tag}.Fault"
+readings:
+  - { tag: "{tag}.Running", label: State, on: Running, off: Stopped }
+  - { tag: "{tag}.RevCmd", label: Direction, on: Reversing, off: Forward }
+  - { tag: "{tag}.Fault", label: Fault, on: Faulted, off: Healthy, alarm: true }
+  - { tag: "{tag}.JamTrip", label: Jam, on: Jammed, off: Clear, alarm: true }
+  - { tag: "{tag}.Held", label: Auto hold, on: Held, off: "No", alarm: true }
+  - { tag: "{tag}.Tripped", label: Protection, on: Tripped, off: Healthy, alarm: true }
+  - { tag: "{tag}.FailToRun", label: "Fail to run", on: Failed, off: "No", alarm: true }
+  - { tag: "{tag}.Retries", label: Retries, decimals: 0 }
+  - { tag: "{tag}_JamCount", label: Jams, decimals: 0 }
+  - { tag: "{tag}.Amps", label: Current, unit: A, decimals: 1 }
+commands:
+  - { tag: "{tag}.Start", label: Start, kind: start }
+  - { tag: "{tag}.Stop", label: Stop, kind: stop }
+  - { tag: "{tag}.Reset", label: Reset, kind: neutral }
+toggles:
+  - { tag: "{tag}.Auto", label: Auto }
+trend: ["{tag}.Amps", "{tag}.Running"]
+alarms:
+  - { member: Fault, name: "{tag} pump fault", priority: high }

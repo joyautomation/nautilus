@@ -1,0 +1,9 @@
+PROGRAM [[.ID]]_GrinderPump
+(* [[.ID]]'s control. *)
+VAR
+    control : GrinderPumpControl;
+END_VAR
+
+control(p := [[.ID]], CountWas := [[.ID]]_JamCount);
+[[.ID]]_JamCount := control.Count;
+END_PROGRAM
