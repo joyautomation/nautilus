@@ -2,6 +2,7 @@ package l5x
 
 import (
 	"fmt"
+	"math"
 	"path"
 	"sort"
 	"strings"
@@ -252,7 +253,8 @@ func memberList(list []any) ([]any, bool) {
 				last = i
 			}
 		case float64:
-			if x != 0 {
+			// -0.0 == 0.0, but trimming it would change the value.
+			if x != 0 || math.Signbit(x) {
 				last = i
 			}
 		default:

@@ -927,7 +927,7 @@ func initLiteral(v any, typ string) (lit string, zero, ok bool) {
 		}
 		if up == "REAL" || up == "LREAL" {
 			s := iecReal(x)
-			return s, x == 0, true
+			return s, isPosZero(x), true
 		}
 	}
 	return "", false, false

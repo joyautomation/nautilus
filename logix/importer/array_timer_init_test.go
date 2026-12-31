@@ -33,6 +33,11 @@ func timerTagXML(name string, pre, acc, en, tt, dn int) string {
 // `naut logix write` does and parses the result.
 func writeBackL5X(t *testing.T, p *Project) *l5x.File {
 	t.Helper()
+	return writeBackWith(t, p, writer.Write)
+}
+
+func writeBackWith(t *testing.T, p *Project, write func(string, writer.Options) ([]byte, []writer.Diag, error)) *l5x.File {
+	t.Helper()
 	fsys := fstest.MapFS{}
 	for name, raw := range p.Files {
 		fsys[name] = &fstest.MapFile{Data: raw}
@@ -51,7 +56,7 @@ func writeBackL5X(t *testing.T, p *Project) *l5x.File {
 			o.Inits[tg.Name] = tg.Init
 		}
 	}
-	out, diags, err := writer.Write(string(p.Files[m.Tasks[0].Program]), o)
+	out, diags, err := write(string(p.Files[m.Tasks[0].Program]), o)
 	if err != nil || len(diags) > 0 {
 		t.Fatalf("write-back: %v %v", err, diags)
 	}

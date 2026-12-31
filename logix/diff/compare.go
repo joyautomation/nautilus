@@ -3,7 +3,9 @@ package diff
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/l5x"
@@ -811,7 +813,7 @@ func (c *cmp) tags(scope string, u, p []*l5x.Tag) {
 		}
 		a.field("external access", t.ExternalAccess, q.ExternalAccess)
 		// An empty string and no value are one (#1842).
-		if !reflect.DeepEqual(emptyStringIsNone(t.Value), emptyStringIsNone(q.Value)) {
+		if !sameValue(emptyStringIsNone(t.Value), emptyStringIsNone(q.Value)) {
 			a.add(Changed, "initial value differs: upload %s, project %s", valueText(t.Value), valueText(q.Value))
 		}
 		if !reflect.DeepEqual(attrs(t), attrs(q)) {
@@ -832,6 +834,32 @@ func (c *cmp) tags(scope string, u, p []*l5x.Tag) {
 	}
 }
 
+// sameValue is reflect.DeepEqual over decoded values, except that a REAL's
+// sign bit counts: -0.0 == 0.0, but they are not the same value.
+func sameValue(a, b any) bool {
+	switch x := a.(type) {
+	case float64:
+		y, ok := b.(float64)
+		return ok && x == y && math.Signbit(x) == math.Signbit(y)
+	case []any:
+		y, ok := b.([]any)
+		return ok && slices.EqualFunc(x, y, sameValue)
+	case map[string]any:
+		y, ok := b.(map[string]any)
+		if !ok || len(x) != len(y) {
+			return false
+		}
+		for k, v := range x {
+			w, ok := y[k]
+			if !ok || !sameValue(v, w) {
+				return false
+			}
+		}
+		return true
+	}
+	return reflect.DeepEqual(a, b)
+}
+
 // emptyStringIsNone reads an empty string value as no value, and so does a
 // scalar's zero: a tag with no Data imports as zero, and the FBD routine
 // partial leaves the Data off a tag whose value is the default.
@@ -850,7 +878,7 @@ func emptyStringIsNone(v any) any {
 			return nil
 		}
 	case float64:
-		if x == 0 {
+		if x == 0 && !math.Signbit(x) {
 			return nil
 		}
 	}
@@ -935,7 +963,7 @@ func (c *cmp) params(u, p *l5x.AddOnInstruction) {
 		if x.Required != y.Required || x.Visible != y.Visible {
 			a.add(Changed, "required/visible: upload %v/%v, project %v/%v", x.Required, x.Visible, y.Required, y.Visible)
 		}
-		if !reflect.DeepEqual(x.Default, y.Default) {
+		if !sameValue(x.Default, y.Default) {
 			a.add(Changed, "default differs: upload %s, project %s", clip(fmt.Sprint(x.Default)), clip(fmt.Sprint(y.Default)))
 		}
 		a.text("description", x.Description, y.Description)

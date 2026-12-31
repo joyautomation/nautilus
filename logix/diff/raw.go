@@ -7,6 +7,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"math"
 	"regexp"
 	"slices"
 	"sort"
@@ -1043,7 +1044,7 @@ func zeroScalarData(parent, n *xnode) bool {
 		return false
 	}
 	if f, err := strconv.ParseFloat(strings.TrimSpace(dv.attr("Value")), 64); err == nil {
-		return f == 0
+		return f == 0 && !math.Signbit(f)
 	}
 	return false
 }
