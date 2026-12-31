@@ -427,8 +427,9 @@ Neither Logix instruction behaves like nautilus's `PID`, so the writer
 writes nautilus's own as an Add-On Instruction, `NT_PID` (`PID` is a Logix
 mnemonic), with the same pins. An import of the controller reads it back as
 `PID`, as long as it is as the writer wrote it. An edited `NT_PID` is a block
-of your own, and for now that import does not compile: the importer does not
-yet translate the `S:FS` line in its body. A native `PID` or `PIDE` of the controller's is not turned into
+of your own, and for now that import does not compile: its body carries Logix
+ST that the importer does not yet translate (`1` and `0` for the timer call's
+BOOL input, and a `DINT` used as a `REAL` with no conversion). A native `PID` or `PIDE` of the controller's is not turned into
 it.
 
 On the controller a `REAL` is 32 bits, not 64 as in nautilus, so a very small

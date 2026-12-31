@@ -1473,8 +1473,8 @@ form (`ir.HostFn`) and the host an optional `ir.ScanInfo`, which the
 runtime's scan view answers from the program's cold-start flag. Ladder
 uses it as a function contact (`FIRST_SCAN()`, `/FIRST_SCAN()`), ST as
 an expression. The writer emits `XIC(S:FS)` / `XIO(S:FS)` and `S:FS` in
-ST; the importer turns an `S:FS` contact back. Other status flags
-(`S:N`, `S:Z`, …) stay refused by name.
+ST; the importer turns an `S:FS` contact, or `S:FS` in an ST body, back.
+Other status flags (`S:N`, `S:Z`, …) have no nautilus form.
 
 **Built: `LOCAL_TIME`.** A block with no inputs and the outputs of IEC
 `SPLIT_DT` (`YEAR`, `MONTH`, `DAY`, `HOUR`, `MINUTE`, `SECOND`,

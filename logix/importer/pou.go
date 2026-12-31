@@ -1114,7 +1114,8 @@ func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 		refused = true
 		im.proj.note(sc.owner, -1, "true-false-tag", literalTagWhy(n, "the ST text", "routine"))
 	}
-	rewritten, rw := im.rewriteST(sc, r.Text)
+	// Before the names are looked up, so S and FS are not taken for tags.
+	rewritten, rw := im.rewriteST(sc, firstScanPass(r.Text))
 	rw.noteHeld(rewritten)
 	for _, m := range identRe.FindAllStringSubmatch(rewritten, -1) {
 		name := m[1]
@@ -1167,7 +1168,7 @@ func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 	p.total = strings.Count(r.Text, "\n") + 1
 	p.imported = p.total
 	p.complete = rw.notes(sc.owner) && !refused && timed
-	im.proj.note(sc.owner, -1, "st-verbatim", "the ST routine is carried as written but for timers, counters, the string instructions, .LEN and a REAL stored into an integer (#1842); `naut check` reports what nautilus ST lacks")
+	im.proj.note(sc.owner, -1, "st-verbatim", "the ST routine is carried as written but for timers, counters, the string instructions, .LEN, S:FS and a REAL stored into an integer (#1842); `naut check` reports what nautilus ST lacks")
 }
 
 // aoiScanGap says what the import would drop from an Add-On Instruction's
@@ -1214,7 +1215,7 @@ func (p *pou) stSource(text string) []byte {
 		fmt.Fprintf(&b, "(* %s *)\n", p.pragma)
 	}
 	fmt.Fprintf(&b, "%s %s\n", p.kind, p.name)
-	b.WriteString("(* Imported from the Logix ST routine by `naut logix import`: as written,\n   but for timers, counters, the string instructions, .LEN and a REAL stored\n   into an integer. Logix dialect — 1/0 for BOOL — is reported by `naut check`. *)\n")
+	b.WriteString("(* Imported from the Logix ST routine by `naut logix import`: as written,\n   but for timers, counters, the string instructions, .LEN, S:FS and a REAL\n   stored into an integer. Logix dialect — 1/0 for BOOL — is reported by `naut check`. *)\n")
 	if p.gap != "" {
 		fmt.Fprintf(&b, "(* Not carried: %s.\n   This program is NOT deployable until that logic is rewritten in nautilus. *)\n", safeComment(p.gap))
 	} else if !p.complete {
