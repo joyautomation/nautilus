@@ -69,7 +69,7 @@ func equipmentHelp() string {
 func runEquipmentAdd(args []string, w io.Writer) int {
 	fl := flag.NewFlagSet("equipment add", flag.ContinueOnError)
 	id := fl.String("id", "", "the equipment's id (default: the first free one, P101, M101, CV101, TK101, XV101 or FIC101)")
-	kind := fl.String("kind", "", "a kind of the template: Motor has dol, a contactor-started motor; Pump has peristaltic, grinder, and vfd, a centrifugal pump on a drive")
+	kind := fl.String("kind", "", "a kind of the template: Motor has dol, a contactor-started motor; Pump has peristaltic, grinder, pd, and vfd, a centrifugal pump on a drive")
 	var pos []string
 	for rest := args; ; {
 		if err := fl.Parse(rest); err != nil {

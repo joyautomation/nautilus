@@ -242,8 +242,8 @@ func TestEquipmentAddEachTemplate(t *testing.T) {
 	} {
 		t.Run(c.typ, func(t *testing.T) { addCheckAndBreakAlarm(t, c.typ, c.id, c.tested) })
 	}
-	// kinds: TestEquipmentAddMotorDOL, TestEquipmentAddPeristaltic, TestEquipmentAddVFDPump, TestEquipmentAddGrinder
-	if len(eqtemplate.Names()) != 6 || len(eqtemplate.All()) != 10 {
+	// kinds: TestEquipmentAddMotorDOL, TestEquipmentAddPeristaltic, TestEquipmentAddVFDPump, TestEquipmentAddGrinder, TestEquipmentAddPD
+	if len(eqtemplate.Names()) != 6 || len(eqtemplate.All()) != 11 {
 		t.Errorf("a template or a kind has no case here: %v", eqtemplate.All())
 	}
 }

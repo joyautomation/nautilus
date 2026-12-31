@@ -14,7 +14,7 @@ import (
 	"text/template"
 )
 
-//go:embed conveyor dolmotor grinderpump loop motor peristalticpump pump shared tank valve vfdpump
+//go:embed conveyor dolmotor grinderpump loop motor pdpump peristalticpump pump shared tank valve vfdpump
 var files embed.FS
 
 // File is one file of a template, by its path in the project.
@@ -55,6 +55,9 @@ var templates = []Template{
 		Note: "{id}: after a jam it reverses and restarts by itself up to 3 times.\n" +
 			"Wire {id}.RevCmd to the reverse contactor, interlocked in the starter too. " +
 			"There is no jam protection until {id}.JamAmps is set (init: on its tag)."},
+	{Name: "PDPump", IDPrefix: "P", Class: "PositiveDisplacementPump", Kind: "pd", Of: "Pump", StartStop: true,
+		Note: "{id}: fit a relief valve. The high-pressure trip is not the protection against a shut valve.\n" +
+			"There is no pressure trip until {id}.MaxPressure is set, and no dry-run protection until {id}.MinFlow is set (init: on its tag)."},
 	{Name: "VFDPump", IDPrefix: "P", Class: "CentrifugalPump", Kind: "vfd", Of: "Pump", StartStop: true,
 		Note: "Low-flow and high-pressure trips are off until MinFlow / MaxPressure are set, so this pump has no dry-run protection yet."},
 	{Name: "Valve", IDPrefix: "XV", Class: "OnOffValve"},
