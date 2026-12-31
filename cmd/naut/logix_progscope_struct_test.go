@@ -408,9 +408,7 @@ func TestLogixProgramScopeArrayClashAndTwoPrograms(t *testing.T) {
 	if strings.Contains(said, "Is (INT[3])") || !strings.Contains(readText(t, filepath.Join(proj, "Main.ld")), ":= [0, 300];") || !strings.Contains(tags, "- { name: Main_Is, role: input, type: DINT, init: 0 }") || !strings.Contains(tags, "Main_Bs") {
 		t.Errorf("the clash:\n%s\n%s", said, tags)
 	}
-	if out, errOut, _ := diffRun(t, proj, up); strings.Contains(out, "Main.Is") {
-		t.Errorf("naut logix diff does not read Is as SAME:\n%s%s", out, errOut)
-	}
+	wantSame(t, proj, up, "Main.Is")
 	two := strings.Replace(progScopeArraysL5X(), "</Programs>", `<Program Name="Aux" TestEdits="false" MainRoutineName="MainRoutine" Disabled="false" UseAsFolder="false">
 <Routines><Routine Name="MainRoutine" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text><![CDATA[OTE(Lamp);]]></Text></Rung></RLLContent></Routine></Routines>
 </Program>
