@@ -377,8 +377,15 @@ loop's `PvLo` and `PvHi`; the unit it shows is the asset type's, in
 ```json
 "panel": { "loop": { "pv": "FIC101.Pv", "sp": "FIC101.Sp", "out": "FIC101.OutPct",
   "manual": "FIC101.ManPct", "mode": "FIC101.Mode", "unit": "gpm",
-  "lo": "FIC101.PvLo", "hi": "FIC101.PvHi" } }
+  "lo": "FIC101.PvLo", "hi": "FIC101.PvHi",
+  "outLo": "FIC101.OutMin", "outHi": "FIC101.OutMax" } }
 ```
+
+Naming the limits turns the guard on: the faceplate then refuses a typed
+setpoint outside `lo` and `hi`, and a typed manual output outside `outLo` and
+`outHi` (read as the PID reads them: both 0 is 0 to 100). Without the names, or
+while their tags can't be read, the value is written as typed, though the bars
+still draw 0 to 100. The output needs both names.
 
 The Siemens and Logix targets both take
 the loop.

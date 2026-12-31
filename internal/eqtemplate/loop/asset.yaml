@@ -18,6 +18,8 @@ loop:
   unit: "%"
   lo: "{tag}.PvLo"
   hi: "{tag}.PvHi"
+  outLo: "{tag}.OutMin"
+  outHi: "{tag}.OutMax"
 readings:
   - { tag: "{tag}.Pv", label: Value, unit: "%", decimals: 1 }
   - { tag: "{tag}.Sp", label: Setpoint, unit: "%", decimals: 1 }

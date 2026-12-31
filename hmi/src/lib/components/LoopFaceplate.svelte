@@ -7,7 +7,7 @@
 	// A role that may not write a tag sees that control disabled, and why
 	// (#708; a convenience: the controller decides).
 	import { deniedFor } from '../auth.svelte.js';
-	import { hasTag, tagValue } from '../asset.js';
+	import { hasTag, outsideLimits, tagValue } from '../asset.js';
 	import type { MimicPanelLoop } from '../mimic.js';
 	import WriteNumber from './WriteNumber.svelte';
 
@@ -51,6 +51,31 @@
 	const noWrite = async () => 'This screen is read-only';
 	let error = $state('');
 
+	// An entry refuses what is outside its range: the input's own `min` and
+	// `max` don't stop a typed number being written. A setpoint limit holds
+	// only when the panel names its tag and it reads: the bars' 0..100 is a
+	// guess about a panel's units, and would refuse a real setpoint. A limit
+	// is read to 7 figures, what a REAL holds: a PLC's 99.9 arrives as
+	// 99.9000015, and 99.9 typed is not below it.
+	const limit = (t: string | undefined) => {
+		const v = t ? num(t) : Number.NaN;
+		return Number.isFinite(v) ? Number(v.toPrecision(7)) : undefined;
+	};
+	const ordered = (a?: number, b?: number): [number?, number?] =>
+		a !== undefined && b !== undefined && a > b ? [b, a] : [a, b];
+	const spRange = $derived(ordered(limit(loop.lo), limit(loop.hi)));
+	// The output's limits as the PID block reads them: both 0 is 0..100, a
+	// reversed pair is swapped. Unless both are named and read, nothing is
+	// refused: the block may take what a guessed 0..100 would not.
+	const outRange = $derived.by((): [number?, number?] => {
+		const a = limit(loop.outLo);
+		const b = limit(loop.outHi);
+		if (a === undefined || b === undefined) return [undefined, undefined];
+		return a === 0 && b === 0 ? [0, 100] : ordered(a, b);
+	});
+	const within = (min?: number, max?: number, u?: string) => async (name: string, v: number) =>
+		outsideLimits(v, min, max, u) ?? (write ?? noWrite)(name, v);
+
 	async function setMode(n: number) {
 		if (denied || n === mode) return;
 		error = (await (write ?? noWrite)(loop.mode, n)) ?? '';
@@ -91,9 +116,9 @@
 			present={hasTag(tags, loop.sp)}
 			precision={1}
 			step={1}
-			min={lo}
-			max={hi}
-			write={write ?? noWrite}
+			min={spRange[0]}
+			max={spRange[1]}
+			write={within(...spRange, unit)}
 		/>
 	{:else if mode === 0}
 		<WriteNumber
@@ -104,9 +129,9 @@
 			present={hasTag(tags, loop.manual)}
 			precision={1}
 			step={1}
-			min={0}
-			max={100}
-			write={write ?? noWrite}
+			min={outRange[0]}
+			max={outRange[1]}
+			write={within(...outRange, '%')}
 		/>
 	{:else if mode === 2}
 		<p class="note">The setpoint comes from the controller above this one.</p>

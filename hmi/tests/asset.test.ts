@@ -141,5 +141,7 @@ describe('a panel with a loop', () => {
 		expect(listedReadings({ readings }).length).toBe(4);
 		expect(writableTags({ id: 'F', panel: { loop } }).sort()).toEqual(['F.ManPct', 'F.Mode', 'F.Sp']);
 		expect(assetTags({ id: 'F', panel: { loop } }).sort()).toEqual(['F.ManPct', 'F.Mode', 'F.OutPct', 'F.Pv', 'F.Sp']);
+		const limited = assetTags({ id: 'F', panel: { loop: { ...loop, outLo: 'F.OutMin', outHi: 'F.OutMax' } } });
+		expect(limited.includes('F.OutMin') && limited.includes('F.OutMax')).toBe(true);
 	});
 });

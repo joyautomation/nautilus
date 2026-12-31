@@ -45,6 +45,17 @@ export function unscaled(v: number, scale?: number): number {
 	return scale ? Math.round(v * scale) : v;
 }
 
+/**
+ * Why a typed value must not be written: it is below `min` or above `max`
+ * (0 is a limit like any other), or null when it may be.
+ */
+export function outsideLimits(v: number, min?: number, max?: number, unit?: string): string | null {
+	const said = (n: number) => (unit ? `${n} ${unit}` : `${n}`);
+	if (min !== undefined && v < min) return `${said(min)} or more`;
+	if (max !== undefined && v > max) return `${said(max)} or less`;
+	return null;
+}
+
 /** The asset's title. */
 export function assetTitle(a: AssetDescriptor): string {
 	return a.title || a.panel.title || a.id;
@@ -77,7 +88,7 @@ export function assetTags(a: AssetDescriptor): string[] {
 		...(p.setpoints ?? []).map((s) => s.tag),
 		...(p.commands ?? []).flatMap((c) => (c.held ? [c.tag, c.held] : [c.tag])),
 		...(p.toggles ?? []).map((t) => t.tag),
-		...(p.loop ? [p.loop.pv, p.loop.sp, p.loop.out, p.loop.manual, p.loop.mode, p.loop.lo ?? '', p.loop.hi ?? ''] : []),
+		...(p.loop ? [p.loop.pv, p.loop.sp, p.loop.out, p.loop.manual, p.loop.mode, p.loop.lo ?? '', p.loop.hi ?? '', p.loop.outLo ?? '', p.loop.outHi ?? ''] : []),
 		...trendTags(a)
 	];
 	return [...new Set(all.filter(Boolean))];
