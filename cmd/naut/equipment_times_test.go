@@ -11,7 +11,8 @@ import (
 
 // The generated Valve, Motor, pump and Conveyor screens show how long a move
 // or a start may take and let an operator change it, in seconds (the tag is a TIME, in
-// milliseconds).
+// milliseconds). The Conveyor's is shown only: it is also its belt-stall trip
+// delay.
 func TestEquipmentScreensShowTheirTimes(t *testing.T) {
 	for _, c := range []struct{ name, kind, member string }{{"Valve", "", "TravelTime"}, {"Motor", "", "StartTime"}, {"Motor", "dol", "StartTime"},
 		{"Conveyor", "", "StartTime"}, {"Pump", "peristaltic", "StartTime"}, {"Pump", "vfd", "StartTime"}, {"Pump", "pd", "StartTime"}} {
@@ -50,7 +51,7 @@ func TestEquipmentScreensShowTheirTimes(t *testing.T) {
 			// 0 means the block's default: the screen does not offer it.
 			write = write || s.Tag == tag && s.Unit == "s" && s.Scale == 1000 && s.Min > 0 && s.Max == 600
 		}
-		if !read || !write {
+		if !read || write != (c.name != "Conveyor") {
 			t.Errorf("%s: reading %v, setpoint %v of %s: %s", name, read, write, tag, b)
 		}
 	}
