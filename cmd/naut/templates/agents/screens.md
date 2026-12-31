@@ -30,7 +30,9 @@ naut builds the operator screen from the project itself, with no npm, and
   "gpm"}], "commands": [{"tag": "P501_Start", "label": "Start", "kind":
   "start"}], "toggles": [{"tag": "P501_OOS", "label": "Out of service"}],
   "links": ["F1"]}`. Equipment that belongs to another's panel opens it
-  by id (`"panel": "P501"` on the pump's flow meter). Every setpoint,
+  by id (`"panel": "P501"` on the pump's flow meter). A reading or
+  setpoint of a TIME takes `"unit": "s", "scale": 1000`, to show and write
+  seconds. Every setpoint,
   command and switch goes in a panel; a setpoint of the whole process
   goes in the panel of the vessel or unit it runs. The drawing keeps only
   the sequence's own controls (Start, Hold, Abort, a recipe) and the

@@ -50,6 +50,7 @@ type assetReading struct {
 	On       string   `json:"on,omitempty"`
 	Off      string   `json:"off,omitempty"`
 	Alarm    bool     `json:"alarm,omitempty"`
+	Scale    *float64 `json:"scale,omitempty"`
 }
 
 type assetCommand struct {
@@ -65,6 +66,7 @@ type assetSetpoint struct {
 	Step     *float64 `json:"step,omitempty"`
 	Min      *float64 `json:"min,omitempty"`
 	Max      *float64 `json:"max,omitempty"`
+	Scale    *float64 `json:"scale,omitempty"`
 }
 
 func DeviceAsset(d devbind.DevicePoints) map[string]any {
@@ -281,13 +283,13 @@ func TypePanel(t *plant.AssetType, tag string) map[string]any {
 	x := func(s string) string { return plant.Expand(s, tag) }
 	var readings []assetReading
 	for _, r := range t.Readings {
-		readings = append(readings, assetReading{Tag: x(r.Tag), Label: r.Label, Unit: r.Unit, Decimals: r.Decimals, Min: r.Min, Max: r.Max, On: r.On, Off: r.Off, Alarm: r.Alarm})
+		readings = append(readings, assetReading{Tag: x(r.Tag), Label: r.Label, Unit: r.Unit, Decimals: r.Decimals, Min: r.Min, Max: r.Max, On: r.On, Off: r.Off, Alarm: r.Alarm, Scale: r.Scale})
 	}
 	panel := map[string]any{"readings": readings}
 	if len(t.Setpoints) > 0 {
 		var sp []assetSetpoint
 		for _, s := range t.Setpoints {
-			sp = append(sp, assetSetpoint{Tag: x(s.Tag), Label: s.Label, Unit: s.Unit, Decimals: s.Decimals, Step: s.Step, Min: s.Min, Max: s.Max})
+			sp = append(sp, assetSetpoint{Tag: x(s.Tag), Label: s.Label, Unit: s.Unit, Decimals: s.Decimals, Step: s.Step, Min: s.Min, Max: s.Max, Scale: s.Scale})
 		}
 		panel["setpoints"] = sp
 	}

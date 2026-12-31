@@ -305,6 +305,9 @@ export interface MimicPanelReading {
 	off?: string;
 	/** True is abnormal: shown as an alarm, not a state. */
 	alarm?: boolean;
+	/** The tag's value per shown unit: 1000 shows a TIME (milliseconds) in
+	 * seconds. `min` and `max` are in shown units. */
+	scale?: number;
 }
 
 export interface MimicPanelSetpoint {
@@ -315,6 +318,9 @@ export interface MimicPanelSetpoint {
 	step?: number;
 	min?: number;
 	max?: number;
+	/** As a reading's: the field shows the tag divided by it and writes what
+	 * is typed times it, to a whole number. `step`, `min`, `max` are shown units. */
+	scale?: number;
 }
 
 /** What a click on equipment `id` opens in a doc whose units are drawn out

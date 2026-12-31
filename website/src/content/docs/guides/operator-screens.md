@@ -99,7 +99,7 @@ The same document renders in a SvelteKit HMI through the
 | `Sparkline` | `values` | |
 | `CommandButton` | `held`, `disabled`, `disabledReason`; set in `props`: `tag` (the tag it writes), `label`, `kind` (`start`, `stop` or `neutral`: green, red, plain) and `pulseMs` | |
 | `WriteToggle` | `value`; the tag it writes is the `tag` prop | |
-| `SetpointGroup` | `title`, `items` (`[{"tag": "Kp", "label": "Gain", "unit": "", "decimals": 2}]`), `columns`: it reads and writes the items' tags itself; give it a width, never a height | |
+| `SetpointGroup` | `title`, `items` (`[{"tag": "Kp", "label": "Gain", "unit": "", "decimals": 2}]`), `columns`; an item takes `scale` (the field shows the tag divided by it and writes what you type times it: `1000` shows a TIME in seconds): it reads and writes the items' tags itself; give it a width, never a height | |
 | `OffPage` | `label` (where the line goes on another screen: `TO FILTER GALLERY`), `dir` (the way it points: `right`, `left`, `up`, `down`) | `top`, `left`, `right`, `bottom` |
 
 ## Equipment from a template
@@ -147,6 +147,11 @@ A motor-driven valve takes longer; set its own time on its tag in
 - { name: XV101, role: state, type: Valve, init: { TravelTime: T#90s } }
 ```
 
+The valve's page and panel show the travel time in seconds, and an operator
+allowed to write it can change it there (`init:` still sets what it starts
+with, and a change made on screen is lost at a restart unless the tag is
+retained).
+
 ```
 naut equipment add Motor
 ```
@@ -160,6 +165,16 @@ set its own time on its tag in `nautilus.yaml`:
 ```yaml
 - { name: M101, role: state, type: Motor, init: { StartTime: T#30s } }
 ```
+
+The motor's page and panel show and change the start time the same way, with
+either kind of motor. Neither screen takes less than 0.5 s or more than
+600 s. For a slower valve or motor, raise `max` on the setpoint in its
+`asset-types/` file.
+
+A project that added its valve or motor with an earlier nautilus keeps its
+`asset-types/` files: add the rows there to get them. An app's own HMI also
+needs a kit (`@joyautomation/nautilus-hmi`) that knows `scale`, or it shows
+and writes milliseconds.
 
 ```
 naut equipment add Motor --kind dol

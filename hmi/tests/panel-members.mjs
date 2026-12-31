@@ -48,4 +48,66 @@ assert.match(drawn, /value="37"/, 'a copy of the group shows its setpoint');
 // a piece's own `tags` prop is not replaced by the live ones
 copied.equipment[0].props.tags = { Level: { SP: 5 } };
 assert.match(mimic({ doc: copied, registry: { MyGroup: group.component }, tags: { Level: { SP: 37 } } }), /value="5"/, 'its own tags win');
+// a row with a `scale` shows the tag divided by it (a TIME, in milliseconds,
+// as seconds), and writes what was typed times it
+const timed = structuredClone(doc);
+timed.equipment[0].panel = {
+	readings: [{ tag: 'XV.TravelTime', label: 'Travel time', unit: 's', scale: 1000 }],
+	setpoints: [{ tag: 'XV.TravelTime', label: 'Travel time', unit: 's', decimals: 1, scale: 1000 }]
+};
+const xv = { XV: { TravelTime: 10000 } };
+const shownTimes = panel({ doc: timed, selected: 'P101', tags: xv });
+assert.match(shownTimes, /class="num[^"]*">10\.0</, 'the reading is in seconds');
+assert.match(shownTimes, /value="10\.0"/, 'the field is in seconds');
+
+const writes = [];
+const stubbed = await renderer('SetpointGroup', {
+	'WriteNumber.svelte': '<script>let { tag, value, write } = $props(); write(tag, value === 10 ? 1.001 : 90);</script>'
+});
+const keep = (name, v) => (writes.push([name, v]), Promise.resolve(null));
+stubbed({ items: timed.equipment[0].panel.setpoints, tags: xv, write: keep });
+stubbed({ items: [{ tag: 'XV.TravelTime' }], tags: xv, write: keep });
+assert.deepEqual(writes, [['XV.TravelTime', 1001], ['XV.TravelTime', 90]], 'typed seconds are written as milliseconds; a row without a scale writes as typed');
+
+// a scaled row refuses what is below its `min`, and writes nothing
+writes.length = 0;
+const answers = [];
+globalThis.answers = answers;
+const low = await renderer('SetpointGroup', {
+	'WriteNumber.svelte': '<script>let { tag, write } = $props(); for (const v of [0, -5, 0.5]) globalThis.answers.push(write(tag, v));</script>'
+});
+low({ items: [{ tag: 'XV.TravelTime', unit: 's', min: 0.5, scale: 1000 }], tags: xv, write: keep });
+assert.deepEqual(await Promise.all(answers), ['0.5 s or more', '0.5 s or more', null]);
+assert.deepEqual(writes, [['XV.TravelTime', 500]]);
+
+// and what is above its `max`
+writes.length = 0;
+answers.length = 0;
+const high = await renderer('SetpointGroup', {
+	'WriteNumber.svelte': '<script>let { tag, write } = $props(); for (const v of [5000000, 600.1, 600]) globalThis.answers.push(write(tag, v));</script>'
+});
+high({ items: [{ tag: 'XV.TravelTime', unit: 's', max: 600, scale: 1000 }], tags: xv, write: keep });
+assert.deepEqual(await Promise.all(answers), ['600 s or less', '600 s or less', null]);
+assert.deepEqual(writes, [['XV.TravelTime', 600000]]);
+
+// a row without a scale leaves `min` and `max` to the field, as before
+writes.length = 0;
+answers.length = 0;
+const plain = await renderer('SetpointGroup', {
+	'WriteNumber.svelte': '<script>let { tag, write } = $props(); for (const v of [-50, 500]) globalThis.answers.push(write(tag, v));</script>'
+});
+plain({ items: [{ tag: 'XV.TravelTime', min: 0, max: 100 }], tags: xv, write: keep });
+await Promise.all(answers);
+assert.deepEqual(writes, [['XV.TravelTime', -50], ['XV.TravelTime', 500]]);
+
+// an asset page shows a scaled reading, and trends it, in shown units
+const series = [];
+globalThis.series = series;
+const page = await renderer('AssetPage', {
+	'Trend.svelte': '<script>let { series } = $props(); globalThis.series.push(...series);</script>'
+});
+page.sampleTag('XV.TravelTime', 10000);
+const paged = page({ asset: { id: 'XV', panel: timed.equipment[0].panel, trend: ['XV.TravelTime'] }, tags: xv });
+assert.match(paged, /class="num[^"]*">10\.0</, 'the page reads in seconds');
+assert.deepEqual(series[0].points.map((p) => p.v), [10], 'the trend is in seconds');
 console.log('panel members: ok');

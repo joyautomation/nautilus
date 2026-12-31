@@ -94,12 +94,13 @@ func TestAssetTypeRules(t *testing.T) {
 	p, err := Read(plantFS(map[string]string{
 		"plant.yaml":                  "areas: []",
 		"asset-types/Pump.asset.yaml": "type: Pump\nreadings: [{ tag: Flow }]\ncommands: [{ tag: \"{tag}_Go\", label: Go, kind: shout }]\n",
+		"asset-types/Valve.asset.yaml": "type: Valve\nreadings: [{ tag: \"{tag}.T\", scale: 0 }]\nsetpoints: [{ tag: \"{tag}.U\", scale: -1 }]\n",
 	}), "plant.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := strings.Join(p.Check(nil), "\n")
-	for _, want := range []string{`"Flow" does not use {tag}`, `kind "shout"`} {
+	for _, want := range []string{`"Flow" does not use {tag}`, `kind "shout"`, "reading {tag}.T: scale must be above 0", "setpoint {tag}.U: scale must be above 0"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("asset type check %q lacks %q", got, want)
 		}

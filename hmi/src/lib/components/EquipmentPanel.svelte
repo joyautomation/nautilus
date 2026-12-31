@@ -15,7 +15,7 @@
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import { expandUnits, panelFor, resolveBindings, type MimicDoc, type MimicPanelReading } from '../mimic.js';
-	import { hasTag, listedReadings } from '../asset.js';
+	import { hasTag, listedReadings, scaled, unscaled } from '../asset.js';
 	import { sampleTag, tagHistory } from '../taghistory.svelte.js';
 	import Sparkline from './Sparkline.svelte';
 	import StatusPill from './StatusPill.svelte';
@@ -58,7 +58,7 @@
 	});
 
 	const shown = (r: MimicPanelReading): string => {
-		const v = value(r.tag);
+		const v = scaled(value(r.tag), r.scale);
 		if (typeof v === 'number' && isFinite(v)) return v.toFixed(r.decimals ?? 1);
 		if (typeof v === 'string' && v) return v;
 		return '—';
@@ -95,7 +95,7 @@
 								<span class="num">{shown(r)}</span>{#if r.unit}<span class="unit">{r.unit}</span>{/if}
 								{#if typeof v === 'number'}
 									<span class="spark" aria-hidden="true">
-										<Sparkline values={tagHistory(r.tag)} height={18} yMin={r.min} yMax={r.max} color="var(--ink-2, #c3c2b7)" compact />
+										<Sparkline values={tagHistory(r.tag)} height={18} yMin={r.min === undefined ? undefined : unscaled(r.min, r.scale)} yMax={r.max === undefined ? undefined : unscaled(r.max, r.scale)} color="var(--ink-2, #c3c2b7)" compact />
 									</span>
 								{/if}
 							{/if}

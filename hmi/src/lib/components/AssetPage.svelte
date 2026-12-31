@@ -10,7 +10,7 @@
 	import { untrack } from 'svelte';
 	import type { AlarmClient, AlarmEvent } from '../alarms.svelte.js';
 	import { STATE_META, PRIORITY_META } from '../alarms.svelte.js';
-	import { assetAlarms, assetTitle, hasTag, listedReadings, tagValue, trendTags, writableTags, type AssetDescriptor } from '../asset.js';
+	import { assetAlarms, assetTitle, hasTag, listedReadings, tagValue, trendTags, writableTags, type AssetDescriptor, scaled, unscaled } from '../asset.js';
 	import type { MimicPanelReading } from '../mimic.js';
 	import { sampleTag, tagHistory } from '../taghistory.svelte.js';
 	import { deniedFor } from '../auth.svelte.js';
@@ -55,7 +55,7 @@
 	const value = (tag: string): unknown => tagValue(tags, tag);
 	const noWrite = async () => 'This screen is read-only';
 	const shown = (r: MimicPanelReading): string => {
-		const v = value(r.tag);
+		const v = scaled(value(r.tag), r.scale);
 		if (typeof v === 'number' && isFinite(v)) return v.toFixed(r.decimals ?? 1);
 		if (typeof v === 'string' && v) return v;
 		return '—';
@@ -75,7 +75,8 @@
 		trended.map((tag, i) => {
 			const h = tagHistory(tag);
 			const now = Date.now();
-			return { name: p.readings?.find((r) => r.tag === tag)?.label ?? tag, color: COLORS[i % COLORS.length], points: h.map((v, k) => ({ t: now - (h.length - 1 - k) * 1000, v })) };
+			const r = p.readings?.find((r) => r.tag === tag);
+			return { name: r?.label ?? tag, color: COLORS[i % COLORS.length], points: h.map((v, k) => ({ t: now - (h.length - 1 - k) * 1000, v: scaled(v, r?.scale) })) };
 		})
 	);
 
@@ -162,7 +163,7 @@
 								<span class="num">{shown(r)}</span>{#if r.unit}<span class="unit">{r.unit}</span>{/if}
 								{#if typeof v === 'number'}
 									<span class="spark" aria-hidden="true">
-										<Sparkline values={tagHistory(r.tag)} height={18} yMin={r.min} yMax={r.max} color="var(--ink-2, #c3c2b7)" compact />
+										<Sparkline values={tagHistory(r.tag)} height={18} yMin={r.min === undefined ? undefined : unscaled(r.min, r.scale)} yMax={r.max === undefined ? undefined : unscaled(r.max, r.scale)} color="var(--ink-2, #c3c2b7)" compact />
 									</span>
 								{/if}
 							{/if}

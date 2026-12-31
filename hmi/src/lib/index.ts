@@ -438,6 +438,8 @@ export {
 	writableTags,
 	tagValue,
 	hasTag,
+	scaled,
+	unscaled,
 	type AssetDescriptor,
 	type AreaDescriptor,
 	type AreaRow
