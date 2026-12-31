@@ -71,6 +71,8 @@ assert.deepEqual(
 	'setpoint follows the loop range'
 );
 assert.deepEqual(await typed(1, [-40, -10, 0], { ...wiring, hi: 'F.Hi' }, { 'F.Hi': -10 }), [[null, null, '-10 or less'], [-40, -10]], 'only a high named');
+// A PLC's REAL arrives widened; the range ends can still be typed.
+assert.deepEqual(await typed(1, [99.9, 100.1], ranged, { 'F.Lo': Math.fround(99.9), 'F.Hi': Math.fround(100.1) }), [[null, null], [99.9, 100.1]], 'float32 range ends');
 // No range named, or named but unreadable, is no limit: 0..100 would be a guess.
 assert.deepEqual(await typed(1, [-5, 200], wiring), [[null, null], [-5, 200]], 'no range named');
 assert.deepEqual(await typed(1, [-5, 450], ranged), [[null, null], [-5, 450]], 'unread range');

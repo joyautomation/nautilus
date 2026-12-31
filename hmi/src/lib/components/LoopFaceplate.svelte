@@ -54,10 +54,12 @@
 	// An entry refuses what is outside its range: the input's own `min` and
 	// `max` don't stop a typed number being written. A setpoint limit holds
 	// only when the panel names its tag and it reads: the bars' 0..100 is a
-	// guess about a panel's units, and would refuse a real setpoint.
+	// guess about a panel's units, and would refuse a real setpoint. A limit
+	// is read to 7 figures, what a REAL holds: a PLC's 99.9 arrives as
+	// 99.9000015, and 99.9 typed is not below it.
 	const limit = (t: string | undefined) => {
 		const v = t ? num(t) : Number.NaN;
-		return Number.isFinite(v) ? v : undefined;
+		return Number.isFinite(v) ? Number(v.toPrecision(7)) : undefined;
 	};
 	const within = (min?: number, max?: number, u?: string) => async (name: string, v: number) =>
 		outsideLimits(v, min, max, u) ?? (write ?? noWrite)(name, v);
