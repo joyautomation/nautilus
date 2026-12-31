@@ -128,6 +128,40 @@ func TestNegativeZeroInStructuresAndAOIs(t *testing.T) {
 			t.Errorf("u written back as %v\n%s", v, p.Files["tags/logix.yaml"])
 		}
 	})
+	// A member array, alone and in an array of structures: the trim of
+	// trailing zeros stops at a -0.0.
+	t.Run("UDT member array", func(t *testing.T) {
+		doc := strings.Replace(string(miniL5X([]string{"a:BOOL"}, "XIC(a)OTE(a);")), "<DataTypes/>",
+			`<DataTypes><DataType Name="U" Family="NoFamily" Class="User"><Members><Member Name="R" DataType="REAL" Dimension="3" Radix="Float" Hidden="false" ExternalAccess="Read/Write"/></Members></DataType></DataTypes>`, 1)
+		st := func(vals ...string) string {
+			s := `<Structure DataType="U"><ArrayMember Name="R" DataType="REAL" Dimensions="3" Radix="Float">`
+			for i, v := range vals {
+				s += fmt.Sprintf(`<Element Index="[%d]" Value="%s"/>`, i, v)
+			}
+			return s + `</ArrayMember></Structure>`
+		}
+		doc = strings.Replace(doc, "<Tags>\n", `<Tags>
+<Tag Name="u" TagType="Base" DataType="U" Constant="false" ExternalAccess="Read/Write"><Data Format="Decorated">`+st("1.0", "0.0", "-0.0")+`</Data></Tag>
+<Tag Name="us" TagType="Base" DataType="U" Dimensions="2" Constant="false" ExternalAccess="Read/Write"><Data Format="Decorated"><Array DataType="U" Dimensions="2"><Element Index="[0]">`+st("0.0", "0.0", "0.0")+`</Element><Element Index="[1]">`+st("-0.0", "0.0", "0.0")+`</Element></Array></Data></Tag>
+`, 1)
+		p := mustImport(t, []byte(doc))
+		back := writeBackL5X(t, p)
+		signAt := func(v any, i int) bool {
+			m, _ := v.(map[string]any)
+			l, _ := m["R"].([]any)
+			if i >= len(l) {
+				return false
+			}
+			f, ok := l[i].(float64)
+			return ok && math.Signbit(f)
+		}
+		u, _ := tagValue(back, "u")
+		us, _ := tagValue(back, "us")
+		list, _ := us.([]any)
+		if !signAt(u, 2) || len(list) != 2 || !signAt(list[1], 0) {
+			t.Errorf("written back u = %v, us = %v\n%s", u, us, p.Files["tags/logix.yaml"])
+		}
+	})
 	real := func(name, v string) string {
 		return `<DataValueMember Name="` + name + `" DataType="REAL" Radix="Float" Value="` + v + `"/>`
 	}

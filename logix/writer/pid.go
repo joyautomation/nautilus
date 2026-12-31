@@ -3,6 +3,7 @@ package writer
 import (
 	_ "embed"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -75,7 +76,7 @@ func nonZero(v any) any {
 			return nil
 		}
 	case float64:
-		if v == 0 {
+		if v == 0 && !math.Signbit(v) {
 			return nil
 		}
 	case map[string]any:

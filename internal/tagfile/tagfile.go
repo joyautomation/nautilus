@@ -153,6 +153,9 @@ func Render(header []string, tags []Tag) ([]byte, error) {
 // Keys are sorted for the same reason the tag list itself is: a regenerated
 // file must diff cleanly, not reshuffle.
 func renderInit(v any) string {
+	if v == nil {
+		return "~" // an array element with nothing to seed
+	}
 	if list, ok := v.([]any); ok {
 		parts := make([]string, len(list))
 		for i, e := range list {
