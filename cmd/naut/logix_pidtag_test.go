@@ -12,7 +12,7 @@ import (
 )
 
 // pidTagL5X is the writer's own export of a PID, with the instance moved to
-// controller scope (KP 2.5, SP 40) and, when show is not "", a second program
+// controller scope (KP 2.5, SP 40, CV 7.5) and, when show is not "", a second program
 // beside it: main and show are their routines' one ST line.
 func pidTagL5X(t *testing.T, main, show string) string {
 	t.Helper()
@@ -31,6 +31,7 @@ func pidTagL5X(t *testing.T, main, show string) string {
 	x = strings.Replace(x, tag, "", 1)
 	tag = strings.Replace(tag, `Name="KP" DataType="REAL" Radix="Float" Value="0.0"`, `Name="KP" DataType="REAL" Radix="Float" Value="2.5"`, 1)
 	tag = strings.Replace(tag, `Name="SP" DataType="REAL" Radix="Float" Value="0.0"`, `Name="SP" DataType="REAL" Radix="Float" Value="40.0"`, 1)
+	tag = strings.Replace(tag, `Name="CV" DataType="REAL" Radix="Float" Value="0.0"`, `Name="CV" DataType="REAL" Radix="Float" Value="7.5"`, 1)
 	x = strings.Replace(x, "<Tags/>", "<Tags>\n"+tag+`<Tag Name="Out" TagType="Base" DataType="REAL" Radix="Float" Constant="false" ExternalAccess="Read/Write"/>`+"\n</Tags>", 1)
 	x = strings.Replace(x, call, strings.ReplaceAll(main, "CALL", call), 1)
 	if show == "" {
@@ -112,6 +113,12 @@ func TestLogixImportTypesAControllerScopedPID(t *testing.T) {
 		if was != now {
 			t.Errorf("c was:\n%s\nwritten back as:\n%s", was, now)
 		}
+		// CV is an output the logic writes: its stored value goes back too.
+		if out, code := capture(t, func() int {
+			return runLogix([]string{"diff", "--project", proj, filepath.Join(dir, "C.L5X")})
+		}); code != 0 {
+			t.Errorf("diff: exit %d\n%s", code, out)
+		}
 		f, err := l5x.Parse(doc)
 		if err != nil {
 			t.Fatal(err)
@@ -120,4 +127,31 @@ func TestLogixImportTypesAControllerScopedPID(t *testing.T) {
 			t.Errorf("the write back does not define NT_PID: %d definitions", len(a))
 		}
 	})
+}
+
+// An instance called every scan starts at the export's outputs too, though
+// its body rewrites them: import and write change nothing (CV 7.5).
+func TestLogixRoundTripKeepsACalledInstancesOutputs(t *testing.T) {
+	doc, diags, err := writer.WriteProgram("main.st",
+		"PROGRAM Main\nVAR c : PID; PV : REAL; END_VAR\nc(PV := PV, SP := 50.0);\nEND_PROGRAM\n",
+		writer.Options{Controller: "C"})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	const zero, stored = `Name="CV" DataType="REAL" Radix="Float" Value="0.0"`, `Name="CV" DataType="REAL" Radix="Float" Value="7.5"`
+	x := strings.Replace(string(doc), zero, stored, 1)
+	if x == string(doc) {
+		t.Fatalf("no stored CV to set:\n%s", x)
+	}
+	dir := t.TempDir()
+	src, proj := filepath.Join(dir, "C.L5X"), filepath.Join(dir, "c")
+	if err := os.WriteFile(src, []byte(x), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := capture(t, func() int { return runLogix([]string{"import", "--project", proj, src}) }); code != 0 {
+		t.Fatalf("import: exit %d\n%s", code, out)
+	}
+	if out, code := capture(t, func() int { return runLogix([]string{"diff", "--project", proj, src}) }); code != 0 {
+		t.Errorf("diff: exit %d\n%s", code, out)
+	}
 }

@@ -42,10 +42,6 @@ type scope struct {
 	// up, declared or folded into another form (a one-shot's storage bit):
 	// declareUnused leaves them be.
 	named map[string]bool
-	// everyScan: the routine runs on every scan of a continuous or
-	// periodic task (its program's main routine, or one the dispatcher
-	// calls), so a block in it is called every scan (aoisnap.go).
-	everyScan bool
 	// enableOut: an Add-On Instruction scope whose EnableOut is the
 	// block's ENO (aoiEnableOut): a body naming EnableOut names ENO.
 	enableOut bool
@@ -429,7 +425,7 @@ type dispatchText struct {
 }
 
 // importProgram emits one POU per routine and returns their files.
-func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile, *progRecord) {
+func (im *importer) importProgram(prog *l5x.Program) ([]progFile, *progRecord) {
 	rec := &progRecord{Name: prog.Name, Main: prog.MainRoutineName, Vars: map[string]bool{}}
 	for _, e := range prog.EncodedRoutines {
 		if e.Name != "" { // one with no name cannot be listed: the note says it
@@ -532,8 +528,6 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile
 	var scopes []*scope
 	for _, r := range logic {
 		sc := &scope{owner: prog.Name + "/" + r.Name, local: local, ctrl: im.ctrl, blockOwner: owners, im: im, routine: r}
-		sc.everyScan = task != nil && (task.Type == "CONTINUOUS" || task.Type == "PERIODIC") &&
-			(strings.EqualFold(r.Name, prog.MainRoutineName) || order != nil && calls(order, r.Name))
 		name := l5x.Ident(prog.Name)
 		if multi {
 			sc.promoted = prog.Name
@@ -1459,41 +1453,30 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 // from the export's stored values: `(Gain := 3, Raw := 0)`, every
 // parameter whose stored value differs from the parameter's default (a
 // stored 0 against a default of 27648 is carried as 0), in definition
-// order. Left out: Required inputs and InOuts (a call binds them), except
+// order. An output's is carried whether or not the body rewrites it each
+// run: a write-back gives the controller's data back. Left out: Required inputs and InOuts (a call binds them), except
 // one in held (the call passes the instance's own parameter, so it keeps
 // the stored value),
-// EnableIn/EnableOut, array and non-scalar parameters, and outputs the
-// body overwrites on every run (a snapshot, aoisnap.go). "" when nothing
-// differs or the export stores no values. skipped says a call can be
-// skipped (its rung has a condition ahead of the call), so the body does not
-// rewrite the outputs on every scan and a snapshot is a value to keep.
-func aoiInstanceInit(a *l5x.AddOnInstruction, value any, im *importer, held map[string]bool, skipped ...bool) string {
-	order, lits, _ := aoiCarried(a, value, im, held, skipped...)
+// EnableIn/EnableOut, and array and non-scalar parameters. "" when nothing
+// differs or the export stores no values.
+func aoiInstanceInit(a *l5x.AddOnInstruction, value any, im *importer, held map[string]bool) string {
+	order, lits, _ := aoiCarried(a, value, im, held)
 	return initList(order, lits)
 }
 
 // aoiCarried is the parameters aoiInstanceInit carries, in order, as
 // literals and as the export's own values (a tag file's init: takes values).
-func aoiCarried(a *l5x.AddOnInstruction, value any, im *importer, held map[string]bool, skipped ...bool) (order []string, lits map[string]string, vals map[string]any) {
+func aoiCarried(a *l5x.AddOnInstruction, value any, im *importer, held map[string]bool) (order []string, lits map[string]string, vals map[string]any) {
 	m, ok := value.(map[string]any)
 	if !ok {
 		return nil, nil, nil
-	}
-	if im.snaps == nil {
-		im.snaps = map[*l5x.AddOnInstruction]map[string]bool{}
-	}
-	if _, ok := im.snaps[a]; !ok {
-		im.snaps[a] = snapshotOutputs(a)
 	}
 	lits, vals = map[string]string{}, map[string]any{}
 	for i := range a.Parameters {
 		pr := &a.Parameters[i]
 		if strings.EqualFold(pr.Name, "EnableIn") || strings.EqualFold(pr.Name, "EnableOut") ||
 			pr.Usage == "InOut" || pr.Dimension > 0 ||
-			(pr.Required && !held[strings.ToLower(pr.Name)]) {
-			continue
-		}
-		if pr.Usage == "Output" && im.snaps[a][strings.ToLower(pr.Name)] && !(len(skipped) > 0 && skipped[0]) {
+			(pr.Required && pr.Usage != "Output" && !held[strings.ToLower(pr.Name)]) {
 			continue
 		}
 		if _, ok := im.typeText(pr.DataType, ""); !ok {

@@ -37,9 +37,6 @@ type parsed struct {
 // routine is the per-routine lowering state: the folds found in the
 // pre-pass and the output.
 type routine struct {
-	// conditioned: the Add-On Instruction call being lowered has a
-	// condition ahead of it (aoiInstanceInit).
-	conditioned bool
 	// limits: the LIMITs the rung being lowered turned into compares, as
 	// (shape, low, test, high); the rung's header names them (pragma.LimitMarker).
 	limits [][4]string
@@ -2468,7 +2465,6 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 			if rt.holdsCoil(parts) && !eno {
 				return nil, errSplit
 			}
-			rt.conditioned = len(parts) > 0
 			text, powerOut, powerBound, err := rt.aoiCall(in)
 			if err != nil {
 				return nil, err
@@ -3430,7 +3426,7 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound boo
 		// Carried: what the call leaves at its stored value (the Outputs,
 		// an input it has no operand for, and one bound to the instance's
 		// own parameter).
-		d.Init = aoiInstanceInit(a, f.tag.Value, rt.im, rt.sc.held[strings.ToLower(inst)], rt.conditioned)
+		d.Init = aoiInstanceInit(a, f.tag.Value, rt.im, rt.sc.held[strings.ToLower(inst)])
 	}
 	rt.p.declare(d)
 	params := a.CallParams()
