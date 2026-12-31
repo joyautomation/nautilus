@@ -23,8 +23,10 @@ END_IF;
    a DINT of milliseconds runs out, the other timer takes over: it starts on
    the call that last reads this one, and the next call measures from what it
    read on that one, so no interval is lost. One call of each timer: Logix
-   Designer warns about a second one. *)
-handOver := lastMs > 500000000;
+   Designer warns about a second one. Never two handovers in a row, so the
+   timer left behind is always reset. *)
+handOver := ((lastMs > 500000000) AND NOT (handed));
+handed := handOver;
 clk.PRE := 1728000000;
 clk.TimerEnable := (NOT (useClk2) OR handOver);
 clk.Reset := NOT ((NOT (useClk2) OR handOver));

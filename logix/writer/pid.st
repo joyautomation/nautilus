@@ -58,6 +58,7 @@ VAR
     clk2 : TON;
     useClk2 : BOOL;
     handOver : BOOL;
+    handed : BOOL;
 END_VAR
 
 (* naut-pid-twin: nautilus's PID, written by naut. *)
@@ -87,8 +88,10 @@ END_IF;
    a DINT of milliseconds runs out, the other timer takes over: it starts on
    the call that last reads this one, and the next call measures from what it
    read on that one, so no interval is lost. One call of each timer: Logix
-   Designer warns about a second one. *)
-handOver := lastMs > 500000000;
+   Designer warns about a second one. Never two handovers in a row, so the
+   timer left behind is always reset. *)
+handOver := lastMs > 500000000 AND NOT handed;
+handed := handOver;
 clk(IN := NOT useClk2 OR handOver, PT := T#20d);
 clk2(IN := useClk2 OR handOver, PT := T#20d);
 IF useClk2 THEN

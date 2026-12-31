@@ -146,6 +146,9 @@ VAR free : TON; last : TIME; END_VAR
 free(IN := TRUE, PT := T#100000d);
 IF IN THEN
     ET := ET + (free.ET - last);
+    IF ET > PT THEN
+        ET := PT;
+    END_IF;
 ELSE
     ET := T#0s;
 END_IF;
@@ -193,7 +196,7 @@ func timersTakeTurns(t *testing.T, prog *ir.Program) {
 	auto, after := true, false
 	seen := map[string]int{}
 	for scan := range 2000 {
-		step := []int64{0, 100, 107, 200_000_000, 200_000_000, 400_000_000}[r.Intn(6)]
+		step := []int64{0, 100, 107, 200_000_000, 200_000_000, 400_000_000, 501_000_000}[r.Intn(7)]
 		was := auto
 		auto = r.Intn(4) != 0
 		h.now += step
@@ -218,6 +221,11 @@ func timersTakeTurns(t *testing.T, prog *ir.Program) {
 				seen[where+", mode change"]++
 			}
 		}
+		// A timer taking over that counts this step reads past the
+		// threshold.
+		if hand && step > 500_000_000 {
+			seen["handover, past the threshold"]++
+		}
 		after = hand
 		h.vals["gAUTO"] = ir.BoolVal(auto)
 		h.vals["gPV"] = ir.RealVal(float64(scan%11) * 3)
@@ -230,7 +238,7 @@ func timersTakeTurns(t *testing.T, prog *ir.Program) {
 			}
 		}
 	}
-	if len(seen) != 6 {
+	if len(seen) != 7 {
 		t.Fatalf("handover shapes reached: %v", seen)
 	}
 }
