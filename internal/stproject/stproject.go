@@ -560,25 +560,23 @@ func PreludeParts(file string, override map[string]string) (prelude string, sour
 	return b.String(), sources, segs
 }
 
-// LibraryFile is the path of the library of file's project whose source is
-// src, as PreludeParts composes them; ok is false for file's own source and
-// for a dialect's embedded library.
-func LibraryFile(file, src string, override map[string]string) (path string, ok bool) {
+// LibraryNames is the path of each library of file's project, by its source as
+// PreludeParts composes it; a dialect's embedded library has none.
+func LibraryNames(file string, override map[string]string) map[string]string {
 	_, _, segs := PreludeParts(file, override)
+	names := map[string]string{}
 	for _, sg := range segs {
-		got, have := override[sg.Path]
-		if !have {
+		src, ok := override[sg.Path]
+		if !ok {
 			raw, err := os.ReadFile(sg.Path)
 			if err != nil {
 				continue
 			}
-			got = string(raw)
+			src = string(raw)
 		}
-		if got == src {
-			return sg.Path, true
-		}
+		names[src] = sg.Path
 	}
-	return "", false
+	return names
 }
 
 // IsLibrary reports whether src is a declarations-only ST source: it parses

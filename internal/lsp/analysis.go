@@ -76,7 +76,8 @@ type env struct {
 	preludeLines int
 	segs         []stproject.Segment
 	tags         []runtime.TagDef
-	libs         []string // library sources in their original languages (the Logix rules read them)
+	libs         []string          // library sources in their original languages (the Logix rules read them)
+	libNames     map[string]string // each library's path by its source, for the Logix rules
 	// peers are the project's task programs, so naming another task's
 	// instance (t1.Q) says that tasks share only tags (#327).
 	peers []st.PeerProgram

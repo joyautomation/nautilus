@@ -51,9 +51,6 @@ import (
 // checkVerbose is naut check -v.
 var checkVerbose bool
 
-// logixBlockSeen is the refusals inside a library's block one check has said.
-var logixBlockSeen map[string]bool
-
 // Exit code 0 = clean, 1 = diagnostics found, 2 = usage/IO error.
 func runCheck(args []string) int {
 	jsonOut := false
@@ -413,7 +410,7 @@ func runCheckBody(args []string) int {
 	// the manifest that governs them, wherever under it they sit), for the
 	// rules that span files (writer.ONSStorageShared); the manifest's name,
 	// and each file's libraries.
-	logixBlockSeen = map[string]bool{}
+	logixBlockSeen := map[string]bool{} // refusals inside library blocks already said
 	logixFiles := map[string]map[string]string{}
 	logixManifest := map[string]string{}
 	logixLibs := map[string]map[string][]string{}
@@ -716,7 +713,7 @@ func runCheckBody(args []string) int {
 		}
 		// The target's rules run on a file that compiles: the same
 		// lowering `naut logix write` uses, so what passes here writes.
-		if *target == "logix" && checkLogixTarget(f, original, libSources, logixQuietFor(f), logixTagsFor(f)) {
+		if *target == "logix" && checkLogixTarget(f, original, libSources, logixQuietFor(f), logixTagsFor(f), logixBlockSeen) {
 			markBad(f)
 		}
 		if *target == "logix" && stproject.DeclaresProgram(original) {
@@ -848,24 +845,20 @@ func verbatimRungErrors(src string, ve *ld.VerbatimError, libs []string) []*ld.V
 	return out
 }
 
-// logixAt is where a writer refusal is said: file and its line, or, for a
-// refusal inside a library's block, the library (named from the working
-// directory) and the line of it. source is file's text.
-func logixAt(file, source string, d writer.Diag) (string, int, string) {
-	if d.Lib == "" || d.Lib == source {
-		return file, d.Line, d.Message
+// logixLibNames names each library of file's project from the working
+// directory, for a refusal inside one of its blocks.
+func logixLibNames(file string) map[string]string {
+	names := stproject.LibraryNames(file, nil)
+	wd, err := os.Getwd()
+	if err != nil {
+		return names
 	}
-	path, ok := stproject.LibraryFile(file, d.Lib, nil)
-	if !ok {
-		// No file of the project's to point at (a dialect's block).
-		return file, 0, fmt.Sprintf("in a library's block, line %d of its source: %s", d.Line, d.Message)
-	}
-	if wd, err := os.Getwd(); err == nil {
+	for src, path := range names {
 		if rel, err := filepath.Rel(wd, path); err == nil {
-			path = rel
+			names[src] = rel
 		}
 	}
-	return path, d.Line, d.Message
+	return names
 }
 
 // checkLogixTarget reports every construct in one source file that the
@@ -875,7 +868,7 @@ func logixAt(file, source string, d writer.Diag) (string, int, string) {
 // phase that adds it. tags are the project's tags that are a Logix
 // program's own. Returns true when anything was reported. The editor
 // runs the same check (internal/lsp/logix.go); the two must agree.
-func checkLogixTarget(f, source string, libs []string, quiet map[string]bool, tags map[string]writer.ProgramTag) bool {
+func checkLogixTarget(f, source string, libs []string, quiet map[string]bool, tags map[string]writer.ProgramTag, seen map[string]bool) bool {
 	// A library, in any language, is checked where a program uses it: the
 	// writer checks the types and blocks a program actually reaches.
 	if !stproject.DeclaresProgram(source) {
@@ -890,15 +883,18 @@ func checkLogixTarget(f, source string, libs []string, quiet map[string]bool, ta
 		emit(Diag{File: f, Sev: sevError, Implicit: true, Prefix: "logix target: ", ID: "logix/check-failed", Msg: err.Error()})
 		return true
 	}
+	if len(diags) > 0 {
+		writer.NameLibs(diags, logixLibNames(f))
+	}
 	for _, d := range diags {
-		file, line, msg := logixAt(f, source, d)
+		file, line, msg := d.At(f)
 		// Two programs that use one block are told of its line once.
-		if file != f {
+		if d.Lib != "" {
 			key := fmt.Sprintf("%s:%d: %s [%s]", file, line, msg, d.Rule)
-			if logixBlockSeen[key] {
+			if seen[key] {
 				continue
 			}
-			logixBlockSeen[key] = true
+			seen[key] = true
 		}
 		emit(Diag{File: file, Line: line, Col: 1, Sev: sevError, Implicit: true, Prefix: "logix target: ", ID: d.Rule, Msg: msg, ShowID: true})
 	}

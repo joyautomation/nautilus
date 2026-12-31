@@ -24,7 +24,7 @@ func TestLogixRefusalInALibraryNamesItsFileAndLine(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got := logixDiagnostics(filepath.Join(dir, "a.st"), prog, []string{lib})
+	got := logixDiagnostics(filepath.Join(dir, "a.st"), prog, []string{lib}, map[string]string{lib: filepath.Join(dir, "lib", "Clamp.st")})
 	if len(got) != 1 || got[0].Range.Start.Line != 0 || !strings.HasPrefix(got[0].Message, "Clamp.st:9: LIMIT()") {
 		t.Errorf("diagnostics = %+v", got)
 	}

@@ -117,6 +117,9 @@ type Options struct {
 	// signatures). A user block is rejected either way, but with its
 	// signature known the message can say so by name.
 	Libs []string
+	// LibNames is what to call each library, by its source, where a refusal
+	// inside one of its blocks names it (Diag.File).
+	LibNames map[string]string
 	// Inits and Descs are the manifest's initial values and descriptions
 	// by tag name, for the tags the program declares VAR_EXTERNAL: a
 	// nautilus tag's seed and desc live in nautilus.yaml, not in the
@@ -436,15 +439,46 @@ type Diag struct {
 	Line    int
 	Rung    string // the rung's name, "" for a declaration-level rule
 	Message string
-	// Lib is the source of the block Line is a line of, when the refusal is
-	// inside a block's own body or declarations; "" when Line is a line of the
-	// source that was checked. A caller that knows its libraries' paths reports
-	// it at that file (stproject.LibraryFile).
-	Lib string
+	// Block and Lib are the block Line is a line of and the library source that
+	// declares it, when the refusal is inside a library block's own body or
+	// declarations; "" when Line is a line of the source that was checked. File
+	// is that library's name, when the caller gave one (Options.LibNames).
+	Block, Lib, File string
 }
 
 func (d Diag) String() string {
-	return fmt.Sprintf("%d: logix target: %s [%s]", d.Line, d.Message, d.Rule)
+	at := strconv.Itoa(d.Line)
+	switch {
+	case d.File != "":
+		at = d.File + ":" + at
+	case d.Lib != "":
+		at = fmt.Sprintf("block %s, line %d of its source", d.Block, d.Line)
+	}
+	return fmt.Sprintf("%s: logix target: %s [%s]", at, d.Message, d.Rule)
+}
+
+// At is where d is said by a caller that checked the file own: the library's
+// file and line for a refusal inside its block. A block of a library nobody
+// named has no file to point at, so it is own, line 0, and the message says
+// where.
+func (d Diag) At(own string) (file string, line int, message string) {
+	switch {
+	case d.Lib == "":
+		return own, d.Line, d.Message
+	case d.File != "":
+		return d.File, d.Line, d.Message
+	}
+	return own, 0, fmt.Sprintf("in block %s, line %d of its source: %s", d.Block, d.Line, d.Message)
+}
+
+// NameLibs gives each refusal inside a library's block the name names has for
+// that library's source.
+func NameLibs(diags []Diag, names map[string]string) {
+	for i := range diags {
+		if d := &diags[i]; d.Lib != "" && d.File == "" {
+			d.File = names[d.Lib]
+		}
+	}
 }
 
 // Check runs the writer's rules over ladder source and reports every

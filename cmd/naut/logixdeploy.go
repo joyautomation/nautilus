@@ -335,7 +335,7 @@ func loadLogixProjectFile(dir string, m *project.Manifest, file string, scan pro
 			Controller: tgt.Controller, Processor: tgt.Processor, Revision: tgt.Revision,
 			Program: program, Routine: routine, Task: tgt.Task,
 			PeriodMs: period,
-			CommPath: tgt.CommPath, Serial: tgt.Serial, Libs: libs, Inits: inits, Descs: descs, Aliases: aliases, LogixAttrs: manifestLogixAttrs(m), ProgramTags: manifestProgramTags(m), Tags: tags, Side: side,
+			CommPath: tgt.CommPath, Serial: tgt.Serial, Libs: libs, LibNames: logixLibNames(progPath), Inits: inits, Descs: descs, Aliases: aliases, LogixAttrs: manifestLogixAttrs(m), ProgramTags: manifestProgramTags(m), Tags: tags, Side: side,
 			AllTags: tgt.AllTags, ControllerScoped: scoped, Hardware: hw, ControllerAttrs: tgt.ControllerAttributes,
 			Channels: writerChannels(m.Channels), Messages: writerMessages(tgt.Messages),
 			Language: writer.Language(progPath), Quiet: m.Check.TargetDisabled("logix"),
@@ -697,9 +697,8 @@ func runLogixDeploy(args []string) (code int) {
 		}
 		var de *deploy.DiagError
 		if errors.As(err, &de) {
-			source, _ := os.ReadFile(p.program)
 			for _, d := range de.Diags {
-				file, line, msg := logixAt(p.program, string(source), d)
+				file, line, msg := d.At(p.program)
 				fmt.Printf("%s:%d:1: logix target: %s [%s]\n", file, line, msg, d.Rule)
 			}
 			fmt.Fprintf(os.Stderr, "naut logix deploy: %d construct(s) outside the Logix v1 subset; nothing sent\n", len(de.Diags))

@@ -68,6 +68,9 @@ type Target struct {
 	CommPath                        string
 	// Libs are library sources in scope for the parse.
 	Libs []string
+	// LibNames is what a refusal inside a library's block calls it
+	// (writer.Options.LibNames).
+	LibNames map[string]string
 	// Inits and Descs are the manifest's tag seeds and descriptions, for
 	// the controller tags the program declares VAR_EXTERNAL.
 	Inits   map[string]any
@@ -171,7 +174,7 @@ func (t Target) writerOptions(rep *Report) writer.Options {
 	major, minor, _ := strings.Cut(t.Revision, ".")
 	return writer.Options{
 		Controller: t.Controller, Program: t.Program, Routine: t.Routine, Task: t.Task,
-		PeriodMs: t.PeriodMs, ProcessorType: t.Processor, MajorRev: major, MinorRev: minor, Libs: t.Libs,
+		PeriodMs: t.PeriodMs, ProcessorType: t.Processor, MajorRev: major, MinorRev: minor, Libs: t.Libs, LibNames: t.LibNames,
 		Inits: t.Inits, Descs: t.Descs, Aliases: t.Aliases, LogixAttrs: t.LogixAttrs, ProgramTags: t.ProgramTags, Tags: t.Tags, Side: t.Side,
 		AllTags: t.AllTags, ControllerScoped: t.ControllerScoped, Hardware: t.Hardware, ControllerAttrs: t.ControllerAttrs,
 		Channels: t.Channels, Messages: t.Messages, Quiet: t.Quiet, Definitions: t.Definitions,

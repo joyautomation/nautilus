@@ -927,7 +927,7 @@ func runLogixWrite(args []string) int {
 	opts := writer.Options{
 		Controller: *controller, Program: *program, Routine: *routine, Task: *task,
 		PeriodMs: *period, ProcessorType: *processor,
-		SoftwareRevision: *software, ExportDate: *date, Libs: libs,
+		SoftwareRevision: *software, ExportDate: *date, Libs: libs, LibNames: logixLibNames(path),
 	}
 	// In a project, the manifest's tags are controller tags the program may
 	// name without declaring them (#177/#210).
@@ -1041,7 +1041,7 @@ func runLogixWrite(args []string) int {
 	}
 	if len(diags) > 0 {
 		for _, d := range diags {
-			file, line, msg := logixAt(path, string(raw), d)
+			file, line, msg := d.At(path)
 			fmt.Printf("%s:%d:1: logix target: %s [%s]\n", file, line, msg, d.Rule)
 		}
 		fmt.Fprintf(os.Stderr, "naut logix write: %d construct(s) outside the Logix v1 subset; nothing written\n", len(diags))

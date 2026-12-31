@@ -35,7 +35,7 @@ const logixSource = "nautilus (logix target)"
 // checked where a program uses them, which is also where the writer meets
 // them; so a file with no PROGRAM, in any language, has no target
 // diagnostics.
-func logixDiagnostics(path, text string, libs []string) []Diagnostic {
+func logixDiagnostics(path, text string, libs []string, names map[string]string) []Diagnostic {
 	if !stproject.DeclaresProgram(text) {
 		return nil
 	}
@@ -49,11 +49,11 @@ func logixDiagnostics(path, text string, libs []string) []Diagnostic {
 	}
 	out := make([]Diagnostic, 0, len(diags)+len(warnings))
 	for _, d := range diags {
-		if d.Lib != "" && d.Lib != text {
+		if d.Lib != "" {
 			// A line of a library's block is not a line of this document:
 			// said at the program, naming the library's own.
-			at := "a library's block, line " + strconv.Itoa(d.Line)
-			if lib, ok := stproject.LibraryFile(path, d.Lib, nil); ok {
+			at := "block " + d.Block + ", line " + strconv.Itoa(d.Line)
+			if lib := names[d.Lib]; lib != "" {
 				at = filepath.Base(lib) + ":" + strconv.Itoa(d.Line)
 			}
 			out = append(out, logixDiag(text, programLine(text), d.Rule, at+": "+d.Message))
