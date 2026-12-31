@@ -181,3 +181,48 @@ func (s *syncBuffer) String() string {
 	defer s.mu.Unlock()
 	return s.b.String()
 }
+
+// A connection the broker resets fails with a message naming the port that
+// attempt used: still one reason, one line.
+func TestBackgroundConnectLogsAResetOnce(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	var resets atomic.Int32
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = c.Read(make([]byte, 1024))
+			_ = c.(*net.TCPConn).SetLinger(0) // close with a RST
+			_ = c.Close()
+			resets.Add(1)
+		}
+	}()
+	var out syncBuffer
+	n, err := New(newRuntimeForGate(t), Config{BrokerURL: "tcp://" + ln.Addr().String(), GroupID: "Plant", EdgeNode: "Edge1",
+		Log: slog.New(slog.NewTextHandler(&out, nil))}, WithBackgroundConnect())
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.retryInterval = 20 * time.Millisecond
+	if err := n.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for resets.Load() < 6 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	n.Stop()
+	got := out.String()
+	if !strings.Contains(got, "->127.0.0.1:") {
+		t.Fatalf("no error naming a port, so this proves nothing:\n%s", got)
+	}
+	if c := strings.Count(got, "cannot connect to the broker"); c != 1 {
+		t.Errorf("%d failure lines, want 1:\n%s", c, got)
+	}
+}
