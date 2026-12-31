@@ -49,8 +49,9 @@ sparkplug:
 naut run
 ```
 
-The log says `sparkplug: born group=Plant node=hello` and the start-up line
-ends `sparkplug up`. The controller announced itself with a **birth**.
+The log says `sparkplug: connecting to tcp://10.0.0.5:1883`, then
+`sparkplug: born group=Plant node=hello` and `sparkplug up`. The controller
+announced itself with a **birth**.
 
 ## What the broker carries
 
