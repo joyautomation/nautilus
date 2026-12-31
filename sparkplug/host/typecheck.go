@@ -4,7 +4,7 @@
 // for a Boolean tag read TRUE at 20.0, with Good quality. A value is taken
 // only when nautilus would hold it unchanged: the same kind (every integer
 // is held as 64 bits and every real as a double, so the width alone does not
-// matter), or an integer of 32 bits or fewer for a Float or Double, and an
+// matter), an integer a double holds exactly for a Float or Double, and an
 // integer within the declared type's range. Anything else is not applied:
 // the tag keeps what it had and reads not Good until a value that fits
 // arrives. A metric a birth does not carry at all reads not Good too.
@@ -14,6 +14,7 @@ package host
 import (
 	"math"
 	"strings"
+	"time"
 
 	"github.com/joyautomation/nautilus/sparkplug"
 	"github.com/joyautomation/nautilus/sparkplug/spb"
@@ -37,12 +38,11 @@ func typeClass(dt spb.DataType) string {
 	return ""
 }
 
-// datatypeFits says every value of born is held unchanged by a want tag.
+// datatypeFits says a value of born can be held unchanged by a want tag.
 func datatypeFits(born, want spb.DataType) bool {
 	b, w := typeClass(born), typeClass(want)
 	if b == "int" && w == "real" {
-		// A double holds 53 bits exactly, so 64-bit integers do not fit.
-		return born != spb.DataType_Int64 && born != spb.DataType_UInt64 && born != spb.DataType_DateTime
+		return true // the value decides: exactInReal
 	}
 	return b != "" && b == w
 }
@@ -77,6 +77,17 @@ func intFits(n int64, born spb.DataType, typ, iec string) bool {
 		r, ok = intRanges[typ]
 	}
 	return !ok || (n >= r[0] && n <= r[1])
+}
+
+// exactInReal says a double holds n, as born carried it, exactly. A nautilus
+// edge sends a REAL tag that holds an integer as Int64, so the value
+// decides, not the 64-bit datatype.
+func exactInReal(n int64, born spb.DataType) bool {
+	const max = 1 << 53
+	if born == spb.DataType_UInt64 && n < 0 {
+		return false // above 2^63
+	}
+	return n >= -max && n <= max
 }
 
 // misfit is one value that does not fit what the manifest declares: the
@@ -151,15 +162,21 @@ func (d *Driver) fit(m sparkplug.Metric, typ string, arrayLen int, iec, path str
 	if isArray != (arrayLen > 0) || !datatypeFits(born, wantType) {
 		return refuse(nil)
 	}
-	if typeClass(wantType) == "int" {
+	if typeClass(born) == "int" {
+		holds := func(n int64) bool {
+			if typeClass(wantType) == "real" {
+				return exactInReal(n, born)
+			}
+			return intFits(n, born, typ, iec)
+		}
 		switch v := m.Value.(type) {
 		case int64:
-			if !intFits(v, born, typ, iec) {
+			if !holds(v) {
 				return refuse(v)
 			}
 		case []int64:
 			for _, n := range v {
-				if !intFits(n, born, typ, iec) {
+				if !holds(n) {
 					return refuse(n)
 				}
 			}
@@ -179,33 +196,55 @@ func fieldNamed(td TypeDef, name string) (FieldDef, bool) {
 }
 
 // judgeLocked records what c found about a binding and says so once per tag
-// and cause, not once per sample. Caller holds d.mu.
+// and cause (again after misfitLogEvery), not once per sample. Caller holds
+// d.mu.
 func (d *Driver) judgeLocked(b Binding, c typeCheck) {
 	for _, p := range c.fits {
 		delete(d.misfits[b.Name], p)
 	}
 	for _, f := range c.bad {
-		if d.misfits[b.Name] == nil {
-			if d.misfits == nil {
-				d.misfits = map[string]map[string]bool{}
-			}
-			d.misfits[b.Name] = map[string]bool{}
-		}
-		d.misfits[b.Name][f.path] = true
+		d.misfitLocked(b.Name, f.path)
 		tag, metric := b.Name, b.Metric
 		if f.path != "" {
 			tag, metric = tag+"."+f.path, metric+"."+f.path
 		}
 		if f.value != nil {
-			d.warnOnceLocked("range:"+tag,
+			d.warnRareLocked("range:"+tag,
 				"sparkplug host: value is outside the tag's type; the tag is not updated",
 				"tag", tag, "node", b.Node, "metric", metric, "manifest", f.want, "born", f.born, "value", f.value)
 			continue
 		}
-		d.warnOnceLocked("type:"+tag+":"+f.born,
+		d.warnRareLocked("type:"+tag+":"+f.born,
 			"sparkplug host: metric's type does not fit the manifest's; the tag is not updated",
 			"tag", tag, "node", b.Node, "metric", metric, "manifest", f.want, "born", f.born)
 	}
+}
+
+func (d *Driver) misfitLocked(name, path string) {
+	if d.misfits == nil {
+		d.misfits = map[string]map[string]bool{}
+	}
+	if d.misfits[name] == nil {
+		d.misfits[name] = map[string]bool{}
+	}
+	d.misfits[name][path] = true
+}
+
+// misfitLogEvery is how often one cause on one tag is logged again: not a
+// line per sample, and not silence for good after the first.
+const misfitLogEvery = 10 * time.Minute
+
+// warnRareLocked logs a diagnostic at most once per misfitLogEvery per
+// reason. Caller holds d.mu.
+func (d *Driver) warnRareLocked(reason, msg string, args ...any) {
+	if at, ok := d.warnedAt[reason]; ok && time.Since(at) < misfitLogEvery {
+		return
+	}
+	if d.warnedAt == nil {
+		d.warnedAt = map[string]time.Time{}
+	}
+	d.warnedAt[reason] = time.Now()
+	d.stateLogger().Warn(msg, args...)
 }
 
 // misfitUnder says path, or a template it is inside, does not fit.
@@ -242,7 +281,7 @@ func (d *Driver) checkBirthLocked(ns *nodeState, device string, ms []sparkplug.M
 			d.absent = map[string]bool{}
 		}
 		d.absent[b.Name] = true
-		d.warnOnceLocked("absent:"+b.Name,
+		d.warnRareLocked("absent:"+b.Name,
 			"sparkplug host: the birth does not carry this tag's metric",
 			"tag", b.Name, "node", b.Node, "metric", b.Metric, "manifest", b.Type, "born", "none")
 	}

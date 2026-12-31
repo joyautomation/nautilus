@@ -107,17 +107,22 @@ integer's range:
   integer, real or string. A node may send a wider or narrower width (a
   nautilus edge sends every integer as `Int64` and every real as
   `Double`);
-- an `Int8` to `Int32` or `UInt8` to `UInt32` metric also fits a `Float`
-  or `Double` binding. An `Int64`, `UInt64` or `DateTime` one does not,
-  as a double does not hold all of them;
+- an integer also fits a `Float` or `Double` binding while a double holds
+  it exactly (up to 2^53 either way);
 - an integer must be in the range of the declared type (or of a member's
-  `iectype:`). It never wraps or clamps.
+  `iectype:`). It never wraps or clamps. The one exception is an unsigned
+  64-bit tag (`UInt64` with no `iectype:`, `ULINT`, `LWORD`): a nautilus
+  edge sends it as `Int64` with the same bits, so a negative `Int64` is
+  read as the large unsigned value it stands for, from any node.
 
 A value that does not fit is not applied: the tag, or the template
 member, keeps what it had and is not `Good` until a value that fits
-arrives. The log names the tag, the metric and both types, once. A birth
-that does not carry a bound metric makes its tag not `Good` in the same
-way, and the log says `born=none`. An array is written as its element plus a length, the
+arrives. The log names the tag, the metric and both types, and says it
+again no sooner than ten minutes later. A birth that does not carry a
+bound metric makes its tag not `Good` in the same way, and the log says
+`born=none`.
+
+An array is written as its element plus a length, the
 way `eip_manifest.yaml` writes one:
 
 ```yaml

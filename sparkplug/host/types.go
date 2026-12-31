@@ -341,6 +341,8 @@ type Driver struct {
 	// metric the last birth did not carry (typecheck.go). Both read Bad.
 	misfits map[string]map[string]bool
 	absent  map[string]bool
+	// warnedAt is when each of their log lines was last written.
+	warnedAt map[string]time.Time
 	// typeDefs are the manifest's types: by name.
 	typeDefs map[string]TypeDef
 	// unknown counts metrics seen but not bound, keyed by their manifest

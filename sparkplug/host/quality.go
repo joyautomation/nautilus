@@ -87,17 +87,19 @@ func (d *Driver) Quality() map[string]nio.Quality {
 	for _, b := range d.inputs {
 		q, _ := d.bindingQualityLocked(b)
 		own := d.said[b.Name]
-		for path := range d.misfits[b.Name] {
-			if path != "" && b.MemberQuality && !mut("members_rolled_up") {
-				set(b.Name+"."+path, nio.Bad)
-			}
-		}
 		if b.MemberQuality && !mut("members_rolled_up") {
 			// Each member under its own path, whatever the link: the
 			// runtime takes the worse of it and the binding's.
 			for path, mq := range own {
 				if path != "" {
 					set(b.Name+"."+path, mq)
+				}
+			}
+			// A member that did not fit is Bad, over the edge's last
+			// word on it.
+			for path := range d.misfits[b.Name] {
+				if path != "" {
+					set(b.Name+"."+path, nio.Bad)
 				}
 			}
 		}

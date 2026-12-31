@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/lang/ir"
@@ -71,9 +72,8 @@ func TestDatatypeFits(t *testing.T) {
 		{spb.DataType_Double, spb.DataType_Float, true},
 		{spb.DataType_Int32, spb.DataType_Double, true},
 		{spb.DataType_UInt32, spb.DataType_Float, true},
-		{spb.DataType_Int64, spb.DataType_Double, false},
-		{spb.DataType_UInt64, spb.DataType_Double, false},
-		{spb.DataType_DateTime, spb.DataType_Double, false},
+		{spb.DataType_Int64, spb.DataType_Double, true},
+		{spb.DataType_UInt64, spb.DataType_Float, true},
 		{spb.DataType_Double, spb.DataType_Int64, false},
 		{spb.DataType_Boolean, spb.DataType_Int32, false},
 		{spb.DataType_Int32, spb.DataType_Boolean, false},
@@ -228,5 +228,96 @@ func TestIntFitsUnsigned64(t *testing.T) {
 		if got := intFits(c.n, c.born, c.typ, c.iec); got != c.fits {
 			t.Errorf("%d born %v into %s/%s: %v, want %v", c.n, c.born, c.typ, c.iec, got, c.fits)
 		}
+	}
+}
+
+// An integer fills a real while a double holds it exactly: a nautilus edge
+// sends a REAL tag holding an integer as Int64.
+func TestIntegerIntoRealIsExactOrNotGood(t *testing.T) {
+	d, _ := oneNode(t, nil, Binding{Name: "L", Node: "W6", Metric: "L", Type: "Double"},
+		Binding{Name: "A", Node: "W6", Metric: "A", Type: "Float", ArrayLen: 1})
+	birth(t, d, i64("L", 1<<53), typedMetric("A", spb.DataType_Int64Array, []int64{-(1 << 53)}))
+	if q := d.Quality(); len(q) != 0 || d.snapshot()["L"] != float64(1<<53) {
+		t.Fatalf("exact: %v, %v", q, d.snapshot()["L"])
+	}
+	for i, m := range []sparkplug.Metric{i64("L", 1<<53+1), i64("L", -(1<<53)-1),
+		typedMetric("L", spb.DataType_UInt64, int64(-1))} {
+		d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(uint64(i+1), m)))
+		if d.Quality()["L"] != nio.Bad || d.snapshot()["L"] != float64(1<<53) {
+			t.Errorf("%v: %v, %v", m.Value, d.Quality(), d.snapshot()["L"])
+		}
+	}
+}
+
+// A verdict is cleared by a value that is applied, not by one that passes the
+// type check and then fails to decode, which itself leaves the tag Bad.
+func TestOnlyAnAppliedValueHeals(t *testing.T) {
+	types := []TypeDef{{Name: "M", Fields: []FieldDef{
+		{Name: "Run", Type: "Boolean"}, {Name: "H", Type: "Int32", ArrayLen: 2}}}}
+	arr := func(name string, v ...int64) sparkplug.Metric {
+		return typedMetric(name, spb.DataType_Int32Array, v)
+	}
+	d, _ := oneNode(t, types, Binding{Name: "A", Node: "W6", Metric: "A", Type: "Int32", ArrayLen: 2},
+		Binding{Name: "M1", Node: "W6", Metric: "M", Type: "M"})
+	good := []sparkplug.Metric{arr("A", 1, 2), motorInstance("M", boolean("Run", false), arr("H", 1, 2))}
+	birth(t, d, good...)
+	seq := uint64(0)
+	send := func(ms ...sparkplug.Metric) {
+		seq++
+		d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(seq, ms...)))
+	}
+	// A wrong length alone, after a good value.
+	send(arr("A", 1, 2, 3))
+	if q := d.Quality()["A"]; q != nio.Bad {
+		t.Errorf("wrong length: %v", q)
+	}
+	send(typedMetric("A", spb.DataType_DoubleArray, []float64{1, 2}), motorInstance("M", dbl("Run", 1)))
+	send(arr("A", 1, 2, 3), motorInstance("M", boolean("Run", true), arr("H", 1)))
+	if q := d.Quality(); q["A"] != nio.Bad || q["M1"] != nio.Bad {
+		t.Errorf("healed by values that were not applied: %v", q)
+	}
+	send(good...)
+	if q := d.Quality(); len(q) != 0 {
+		t.Errorf("after good values: %v", q)
+	}
+	// Born without it: a metric that fails to decode does not heal that.
+	birth(t, d)
+	seq = 0
+	send(arr("A", 1, 2, 3))
+	if !d.absent["A"] || d.Quality()["A"] != nio.Bad {
+		t.Errorf("absent, then undecodable: %v", d.Quality())
+	}
+}
+
+// With MemberQuality, a member that does not fit is Bad over the edge's older
+// word on it.
+func TestMisfitMemberOutranksTheEdgesWord(t *testing.T) {
+	types := []TypeDef{{Name: "M", Fields: []FieldDef{{Name: "Run", Type: "Boolean"}}}}
+	d, _ := oneNode(t, types, Binding{Name: "M1", Node: "W6", Metric: "M", Type: "M", MemberQuality: true})
+	said := boolean("Run", true)
+	said.Properties = []sparkplug.Property{{Key: sparkplug.PropQuality, Value: int32(1073742080)}}
+	birth(t, d, motorInstance("M", said))
+	if q := d.Quality()["M1.Run"]; q != nio.Substituted {
+		t.Fatalf("the edge's word: %v", d.Quality())
+	}
+	d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(1, motorInstance("M", dbl("Run", 1)))))
+	if q := d.Quality()["M1.Run"]; q != nio.Bad {
+		t.Errorf("mistyped over substituted: %v", q)
+	}
+}
+
+// One cause on one tag is logged again after a while, not for every sample.
+func TestMisfitLogIsRateLimited(t *testing.T) {
+	d, log := oneNode(t, nil, Binding{Name: "C", Node: "W6", Metric: "C", Type: "Int8"})
+	birth(t, d, i64("C", 200))
+	d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(1, i64("C", 1))))
+	d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(2, i64("C", 200))))
+	if n := strings.Count(log.String(), "tag=C "); n != 1 {
+		t.Fatalf("%d lines:\n%s", n, log)
+	}
+	d.warnedAt["range:C"] = time.Now().Add(-misfitLogEvery)
+	d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(3, i64("C", 200))))
+	if n := strings.Count(log.String(), "tag=C "); n != 2 {
+		t.Errorf("%d lines after the interval:\n%s", n, log)
 	}
 }

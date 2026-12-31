@@ -659,14 +659,14 @@ func isDefinition(m sparkplug.Metric) bool {
 // values as ir.Value, exactly as eip's ReadInputs hands them over.
 // Caller holds d.mu.
 func (d *Driver) applyBindingLocked(ns *nodeState, b Binding, m sparkplug.Metric) {
-	delete(d.absent, b.Name)
 	var check typeCheck
 	m, ok := d.fit(m, b.Type, b.ArrayLen, "", "", &check)
-	d.judgeLocked(b, check)
 	if !ok {
+		d.judgeLocked(b, check)
 		return
 	}
 	if m.IsNull {
+		delete(d.absent, b.Name)
 		// "No value": keep the last one, but it is not a reading any
 		// more, so Quality says Bad until a real value arrives (#941),
 		// or what its Quality property says (NotConnected: never read).
@@ -694,8 +694,16 @@ func (d *Driver) applyBindingLocked(ns *nodeState, b Binding, m sparkplug.Metric
 		d.warnOnceLocked("conv:"+b.Name,
 			"sparkplug host: metric does not fit its binding",
 			"tag", b.Name, "node", b.Node, "metric", b.Metric, "type", b.Type, "error", err)
+		// Nothing was applied, so nothing heals: the value held is not
+		// this metric's.
+		check.fits = nil
+		d.judgeLocked(b, check)
+		d.misfitLocked(b.Name, "")
 		return
 	}
+	// Only a value that was applied clears an earlier verdict.
+	delete(d.absent, b.Name)
+	d.judgeLocked(b, check)
 	for _, u := range unknown {
 		d.warnOnceLocked("member:"+b.Name+"."+u,
 			"sparkplug host: template member is not in the manifest type, ignored",
