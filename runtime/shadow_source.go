@@ -27,7 +27,9 @@ func (r *Runtime) sourceDiffers(progs []namedProgram, img *Image) map[string]boo
 	read := false
 	for _, np := range progs {
 		src, ok := ran[np.name]
-		if !ok || np.prog.Hash() == src || mutRuntime("shadow_source_unchecked") {
+		// An image with no source (format 1, an older leader) says
+		// nothing about it: TagsMissing is what to report.
+		if !ok || src == "" || np.prog.Hash() == src || mutRuntime("shadow_source_unchecked") {
 			continue
 		}
 		// Read only when a source differs: an image comes ten times a

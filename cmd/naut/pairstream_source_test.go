@@ -81,8 +81,9 @@ func TestPairStatusSaysTheStandbysSourceDiffers(t *testing.T) {
 		s := r.streamStatus(stand)
 		return s != nil && s.Takeover != ""
 	})
-	// It had acknowledged nothing, so the reason is the voters': behind.
-	if s := r.streamStatus(stand); s.Takeover != "cold" || !strings.Contains(s.TakeoverCold, "standby was behind") {
-		t.Errorf("takeover %q (%s), want cold", s.Takeover, s.TakeoverCold)
+	// It had acknowledged nothing, so the voters say behind: the report
+	// names the cause.
+	if s := r.streamStatus(stand); s.Takeover != "cold" || !strings.Contains(s.TakeoverCold, "tasks [main] run another source here than the old leader ran") {
+		t.Errorf("takeover %q (%s), want cold for another source", s.Takeover, s.TakeoverCold)
 	}
 }

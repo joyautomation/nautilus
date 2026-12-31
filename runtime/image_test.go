@@ -7,6 +7,7 @@ import (
 	"errors"
 	"hash/crc32"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -320,6 +321,17 @@ func TestShadowSaysTheSourceDiffers(t *testing.T) {
 	}
 	if rep.InSync() || !reflect.DeepEqual(rep.SourceDiffers, []string{MainTaskName}) || len(rep.LayoutDiffers) != 0 || len(rep.Applied) != 2 {
 		t.Fatalf("report %+v", rep)
+	}
+
+	// An older leader's image names no source: not a difference of source.
+	old := *img
+	old.Seq++
+	old.Tasks = slices.Clone(img.Tasks)
+	for i := range old.Tasks {
+		old.Tasks[i].Source = ""
+	}
+	if rep, err := sh.Apply(&old); err != nil || len(rep.SourceDiffers) != 0 {
+		t.Fatalf("an image with no source: %+v, %v", rep, err)
 	}
 
 	// The leader's online edit, carried by the image, is a difference all

@@ -917,7 +917,7 @@ func (s *pairStream) take(img *runtime.Image, now time.Time, intervalMs int64, n
 	case len(s.layoutDiffers) > 0:
 		s.state, s.detail = "layout-differs", "this build runs another program for these tasks: a takeover would be cold for them"
 	case len(rep.SourceDiffers) > 0:
-		s.state, s.detail = "layout-differs", fmt.Sprintf("this controller runs another source for tasks %v than the leader (another program deployed, or an online edit still running here, which a restart drops): a takeover would be cold", rep.SourceDiffers)
+		s.state, s.detail = "layout-differs", fmt.Sprintf("this controller runs another source for tasks %v than the leader (another program deployed, an online edit still running here, which a restart drops, or an online edit on the leader that this controller has no retain store to load): a takeover would be cold", rep.SourceDiffers)
 	case rep.TagsDiffer:
 		s.state, s.detail = "layout-differs", "the leader carries another set of tags (another manifest, other tag types, or a block a global instance holds laid out differently): a takeover would be cold"
 	case rep.TagsMissing:
@@ -1077,6 +1077,12 @@ func (s *pairStream) takeoverFlush() (*runtime.HotImage, error) {
 			// was in sync as the old leader last said (#710 S2c-1).
 			if ok, why := s.m.q.Node().HotVerdict(hot.Term, hot.Seq); !ok && !mutNaut("hot_voters_unchecked") {
 				hot.Cold = coldWhy(why)
+				// A standby running another source acknowledges nothing,
+				// so the voters call it behind: name the cause instead.
+				// Words only, the takeover is cold either way.
+				if len(hot.SourceDiffers) > 0 {
+					hot.Cold = fmt.Sprintf("tasks %v run another source here than the old leader ran (another program deployed here, or an online edit only one of the two runs)", hot.SourceDiffers)
+				}
 			}
 		}
 	}

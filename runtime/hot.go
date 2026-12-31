@@ -50,6 +50,9 @@ type HotImage struct {
 	Retain []byte
 	// Cold, when set, says why this image cannot go hot.
 	Cold string
+	// SourceDiffers is the image's ShadowReport.SourceDiffers: the pair
+	// names them in the reason of a takeover the voters already made cold.
+	SourceDiffers []string
 
 	// holding: the leader's takeover hold held at the image, holdAge for
 	// how long (on the leader's clock, when it took the image).

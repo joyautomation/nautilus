@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -290,6 +291,7 @@ func (s *Shadow) Take() *HotImage {
 	}
 	h := &HotImage{Term: s.term, Seq: s.seq, Build: s.build, Age: s.r.now(time.Now()).Sub(s.arrived), arrived: s.arrived, refMs: s.refMs, tasks: map[string]hotTask{}, holding: s.holding, holdAge: s.holdAge}
 	rep := s.last
+	h.SourceDiffers = slices.Clone(rep.SourceDiffers)
 	switch {
 	case len(rep.LayoutDiffers) > 0:
 		h.Cold = fmt.Sprintf("tasks %v run another program here than in the image", rep.LayoutDiffers)
