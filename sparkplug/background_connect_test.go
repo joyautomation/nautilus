@@ -3,8 +3,10 @@ package sparkplug
 import (
 	"bytes"
 	"log/slog"
+	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -87,6 +89,60 @@ func TestBackgroundConnectStops(t *testing.T) {
 			defer n.Stop()
 			w.waitCount(t, "NBIRTH", 1)
 		})
+	}
+}
+
+// A broker URL that does not parse fails the Start: there is nothing to
+// retry, and nothing would ever say so.
+func TestBackgroundConnectRefusesABadURL(t *testing.T) {
+	n := newRedundantNode(t, "tcp://host name:1883", WithBackgroundConnect())
+	if err := n.Start(t.Context()); err == nil || !strings.Contains(err.Error(), "not a broker URL") {
+		t.Fatalf("Start: %v", err)
+	}
+	n.Stop()
+}
+
+// A new reason is a new line: a broker that was away and comes back refusing
+// the login must say so.
+func TestBackgroundConnectLogsANewReason(t *testing.T) {
+	var refuse atomic.Bool
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			if refuse.Load() {
+				_, _ = c.Read(make([]byte, 1024))
+				_, _ = c.Write([]byte{0x20, 2, 0, 5}) // CONNACK: not authorized
+			}
+			_ = c.Close()
+		}
+	}()
+	var out syncBuffer
+	n, err := New(newRuntimeForGate(t), Config{BrokerURL: "tcp://" + ln.Addr().String(), GroupID: "Plant", EdgeNode: "Edge1",
+		Log: slog.New(slog.NewTextHandler(&out, nil))}, WithBackgroundConnect())
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.retryInterval = 20 * time.Millisecond
+	if err := n.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer n.Stop()
+	time.Sleep(200 * time.Millisecond)
+	refuse.Store(true)
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(strings.ToLower(out.String()), "not authorized") {
+		if time.Now().After(deadline) {
+			t.Fatalf("the refusal was never logged:\n%s", out.String())
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 

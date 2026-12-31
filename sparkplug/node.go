@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -405,6 +406,9 @@ func (n *Node) deviceTopic(msgType, device string) string {
 func (n *Node) Start(ctx context.Context) error {
 	ctx, n.cancel = context.WithCancel(ctx)
 	n.done = make(chan struct{})
+	n.pubMu.Lock()
+	n.saidUp = false
+	n.pubMu.Unlock()
 
 	// bdSeq for this session: (persisted+1)%256. The will and the NBIRTH
 	// must carry the same value, so load it before building the will.
@@ -431,6 +435,11 @@ func (n *Node) Start(ctx context.Context) error {
 		return n.failStart(err)
 	}
 	if n.background {
+		// paho drops a broker URL it cannot parse, and then fails at once
+		// without retrying: nobody is waiting to hear that.
+		if len(opts.Servers) == 0 {
+			return n.failStart(fmt.Errorf("sparkplug: connect %s: not a broker URL", ShownBrokerURL(n.cfg.BrokerURL)))
+		}
 		n.retryConnect(opts)
 		opts.SetConnectionNotificationHandler(n.firstConnect())
 		n.log.Info("sparkplug: connecting to " + ShownBrokerURL(n.cfg.BrokerURL))
@@ -465,18 +474,25 @@ func (n *Node) retryConnect(opts *mqtt.ClientOptions) {
 }
 
 // firstConnect logs what the first, unwaited connect meets: paho retries
-// silently. The first failure is logged and no later one, so a broker that
-// stays away is one line, not one every retry.
+// silently. Each different reason is logged once, so a broker that stays
+// away is one line, and one that comes up refusing the login says so.
 func (n *Node) firstConnect() mqtt.ConnectionNotificationHandler {
-	said := false // paho calls the handler from its one connect goroutine
+	said := map[string]bool{} // paho calls the handler from its one connect goroutine
 	broker := ShownBrokerURL(n.cfg.BrokerURL)
 	return func(_ mqtt.Client, note mqtt.ConnectionNotification) {
-		if x, ok := note.(mqtt.ConnectionNotificationFailed); ok && !said {
-			said = true
+		x, ok := note.(mqtt.ConnectionNotificationFailed)
+		if !ok {
+			return
+		}
+		// Without digits: a read error names the port this attempt used.
+		if why := digits.ReplaceAllString(x.Reason.Error(), ""); !said[why] {
+			said[why] = true
 			n.log.Warn("sparkplug: cannot connect to the broker; still trying", "broker", broker, "error", x.Reason)
 		}
 	}
 }
+
+var digits = regexp.MustCompile(`[0-9]+`)
 
 // failStart undoes a Start that did not connect, so the node can be
 // started again and a Stop is a no-op (it would otherwise wait for a tick
