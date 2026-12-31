@@ -65,6 +65,14 @@ func TestNewPairWritesEachBoxsEnvFile(t *testing.T) {
 	if after, _ := os.ReadFile(filepath.Join(dir, "a.env")); !bytes.Equal(after, before) {
 		t.Fatal("a.env was overwritten")
 	}
+	missing := filepath.Join(t.TempDir(), "pair", "env")
+	out.Reset()
+	if code := redundancyMain([]string{"new-pair", "--dir", missing}, func(string) string { return "" }, &out, &out); code != 0 {
+		t.Fatalf("new-pair into a missing directory: exit %d\n%s", code, out.String())
+	}
+	if _, err := os.Stat(filepath.Join(missing, "witness.env")); err != nil {
+		t.Fatal(err)
+	}
 	other := t.TempDir()
 	out.Reset()
 	if code := redundancyMain([]string{"new-pair", "--dir", other, "--print-secrets"}, func(string) string { return "" }, &out, &out); code != 0 ||

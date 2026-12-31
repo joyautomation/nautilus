@@ -35,8 +35,8 @@ Usage:
   naut redundancy new-pair [--dir <d>] [--print-secrets]
       draw a new pair's cluster ID and peer token, offline, before any
       controller runs. It writes a.env, b.env and witness.env (mode 0600)
-      into --dir (default: the current directory), refusing to overwrite
-      one, and prints their paths and the lines that are not secret. Copy
+      into --dir (default: the current directory; made if it is missing),
+      refusing to overwrite one, and prints their paths and the lines that are not secret. Copy
       each to its box's /etc/nautilus/env (naut deploy). --print-secrets
       prints all three to stdout instead and writes nothing.
   naut redundancy [flags] commission
@@ -796,6 +796,9 @@ func newPair(dir string, printSecrets bool, stdout io.Writer) error {
 		if _, err := os.Lstat(filepath.Join(dir, e.file)); err == nil {
 			return fmt.Errorf("%s exists: new-pair never overwrites an env file (it may hold a running pair's token); move it away or give another --dir", filepath.Join(dir, e.file))
 		}
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
 	}
 	var written []string
 	for _, e := range envs {
