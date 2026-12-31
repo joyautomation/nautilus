@@ -832,7 +832,7 @@ var scalarTypes = map[string]string{
 	"REAL": "REAL", "LREAL": "LREAL",
 }
 
-const arrayInitRefused = "a [...] initial value is written only for a program's own one-dimensional array of BOOL, SINT, INT, DINT, REAL or LREAL; this array would download as zeros, so set its values from logic or the HMI"
+const arrayInitRefused = "an array initializer is written only for a program's own one-dimensional array of BOOL, SINT, INT, DINT, REAL or LREAL; this array would download as zeros, so set its values from logic or the HMI"
 
 // arrayLits folds a program array's `[...]` initial value (repeat counts
 // and library constants included) to one Logix literal per element of
