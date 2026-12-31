@@ -540,3 +540,21 @@ func TestPIDTwinBodyIsPinned(t *testing.T) {
 		t.Errorf("the NT_PID body changed:\n%s", got)
 	}
 }
+
+// Under all-tags a PID tag no program names is the controller's NT_PID,
+// with its init:, never left out.
+func TestAllTagsWritesAnUnnamedPID(t *testing.T) {
+	src := "PROGRAM Main\nVAR_EXTERNAL Go : BOOL; Out : BOOL; END_VAR\nOut := Go;\nEND_PROGRAM\n"
+	doc, diags, err := WriteProgram("main.st", src, Options{Controller: "C", AllTags: true,
+		Tags:  map[string]string{"Go": "BOOL", "Out": "BOOL", "c": "PID"},
+		Inits: map[string]any{"c": map[string]any{"KP": 2.5}}})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	got := tagXML(string(doc), "c")
+	for _, want := range []string{`DataType="NT_PID"`, `<DataValueMember Name="KP" DataType="REAL" Radix="Float" Value="2.5"/>`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("c =\n%s\nwant %s", got, want)
+		}
+	}
+}

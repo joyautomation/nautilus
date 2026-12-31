@@ -12,7 +12,7 @@ import (
 )
 
 // pidTagL5X is the writer's own export of a PID, with the instance moved to
-// controller scope (KP 2.5) and, when show is not "", a second program
+// controller scope (KP 2.5, SP 40) and, when show is not "", a second program
 // beside it: main and show are their routines' one ST line.
 func pidTagL5X(t *testing.T, main, show string) string {
 	t.Helper()
@@ -30,6 +30,7 @@ func pidTagL5X(t *testing.T, main, show string) string {
 	}
 	x = strings.Replace(x, tag, "", 1)
 	tag = strings.Replace(tag, `Name="KP" DataType="REAL" Radix="Float" Value="0.0"`, `Name="KP" DataType="REAL" Radix="Float" Value="2.5"`, 1)
+	tag = strings.Replace(tag, `Name="SP" DataType="REAL" Radix="Float" Value="0.0"`, `Name="SP" DataType="REAL" Radix="Float" Value="40.0"`, 1)
 	x = strings.Replace(x, "<Tags/>", "<Tags>\n"+tag+`<Tag Name="Out" TagType="Base" DataType="REAL" Radix="Float" Constant="false" ExternalAccess="Read/Write"/>`+"\n</Tags>", 1)
 	x = strings.Replace(x, call, strings.ReplaceAll(main, "CALL", call), 1)
 	if show == "" {
