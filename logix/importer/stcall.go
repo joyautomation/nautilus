@@ -150,6 +150,10 @@ func (rw *stRewrite) aoiStatement(a *l5x.AddOnInstruction, args []string, resolv
 				}
 			}
 		case stOperandRef.MatchString(v):
+			// As an assignment into the parameter would be (intreal.go).
+			if p.Usage == "Input" && strings.EqualFold(p.DataType, "REAL") && p.Dimension == 0 && rw.dintRef(v, resolve) {
+				v = "DINT_TO_REAL(" + v + ")"
+			}
 		default:
 			return "", fmt.Sprintf("operand %s is not a tag or a plain decimal number (nautilus would spell it differently or not at all)", v)
 		}

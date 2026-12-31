@@ -50,7 +50,7 @@ type stRewrite struct {
 // the lexer refuses it changes nothing: `naut check` reports that text.
 func (im *importer) rewriteST(sc *scope, text string) (string, *stRewrite) {
 	rw := &stRewrite{im: im, sc: sc, used: map[string]bool{}}
-	for _, pass := range []func(string) string{rw.lenPass, rw.procPass, rw.realPass, rw.cmpPass} {
+	for _, pass := range []func(string) string{rw.lenPass, rw.procPass, rw.realPass, rw.cmpPass, rw.intRealPass} {
 		text = pass(text)
 	}
 	return text, rw
@@ -410,6 +410,8 @@ func (rw *stRewrite) realPass(text string) string {
 				}
 				edits = append(edits, textEdit{from, end, lit})
 			}
+		case (to == "REAL" || to == "LREAL") && rw.dintRef(rhsText, nil):
+			edits = append(edits, textEdit{from, end, "DINT_TO_" + to + "(" + text[from:end] + ")"})
 		case to == "SINT" || to == "INT" || to == "DINT":
 			if rw.exprType(rhs) == "REAL" {
 				edits = append(edits, textEdit{from, end, "REAL_TO_" + to + "(" + text[from:end] + ")"})
