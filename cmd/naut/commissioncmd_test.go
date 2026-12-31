@@ -54,7 +54,7 @@ func TestNewPairWritesEachBoxsEnvFile(t *testing.T) {
 		t.Fatalf("the token: a %q, b %q, witness %v", tok, b["NAUTILUS_PEER_TOKEN"], w)
 	case strings.Contains(out.String(), tok):
 		t.Fatalf("the token was printed:\n%s", out.String())
-	case !strings.Contains(out.String(), a["NAUTILUS_CLUSTER"]) || !strings.Contains(out.String(), "naut redundancy commission"):
+	case !strings.Contains(out.String(), a["NAUTILUS_CLUSTER"]) || !strings.Contains(out.String(), "naut redundancy --url <either controller> commission"):
 		t.Fatalf("the output doesn't give the cluster ID and the next step:\n%s", out.String())
 	}
 	before, _ := os.ReadFile(filepath.Join(dir, "a.env"))

@@ -36,13 +36,14 @@ Usage:
       draw a new pair's cluster ID and peer token, offline, before any
       controller runs. It writes a.env, b.env and witness.env (mode 0600)
       into --dir (default: the current directory; made if it is missing),
-      refusing to overwrite one, and prints their paths and the lines that are not secret. Copy
-      each to its box's /etc/nautilus/env (naut deploy). --print-secrets
-      prints all three to stdout instead and writes nothing.
+      refusing to overwrite one, and prints their paths and the lines that
+      are not secret. Copy each to its box's /etc/nautilus/env (naut deploy).
+      --print-secrets prints all three to stdout instead and writes nothing.
   naut redundancy [flags] commission
       commission a new pair, once both controllers and the witness run
       with the env lines new-pair wrote: every member must answer, and
-      none may have been commissioned before. Run it on either controller.
+      none may have been commissioned before. Run it from your machine, with
+      --url pointing at either controller.
       It prints the pair's leader once one is elected.
   naut redundancy [flags] recommission [--floor <n>] [--incarnation <w>] [--box-replaced]
       re-commission this controller after it lost its state and could not
@@ -825,7 +826,7 @@ func newPair(dir string, printSecrets bool, stdout io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "Each holds NAUTILUS_PEER_TOKEN, the pair's shared secret: copy each to its box's /etc/nautilus/env (naut deploy), then delete it here.\n")
 	fmt.Fprintf(stdout, "Not secret: NAUTILUS_NODE=a or b (it differs per box) and NAUTILUS_CLUSTER=%s on both controllers.\n", cluster)
-	fmt.Fprintln(stdout, "Then start both controllers and the witness, and run `naut redundancy commission` on either controller.")
+	fmt.Fprintln(stdout, "Then start both controllers and the witness, and run `naut redundancy --url <either controller> commission` from your machine.")
 	return nil
 }
 

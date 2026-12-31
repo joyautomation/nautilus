@@ -1245,9 +1245,9 @@ where its state is kept.
    and writes nothing.)
 
    `new-pair` writes no `NAUTILUS_TOKEN`. Without an `auth:` block,
-   `commission` is refused unless the controllers have one, so add the
-   same `NAUTILUS_TOKEN=...` line to `a.env` and `b.env` and keep the
-   token for step 3.
+   `commission` needs `NAUTILUS_TOKEN` on the controllers (the same value
+   on both) and in your shell. Add the same `NAUTILUS_TOKEN=...` line to
+   `a.env` and `b.env` and keep the token for step 3.
 2. **Start** both controllers and the witness. A new pair waits for the
    operator: it elects no leader until it is commissioned.
 3. **Commission**, from your machine, pointed at either controller:
