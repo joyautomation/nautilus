@@ -1046,6 +1046,8 @@ func (l *lowerer) collectHeld(f VarDecl, ft *ir.Type, done map[string]bool, chai
 	if ft.Struct == nil {
 		return nil
 	}
+	// This struct is on the way to its members, so a loop is named in full.
+	chain = append(slices.Clip(chain), ft.Struct.Name)
 	for _, m := range ft.Struct.Fields {
 		if err := l.collectHeld(f, m.Type, done, chain, seen); err != nil {
 			return err
@@ -3366,7 +3368,7 @@ func (l *lowerer) holdCycle(defs map[string]*ir.FBDef) error {
 				if defs[fd.Name] == fb {
 					// The loop, started (and ended) at this block.
 					turned := append(append([]string{}, names[i:len(names)-1]...), names[:i+1]...)
-					return errAt(fd.Pos, fmt.Errorf("FUNCTION_BLOCK %s holds itself (%s), so it has no finite size: hold a reference, or take the inner block out", fd.Name, strings.Join(turned, " -> ")))
+					return errAt(fd.Pos, fmt.Errorf("FUNCTION_BLOCK %s holds itself (%s), so it has no finite size: take the inner block out", fd.Name, strings.Join(turned, " -> ")))
 				}
 			}
 		}
