@@ -168,10 +168,14 @@ set its own time on its tag in `nautilus.yaml`:
 
 The motor's page and panel show and change the start time the same way, with
 either kind of motor. Neither screen takes less than 0.5 s or more than
-600 s. For a slower valve or motor, raise `max` on the setpoint in its
-`asset-types/` file.
+600 s. The peristaltic, VFD and PD pumps' screens do the same with their start
+time. The time is also how long run feedback may be lost while running before
+the fault, so raising it delays that trip too. For a slower valve, motor or
+pump, raise `max` on the setpoint in its `asset-types/` file. The conveyor's
+screen shows its start time but does not change it: it is also how long the belt
+may stall.
 
-A project that added its valve or motor with an earlier nautilus keeps its
+A project that added its equipment with an earlier nautilus keeps its
 `asset-types/` files: add the rows there to get them. An app's own HMI also
 needs a kit (`@joyautomation/nautilus-hmi`) that knows `scale`, or it shows
 and writes milliseconds.
@@ -337,7 +341,7 @@ naut equipment add Conveyor
 
 puts a belt conveyor, CV101, into the project. It starts and stops in hand or
 auto, and faults when its zero-speed switch (`Moving`) does not see the belt
-move within `StartTime`, 5 seconds unless you say otherwise; set its own time
+move within `StartTime` (at a start or after a stall), 5 seconds unless you say otherwise; set its own time
 on its tag with `init: { StartTime: T#30s }`. A pull cord (`CordOk`) or a belt
 alignment switch (`AlignOk`) trips it, and it stays stopped, in auto too, until
 Reset is pressed with the switch healthy again. Both start TRUE, so wire them
