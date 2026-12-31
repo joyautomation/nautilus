@@ -168,10 +168,11 @@ set its own time on its tag in `nautilus.yaml`:
 
 The motor's page and panel show and change the start time the same way, with
 either kind of motor. Neither screen takes less than 0.5 s or more than
-600 s. For a slower valve or motor, raise `max` on the setpoint in its
+600 s. The conveyor's and the peristaltic, VFD and PD pumps' screens do the
+same with their start time. For a slower one, raise `max` on the setpoint in its
 `asset-types/` file.
 
-A project that added its valve or motor with an earlier nautilus keeps its
+A project that added its equipment with an earlier nautilus keeps its
 `asset-types/` files: add the rows there to get them. An app's own HMI also
 needs a kit (`@joyautomation/nautilus-hmi`) that knows `scale`, or it shows
 and writes milliseconds.

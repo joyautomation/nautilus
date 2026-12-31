@@ -9,11 +9,12 @@ import (
 	"github.com/joyautomation/nautilus/internal/plant"
 )
 
-// The generated Valve and Motor screens show how long a move or a start may
-// take and let an operator change it, in seconds (the tag is a TIME, in
+// The generated Valve, Motor, pump and Conveyor screens show how long a move
+// or a start may take and let an operator change it, in seconds (the tag is a TIME, in
 // milliseconds).
 func TestEquipmentScreensShowTheirTimes(t *testing.T) {
-	for _, c := range []struct{ name, kind, member string }{{"Valve", "", "TravelTime"}, {"Motor", "", "StartTime"}, {"Motor", "dol", "StartTime"}} {
+	for _, c := range []struct{ name, kind, member string }{{"Valve", "", "TravelTime"}, {"Motor", "", "StartTime"}, {"Motor", "dol", "StartTime"},
+		{"Conveyor", "", "StartTime"}, {"Pump", "peristaltic", "StartTime"}, {"Pump", "vfd", "StartTime"}, {"Pump", "pd", "StartTime"}} {
 		name, member := c.name+" "+c.kind, c.member
 		tpl, ok := eqtemplate.Get(c.name)
 		if c.kind != "" {
