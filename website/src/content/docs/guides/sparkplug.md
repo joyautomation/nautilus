@@ -398,6 +398,14 @@ renamed between the two runs replays under its old name.
 `bdseq-file` persists the birth-death sequence number across restarts, as
 the spec expects; without it bdSeq restarts at 0 each run.
 
+`naut run` does not wait for the broker at start: the programs scan and the
+tag API answers whether or not it is there. A broker that is away, or that
+takes the connection and says nothing, is tried every 5 seconds until it
+accepts (an attempt it never answers is given up after 30), and the node is
+born then, which is when the log says `sparkplug up`. The first failure is
+logged once. Store-and-forward starts buffering at the first birth, so it
+holds nothing from before it.
+
 A dropped broker connection is a new session. The broker publishes the
 node's will, an NDEATH with the old bdSeq; the node connects again with
 the next bdSeq (retrying every 5 seconds until the broker accepts), writes
@@ -410,7 +418,10 @@ the reconnect as above.
 ## From Go
 
 The manifest section is the manifest form of the `sparkplug` package —
-custom drivers and richer topologies use it directly:
+custom drivers and richer topologies use it directly. `Start` there waits for
+the first connection and returns its error; add
+`sparkplug.WithBackgroundConnect()` to have it retried instead, as `naut run`
+does:
 
 ```go
 node, _ := sparkplug.New(rt, sparkplug.Config{
