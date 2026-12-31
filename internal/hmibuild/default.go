@@ -1024,7 +1024,7 @@ const defaultAssetsIndex = `<script>
 		{/if}
 		<ul>
 			{#each g.assets as a (a.id)}
-				<li><a href={resolve('/assets/' + assetSlug(a.id)) + page.url.search}>{assetTitle(a)}</a>{#if a.subtitle}<span class="sub"> {a.subtitle}</span>{/if}</li>
+				<li><a href={resolve('/assets/' + assetSlug(a.id)) + page.url.search}>{assetTitle(a)}</a>{#if a.subtitle}<span class="sub">{' ' + a.subtitle}</span>{/if}</li>
 			{/each}
 		</ul>
 	{/each}
@@ -1036,7 +1036,7 @@ const defaultAssetsIndex = `<script>
 	h2 { margin: 8px 0 0; font-size: var(--font-md, 1rem); color: var(--muted); }
 	ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
 	a { color: var(--ink); }
-	.sub { color: var(--muted); font-size: var(--font-xs); }
+	.sub { color: var(--muted); font-size: var(--font-xs); margin-left: 6px; }
 </style>
 `
 

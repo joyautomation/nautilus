@@ -736,3 +736,22 @@ func TestStyleReachesTheApp(t *testing.T) {
 		t.Error("the style is not in the built app")
 	}
 }
+
+// Svelte trims a space written at the start of an element, so the Assets list
+// showed "XV101OnOffValve": the space has to be part of the text.
+func TestTheAssetsListSeparatesAnIDFromItsType(t *testing.T) {
+	res, err := Build(Options{Project: t.TempDir(), Title: "t", Assets: []json.RawMessage{json.RawMessage(`{"id":"XV101","subtitle":"OnOffValve_qq","panel":{"readings":[{"tag":"XV101.PV"}]}}`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var app strings.Builder
+	for n, b := range res.Files {
+		if strings.HasSuffix(n, ".js") {
+			app.Write(b)
+		}
+	}
+	// Compiled, the text is " " + get(a).subtitle; trimmed, only a.subtitle.
+	if !regexp.MustCompile(`" " \+ [\w$]+\([\w$]+\)\.subtitle`).MatchString(app.String()) {
+		t.Error("the Assets list writes no space ahead of an asset's type")
+	}
+}
