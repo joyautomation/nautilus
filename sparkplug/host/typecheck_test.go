@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	nio "github.com/joyautomation/nautilus/io"
+	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/sparkplug"
 	"github.com/joyautomation/nautilus/sparkplug/spb"
 )
@@ -141,8 +142,12 @@ func TestTemplateMemberOfAnotherTypeIsNotGood(t *testing.T) {
 		if q := d.Quality(); len(q) != len(want) || q["M1"] != want["M1"] || q["M1.Run"] != want["M1.Run"] {
 			t.Errorf("perMember=%v: %v, want %v", perMember, q, want)
 		}
-		if len(d.adoptQ) != 0 {
-			t.Errorf("adopted a baseline from a member that does not fit: %v", d.adoptQ)
+		// Its value is in neither the tag nor the output's baseline.
+		if v, ok := d.snapshot()["M1"].(ir.Value); !ok || v.Fld[0].B || v.Fld[1].I != 3 {
+			t.Errorf("perMember=%v: M1 = %+v", perMember, v)
+		}
+		if v, ok := d.remote["M1_Run"]; ok {
+			t.Errorf("adopted a baseline from a member that does not fit: %v", v)
 		}
 		if !strings.Contains(log.String(), "tag=M1.Run node=W6 metric=M.Run manifest=Boolean born=Double") {
 			t.Errorf("log:\n%s", log)
