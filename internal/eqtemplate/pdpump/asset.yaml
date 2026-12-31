@@ -1,0 +1,36 @@
+# naut equipment template: PDPump. What its page shows, what draws it and what
+# it alarms on. {tag} is the equipment's tag. base: takes the Pump's look: a
+# types: Pump value in style.yaml styles this kind too. General engineering
+# practice, not taken from a datasheet. Fit a relief valve: the pressure trip
+# is not the protection.
+type: PDPump
+base: Pump
+class: PositiveDisplacementPump
+component: Pump
+bind:
+  running: "{tag}.Running"
+  speedPct: "{tag}.SpeedPct"
+  fault: "{tag}.Fault"
+readings:
+  - { tag: "{tag}.Running", label: State, on: Running, off: Stopped }
+  - { tag: "{tag}.Fault", label: Fault, on: Faulted, off: Healthy, alarm: true }
+  - { tag: "{tag}.Tripped", label: Drive, on: Tripped, off: Healthy, alarm: true }
+  - { tag: "{tag}.LowFlowTrip", label: "Low flow", on: Tripped, off: Healthy, alarm: true }
+  - { tag: "{tag}.HighPressTrip", label: "High pressure", on: Tripped, off: Healthy, alarm: true }
+  - { tag: "{tag}.Held", label: Auto hold, on: Held, off: "No", alarm: true }
+  - { tag: "{tag}.FailToRun", label: "Fail to run", on: Failed, off: "No", alarm: true }
+  - { tag: "{tag}.SpeedPct", label: Speed, unit: "%", decimals: 0 }
+  - { tag: "{tag}.Flow", label: Flow, decimals: 1 }
+  - { tag: "{tag}.Pressure", label: Pressure, decimals: 2 }
+  - { tag: "{tag}.Amps", label: Current, unit: A, decimals: 1 }
+setpoints:
+  - { tag: "{tag}.SpeedSpPct", label: "Speed setpoint", unit: "%", decimals: 0, step: 5, min: 0, max: 100 }
+commands:
+  - { tag: "{tag}.Start", label: Start, kind: start }
+  - { tag: "{tag}.Stop", label: Stop, kind: stop }
+  - { tag: "{tag}.Reset", label: Reset, kind: neutral }
+toggles:
+  - { tag: "{tag}.Auto", label: Auto }
+trend: ["{tag}.SpeedPct", "{tag}.Pressure"]
+alarms:
+  - { member: Fault, name: "{tag} pump fault", priority: high }

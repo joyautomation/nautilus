@@ -282,6 +282,36 @@ The count of jams, `P101_JamCount`, is kept across a restart where
 The pump's own tag is not: it comes back stopped. This is general engineering
 practice, not taken from a datasheet: check it against your pump's.
 
+```
+naut equipment add Pump --kind pd
+```
+
+puts in a positive displacement pump (rotary lobe, progressive cavity, gear) on
+a variable-speed drive: the next free P id, of the type `PDPump`, drawn with the
+pump's symbol.
+
+**Fit a relief valve.** Against a shut valve this pump's pressure rises faster
+than a drive can stop it: the trip below is not the protection.
+
+- A high-pressure trip: `Pressure` above `MaxPressure` for `PressTripTime`
+  (`T#500ms`) stops it and latches. Reset is refused while the pressure is
+  still above the limit.
+- A dry-run trip: `Flow` below `MinFlow` for `LowFlowTime` (`T#10s`) while
+  running.
+- **Both are off, 0, as added.** Set them with `init:` on the tag.
+- The speed command is held between `MinSpeedPct` (0) and `MaxSpeedPct` (100).
+- After any fault nothing starts by itself. In auto it is held off (`Held`)
+  until `AutoRun` has dropped, or you select hand.
+- A restart of the controller forgets the trips and `Held`, and the pump's tag
+  is not retained: in auto it starts again if `AutoRun` is on.
+
+```yaml
+- { name: P101, role: state, type: PDPump, init: { MaxPressure: 3.0, MinFlow: 5.0 } }
+```
+
+This is general engineering practice, not taken from a datasheet: check it
+against your pump's.
+
 The pumps and both motors added this way run on one shared block,
 `lib/EquipmentStartStop.st`. It is the project's copy: a change there changes
 all of them. A `lib/Pump.st` or `lib/Motor.st` that an earlier naut added is
