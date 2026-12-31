@@ -172,7 +172,7 @@ func firstScanPass(text string) string {
 	for i := 0; i+2 < len(toks); i++ {
 		s, colon, fs := toks[i], toks[i+1], toks[i+2]
 		if s.Type == st.TokenIdent && strings.EqualFold(s.Literal, "S") && colon.Type == st.TokenColon &&
-			fs.Type == st.TokenIdent && strings.EqualFold(fs.Literal, "FS") && (i == 0 || toks[i-1].Type != st.TokenDot) {
+			fs.Type == st.TokenIdent && strings.EqualFold(fs.Literal, "FS") && (i == 0 || toks[i-1].Type != st.TokenDot && toks[i-1].Type != st.TokenColon) {
 			edits = append(edits, textEdit{offs[i], offs[i+2] + len(fs.Literal), "FIRST_SCAN()"})
 		}
 	}

@@ -510,36 +510,65 @@ func (s *stSource) qualifies(stmt st.Statement, rendered []string) bool {
 			b = append(b, t)
 		}
 	}
-	if len(a) != len(b) {
-		return false
-	}
 	found := map[int]edit{}
+	j := 0 // into b
 	for i := range a {
-		if a[i].Type != b[i].Type {
+		if j >= len(b) {
+			return false
+		}
+		// FIRST_SCAN() is S:FS there, so the source's own text, sign and
+		// parentheses included, goes out with that one call spelled so.
+		if end, ok := s.firstScanCall(a[i]); ok && isFlag(b[j:]) {
+			found[a[i].Off] = edit{a[i].Off, end, firstScanFlag}
+			j += 3
+			continue
+		}
+		if a[i].Type != b[j].Type {
 			// Logix has no TRUE or FALSE: the tree writes 1 and 0, and
 			// the source's own text gets the same.
 			switch {
-			case a[i].Type == st.TokenTrue && b[i].Type == st.TokenNumber && b[i].Literal == "1",
-				a[i].Type == st.TokenFalse && b[i].Type == st.TokenNumber && b[i].Literal == "0":
-				found[a[i].Off] = edit{a[i].Off, a[i].End, b[i].Literal}
+			case a[i].Type == st.TokenTrue && b[j].Type == st.TokenNumber && b[j].Literal == "1",
+				a[i].Type == st.TokenFalse && b[j].Type == st.TokenNumber && b[j].Literal == "0":
+				found[a[i].Off] = edit{a[i].Off, a[i].End, b[j].Literal}
+				j++
 				continue
 			}
 			return false
 		}
 		switch a[i].Type {
 		case st.TokenIdent, st.TokenNumber, st.TokenBasedNumber, st.TokenString, st.TokenTimeLiteral, st.TokenTypedLiteral:
-			if a[i].Literal != b[i].Literal {
+			if a[i].Literal != b[j].Literal {
 				return false
 			}
 		}
+		j++
 	}
-	if !parenSafe(stmt) {
+	if j != len(b) || !parenSafe(stmt) {
 		return false
 	}
 	for k, e := range found {
 		s.repl[k] = e
 	}
 	return true
+}
+
+// firstScanCall reports whether t starts a `FIRST_SCAN()` in the source,
+// and where its closing parenthesis ends.
+func (s *stSource) firstScanCall(t st.Token) (end int, ok bool) {
+	if t.Type != st.TokenIdent || !strings.EqualFold(t.Literal, "FIRST_SCAN") {
+		return 0, false
+	}
+	i := sort.Search(len(s.toks), func(i int) bool { return s.toks[i].Off >= t.Off })
+	if i+2 >= len(s.toks) || s.toks[i+1].Type != st.TokenLParen || s.toks[i+2].Type != st.TokenRParen ||
+		strings.TrimSpace(s.src[t.End:s.toks[i+1].Off]) != "" || strings.TrimSpace(s.src[s.toks[i+1].End:s.toks[i+2].Off]) != "" {
+		return 0, false
+	}
+	return s.toks[i+2].End, true
+}
+
+// isFlag reports whether the rendered tokens start with the S:FS flag.
+func isFlag(t []st.Token) bool {
+	return len(t) >= 3 && t[0].Literal == "S" && t[1].Type == st.TokenColon && t[2].Literal == "FS"
 }
 
 // ─── operator order ──────────────────────────────────────────────────────────
