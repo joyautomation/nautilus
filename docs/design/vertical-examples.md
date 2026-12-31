@@ -1,23 +1,24 @@
 # Design: example plants across industries
 
-Status: **headline, not agreed** (2026-12-30). No example code yet. James asked
-for examples in different verticals "with many iterations of equipment
-templates". This reads "iterations" as template and `--kind` variety (Pump,
-peristaltic Pump, DOL Motor, ...). Which industries, how many and in what
-order are his to choose.
+Status: **agreed** (2026-12-30) for the two plants to build now, the conveyor
+line and water treatment dosing, and for the order. No example code yet. James
+asked for examples in different verticals "with many iterations of equipment
+templates". "Iterations" means kinds of equipment, several per plant (Pump,
+peristaltic Pump, DOL Motor, ...). The types James named: valves, heat
+exchangers, tanks, mixers, conveyors, instruments of various kinds, and more.
 
 ## Candidates
 
-The lift station is already agreed as the starter plant and is not chosen again
-here. Batch/food, a conveyor line, HVAC and an oil and gas wellpad were
-suggested in planning; water treatment dosing is added here. None of the five
-is chosen.
+The lift station is already agreed as the starter plant. The conveyor line and
+water treatment dosing are built now. HVAC, batch / food and the wellpad were
+suggested in planning and stay candidates. James decides on more after looking
+at the first two.
 
 | Plant | Source | Templates and kinds | What it must prove |
 |---|---|---|---|
 | Lift station | agreed | Tank (wet well), Pump x2 (`vfd`, or `grinder`), Valve, Loop (LIC) | duty and standby: pumps rotate, the standby takes over on a fault, level holds |
-| Conveyor line | suggested | Conveyor x3, Motor, Motor `dol`, Valve (gate), Tank (bin) | a line starts from the downstream end; a pull cord or stall stops everything feeding it |
-| Water treatment dosing | suggested | Pump `vfd` x2, Pump `peristaltic` x2, Tank, Valve, Loop (FIC) | dosing follows flow; a tube leak changes over; tube wear survives a restart |
+| Conveyor line | agreed, build now | Conveyor x3, Motor, Motor `dol`, Valve (gate), Tank (bin) | a line starts from the downstream end; a pull cord or stall stops everything feeding it |
+| Water treatment dosing | agreed, build now | Pump `vfd` x2, Pump `peristaltic` x2, Tank, Valve, Loop (FIC) | dosing follows flow; a tube leak changes over; tube wear survives a restart |
 | HVAC air handler | suggested | Motor (fan), Motor `dol`, Loop (TIC, both directions), Valve (damper), modulating valve | loops in cascade; fan proof gates heating and cooling |
 | Batch / food | suggested | Tank x3, Valve x6, Pump `pd`, Motor `dol` (agitator), Loop (TIC) | an SFC recipe runs on template equipment, with hold and abort |
 | Oil and gas wellpad | suggested | Pump `pd`, Valve x3, Tank x2, Loop (PIC, LIC), modulating valve | a remote site: Sparkplug edge node and host, high-pressure and high-level shutdown |
@@ -25,35 +26,53 @@ is chosen.
 Equipment counts are a starting size. Generic plants only: no real site, client
 or tag names.
 
+## Later candidates
+
+The verticals James named, to be chosen from after the first two. The equipment
+columns are a first estimate, not a design; each plant gets its own look before
+it is built. "Instruments" means transmitters and analyzers with no loop.
+
+| Vertical | Equipment types it needs | Not on main |
+|---|---|---|
+| Anion exchange | tanks (vessels), valves, pumps, instruments | instruments |
+| GAC (granular activated carbon) | tanks (vessels), valves, pumps, instruments | instruments |
+| Sequencing batch reactor | tanks, mixers, pumps, valves, blowers (motors), instruments | mixer, instruments |
+| Reverse osmosis | pumps, valves, modulating valve, tanks, membrane skid, instruments | modulating valve, membrane skid, instruments |
+| UV disinfection | UV reactor, valves, instruments | UV reactor, instruments |
+| Pasteurization | heat exchangers, pumps (`pd`), valves, modulating valve, tanks, loops, instruments | heat exchanger, `pd`, modulating valve, instruments |
+| Filler | conveyors, valves (fill heads), tanks, instruments | instruments, fill sequence |
+| Brew house | tanks, mixers, heat exchangers, pumps, valves, modulating valve, instruments | mixer, heat exchanger, modulating valve, instruments |
+| Anneal furnace | heating zones, loops, motors (fans), conveyors, modulating valve, instruments | heating zone, modulating valve, instruments |
+| Presses | presses, conveyors, pumps (hydraulic), valves, instruments | press, instruments |
+
+His list ended "etc", so it is not closed.
+
 ## What is missing today
 
 | Template or kind | State | Needed by |
 |---|---|---|
-| Pump, peristaltic Pump, Motor, `dol` Motor, Valve (on/off), Conveyor, Tank, Loop | on main | all |
-| Pump `vfd` | open pull request | lift station, water dosing |
+| Pump, peristaltic Pump, `vfd` Pump, Motor, `dol` Motor, Valve (on/off), Conveyor, Tank, Loop | on main | all |
 | Pump `grinder` | open pull request | lift station (option) |
-| Pump `pd` | design note only | batch, wellpad |
-| Modulating valve | missing: `Valve` is open/closed, so a Loop's `OutPct` can drive only a drive's speed | HVAC, wellpad |
-| Flow or pressure transmitter with no loop | missing; a Loop in manual can stand in | optional |
+| Modulating valve | missing: `Valve` is open/closed, so a Loop's `OutPct` can drive only a drive's speed. **Next equipment type** | HVAC, wellpad, several later candidates |
+| Pump `pd` | design note only | batch, wellpad, pasteurization |
+| Heat exchanger, mixer | missing | pasteurization, brew house, sequencing batch reactor |
+| Instrument with no loop (flow, pressure, analyzer) | missing; a Loop in manual can stand in | most later candidates |
 
-## Proposed order
-
-The lift station is first because it is agreed; it waits on `vfd`. The rest go
-by fewest missing kinds.
+## Order
 
 1. Lift station.
-2. Conveyor line: everything it needs is on main.
-3. Water treatment dosing: needs `vfd` only.
-4. HVAC: needs the modulating valve.
-5. Batch / food: needs `pd`.
-6. Oil and gas wellpad: needs `pd` and the modulating valve.
+2. Conveyor line.
+3. Water treatment dosing.
+4. Then by fewest missing equipment types first.
 
-So the template order that serves the examples is `vfd`, modulating valve, `pd`.
+Conveyor and water dosing need nothing that is not on main. The next equipment
+type is the modulating valve; after it, HVAC has nothing missing, and then
+`pd` serves batch / food and the wellpad.
 
 ## How an example is built
 
 Start from `naut new --template minimal` and `naut equipment add`. That was
-tried with twelve pieces, every template and kind on main: `naut check` was
+tried with twelve pieces, every template and kind on main at the time (before `vfd`): `naut check` was
 clean and all 40 tests passed (the starter's own included). What `add` does not
 give, and each example writes for itself:
 
@@ -74,7 +93,7 @@ and left out of the comparison.
 
 ## Where they live, and what they cost
 
-Proposed: `examples/plants/<name>/`, beside the existing examples.
+`examples/plants/<name>/`, beside the existing examples.
 `lift-station` and `batch-skid` show languages and field drivers in depth and
 are used by the docs, so they stay. CI already runs `naut check` and
 `naut test` on every `nautilus.yaml` under `examples/`. Putting a plant in the
@@ -82,8 +101,8 @@ playground, or giving it a 3D scene, is a separate decision.
 
 ## Targets
 
-On main today the twelve-piece plant checks clean for the default and Siemens
-targets. It does **not** check for Logix. In the template files the causes are:
+The twelve-piece plant checked clean for the default and Siemens
+targets. It did **not** check for Logix. In the template files the causes are:
 
 - `R_TRIG` instances (Motor, `dol` Motor, Valve and Conveyor blocks, and the
   shared start/stop block both pumps and motors use);
