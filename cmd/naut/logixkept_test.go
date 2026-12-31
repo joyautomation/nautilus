@@ -618,16 +618,22 @@ func TestLogixKeptTagDataNotInAOneFBDRoutineProject(t *testing.T) {
 // download that adds it starts it as the upload had it, and the diff
 // reads SAME, but says the project's own value is another.
 func TestLogixKeptTagDataSaysTheProjectsOwnValue(t *testing.T) {
-	up := fbdSettingUpload(t)
+	// Beat2's Go is wired, so the import states no initializer for it, and
+	// the upload's stored 1 is not the project's own value.
+	up := splitFBDAOIUpload(t)
 	editFile(t, up, func(s string) string {
+		if strings.Count(s, `Operand="Beat" VisiblePins="Go Q"`) != 1 {
+			t.Fatal("the upload has no single Beat block")
+		}
+		s = strings.Replace(s, `Operand="Beat" VisiblePins="Go Q"`, `Operand="Beat2" VisiblePins="Go Q"`, 1)
 		head := `<Tag Name="Beat2" TagType="Base" DataType="Pulse" Constant="false" ExternalAccess="Read/Write">` + "\n"
 		at := strings.Index(s, head)
 		el := s[at : at+strings.Index(s[at:], "</Tag>")]
-		q := strings.NewReplacer("<Data Format=\"L5K\">\n<![CDATA[[3,7]]]>\n</Data>\n", "", `<DataValueMember Name="Q" DataType="BOOL" Value="0"/>`, `<DataValueMember Name="Q" DataType="BOOL" Value="1"/>`).Replace(el)
-		if strings.Contains(q, "L5K") || !strings.Contains(q, `Name="Q" DataType="BOOL" Value="1"`) {
+		set := strings.Replace(el, `<DataValueMember Name="Go" DataType="BOOL" Value="0"/>`, `<DataValueMember Name="Go" DataType="BOOL" Value="1"/>`, 1)
+		if set == el {
 			t.Fatalf("Beat2 has another shape:\n%s", el)
 		}
-		return strings.Replace(s, el, q, 1)
+		return strings.Replace(s, el, set, 1)
 	})
 	proj := importOf(t, up)
 	if d := keptManifest(t, proj); d == nil || d.Tags["Beat2"] == "" {
@@ -635,7 +641,7 @@ func TestLogixKeptTagDataSaysTheProjectsOwnValue(t *testing.T) {
 	}
 	// Without -v too: a SAME with a word to say is shown.
 	out, _, code := diffRun(t, proj, up)
-	if code != 0 || !regexp.MustCompile(`SAME\s+tag Beat2\n\s+kept as the import's upload had it \(definitions.L5X\); the project's own value is another: initial value differs: upload map\[[^\n]*Q:true`).MatchString(out) {
+	if code != 0 || !regexp.MustCompile(`SAME\s+tag Beat2\n\s+kept as the import's upload had it \(definitions.L5X\); the project's own value is another: initial value differs: upload map\[[^\n]*Go:true`).MatchString(out) {
 		t.Errorf("exit %d; Beat2 does not say the project's own value:\n%s", code, out)
 	}
 }
