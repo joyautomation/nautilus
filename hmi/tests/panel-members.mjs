@@ -62,10 +62,32 @@ assert.match(shownTimes, /value="10\.0"/, 'the field is in seconds');
 
 const writes = [];
 const stubbed = await renderer('SetpointGroup', {
-	'WriteNumber.svelte': '<script>let { tag, value, write } = $props(); write(tag, value === 10 ? 2.5 : 90);</script>'
+	'WriteNumber.svelte': '<script>let { tag, value, write } = $props(); write(tag, value === 10 ? 1.001 : 90);</script>'
 });
 const keep = (name, v) => (writes.push([name, v]), Promise.resolve(null));
 stubbed({ items: timed.equipment[0].panel.setpoints, tags: xv, write: keep });
 stubbed({ items: [{ tag: 'XV.TravelTime' }], tags: xv, write: keep });
-assert.deepEqual(writes, [['XV.TravelTime', 2500], ['XV.TravelTime', 90]], 'typed seconds are written as milliseconds; a row without a scale writes as typed');
+assert.deepEqual(writes, [['XV.TravelTime', 1001], ['XV.TravelTime', 90]], 'typed seconds are written as milliseconds; a row without a scale writes as typed');
+
+// a scaled row refuses what is below its `min`, and writes nothing
+writes.length = 0;
+const answers = [];
+globalThis.answers = answers;
+const low = await renderer('SetpointGroup', {
+	'WriteNumber.svelte': '<script>let { tag, write } = $props(); for (const v of [0, -5, 0.5]) globalThis.answers.push(write(tag, v));</script>'
+});
+low({ items: [{ tag: 'XV.TravelTime', unit: 's', min: 0.5, scale: 1000 }], tags: xv, write: keep });
+assert.deepEqual(await Promise.all(answers), ['0.5 s or more', '0.5 s or more', null]);
+assert.deepEqual(writes, [['XV.TravelTime', 500]]);
+
+// an asset page shows a scaled reading, and trends it, in shown units
+const series = [];
+globalThis.series = series;
+const page = await renderer('AssetPage', {
+	'Trend.svelte': '<script>let { series } = $props(); globalThis.series.push(...series);</script>'
+});
+page.sampleTag('XV.TravelTime', 10000);
+const paged = page({ asset: { id: 'XV', panel: timed.equipment[0].panel, trend: ['XV.TravelTime'] }, tags: xv });
+assert.match(paged, /class="num[^"]*">10\.0</, 'the page reads in seconds');
+assert.deepEqual(series[0].points.map((p) => p.v), [10], 'the trend is in seconds');
 console.log('panel members: ok');

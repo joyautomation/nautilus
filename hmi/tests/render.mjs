@@ -25,6 +25,8 @@ const svelte = {
 	}
 };
 
+let stubbedBuilds = 0; // a file each: import() keeps the first one it read
+
 /** render(component)(props) is the component's server-rendered markup. */
 export async function renderer(component, stubs = {}) {
 	// stubs: a child component's file name to the source that replaces it, so a
@@ -38,7 +40,7 @@ export async function renderer(component, stubs = {}) {
 			}
 		}
 	};
-	const out = resolve(root, '.svelte-kit/tests', `render-${component}${Object.keys(stubs).length ? '-stubbed' : ''}.mjs`);
+	const out = resolve(root, '.svelte-kit/tests', `render-${component}${Object.keys(stubs).length ? `-stubbed${++stubbedBuilds}` : ''}.mjs`);
 	await mkdir(dirname(out), { recursive: true });
 	await build({
 		stdin: {
@@ -46,7 +48,8 @@ export async function renderer(component, stubs = {}) {
 import C from './src/lib/components/${component}.svelte';
 export default (props) => render(C, { props }).body;
 export { C as component };
-export { resolveOptions, setStyle } from './src/lib/style.ts';`,
+export { resolveOptions, setStyle } from './src/lib/style.ts';
+export { sampleTag } from './src/lib/taghistory.svelte.ts';`,
 			resolveDir: root
 		},
 		bundle: true,
@@ -58,7 +61,7 @@ export { resolveOptions, setStyle } from './src/lib/style.ts';`,
 		logLevel: 'warning'
 	});
 	const mod = await import(pathToFileURL(out).href);
-	return Object.assign(mod.default, { resolveOptions: mod.resolveOptions, setStyle: mod.setStyle, component: mod.component });
+	return Object.assign(mod.default, { resolveOptions: mod.resolveOptions, setStyle: mod.setStyle, sampleTag: mod.sampleTag, component: mod.component });
 }
 
 /** Markup with what differs from run to run, and a role's fallback colour,

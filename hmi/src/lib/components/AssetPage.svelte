@@ -75,7 +75,8 @@
 		trended.map((tag, i) => {
 			const h = tagHistory(tag);
 			const now = Date.now();
-			return { name: p.readings?.find((r) => r.tag === tag)?.label ?? tag, color: COLORS[i % COLORS.length], points: h.map((v, k) => ({ t: now - (h.length - 1 - k) * 1000, v })) };
+			const r = p.readings?.find((r) => r.tag === tag);
+			return { name: r?.label ?? tag, color: COLORS[i % COLORS.length], points: h.map((v, k) => ({ t: now - (h.length - 1 - k) * 1000, v: scaled(v, r?.scale) })) };
 		})
 	);
 
