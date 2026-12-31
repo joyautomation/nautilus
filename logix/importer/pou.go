@@ -425,7 +425,7 @@ type dispatchText struct {
 }
 
 // importProgram emits one POU per routine and returns their files.
-func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile, *progRecord) {
+func (im *importer) importProgram(prog *l5x.Program) ([]progFile, *progRecord) {
 	rec := &progRecord{Name: prog.Name, Main: prog.MainRoutineName, Vars: map[string]bool{}}
 	for _, e := range prog.EncodedRoutines {
 		if e.Name != "" { // one with no name cannot be listed: the note says it
@@ -1476,7 +1476,7 @@ func aoiCarried(a *l5x.AddOnInstruction, value any, im *importer, held map[strin
 		pr := &a.Parameters[i]
 		if strings.EqualFold(pr.Name, "EnableIn") || strings.EqualFold(pr.Name, "EnableOut") ||
 			pr.Usage == "InOut" || pr.Dimension > 0 ||
-			(pr.Required && !held[strings.ToLower(pr.Name)]) {
+			(pr.Required && pr.Usage != "Output" && !held[strings.ToLower(pr.Name)]) {
 			continue
 		}
 		if _, ok := im.typeText(pr.DataType, ""); !ok {

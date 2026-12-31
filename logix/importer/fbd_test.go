@@ -1310,3 +1310,16 @@ func TestFBDKeepsAnAOIsStoredOutputs(t *testing.T) {
 		t.Errorf("a stored output is not the start value:\n%s", src)
 	}
 }
+
+// A wired EnableIn on an Add-On Instruction block (a call that may not run)
+// has no nautilus form, and is refused by name.
+func TestFBDRefusesAWiredEnableInOnAnAOI(t *testing.T) {
+	doc := edit(t, string(fbdFixture(t)),
+		`<IRef ID="7" X="60" Y="170" Operand="100.0" HideDesc="false"/>`,
+		`<IRef ID="7" X="60" Y="170" Operand="100.0" HideDesc="false"/>`+"\n"+`<IRef ID="8" X="60" Y="60" Operand="Permit" HideDesc="false"/>`,
+		`<Wire FromID="0" ToID="30" ToParam="Raw"/>`, `<Wire FromID="0" ToID="30" ToParam="Raw"/>`+"\n"+`<Wire FromID="8" ToID="30" ToParam="EnableIn"/>`)
+	r := lineLogic(t, mustImport(t, doc))
+	if r.Complete || !strings.Contains(strings.Join(r.Reasons, "; "), "Scaler LevelScale: pin EnableIn has no nautilus form") {
+		t.Errorf("want the wired EnableIn refused: complete=%v %v", r.Complete, r.Reasons)
+	}
+}

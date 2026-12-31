@@ -424,6 +424,16 @@ func TestCalledInstanceKeepsAStoredOutput(t *testing.T) {
 </RLLContent></Routine>`
 		d := strings.Replace(strings.Replace(enoDoc, "@LOGIC@", enoRLL, 1), "@MAIN@", strings.Replace(main, "@CALL@", call, 1), 1)
 		d = strings.Replace(d, `<Tag Name="Inst" TagType="Base" DataType="Tally" Constant="false" ExternalAccess="Read/Write"/>`, stored, 1)
+		// A Required output is no operand of a ladder call's binding: its
+		// stored value is kept too (N is Required here, and stored 5).
+		req := strings.Replace(d, `Name="N" TagType="Base" DataType="DINT" Usage="Output" Radix="Decimal" Required="false"`, `Name="N" TagType="Base" DataType="DINT" Usage="Output" Radix="Decimal" Required="true"`, 1)
+		if req == d {
+			t.Fatal("the fixture's N has another shape")
+		}
+		req = strings.Replace(req, call, strings.Replace(call, "Tally(Inst,2)", "Tally(Inst,2,Cnt)", 1), 1)
+		if got := string(mustImport(t, []byte(req)).Files["Fill.ld"]); !strings.Contains(got, "N := 5") {
+			t.Errorf("%s: the stored Required output is not the start value\n%s", call, got)
+		}
 		p := mustImport(t, []byte(d))
 		if got := string(p.Files["Fill.ld"]); !strings.Contains(got, "Pass := TRUE") {
 			t.Errorf("%s: the stored Pass is not the start value\n%s", call, got)

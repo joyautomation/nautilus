@@ -340,7 +340,7 @@ func lowerExport(f *l5x.File, opts Options, refused map[rungAt]*refusal, forced 
 			}
 			p.note(prog.Name+"/"+e.Name, -1, "protected", "the routine is source-protected: naut cannot read it, so it is not carried, and a write onto an upload keeps it as the controller has it. It may name any tag of the program or of the controller, so none of them is taken for unused or for the writer's")
 		}
-		files, rec := im.importProgram(prog, task)
+		files, rec := im.importProgram(prog)
 		for _, pf := range files {
 			if !pf.Unscheduled {
 				im.tasks = append(im.tasks, manifestTask{progFile: pf, Task: task})
