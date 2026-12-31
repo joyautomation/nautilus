@@ -12,8 +12,6 @@ import (
 	"github.com/joyautomation/nautilus/runtime"
 )
 
-const scan = 100 * time.Millisecond
-
 func addPD(t *testing.T, dir string) string {
 	t.Helper()
 	out, code := addPump(t, dir, "--kind", "pd")
