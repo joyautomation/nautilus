@@ -355,7 +355,7 @@ func logixWriterOptions(p *logixProject, program, routine string, up *l5x.File, 
 	major, minor, _ := strings.Cut(t.Revision, ".")
 	wopts := writer.Options{
 		Controller: t.Controller, Program: program, Routine: routine, Task: t.Task,
-		PeriodMs: t.PeriodMs, ProcessorType: t.Processor, MajorRev: major, MinorRev: minor, Libs: logixDiffLibs(p.source, t.Libs, t.Tags, up, opts),
+		PeriodMs: t.PeriodMs, ProcessorType: t.Processor, MajorRev: major, MinorRev: minor, Libs: logixDiffLibs(p.source, t.Libs, t.Tags, up, opts), LibNames: t.LibNames,
 		Inits: t.Inits, Descs: t.Descs, Aliases: t.Aliases, LogixAttrs: t.LogixAttrs, ProgramTags: t.ProgramTags, Tags: t.Tags, Side: t.Side,
 		AllTags: t.AllTags, ControllerScoped: t.ControllerScoped, Hardware: t.Hardware, ControllerAttrs: t.ControllerAttrs,
 		Channels: t.Channels, Messages: t.Messages, Quiet: t.Quiet,

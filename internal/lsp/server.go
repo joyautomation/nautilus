@@ -192,7 +192,7 @@ func (s *Server) setDocument(uri, text string) {
 	// A project deployed to a Logix controller also gets the target's
 	// rules, on a buffer that compiles (logix.go).
 	if isFile && !hasErrors(diags) && logixTarget(path) {
-		diags = append(diags[:len(diags):len(diags)], logixDiagnostics(path, text, e.libs)...)
+		diags = append(diags[:len(diags):len(diags)], logixDiagnostics(path, text, e.libs, e.libNames)...)
 	}
 	// Ladder, FBD and SFC structure warnings (structure.go), likewise on a
 	// buffer that compiles.
@@ -223,7 +223,9 @@ func (s *Server) envFor(uri, path string) env {
 	}
 	prelude, alibs, segs := stproject.PreludeParts(path, analysed)
 	libs := alibs
+	var libNames map[string]string
 	if logix {
+		libNames = stproject.LibraryNames(path, others)
 		// The Logix rules read the libraries as written, kept rungs and all.
 		_, libs, _ = stproject.PreludeParts(path, others)
 	}
@@ -231,6 +233,7 @@ func (s *Server) envFor(uri, path string) env {
 		logix:        logix,
 		peers:        project.PeersFor(path, analysed, alibs),
 		libs:         libs,
+		libNames:     libNames,
 		prelude:      prelude,
 		preludeLines: strings.Count(prelude, "\n"),
 		segs:         segs,

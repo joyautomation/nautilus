@@ -410,6 +410,7 @@ func runCheckBody(args []string) int {
 	// the manifest that governs them, wherever under it they sit), for the
 	// rules that span files (writer.ONSStorageShared); the manifest's name,
 	// and each file's libraries.
+	logixBlockSeen := map[string]bool{} // refusals inside library blocks already said
 	logixFiles := map[string]map[string]string{}
 	logixManifest := map[string]string{}
 	logixLibs := map[string]map[string][]string{}
@@ -712,7 +713,7 @@ func runCheckBody(args []string) int {
 		}
 		// The target's rules run on a file that compiles: the same
 		// lowering `naut logix write` uses, so what passes here writes.
-		if *target == "logix" && checkLogixTarget(f, original, libSources, logixQuietFor(f), logixTagsFor(f)) {
+		if *target == "logix" && checkLogixTarget(f, original, libSources, logixQuietFor(f), logixTagsFor(f), logixBlockSeen) {
 			markBad(f)
 		}
 		if *target == "logix" && stproject.DeclaresProgram(original) {
@@ -844,6 +845,22 @@ func verbatimRungErrors(src string, ve *ld.VerbatimError, libs []string) []*ld.V
 	return out
 }
 
+// logixLibNames names each library of file's project from the working
+// directory, for a refusal inside one of its blocks.
+func logixLibNames(file string) map[string]string {
+	names := stproject.LibraryNames(file, nil)
+	wd, err := os.Getwd()
+	if err != nil {
+		return names
+	}
+	for src, path := range names {
+		if rel, err := filepath.Rel(wd, path); err == nil {
+			names[src] = rel
+		}
+	}
+	return names
+}
+
 // checkLogixTarget reports every construct in one source file that the
 // Allen-Bradley writer (logix/writer) cannot express, in the same
 // gcc-style lines as a compile error. Ladder and ST programs are in the
@@ -851,7 +868,7 @@ func verbatimRungErrors(src string, ve *ld.VerbatimError, libs []string) []*ld.V
 // phase that adds it. tags are the project's tags that are a Logix
 // program's own. Returns true when anything was reported. The editor
 // runs the same check (internal/lsp/logix.go); the two must agree.
-func checkLogixTarget(f, source string, libs []string, quiet map[string]bool, tags map[string]writer.ProgramTag) bool {
+func checkLogixTarget(f, source string, libs []string, quiet map[string]bool, tags map[string]writer.ProgramTag, seen map[string]bool) bool {
 	// A library, in any language, is checked where a program uses it: the
 	// writer checks the types and blocks a program actually reaches.
 	if !stproject.DeclaresProgram(source) {
@@ -866,8 +883,20 @@ func checkLogixTarget(f, source string, libs []string, quiet map[string]bool, ta
 		emit(Diag{File: f, Sev: sevError, Implicit: true, Prefix: "logix target: ", ID: "logix/check-failed", Msg: err.Error()})
 		return true
 	}
+	if len(diags) > 0 {
+		writer.NameLibs(diags, logixLibNames(f))
+	}
 	for _, d := range diags {
-		emit(Diag{File: f, Line: d.Line, Col: 1, Sev: sevError, Implicit: true, Prefix: "logix target: ", ID: d.Rule, Msg: d.Message, ShowID: true})
+		file, line, msg := d.At(f)
+		// Two programs that use one block are told of its line once.
+		if d.Lib != "" {
+			key := fmt.Sprintf("%s:%d: %s [%s]", file, line, msg, d.Rule)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+		}
+		emit(Diag{File: file, Line: line, Col: 1, Sev: sevError, Implicit: true, Prefix: "logix target: ", ID: d.Rule, Msg: msg, ShowID: true})
 	}
 	for _, d := range warnings {
 		if quiet[d.Rule] {
