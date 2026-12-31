@@ -170,10 +170,10 @@ The motor's page and panel show and change the start time the same way, with
 either kind of motor. Neither screen takes less than 0.5 s or more than
 600 s. The peristaltic, VFD and PD pumps' screens do the same with their start
 time. The time is also how long run feedback may be lost while running before
-the fault, so raising it delays that trip too. The conveyor's screen shows its
-start time but does not change it: it is also how long the belt may stall. For a
-slower one, raise `max` on the setpoint in its
-`asset-types/` file.
+the fault, so raising it delays that trip too. For a slower valve, motor or
+pump, raise `max` on the setpoint in its `asset-types/` file. The conveyor's
+screen shows its start time but does not change it: it is also how long the belt
+may stall.
 
 A project that added its equipment with an earlier nautilus keeps its
 `asset-types/` files: add the rows there to get them. An app's own HMI also
