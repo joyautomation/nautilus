@@ -157,3 +157,12 @@ func TestStopDuringAHoldOff(t *testing.T) {
 	case <-time.After(1500 * time.Millisecond):
 	}
 }
+
+// With two nodes on one id, a session lasts as long as the other node holds
+// off: if the longest hold (with its jitter) reached stableAfter, each would
+// count that as a lasting session and the storm would start again.
+func TestALastingSessionOutlastsTheLongestHoldOff(t *testing.T) {
+	if longest := holdMax * 5 / 4; stableAfter <= longest {
+		t.Errorf("stableAfter %v must exceed the longest hold-off %v", stableAfter, longest)
+	}
+}
