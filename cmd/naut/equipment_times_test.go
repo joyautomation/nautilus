@@ -34,7 +34,7 @@ func TestEquipmentScreensShowTheirTimes(t *testing.T) {
 		}
 		var panel struct {
 			Readings, Setpoints []struct {
-				Tag, Unit  string
+				Tag, Unit       string
 				Scale, Min, Max float64
 			}
 		}
