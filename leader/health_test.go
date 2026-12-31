@@ -628,12 +628,12 @@ func TestASlowTaskThatScansAtItsSlotKeepsTheLease(t *testing.T) {
 		before := reports()
 		now = now.Add(testTick)
 		synth.Store(now.UnixNano())
-		if now.Sub(t0) >= period+testTick && before == 0 {
+		if now.Sub(t0) >= period+testTick && before < 2 {
 			// Past the slot (the schedule started a little after t0): give
 			// the scan a moment to land before the elector looks. Not a
 			// failure here if it does not: a task that never scans is
 			// starved, and the elector must say so below.
-			for deadline := time.Now().Add(time.Second); reports() == 0 && time.Now().Before(deadline); {
+			for deadline := time.Now().Add(time.Second); reports() < 2 && time.Now().Before(deadline); {
 				time.Sleep(time.Millisecond)
 			}
 		}
@@ -643,8 +643,8 @@ func TestASlowTaskThatScansAtItsSlotKeepsTheLease(t *testing.T) {
 			t.Fatalf("at +%s: a=%v b=%v (reports scanned %d times), want the leader to keep the lease", now.Sub(t0), a.el.IsLeader(), b.el.IsLeader(), reports())
 		}
 	}
-	if n := reports(); n != 1 {
-		t.Fatalf("the task scanned %d times in the window, want once, at its slot", n)
+	if n := reports(); n != 2 {
+		t.Fatalf("the task scanned %d times in the window, want twice, in the start pass and at its slot", n)
 	}
 }
 

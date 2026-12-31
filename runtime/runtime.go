@@ -52,7 +52,9 @@ type Options struct {
 	// each scan snapshots its externals in, executes privately, and
 	// commits what changed as one unit (see scanview.go), so every scan
 	// sees a consistent store and a fast task never waits behind a slow
-	// one. The MAIN task (Program/Scan above) owns field I/O and remains
+	// one. At a start, and at a cold takeover, each scans once in this
+	// order, after the main task and before any output (startpass.go).
+	// The MAIN task (Program/Scan above) owns field I/O and remains
 	// the online-edit target; task programs are fixed at composition.
 	Tasks []Task
 	// Clock, when set, replaces the wall clock as the basis for scan dt and
@@ -405,6 +407,10 @@ type Runtime struct {
 	// main scan has read the inputs since (see tasksMayScan).
 	started atomic.Bool
 	mainIn  atomic.Bool
+	// The start pass (startpass.go): how many have been asked for (one at
+	// New, one per cold takeover), the one last run, and when it ended.
+	startWant, startDone atomic.Uint64
+	startEnd             atomic.Pointer[time.Time]
 	// ledTerm is the coordinator's term (Termed) at the last takeover, 0
 	// before the first or without a Termed coordinator. Under leadMu.
 	ledTerm uint64
@@ -864,6 +870,7 @@ func New(o Options) (*Runtime, error) {
 		retainStore: o.Retain, retainTags: retainTags, declaredTags: declaredTagSet(o.Tags), coord: o.Coordinator,
 		alwaysWrite: o.AlwaysWriteOutputs, holdOnSwap: o.HoldOutputsOnSwap, untypedComms: untyped,
 	}
+	r.startWant.Store(1)
 	prog.pushed = true
 	if o.Coordinator != nil {
 		tags.takenOver = r.takenOver // a pair's write gate (write.go, #1788)
@@ -1332,8 +1339,9 @@ type EarlyRead struct {
 
 // ReadBeforeWrite maps each global some program can read before that same
 // program has written it in the scan (ir.Program.ReadBeforeWrite) to the
-// programs that do, in task order. Tasks start concurrently, so another
-// task's write is no guarantee: only a program's own earlier write is.
+// programs that do, in task order. Another task's write is no guarantee,
+// though the start pass runs an earlier task first (startpass.go): that
+// task may fault, or be edited. Only a program's own earlier write is.
 func (r *Runtime) ReadBeforeWrite() map[string][]EarlyRead {
 	out := map[string][]EarlyRead{}
 	progs := []*Program{r.prog}
@@ -1485,7 +1493,7 @@ func (r *Runtime) Run(ctx context.Context) {
 	mainLive := r.live.loops[0]
 	runLoop(ctx, r.scan, r.loopClockFor(MainTaskName), func(due time.Time) {
 		mainLive.begin()
-		r.scanAt(due)
+		r.scanAt(due, nil)
 		mainLive.end()
 	}, func(k uint64) {
 		r.mu.Lock()
@@ -1659,10 +1667,12 @@ func (r *Runtime) ScanTask(name string) error {
 func (r *Runtime) scanTask(tr *taskRun) { r.scanTaskAt(tr, time.Time{}) }
 
 // scanTaskAt is scanTask with the slot the scan was due at (zero when the
-// caller is not Run's scheduler), for the lateness sample.
-func (r *Runtime) scanTaskAt(tr *taskRun, due time.Time) {
-	if !r.gate() || !r.tasksMayScan() || !r.scanEnter() {
-		return
+// caller is not Run's scheduler), for the lateness sample. It reports
+// whether the task scanned. A slot the start pass covers does not
+// (startpass.go).
+func (r *Runtime) scanTaskAt(tr *taskRun, due time.Time) bool {
+	if !r.gate() || !due.IsZero() && r.startHolds(due) || !r.tasksMayScan() || !r.scanEnter() {
+		return false
 	}
 	defer r.scanExit()
 	t0 := time.Now()
@@ -1709,6 +1719,7 @@ func (r *Runtime) scanTaskAt(tr *taskRun, due time.Time) {
 	if guardWhy != "" && demoteTid(int(tr.tid.Load()), guardWhy) {
 		slog.Error("runtime: real-time priority withdrawn", "task", tr.name, "reason", guardWhy)
 	}
+	return true
 }
 
 // Scan executes one full cycle: read inputs, run the program, write outputs.
@@ -1720,25 +1731,35 @@ func (r *Runtime) scanTaskAt(tr *taskRun, due time.Time) {
 // The first scan (at start, and the first after a takeover) waits for the
 // drivers' inputs (Options.InputsWait): until they arrive, Scan returns
 // at once having run, sent and counted nothing.
-func (r *Runtime) Scan() { r.scanAt(time.Time{}) }
+func (r *Runtime) Scan() { r.scanAt(time.Time{}, nil) }
 
 // scanAt is Scan with the slot the scan was due at (zero when the caller
-// is not Run's scheduler), for the lateness sample.
-func (r *Runtime) scanAt(due time.Time) {
+// is not Run's scheduler), for the lateness sample. Between the logic and
+// the outputs each of first scans once, or every task when Run owes a start
+// pass (startpass.go). It reports whether the scan ran, and all of those.
+func (r *Runtime) scanAt(due time.Time, first []*taskRun) bool {
 	ok, edge := r.gateEdge()
 	if !ok && r.coord != nil && r.stalls.pending.Load() != nil && !r.coord.IsLeader() && !mutRuntime("stall_entry_gate_uncounted") {
 		r.outputsHeldShut() // another task's stall shut the gate (scanstall.go)
 	}
 	if !ok || !r.scanEnter() {
-		return
+		return false
 	}
 	defer r.scanExit()
+	// Read past the gate, which may just have taken over: a takeover after
+	// this asks for another pass, and that one stays owed.
+	passDone, passWant := r.startDone.Load(), r.startWant.Load()
+	pass := !due.IsZero() && passDone != passWant
+	var live *loopLive
+	if pass {
+		first, live = r.tasks, r.live.loops[0]
+	}
 	t0 := time.Now()
 	now := r.now(t0) // dt basis: the injected clock under test, else t0
 	r.mu.Lock()
 	dt := r.scan.Seconds()
-	first := r.lastScan.IsZero()
-	if !first {
+	fresh := r.lastScan.IsZero()
+	if !fresh {
 		dt = now.Sub(r.lastScan).Seconds()
 	}
 	r.lastScan = now
@@ -1855,6 +1876,17 @@ func (r *Runtime) scanAt(due time.Time) {
 	r.pulseSeen()
 	t2 := time.Now()
 
+	// The other tasks' first scans, before any output. Main's own figures
+	// leave them out: each task's stats have its own.
+	whole := r.scanFirst(first, live)
+	if pass && r.startWant.Load() != passWant {
+		whole = false // another takeover came meanwhile: its pass is still owed
+	}
+	if len(first) > 0 {
+		took := time.Since(t2)
+		t0, t1, t2 = t0.Add(took), t1.Add(took), t2.Add(took)
+	}
+
 	// 3. outputs — a push of what CHANGED. The generation stamp over the
 	// output tags answers "does the driver already hold exactly this?"
 	// without reading a single value, which is what keeps a controller with
@@ -1890,6 +1922,8 @@ func (r *Runtime) scanAt(due time.Time) {
 	if r.driver != nil && pushes && r.coord != nil && !r.coord.IsLeader() {
 		r.outSent.Store(false)
 		r.outputsHeldShut()
+	} else if !whole {
+		r.outSent.Store(false) // the pass starts over: nothing goes out yet
 	} else if r.holdScan() {
 		r.outSent.Store(false)
 	} else if r.driver != nil && pushes {
@@ -1958,18 +1992,25 @@ func (r *Runtime) scanAt(due time.Time) {
 	}
 	r.tags.commandHeldBack()
 	t3 := time.Now()
+	if pass && whole {
+		end := t3 // a copy: only a pass may allocate
+		r.startEnd.Store(&end)
+		// Not when a hot takeover settled it meanwhile (startsCarried).
+		r.startDone.CompareAndSwap(passDone, passWant)
+	}
 
 	// 4. observers — the store now holds what this scan committed (program
 	// ran, outputs written), and no other MAIN scan can start (mainMu is
 	// still held). See OnScan's doc comment for the contract.
 	r.fireOnScan()
 
-	r.recordScan(t0, t1, t2, t3, dt, first, ioErr, logicErr, lateUs(t0, due, dt, r.scan))
-	if r.prio > 0 && !due.IsZero() && !first {
+	r.recordScan(t0, t1, t2, t3, dt, fresh, ioErr, logicErr, lateUs(t0, due, dt, r.scan))
+	if r.prio > 0 && !due.IsZero() && !fresh {
 		if why := r.watch.observe(t3.Sub(t0), r.scan); why != "" && demoteTid(int(r.tid.Load()), why) {
 			slog.Error("runtime: real-time priority withdrawn", "task", MainTaskName, "reason", why)
 		}
 	}
+	return whole
 }
 
 // lateUs is one lateness sample: the scan's start against its slot when

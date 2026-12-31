@@ -486,7 +486,8 @@ and `Suspend`, for anything the YAML can't express.
 ## What these tests cannot do
 
 **They can't prove the absence of a race between tasks.** The harness
-replays one deterministic interleaving — next task due, ties broken by
+replays one deterministic interleaving — every task once in `tasks:` order
+at the start, as on a controller, then the next task due, ties broken by
 declaration order — and that determinism is exactly what makes a test
 reproducible. Real scheduling gives every task its own ticker and lets the
 OS decide; a passing suite says your logic is correct under one valid

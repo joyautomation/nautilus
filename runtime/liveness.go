@@ -42,6 +42,9 @@ type loopLive struct {
 	// before it does: a reader that loads edges first never takes a new
 	// scan's age from an old edge (StuckScans).
 	edgeAt atomic.Int64
+	// step is the period of the task whose first scan the main loop runs in
+	// its start pass (startpass.go), 0 outside one.
+	step atomic.Int64
 	// exited: the loop returned (Run's context ended). Its count stays
 	// even and frozen from then on, which is an orderly stop, not a loop
 	// starved between scans: Run itself is still finishing (the saver's
@@ -58,6 +61,12 @@ type loopLive struct {
 // clock reads and four atomics a scan, no allocation.
 func (l *loopLive) begin() { l.edge() }
 func (l *loopLive) end()   { l.edge() }
+
+// scanPeriod is the period a scan in progress is judged by: the loop's own,
+// or in a start pass that of the task it scans, when longer.
+func (l *loopLive) scanPeriod() time.Duration {
+	return max(l.period, time.Duration(l.step.Load()))
+}
 
 func (l *loopLive) edge() {
 	l.edgeAt.Store(int64(processNow()))
@@ -170,7 +179,7 @@ func (r *Runtime) Liveness(now time.Time, max time.Duration) error {
 			l.seen, l.seenAt, l.stuck = v, now, false
 			continue
 		}
-		b := StallBound(l.period, max)
+		b := StallBound(l.scanPeriod(), max)
 		if v&1 == 0 {
 			// Between scans: sleeping to its next slot, which is at most a
 			// period after the count last moved. Unchanged for longer than
@@ -250,7 +259,7 @@ func (r *Runtime) StuckScans(least time.Duration) []StuckScan {
 			}
 			age -= l.period
 		}
-		if age > max(least, StallBound(l.period, stuckBound)) {
+		if age > max(least, StallBound(l.scanPeriod(), stuckBound)) {
 			s := StuckScan{Task: l.name, Since: time.Now().Add(-age), Late: late}
 			if c := r.TaskProgram(l.name).lastLocals.Load(); c != nil {
 				s.LocalsAt = c.at
