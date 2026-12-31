@@ -336,6 +336,13 @@ type Driver struct {
 	// says the rest (sparkplug.QualityOf, #1458 slice 14). A path that
 	// arrives Good is dropped; one a message omits keeps its word.
 	said map[string]map[string]nio.Quality
+	// misfits are the paths ("" the whole metric) of a binding whose last
+	// value did not fit its declaration, and absent the bindings whose
+	// metric the last birth did not carry (typecheck.go). Both read Bad.
+	misfits map[string]map[string]bool
+	absent  map[string]bool
+	// typeDefs are the manifest's types: by name.
+	typeDefs map[string]TypeDef
 	// unknown counts metrics seen but not bound, keyed by their manifest
 	// line, for Discovered() and /api/drivers extra.unknown.
 	unknown map[metricKey]*discovery

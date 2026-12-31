@@ -324,6 +324,7 @@ func (d *Driver) buildIndexes() error {
 		return err
 	}
 	d.defs = defs
+	d.typeDefs = m.typeIndex()
 
 	d.nodeCfg = make(map[string]Node, len(m.Nodes))
 	for _, n := range m.Nodes {

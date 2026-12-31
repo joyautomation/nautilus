@@ -99,8 +99,25 @@ it that way:
 | Template | the generated `TYPE` |
 | an array (Int32Array, BooleanArray, …) | `ARRAY [0..n-1] OF` its element |
 
-The width is documentation: every integer is held as 64 bits and every
-real as a double. An array is written as its element plus a length, the
+Every integer is held as 64 bits and every real as a double, so the
+width does not change what is held. The kind does, and so does an
+integer's range:
+
+- what a node sends must be the same kind as the manifest says: boolean,
+  integer, real or string. A node may send a wider or narrower width (a
+  nautilus edge sends every integer as `Int64` and every real as
+  `Double`);
+- an `Int8` to `Int32` or `UInt8` to `UInt32` metric also fits a `Float`
+  or `Double` binding. An `Int64`, `UInt64` or `DateTime` one does not,
+  as a double does not hold all of them;
+- an integer must be in the range of the declared type (or of a member's
+  `iectype:`). It never wraps or clamps.
+
+A value that does not fit is not applied: the tag, or the template
+member, keeps what it had and is not `Good` until a value that fits
+arrives. The log names the tag, the metric and both types, once. A birth
+that does not carry a bound metric makes its tag not `Good` in the same
+way, and the log says `born=none`. An array is written as its element plus a length, the
 way `eip_manifest.yaml` writes one:
 
 ```yaml
@@ -224,9 +241,9 @@ its value is worth believing right now — non-Good entries only, so a
 fully-birthed fleet reports an empty map. A tag never named in it is Good.
 
 - A binding whose metric has **never been delivered** — the site has
-  never birthed, or the birth simply never carries that metric — is
-  `NotConnected`. The driver cannot tell "hasn't happened yet" from "will
-  never happen", so both read the same: nothing to show.
+  never birthed, the birth does not carry that metric, or what it sends
+  does not fit the [declared type](#types) — is `NotConnected`: nothing
+  to show.
 - A binding with a value on file whose site is not currently online — an
   `NDEATH`, the host's own broker connection lost, a site gone quiet past
   `StaleAfter`, or (for a device-scoped metric) a `DDEATH` on just that
@@ -240,6 +257,8 @@ fully-birthed fleet reports an empty map. A tag never named in it is Good.
   (omitted), unless the site itself says otherwise:
   - a metric, or a Template member, that arrives `is_null` keeps its last
     value and reads `Bad` until a real value arrives;
+  - so does one that arrives as a kind or an integer value the binding
+    cannot hold, and a metric the last birth did not carry;
   - a metric, or a Template member, that carries a `Quality` property
     (Int32, the convention Sparkplug hosts such as Ignition read, and
     nautilus's own edge writes for [wired

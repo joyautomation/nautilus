@@ -39,10 +39,9 @@ import nio "github.com/joyautomation/nautilus/io"
 //     "node has never birthed since manifest load" case, and it is also
 //     what a binding gets whose metric a birth simply never carries: the
 //     driver has no way to distinguish "hasn't happened yet" from "this
-//     metric is not actually part of what the node sends" (it logs the
-//     latter once elsewhere, as an unmanifested-metric mismatch runs the
-//     other way — see recordUnknownLocked), so both read the same to an
-//     HMI: there is nothing here to show.
+//     metric is not actually part of what the node sends" (the latter is
+//     logged at the birth, see checkBirthLocked), so both read the same to
+//     an HMI: there is nothing here to show.
 //   - a value EXISTS, but its source is not currently online: the node
 //     died (NDEATH), the host lost its broker connection (brokerLostLocked
 //     takes every node offline), the node has gone quiet longer than StaleAfter
@@ -51,6 +50,10 @@ import nio "github.com/joyautomation/nautilus/io"
 //     real, it is just old.
 //   - a value exists and its source is online → Good (omitted), unless
 //     the edge said otherwise (Quality, below).
+//
+// And, over a live link, Bad with the last value held: the metric (or one
+// of its template members) arrived as a type or value the tag cannot hold,
+// or the last birth did not carry it (typecheck.go).
 //
 // Then, over a live link only (a dead source is Stale whatever its metrics
 // last said), the edge's own word, kept in d.said by the state machine:
@@ -84,6 +87,11 @@ func (d *Driver) Quality() map[string]nio.Quality {
 	for _, b := range d.inputs {
 		q, _ := d.bindingQualityLocked(b)
 		own := d.said[b.Name]
+		for path := range d.misfits[b.Name] {
+			if path != "" && b.MemberQuality && !mut("members_rolled_up") {
+				set(b.Name+"."+path, nio.Bad)
+			}
+		}
 		if b.MemberQuality && !mut("members_rolled_up") {
 			// Each member under its own path, whatever the link: the
 			// runtime takes the worse of it and the binding's.
@@ -108,6 +116,16 @@ func (d *Driver) Quality() map[string]nio.Quality {
 				default:
 					q = worst(q, mq)
 				}
+			}
+			// What the manifest says against what the node sends: a
+			// value the tag cannot hold, or a birth without the metric.
+			for path := range d.misfits[b.Name] {
+				if path == "" || !b.MemberQuality || mut("members_rolled_up") {
+					q = worst(q, nio.Bad)
+				}
+			}
+			if d.absent[b.Name] {
+				q = worst(q, nio.Bad)
 			}
 		}
 		if q != nio.Good {
