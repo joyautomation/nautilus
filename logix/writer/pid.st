@@ -55,6 +55,9 @@ VAR
     limHi : BOOL;
     limLo : BOOL;
     out : REAL;
+    clk2 : TON;
+    useClk2 : BOOL;
+    handOver : BOOL;
 END_VAR
 
 (* naut-pid-twin: nautilus's PID, written by naut. *)
@@ -80,10 +83,18 @@ IF loLim > hiLim THEN
     hiLim := swap;
 END_IF;
 
-(* The time since this instance's last call, from its own timer, which is
-   started over long before a DINT of milliseconds runs out. *)
-clk(IN := TRUE, PT := T#20d);
-nowMs := TIME_TO_DINT(clk.ET);
+(* The time since this instance's last call, from a timer of its own. Before
+   a DINT of milliseconds runs out, the other timer takes over: it starts on
+   the call that last reads this one, so no interval is lost. One call of each
+   timer: Logix Designer warns about a second one. *)
+handOver := lastMs > 500000000;
+clk(IN := NOT useClk2 OR handOver, PT := T#20d);
+clk2(IN := useClk2 OR handOver, PT := T#20d);
+IF useClk2 THEN
+    nowMs := TIME_TO_DINT(clk2.ET);
+ELSE
+    nowMs := TIME_TO_DINT(clk.ET);
+END_IF;
 meas := 0.0;
 IF called AND nowMs > lastMs THEN
     sinceMs := nowMs - lastMs;
@@ -91,9 +102,8 @@ IF called AND nowMs > lastMs THEN
 END_IF;
 called := TRUE;
 lastMs := nowMs;
-IF nowMs > 1000000000 THEN
-    clk(IN := FALSE, PT := T#20d);
-    clk(IN := TRUE, PT := T#20d);
+IF handOver THEN
+    useClk2 := NOT useClk2;
     lastMs := 0;
 END_IF;
 IF DT > 0.0 THEN

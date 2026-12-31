@@ -130,6 +130,70 @@ func TestPIDTwinMatchesNautilus(t *testing.T) {
 	}
 }
 
+// Gaps long enough that the twin's two timers take over from each other
+// several times, with ordinary scans between: DT unbound, so every output
+// hangs on the measured time.
+func TestPIDTwinTimersTakeTurns(t *testing.T) {
+	prog := pidPair(t)
+	h := &scanHost{vals: map[string]ir.Value{}, now: 1000}
+	for _, n := range pidReals {
+		h.vals["g"+n] = ir.RealVal(0)
+	}
+	for _, n := range pidBools {
+		h.vals["g"+n] = ir.BoolVal(false)
+	}
+	for _, n := range pidOuts {
+		h.vals["a"+n], h.vals["b"+n] = ir.RealVal(0), ir.RealVal(0)
+	}
+	h.vals["gAUTO"], h.vals["gSP"] = ir.BoolVal(true), ir.RealVal(50)
+	h.vals["gKP"], h.vals["gKI"], h.vals["gKD"] = ir.RealVal(1), ir.RealVal(1e-9), ir.RealVal(1e5)
+	h.vals["gCV_MIN"], h.vals["gCV_MAX"] = ir.RealVal(-1e12), ir.RealVal(1e12)
+	fr := ir.NewFrame(prog)
+	for scan := range 120 {
+		step := int64(100 + scan%7)
+		if scan%3 == 0 {
+			step = 200_000_000
+		}
+		h.now += step
+		h.vals["gPV"] = ir.RealVal(float64(scan%11) * 3)
+		if err := ir.Run(prog, fr, h); err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range pidOuts {
+			if a, b := h.vals["a"+n], h.vals["b"+n]; a.F != b.F || a.B != b.B {
+				t.Fatalf("scan %d: %s is %v on nautilus, %v on the twin", scan, n, a.F, b.F)
+			}
+		}
+	}
+}
+
+// Logix Designer warns "Duplicate AOI Backing Tag Reference" at a timer
+// that a definition calls in more than one place.
+func TestPIDTwinCallsEachTimerOnce(t *testing.T) {
+	doc, diags, err := WriteST(pidSTProg, Options{})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	f, err := l5x.Parse(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := f.Controller.AOIs[0]
+	timers := 0
+	for _, tag := range a.LocalTags {
+		if tag.DataType != "FBD_TIMER" {
+			continue
+		}
+		timers++
+		if n := strings.Count(a.Routines[0].Text, "TONR("+tag.Name+")"); n != 1 {
+			t.Errorf("TONR(%s) is in the routine %d times", tag.Name, n)
+		}
+	}
+	if timers == 0 {
+		t.Fatal("no timer found")
+	}
+}
+
 const pidSTProg = `PROGRAM p
 VAR_EXTERNAL Level : REAL; Valve : REAL; Auto : BOOL; Hi : REAL; END_VAR
 VAR c : PID; END_VAR
@@ -351,12 +415,12 @@ func TestPIDTwinEditsAreNoticed(t *testing.T) {
 		return nil
 	}
 	for name, edit := range map[string]func(*l5x.AddOnInstruction){
-		"a default":   func(a *l5x.AddOnInstruction) { param(a, "KP").Default = 2.0 },
-		"required":    func(a *l5x.AddOnInstruction) { param(a, "KD").Required = false },
-		"visible":     func(a *l5x.AddOnInstruction) { param(a, "KD").Visible = !param(a, "KD").Visible },
-		"revision":    func(a *l5x.AddOnInstruction) { a.Revision = "2.3" },
-		"a local":     func(a *l5x.AddOnInstruction) { a.LocalTags[1].Value = int64(7) },
-		"description": func(a *l5x.AddOnInstruction) { a.Description = "tuned" },
+		"a default":                 func(a *l5x.AddOnInstruction) { param(a, "KP").Default = 2.0 },
+		"required":                  func(a *l5x.AddOnInstruction) { param(a, "KD").Required = false },
+		"visible":                   func(a *l5x.AddOnInstruction) { param(a, "KD").Visible = !param(a, "KD").Visible },
+		"revision":                  func(a *l5x.AddOnInstruction) { a.Revision = "2.3" },
+		"a local":                   func(a *l5x.AddOnInstruction) { a.LocalTags[1].Value = int64(7) },
+		"description":               func(a *l5x.AddOnInstruction) { a.Description = "tuned" },
 		"a parameter's description": func(a *l5x.AddOnInstruction) { param(a, "KP").Description = "gain" },
 	} {
 		a := read()
