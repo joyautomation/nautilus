@@ -45,6 +45,9 @@ IF %[1]s.CDEnable THEN
   %[1]s.CDEnable := 1;
 END_IF;`
 
+// boolLiterals is Logix's spelling of a BOOL literal, in nautilus's.
+var boolLiterals = map[string]string{"0": "FALSE", "1": "TRUE"}
+
 var stPresetLiteral = regexp.MustCompile(`^[0-9]+$`)
 
 // stStmt is one simple statement, by token index: from its first token to
@@ -388,6 +391,13 @@ func (rw *stRewrite) timerPass(text string, resolve func(string) string, p *pou)
 		}
 		reads = append(reads, textEdit{offs[i], offs[i+2] + len(member), to})
 		readOf = append(readOf, tm)
+		// `t.TimerEnable := 1;` on its own: the input is a BOOL too.
+		if next == st.TokenAssign && i+5 < len(toks) && toks[i+5].Type == st.TokenSemicolon && strings.EqualFold(member, enable) && !inGroup[i] {
+			if lit, ok := boolLiterals[toks[i+4].Literal]; ok {
+				reads = append(reads, textEdit{offs[i+4], offs[i+4] + 1, lit})
+				readOf = append(readOf, tm)
+			}
+		}
 	}
 
 	ok := true
@@ -455,7 +465,9 @@ func (rw *stRewrite) timerPass(text string, resolve func(string) string, p *pou)
 	}
 
 	for i := range reads {
-		reads[i].text = fmt.Sprintf(reads[i].text, readOf[i].f.name)
+		if strings.Contains(reads[i].text, "%s") {
+			reads[i].text = fmt.Sprintf(reads[i].text, readOf[i].f.name)
+		}
 	}
 	var edits []textEdit
 	for i, e := range reads {
@@ -478,11 +490,11 @@ func (rw *stRewrite) timerPass(text string, resolve func(string) string, p *pou)
 		if fd.tm.counter {
 			enable, reset = "CU", "R"
 		}
-		// A counter's inputs are BOOLs the writer spells 1 and 0.
+		// The call's inputs are BOOLs the writer spells 1 and 0.
 		input := func(at [2]int) string {
 			v := expr(at[0], at[1])
-			if fd.tm.counter && (v == "0" || v == "1") {
-				return map[string]string{"0": "FALSE", "1": "TRUE"}[v]
+			if lit, ok := boolLiterals[v]; ok {
+				return lit
 			}
 			return v
 		}
