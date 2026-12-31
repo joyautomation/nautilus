@@ -11,10 +11,10 @@
 	//       { "tag": "BW_RunHoursSP", "label": "Run time", "unit": "h", "decimals": 0 } ] } }
 	// In an app, pass `tags` (the frame's tag values) and `write` yourself.
 	import type { MimicLook } from '../mimic.js';
-	import { hasTag, tagValue } from '../asset.js';
+	import { hasTag, scaled, tagValue, unscaled } from '../asset.js';
 	import WriteNumber from './WriteNumber.svelte';
 
-	type Item = { tag: string; label?: string; unit?: string; decimals?: number; step?: number; min?: number; max?: number };
+	type Item = { tag: string; label?: string; unit?: string; decimals?: number; step?: number; min?: number; max?: number; scale?: number };
 	let {
 		title = '',
 		items = [],
@@ -38,11 +38,11 @@
 		look?: MimicLook;
 	} = $props();
 
-	const value = (t: string) => {
+	const value = (t: string, scale?: number) => {
 		// a struct member (P101.SpeedSP) is nested in the frame, not a key of it
 		const v = tagValue(tags, t ?? ''); // a half-written item has no tag
 		const n = v && typeof v === 'object' && 'value' in v ? (v as { value: unknown }).value : v;
-		return typeof n === 'number' ? n : Number(n);
+		return scaled(typeof n === 'number' ? n : Number(n), scale);
 	};
 	const noWrite = async () => 'This screen is read-only';
 	// With no `decimals`, a field shows its value as precisely as it is (up
@@ -50,7 +50,7 @@
 	// rounded to a number the controller doesn't hold.
 	const places = (it: Item): number => {
 		if (it.decimals !== undefined) return it.decimals;
-		const v = value(it.tag);
+		const v = value(it.tag, it.scale);
 		if (!Number.isFinite(v)) return 1;
 		for (let d = 0; d < 4; d++) if (Math.abs(Number(v.toFixed(d)) - v) < 1e-9) return d;
 		return 4;
@@ -65,13 +65,13 @@
 				tag={it.tag}
 				label={it.label ?? it.tag}
 				units={it.unit ?? ''}
-				value={value(it.tag)}
+				value={value(it.tag, it.scale)}
 				present={hasTag(tags, it.tag ?? '')}
 				precision={places(it)}
 				step={it.step ?? 10 ** -(it.decimals ?? 1)}
 				min={it.min}
 				max={it.max}
-				write={write ?? noWrite}
+				write={(name, v) => (write ?? noWrite)(name, unscaled(v, it.scale))}
 			/>
 		{/each}
 	</div>

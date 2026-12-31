@@ -145,6 +145,10 @@ type Reading struct {
 	On       string   `yaml:"on"`
 	Off      string   `yaml:"off"`
 	Alarm    bool     `yaml:"alarm"`
+	// Scale is the tag's value per shown unit: the screen shows the value
+	// divided by it (1000 shows a TIME, which is in milliseconds, in
+	// seconds). Min and Max are in shown units.
+	Scale *float64 `yaml:"scale"`
 }
 
 // Setpoint is a number an operator may write.
@@ -156,6 +160,9 @@ type Setpoint struct {
 	Step     *float64 `yaml:"step"`
 	Min      *float64 `yaml:"min"`
 	Max      *float64 `yaml:"max"`
+	// Scale is as a Reading's; a value written is multiplied by it and
+	// rounded to a whole number. Step, Min and Max are in shown units.
+	Scale *float64 `yaml:"scale"`
 }
 
 // Command is a momentary button; Held names the tag that reads it back.
@@ -453,10 +460,16 @@ func (t *AssetType) check() []string {
 		if r.Tag == "" {
 			out = append(out, where+": a reading has no tag")
 		}
+		if r.Scale != nil && !(*r.Scale > 0) {
+			out = append(out, fmt.Sprintf("%s: reading %s: scale must be above 0", where, r.Tag))
+		}
 	}
 	for _, s := range t.Setpoints {
 		if s.Tag == "" {
 			out = append(out, where+": a setpoint has no tag")
+		}
+		if s.Scale != nil && !(*s.Scale > 0) {
+			out = append(out, fmt.Sprintf("%s: setpoint %s: scale must be above 0", where, s.Tag))
 		}
 	}
 	for _, c := range t.Commands {

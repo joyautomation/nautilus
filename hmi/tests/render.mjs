@@ -26,8 +26,19 @@ const svelte = {
 };
 
 /** render(component)(props) is the component's server-rendered markup. */
-export async function renderer(component) {
-	const out = resolve(root, '.svelte-kit/tests', `render-${component}.mjs`);
+export async function renderer(component, stubs = {}) {
+	// stubs: a child component's file name to the source that replaces it, so a
+	// test sees what the parent hands it.
+	const stubbed = {
+		name: 'stubs',
+		setup(b) {
+			for (const [file, src] of Object.entries(stubs)) {
+				const filter = new RegExp(`/${file.replace('.', '\\.')}$`);
+				b.onLoad({ filter }, () => ({ contents: compile(src, { generate: 'server', filename: file }).js.code, loader: 'js', resolveDir: resolve(root, 'src/lib/components') }));
+			}
+		}
+	};
+	const out = resolve(root, '.svelte-kit/tests', `render-${component}${Object.keys(stubs).length ? '-stubbed' : ''}.mjs`);
 	await mkdir(dirname(out), { recursive: true });
 	await build({
 		stdin: {
@@ -41,7 +52,7 @@ export { resolveOptions, setStyle } from './src/lib/style.ts';`,
 		bundle: true,
 		format: 'esm',
 		platform: 'node',
-		plugins: [svelte],
+		plugins: [stubbed, svelte],
 		external: ['svelte', 'svelte/*'],
 		outfile: out,
 		logLevel: 'warning'

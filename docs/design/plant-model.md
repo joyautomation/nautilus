@@ -58,6 +58,11 @@ toggles:   [{ tag: "{tag}_Auto", label: Auto }]
 trend: ["{tag}.Flow"]
 ```
 
+A reading or setpoint may take `scale`, the tag's value per shown unit: the
+screen shows the value divided by it, and a setpoint writes what is typed
+times it, rounded to a whole number. `scale: 1000` with `unit: s` shows a
+`TIME` (milliseconds) in seconds. `min`, `max` and `step` are in shown units.
+
 For a process scheme an asset type may also name the HMI `component` that
 draws it, a `ports:` map (nozzle name to the component's port) and a `bind:`
 map (the component's props to tags, `{tag}` as above):

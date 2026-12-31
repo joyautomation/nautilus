@@ -35,6 +35,16 @@ export interface AssetDescriptor {
 /** How many numeric readings a page trends when it is not told which. */
 export const DEFAULT_TREND_MAX = 4;
 
+/** A tag's value in the units a row shows: divided by its `scale`. */
+export function scaled<T>(v: T, scale?: number): T | number {
+	return typeof v === 'number' && scale ? v / scale : v;
+}
+
+/** A shown value as the tag holds it: multiplied by `scale`, to a whole number. */
+export function unscaled(v: number, scale?: number): number {
+	return scale ? Math.round(v * scale) : v;
+}
+
 /** The asset's title. */
 export function assetTitle(a: AssetDescriptor): string {
 	return a.title || a.panel.title || a.id;

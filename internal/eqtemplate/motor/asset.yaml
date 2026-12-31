@@ -14,8 +14,10 @@ readings:
   - { tag: "{tag}.FailToRun", label: "Fail to run", on: Failed, off: "No", alarm: true }
   - { tag: "{tag}.SpeedPct", label: Speed, unit: "%", decimals: 0 }
   - { tag: "{tag}.Amps", label: Current, unit: A, decimals: 1 }
+  - { tag: "{tag}.StartTime", label: "Start time", unit: s, decimals: 1, scale: 1000 }
 setpoints:
   - { tag: "{tag}.SpeedSpPct", label: "Speed setpoint", unit: "%", decimals: 0, step: 5, min: 0, max: 100 }
+  - { tag: "{tag}.StartTime", label: "Start time", unit: s, decimals: 1, step: 1, min: 0.5, scale: 1000 }
 commands:
   - { tag: "{tag}.Start", label: Start, kind: start }
   - { tag: "{tag}.Stop", label: Stop, kind: stop }
