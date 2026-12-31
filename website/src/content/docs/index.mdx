@@ -80,15 +80,18 @@ nautilus and send it to the PLC.
   <Card title="Allen-Bradley Logix" icon="seti:plan">
     Read L5X exports as ladder and IEC types with no Rockwell software. With
     an agent beside a licensed Studio 5000, compile in CI, check the
-    controller for drift and push a rung edit. Writing the program in
-    nautilus and generating the Logix project is experimental.
+    controller for drift and push a rung edit. Experimental: write the program
+    in nautilus, with Studio 5000 running headless as middleware that compiles
+    and loads it.
+    [Authoring for Logix](/guides/logix-authoring/) ·
     [Logix tooling](/guides/logix/) ·
     [Coming from Studio 5000](/coming-from/studio-5000/)
   </Card>
   <Card title="Siemens S7-1500" icon="setting">
     Experimental: write the program in nautilus, and an agent on Windows
     builds and downloads it through TIA Portal Openness. Or leave the program
-    in the CPU and read and write its tags.
+    in the CPU and read and write its tags (timings measured on one 1510SP
+    only).
     [Siemens target](/guides/siemens/) · [S7-1500 tags](/guides/siemens-tags/) ·
     [Coming from TIA Portal](/coming-from/tia-portal/)
   </Card>
