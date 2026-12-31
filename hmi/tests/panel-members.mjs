@@ -111,6 +111,16 @@ below({ items: [{ tag: 'XV.TravelTime', max: -10 }], tags: xv, write: keep });
 assert.deepEqual(await Promise.all(answers), ['-10 or less', '-10 or less', null, null]);
 assert.deepEqual(writes, [['XV.TravelTime', -10], ['XV.TravelTime', -40]]);
 
+// and a `max` of 0
+writes.length = 0;
+answers.length = 0;
+const none = await renderer('SetpointGroup', {
+	'WriteNumber.svelte': '<script>let { tag, write } = $props(); for (const v of [0.5, 0]) globalThis.answers.push(write(tag, v));</script>'
+});
+none({ items: [{ tag: 'XV.TravelTime', max: 0 }], tags: xv, write: keep });
+assert.deepEqual(await Promise.all(answers), ['0 or less', null]);
+assert.deepEqual(writes, [['XV.TravelTime', 0]]);
+
 // an asset page shows a scaled reading, and trends it, in shown units
 const series = [];
 globalThis.series = series;
