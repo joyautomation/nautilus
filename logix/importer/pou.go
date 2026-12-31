@@ -1573,7 +1573,7 @@ func initText(v any, dtype string) string {
 			return fmt.Sprint(x)
 		}
 	case float64:
-		if x != 0 {
+		if !isPosZero(x) {
 			s := iecReal(x)
 			return s
 		}

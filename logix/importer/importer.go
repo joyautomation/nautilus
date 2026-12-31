@@ -902,6 +902,10 @@ func elementaryZero(typ string) (z any, ok bool) {
 	return nil, false
 }
 
+// isPosZero reports +0.0. A REAL's -0.0 compares equal to it but is another
+// value: dropping it as a default would change the controller.
+func isPosZero(x float64) bool { return x == 0 && !math.Signbit(x) }
+
 func isZero(v any) bool {
 	switch x := v.(type) {
 	case bool:
@@ -909,7 +913,7 @@ func isZero(v any) bool {
 	case int64:
 		return x == 0
 	case float64:
-		return x == 0
+		return isPosZero(x)
 	case string:
 		return x == ""
 	case nil:
