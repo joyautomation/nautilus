@@ -140,6 +140,7 @@ func (g *guarded) check(now time.Time) string {
 	if g.done {
 		return ""
 	}
+	step := g.live.step.Load() // before the edges
 	v := g.live.edges.Load()
 	if v > 0 && !g.held(int(g.tid.Load())) { // its setup has run (runLoop)
 		g.done = true
@@ -149,9 +150,16 @@ func (g *guarded) check(now time.Time) string {
 		g.seen, g.seenAt = v, now
 		return ""
 	}
-	if v&1 == 1 && now.Sub(g.seenAt) > g.bound {
+	// In a start pass (startpass.go) the scan is another task's first: its
+	// bound is stretched as its period is.
+	period := g.live.scanPeriod(step)
+	bound := g.bound
+	if period > g.live.period {
+		bound = min(time.Duration(float64(bound)*(float64(period)/float64(g.live.period))), maxGuardBound)
+	}
+	if v&1 == 1 && now.Sub(g.seenAt) > bound {
 		g.done = true
-		return fmt.Sprintf("one scan has run for more than %s, %g × its %s period (priority guard, scan-multiple)", g.bound, float64(g.bound)/float64(g.live.period), g.live.period)
+		return fmt.Sprintf("one scan has run for more than %s, %g × its %s period (priority guard, scan-multiple)", bound, float64(bound)/float64(period), period)
 	}
 	return ""
 }

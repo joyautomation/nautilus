@@ -49,7 +49,7 @@ func TestRunLoopHoldsScheduleAndCountsMissed(t *testing.T) {
 	type scanAt struct{ due, began time.Time }
 	var scans []scanAt
 	var missed uint64
-	runSchedule(context.Background(), period, clk, func(due time.Time) {
+	runSchedule(context.Background(), start, period, clk, func(due time.Time) {
 		scans = append(scans, scanAt{due, clk.Now()})
 		clk.spend(exec)
 		if len(scans) == stall {
@@ -96,7 +96,7 @@ func TestRunLoopStopsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		runLoop(ctx, time.Hour, wallLoopClock{}, func(time.Time) { t.Error("scan ran") }, func(uint64) {}, nil)
+		runLoop(ctx, time.Now, time.Hour, wallLoopClock{}, func(time.Time) { t.Error("scan ran") }, func(uint64) {}, nil)
 		close(done)
 	}()
 	cancel()
@@ -117,7 +117,7 @@ func TestRunLoopOverrunningStopsOnCancel(t *testing.T) {
 	scans := make(chan struct{}, 1)
 	done := make(chan struct{})
 	go func() {
-		runLoop(ctx, time.Millisecond, wallLoopClock{}, func(time.Time) {
+		runLoop(ctx, time.Now, time.Millisecond, wallLoopClock{}, func(time.Time) {
 			select {
 			case scans <- struct{}{}:
 			default:

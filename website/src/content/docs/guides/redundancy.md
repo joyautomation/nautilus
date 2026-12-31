@@ -230,7 +230,8 @@ never computes.
 - **A controller that takes over from standby sends every output once**
   through the Modbus, OPC UA client, EtherNet/IP and OptoMMP drivers,
   with the program's value, changed or not: the runtime hands the
-  drivers the whole output set on the first scan as leader, and those
+  drivers the whole output set on the first scan as leader (after a cold
+  takeover, once [every task has scanned](/guides/blocks-and-tasks/#the-start-every-task-once-in-list-order)), and those
   drivers send each one even if it equals what this controller sent the
   last time it led, since the leader in between may have written
   something else. A controller that started as a

@@ -167,6 +167,16 @@ already in place (from a launcher, for instance) is the one in force;
 each task's `guard` in `scan.sched` shows it as `rtLimitMs`.
 A task that cannot be bounded is not given the priority.
 
+**The start counts against the limit as one run.** At a start and at a cold
+takeover, every task's first scan runs on the main task's thread, one after
+the other ([the start](/guides/blocks-and-tasks/#the-start-every-task-once-in-list-order)).
+If the main task has a `priority:`, those scans run at that priority, and
+together with the main task's own logic they must stay under the limit in
+force, 200 ms by default. A task with a heavy first scan can otherwise move
+every real-time task back to normal scheduling, and again at the next
+start. Spread such work over several scans, or loosen the limit with
+`NAUTILUS_RT_LIMIT_MS`.
+
 What this limit does **not** catch:
 
 - **An endless loop in your program.** That is the likeliest runaway, and

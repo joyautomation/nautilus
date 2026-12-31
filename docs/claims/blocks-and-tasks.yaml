@@ -223,3 +223,33 @@ claims:
     tests: []
     note: >-
       Gap, and not a test-shaped claim; it rests on the measurements in the real-time guide.
+  - id: TASK-019
+    claim: >-
+      At a start and at a cold takeover the main task reads the inputs and
+      runs, every other task then scans once in list order, and the outputs
+      go out after the last; naut test does the same. A hot takeover does
+      not.
+    source: "#the-start-every-task-once-in-list-order"
+    tests:
+      - go ./runtime TestStartPassRunsTasksInListOrder
+      - go ./runtime TestStartPassMixedRates
+      - go ./runtime TestStartPassAfterRetainedValues
+      - go ./runtime TestStartPassOnAColdTakeoverOnly
+      - go ./runtime TestNoStartPassOnAHotTakeover
+      - go ./runtime TestStartPassCutShortStartsOver
+      - go ./runtime TestNoSwitchoverDuringTheStartPass
+      - go ./runtime TestLoopsShareOneStart
+      - go ./acceptance TestStartPassInVirtualTime
+  - id: TASK-020
+    claim: >-
+      No task scans before the main task's first scan; a slower task gets
+      one scan at the start on top of its own slots; a first scan that
+      faults does not stop the start, and one that never ends does: no
+      output is sent, and the hang is reported with that task's name.
+    source: "#the-start-every-task-once-in-list-order"
+    tests:
+      - go ./runtime TestStartPassMixedRates
+      - go ./runtime TestStartPassGoesOnPastAFault
+      - go ./runtime TestStartPassHungFirstScanStopsTheStart
+      - go ./cmd/naut TestAHungFirstScanIsPagedByItsOwnName
+      - go ./acceptance TestStartPassInVirtualTime

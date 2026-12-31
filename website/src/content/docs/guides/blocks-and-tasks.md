@@ -159,6 +159,39 @@ store at their own pace,
 each with its own measured-`dt` tag and its own health in `Stats().Tasks`
 (rendered in the built-in dashboard and the HMI kit's `ScanDiagnostics`).
 
+### The start: every task once, in list order
+
+At a start, the tasks don't race each other to their first scan. The main
+task reads the inputs and runs its program, then every other task scans once
+in the order you list them, and only then do the outputs go out. After that
+each task scans at its own rate. A restart with retained values and a cold
+redundancy takeover start the same way, and so does `naut test`; a hot
+takeover and an online edit carry the running programs on, so they don't.
+(`READ` and `WRITE` requests on a channel are not outputs: they go out as
+soon as a program makes them.)
+
+Two habits make a start safe:
+
+- **List a task after the tasks that feed it.** Its first scan then reads
+  what they computed. A task still reads the start values of tasks listed
+  after it, and the main task, which owns the field I/O, reads the start
+  values of all of them.
+- **Give a tag that calls for something a start value that calls for
+  nothing.** A pump request, an alarm or a permissive should start on the
+  side that does nothing until a program has worked it out.
+
+What to expect from the rest of the schedule:
+
+- No task scans before the main task's first scan, not even a faster one.
+- A slower task gets one scan at the start on top of its own: a 1 s task
+  beside a 100 ms main task scans at 0.1 s, then at 1 s, 2 s and so on.
+- A first scan that faults is logged like any other fault, and the start
+  goes on. One that never ends stops the start: no output is sent, and the
+  hang is reported with that task's name.
+- The first scans all run on the main task's thread, with its core and
+  priority. If the main task has a `priority:`, keep every task's first scan
+  short ([why](/guides/real-time/#priority-and-pinning)).
+
 A task can also be placed: `cpu: 2` pins its thread to a core and
 `priority: 50` runs it under `SCHED_FIFO` (Linux; needs `CAP_SYS_NICE`).
 A request the OS refuses is logged and shown on the task's row as

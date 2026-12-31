@@ -1455,7 +1455,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// of its type (nautilus#696), so its reads are never early. A seal-in
 	// reads its own coil first, so it faults on scan one and — the faulting
 	// rung being the one that writes the tag — on every scan after. Only a program's own earlier
-	// write counts: tasks start concurrently. An error when some path the
+	// write counts (runtime.ReadBeforeWrite). An error when some path the
 	// scan can take reaches the read unwritten; a warning when it is
 	// unwritten only if a loop runs zero times.
 	readFirst := map[string][]runtime.EarlyRead{}

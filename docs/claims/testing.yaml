@@ -349,11 +349,13 @@ claims:
       The YAML-from-Go acceptance.Run entry point is exercised through RunDir (TestHeatedTankSuite), not Run.
   - id: TEST-030
     claim: >-
-      The harness replays one deterministic interleaving (next task due,
-      ties broken by declaration order).
+      The harness replays one deterministic interleaving (every task once in
+      tasks: order at the start, then the next task due, ties broken by
+      declaration order).
     source: "#what-these-tests-cannot-do"
     tests:
       - go ./acceptance TestRunsAreReproducible
+      - go ./acceptance TestStartPassInVirtualTime
     partial: true
     note: >-
       Reproducibility is asserted; the declaration-order tie break is not isolated.

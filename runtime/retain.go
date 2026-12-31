@@ -474,7 +474,10 @@ func (r *Runtime) takeover() {
 	// TAKEOVERS(), when this leadership took over from the peer rather
 	// than started (#710 (b)): the coordinator knows which.
 	defer func() { r.markTakeovers(hot) }()
-	if !hot {
+	if hot {
+		r.startsCarried()
+	} else {
+		r.startsAgain()
 		r.prog.ResetFrame()
 		for _, tr := range r.tasks {
 			tr.prog.ResetFrame()

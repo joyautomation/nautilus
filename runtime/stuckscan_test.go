@@ -235,6 +235,8 @@ func TestStuckScansNamesTheTask(t *testing.T) {
 			t.Fatal(err)
 		}
 		runUntilEnd(t, rt, hang.release)
+		// Past the start pass, which runs side's first scan on main's loop.
+		eventually(t, "side on its own loop", func() bool { return rt.Stats().Tasks[0].Count > 1 })
 		hang.armed.Store(true)
 		<-hang.hung
 		eventually(t, "side among the stuck", func() bool {

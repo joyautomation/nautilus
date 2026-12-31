@@ -11,7 +11,9 @@ import (
 // Scheduler replays a resource's tasks in virtual time: at each step it
 // finds the next instant any task comes due, lands the clock exactly on
 // it, and scans every task due at that instant — main first, then
-// declaration order. Landing exactly on the tick is what makes the
+// declaration order. The start is runtime.Run's: at main's first slot every
+// task scans once in that order before any output is sent, and no task scans
+// before it (runtime.ScanStart). Landing exactly on the tick is what makes the
 // measured dt exactly the configured period, which is what makes a PI
 // loop's trajectory identical on every run.
 //
@@ -22,6 +24,9 @@ type Scheduler struct {
 	rt    *runtime.Runtime
 	clk   *VirtualClock
 	tasks []*schedTask
+	// started: the start pass has run, or main was suspended when the
+	// first task came due, which leaves nothing to run it.
+	started bool
 
 	// OnTick, when set, runs after every batch of due scans — the seam an
 	// invariant (`always:`) is checked on, and where a failure trace
@@ -205,6 +210,9 @@ func (s *Scheduler) LogicErrors() (uint64, string) {
 
 // nextDue is the earliest instant any runnable task comes due.
 func (s *Scheduler) nextDue() (time.Duration, bool) {
+	if m := s.task(runtime.MainTaskName); !s.started && !m.suspended {
+		return m.next, true
+	}
 	var min time.Duration
 	found := false
 	for _, t := range s.tasks {
@@ -224,6 +232,13 @@ func (s *Scheduler) nextDue() (time.Duration, bool) {
 // 100 ms sim task coincide on every single tick.
 func (s *Scheduler) runDue(at time.Duration) {
 	s.clk.Set(Epoch.Add(at))
+	if !s.started {
+		if m := s.task(runtime.MainTaskName); !m.suspended {
+			s.runStart(m, at)
+			return
+		}
+		s.started = true
+	}
 	for _, t := range s.tasks {
 		if t.suspended || t.next != at {
 			continue
@@ -235,6 +250,38 @@ func (s *Scheduler) runDue(at time.Duration) {
 		}
 		t.scans++
 		t.next = at + t.interval
+	}
+	if s.OnTick != nil {
+		s.OnTick()
+	}
+}
+
+// runStart is main's slot at while the start pass is owed. The runtime
+// refuses it while the first scan still waits for a driver's inputs: then
+// main's next slot tries again. After it every task keeps the slots it
+// would have had; the ones up to now are gone.
+func (s *Scheduler) runStart(main *schedTask, at time.Duration) {
+	var names []string
+	for _, t := range s.tasks {
+		if !t.main && !t.suspended {
+			names = append(names, t.name)
+		}
+	}
+	s.started = s.rt.ScanStart(names...)
+	main.scans++
+	main.next = at + main.interval
+	if s.started {
+		for _, t := range s.tasks {
+			if t.main {
+				continue
+			}
+			if !t.suspended {
+				t.scans++
+			}
+			if t.next <= at {
+				t.next += ((at-t.next)/t.interval + 1) * t.interval
+			}
+		}
 	}
 	if s.OnTick != nil {
 		s.OnTick()
