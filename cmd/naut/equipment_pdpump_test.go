@@ -200,6 +200,39 @@ func TestEquipmentPDSpeedLimits(t *testing.T) {
 			t.Errorf("setpoint %v: command %v, want %v", sp, v, want)
 		}
 	}
+	// limits that are out of range or crossed are themselves bounded
+	for _, c := range []struct{ min, max, sp, want float64 }{
+		{-10, 150, 1000, 100}, // no faster than 100
+		{-10, 150, -50, 0},    // no slower than 0
+		{90, 40, 50, 40},      // the maximum wins over a minimum above it
+		{-10, -5, 50, 0},      // a negative maximum is 0
+	} {
+		p.set("MinSpeedPct", c.min)
+		p.set("MaxSpeedPct", c.max)
+		p.set("SpeedSpPct", c.sp)
+		p.run(2 * scan)
+		if v := speed(); v != c.want {
+			t.Errorf("min %v, max %v, setpoint %v: command %v, want %v", c.min, c.max, c.sp, v, c.want)
+		}
+	}
+}
+
+// A pump told to run is watched before the drive reports it running: a shut
+// valve at start-up.
+func TestEquipmentPDHighPressureNoFeedback(t *testing.T) {
+	p := newPD(t)
+	p.set("MaxPressure", 3.0)
+	p.set("Pressure", 4.0)
+	p.set("Auto", true)
+	p.set("AutoRun", true)
+	p.sch.Advance(scan)
+	if !p.is("RunCmd") {
+		t.Fatal("did not start")
+	}
+	p.sch.Advance(time.Second) // well inside StartTime, Running still FALSE
+	if !p.is("HighPressTrip") || p.is("RunCmd") {
+		t.Errorf("trip %v, run %v", p.is("HighPressTrip"), p.is("RunCmd"))
+	}
 }
 
 // With both limits 0 no pressure or flow trips it.
