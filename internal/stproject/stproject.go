@@ -560,6 +560,27 @@ func PreludeParts(file string, override map[string]string) (prelude string, sour
 	return b.String(), sources, segs
 }
 
+// LibraryFile is the path of the library of file's project whose source is
+// src, as PreludeParts composes them; ok is false for file's own source and
+// for a dialect's embedded library.
+func LibraryFile(file, src string, override map[string]string) (path string, ok bool) {
+	_, _, segs := PreludeParts(file, override)
+	for _, sg := range segs {
+		got, have := override[sg.Path]
+		if !have {
+			raw, err := os.ReadFile(sg.Path)
+			if err != nil {
+				continue
+			}
+			got = string(raw)
+		}
+		if got == src {
+			return sg.Path, true
+		}
+	}
+	return "", false
+}
+
 // IsLibrary reports whether src is a declarations-only ST source: it parses
 // and has no PROGRAM and no top-level statements.
 func IsLibrary(src string) bool {

@@ -697,8 +697,10 @@ func runLogixDeploy(args []string) (code int) {
 		}
 		var de *deploy.DiagError
 		if errors.As(err, &de) {
+			source, _ := os.ReadFile(p.program)
 			for _, d := range de.Diags {
-				fmt.Printf("%s:%d:1: logix target: %s [%s]\n", p.program, d.Line, d.Message, d.Rule)
+				file, line, msg := logixAt(p.program, string(source), d)
+				fmt.Printf("%s:%d:1: logix target: %s [%s]\n", file, line, msg, d.Rule)
 			}
 			fmt.Fprintf(os.Stderr, "naut logix deploy: %d construct(s) outside the Logix v1 subset; nothing sent\n", len(de.Diags))
 			return 1

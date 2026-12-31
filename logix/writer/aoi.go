@@ -239,6 +239,7 @@ func (lw *lowered) resolveAOI(name string, line int) (*aoiDef, bool) {
 		return nil, false
 	}
 	if pf, has := lw.aoiPragma(src, name); has {
+		defer lw.inBlock(len(lw.diags), src)
 		if !lw.checkPragmaFor(pf, "", "block "+name, true, false, "revision", "vendor", "class", "description", "created-by", "created-date", "edited-by", "edited-date", "software-revision", "not-carried") {
 			return nil, false
 		}
@@ -356,6 +357,20 @@ func (lw *lowered) child(name string, vars []ld.VarDecl) *lowered {
 func (lw *lowered) takeBlocksOf(c *lowered) {
 	lw.diags = append(lw.diags, c.diags...)
 	lw.aoiOrder = append(lw.aoiOrder, c.aoiOrder...)
+}
+
+// inBlock marks the diagnostics raised since the first n as being at lines of
+// src, the source that declares a block. One a nested block already marked
+// keeps its own. nautilus's PID is no file of the project's.
+func (lw *lowered) inBlock(n int, src string) {
+	if src == pidST {
+		return
+	}
+	for i := n; i < len(lw.diags); i++ {
+		if lw.diags[i].Lib == "" {
+			lw.diags[i].Lib = src
+		}
+	}
 }
 
 // aoiParams declares a block's interface from its VarDecls, returning the
@@ -537,6 +552,7 @@ func (lw *lowered) aoiFromLadder(name, src string, line int) (*aoiDef, bool) {
 		lw.diag(ruleFunctionBlock, line, "", "block %s: %v", name, err)
 		return nil, false
 	}
+	defer lw.inBlock(len(lw.diags), src)
 	var vars []ld.VarDecl
 	for _, v := range m.Vars {
 		if strings.EqualFold(v.POU, name) {
@@ -602,6 +618,7 @@ func (lw *lowered) aoiFromST(name, src string, line int) (*aoiDef, bool) {
 		lw.diag(ruleFunctionBlock, line, "", "block %s: not found in its library", name)
 		return nil, false
 	}
+	defer lw.inBlock(len(lw.diags), src)
 	var vars []ld.VarDecl
 	unfolded := false
 	libs := parsedLibs(lw.opts.Libs, src)

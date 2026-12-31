@@ -15,6 +15,9 @@ package lsp
 // (logix_js.go).
 
 import (
+	"path/filepath"
+	"strconv"
+
 	"github.com/joyautomation/nautilus/internal/stproject"
 	"github.com/joyautomation/nautilus/lang/st"
 	logix "github.com/joyautomation/nautilus/logix/writer"
@@ -46,6 +49,16 @@ func logixDiagnostics(path, text string, libs []string) []Diagnostic {
 	}
 	out := make([]Diagnostic, 0, len(diags)+len(warnings))
 	for _, d := range diags {
+		if d.Lib != "" && d.Lib != text {
+			// A line of a library's block is not a line of this document:
+			// said at the program, naming the library's own.
+			at := "a library's block, line " + strconv.Itoa(d.Line)
+			if lib, ok := stproject.LibraryFile(path, d.Lib, nil); ok {
+				at = filepath.Base(lib) + ":" + strconv.Itoa(d.Line)
+			}
+			out = append(out, logixDiag(text, programLine(text), d.Rule, at+": "+d.Message))
+			continue
+		}
 		out = append(out, logixDiag(text, d.Line, d.Rule, d.Message))
 	}
 	quiet := logixQuiet(path)

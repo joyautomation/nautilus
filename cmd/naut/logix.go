@@ -1041,7 +1041,8 @@ func runLogixWrite(args []string) int {
 	}
 	if len(diags) > 0 {
 		for _, d := range diags {
-			fmt.Printf("%s:%d:1: logix target: %s [%s]\n", path, d.Line, d.Message, d.Rule)
+			file, line, msg := logixAt(path, string(raw), d)
+			fmt.Printf("%s:%d:1: logix target: %s [%s]\n", file, line, msg, d.Rule)
 		}
 		fmt.Fprintf(os.Stderr, "naut logix write: %d construct(s) outside the Logix v1 subset; nothing written\n", len(diags))
 		return 1

@@ -51,6 +51,9 @@ import (
 // checkVerbose is naut check -v.
 var checkVerbose bool
 
+// logixBlockSeen is the refusals inside a library's block one check has said.
+var logixBlockSeen map[string]bool
+
 // Exit code 0 = clean, 1 = diagnostics found, 2 = usage/IO error.
 func runCheck(args []string) int {
 	jsonOut := false
@@ -410,6 +413,7 @@ func runCheckBody(args []string) int {
 	// the manifest that governs them, wherever under it they sit), for the
 	// rules that span files (writer.ONSStorageShared); the manifest's name,
 	// and each file's libraries.
+	logixBlockSeen = map[string]bool{}
 	logixFiles := map[string]map[string]string{}
 	logixManifest := map[string]string{}
 	logixLibs := map[string]map[string][]string{}
@@ -844,6 +848,26 @@ func verbatimRungErrors(src string, ve *ld.VerbatimError, libs []string) []*ld.V
 	return out
 }
 
+// logixAt is where a writer refusal is said: file and its line, or, for a
+// refusal inside a library's block, the library (named from the working
+// directory) and the line of it. source is file's text.
+func logixAt(file, source string, d writer.Diag) (string, int, string) {
+	if d.Lib == "" || d.Lib == source {
+		return file, d.Line, d.Message
+	}
+	path, ok := stproject.LibraryFile(file, d.Lib, nil)
+	if !ok {
+		// No file of the project's to point at (a dialect's block).
+		return file, 0, fmt.Sprintf("in a library's block, line %d of its source: %s", d.Line, d.Message)
+	}
+	if wd, err := os.Getwd(); err == nil {
+		if rel, err := filepath.Rel(wd, path); err == nil {
+			path = rel
+		}
+	}
+	return path, d.Line, d.Message
+}
+
 // checkLogixTarget reports every construct in one source file that the
 // Allen-Bradley writer (logix/writer) cannot express, in the same
 // gcc-style lines as a compile error. Ladder and ST programs are in the
@@ -867,7 +891,16 @@ func checkLogixTarget(f, source string, libs []string, quiet map[string]bool, ta
 		return true
 	}
 	for _, d := range diags {
-		emit(Diag{File: f, Line: d.Line, Col: 1, Sev: sevError, Implicit: true, Prefix: "logix target: ", ID: d.Rule, Msg: d.Message, ShowID: true})
+		file, line, msg := logixAt(f, source, d)
+		// Two programs that use one block are told of its line once.
+		if file != f {
+			key := fmt.Sprintf("%s:%d: %s [%s]", file, line, msg, d.Rule)
+			if logixBlockSeen[key] {
+				continue
+			}
+			logixBlockSeen[key] = true
+		}
+		emit(Diag{File: file, Line: line, Col: 1, Sev: sevError, Implicit: true, Prefix: "logix target: ", ID: d.Rule, Msg: msg, ShowID: true})
 	}
 	for _, d := range warnings {
 		if quiet[d.Rule] {

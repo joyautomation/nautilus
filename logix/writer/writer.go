@@ -436,6 +436,11 @@ type Diag struct {
 	Line    int
 	Rung    string // the rung's name, "" for a declaration-level rule
 	Message string
+	// Lib is the source of the block Line is a line of, when the refusal is
+	// inside a block's own body or declarations; "" when Line is a line of the
+	// source that was checked. A caller that knows its libraries' paths reports
+	// it at that file (stproject.LibraryFile).
+	Lib string
 }
 
 func (d Diag) String() string {
