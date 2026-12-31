@@ -114,7 +114,7 @@ type StreamStatus struct {
 	// State, on a standby: in-sync (every task's frame applied, images
 	// arriving), connecting (no stream yet, or it broke), behind (the
 	// newest image is older than the leader's interval allows),
-	// layout-differs (a task this build runs another program for: a
+	// layout-differs (a task this build runs another program or source for: a
 	// takeover would be cold for it), too-big (the leader's image is over
 	// the limit and none is sent; Bytes says how big), refused (images
 	// arrive but fail the term check, Detail says why), off (this

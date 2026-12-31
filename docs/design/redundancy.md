@@ -1665,7 +1665,9 @@ The leader streams **images** of its state to the standby (#710 S1; rulings 2026
     and its retain file never goes back to an earlier `(term, seq)` (`CarryRetained`).
   - It applies each task's frame to a **shadow** frame of its own program (never run), and
     only when the layout matches. A mismatch leaves that task's shadow as it was and is
-    reported.
+    reported. A task whose layout matches and whose source does not (what the retain load
+    would leave running: an online edit the image carries counts) is applied and reported
+    too: a takeover would be cold, so the standby is not in sync and acknowledges nothing.
   - It persists the retain section **by name, whatever the layouts**, to its own retain file,
     on the leader's 2 s cadence, when it changed, through the runtime's retain saver (the
     file's one writer). So a rolling update, which is a takeover across builds,

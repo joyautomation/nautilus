@@ -638,6 +638,7 @@ var table = []mutation{
 	{"stream_format_ignored", []string{"TestPairStreamSendsEachStandbyAFormatItReads", "TestStreamAskedFormat"}},
 	// #710 S2b: the hot takeover.
 	{"hot_no_age_check", []string{"TestHotTakeoverColdCases"}},
+	{"shadow_source_unchecked", []string{"TestShadowSaysTheSourceDiffers", "TestPairStatusSaysTheStandbysSourceDiffers"}},
 	{"hot_source_unchecked", []string{"TestHotTakeoverColdCases"}},
 	{"hot_partial_tasks", []string{"TestHotTakeoverColdCases"}},
 	{"hot_globals_not_carried", []string{"TestHotTakeoverGoesOnFromTheImage", "TestPairHotTakeover"}},
@@ -1365,6 +1366,7 @@ var rowPkgs = map[string][]string{
 	"image_tags_retained_twice":         {"./runtime"},
 	"stream_format_ignored":             {"./cmd/naut"},
 	"hot_no_age_check":                  {"./runtime"},
+	"shadow_source_unchecked":           {"./runtime", "./cmd/naut"},
 	"hot_source_unchecked":              {"./runtime"},
 	"hot_partial_tasks":                 {"./runtime"},
 	"hot_globals_not_carried":           {"./runtime", "./cmd/naut"},

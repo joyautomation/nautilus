@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -68,6 +69,10 @@ type ShadowReport struct {
 	// (another program, or an online edit not here yet): their frames are
 	// left as they were, and a takeover would be cold for them.
 	LayoutDiffers []string
+	// SourceDiffers are the tasks of the same layout whose source here,
+	// with the image's online edits, is not the one the leader ran: their
+	// frames are applied, and a takeover would be cold all the same.
+	SourceDiffers []string
 	// Missing are this build's tasks the image has no frame for; Extra the
 	// image's tasks this build does not run.
 	Missing []string
@@ -82,9 +87,9 @@ type ShadowReport struct {
 }
 
 // InSync reports whether every task's frame and the carried tags were
-// applied.
+// applied, from the sources a takeover would run here.
 func (s ShadowReport) InSync() bool {
-	return len(s.LayoutDiffers) == 0 && len(s.Missing) == 0 && len(s.Extra) == 0 && !s.TagsDiffer && !s.TagsMissing
+	return len(s.LayoutDiffers) == 0 && len(s.SourceDiffers) == 0 && len(s.Missing) == 0 && len(s.Extra) == 0 && !s.TagsDiffer && !s.TagsMissing
 }
 
 // Apply applies the image's frames to the shadow, each to a frame of this
@@ -110,6 +115,7 @@ func (s *Shadow) Apply(img *Image) (ShadowReport, error) {
 		compiled[i] = np.prog.prog
 		np.prog.mu.Unlock()
 	}
+	differs := s.r.sourceDiffers(progs, img)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !mutRuntime("shadow_older_image_applied") && (img.Term < s.term || (img.Term == s.term && img.Seq < s.seq)) {
@@ -149,6 +155,9 @@ func (s *Shadow) Apply(img *Image) (ShadowReport, error) {
 		st.frame, st.spare = st.spare, st.frame
 		st.nowMs, st.scans, st.source, st.applied = ti.NowMs, ti.Scans, ti.Source, true
 		rep.Applied = append(rep.Applied, np.name)
+		if differs[np.name] {
+			rep.SourceDiffers = append(rep.SourceDiffers, np.name)
+		}
 	}
 	for _, ti := range img.Tasks {
 		if inImage[ti.Task] {
@@ -282,6 +291,7 @@ func (s *Shadow) Take() *HotImage {
 	}
 	h := &HotImage{Term: s.term, Seq: s.seq, Build: s.build, Age: s.r.now(time.Now()).Sub(s.arrived), arrived: s.arrived, refMs: s.refMs, tasks: map[string]hotTask{}, holding: s.holding, holdAge: s.holdAge}
 	rep := s.last
+	h.SourceDiffers = slices.Clone(rep.SourceDiffers)
 	switch {
 	case len(rep.LayoutDiffers) > 0:
 		h.Cold = fmt.Sprintf("tasks %v run another program here than in the image", rep.LayoutDiffers)

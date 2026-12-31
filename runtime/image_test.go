@@ -7,6 +7,7 @@ import (
 	"errors"
 	"hash/crc32"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -299,6 +300,73 @@ func TestShadowRefusesAnOlderImage(t *testing.T) {
 	}
 	if err := apply(1, 0); err != nil {
 		t.Fatalf("after a reset: %v", err)
+	}
+}
+
+// A standby whose program has the leader's layout and another source says
+// so: a takeover would be cold for it (hot_install.go), so it is not in
+// sync. Its frames are still applied.
+func TestShadowSaysTheSourceDiffers(t *testing.T) {
+	clk := &imgClock{t: time.Unix(1_700_000_000, 0)}
+	lead := newImgRuntime(t, clk, imgMain)
+	scanBoth(t, lead, clk, 2)
+	img := takeOne(t, lead, clk)
+	img.Term = 1
+
+	body := replaceFirst(t, imgMain, "PROGRAM", "(* another body *)\nPROGRAM")
+	sh := newImgRuntime(t, clk, body).NewShadow()
+	rep, err := sh.Apply(img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.InSync() || !reflect.DeepEqual(rep.SourceDiffers, []string{MainTaskName}) || len(rep.LayoutDiffers) != 0 || len(rep.Applied) != 2 {
+		t.Fatalf("report %+v", rep)
+	}
+
+	// An older leader's image names no source: not a difference of source.
+	old := *img
+	old.Seq++
+	old.Tasks = slices.Clone(img.Tasks)
+	for i := range old.Tasks {
+		old.Tasks[i].Source = ""
+	}
+	if rep, err := sh.Apply(&old); err != nil || len(rep.SourceDiffers) != 0 {
+		t.Fatalf("an image with no source: %+v, %v", rep, err)
+	}
+
+	// The leader's online edit, carried by the image, is a difference all
+	// the same to a standby that would not load it: one on another boot
+	// source (a deploy wins over the edit), and one with no retain store.
+	if _, err := lead.prog.SwapWarm(replaceFirst(t, imgMain, "i := i + 1;", "i := i + 2;")); err != nil {
+		t.Fatal(err)
+	}
+	edited := takeOne(t, lead, clk)
+	edited.Term = 1
+	ret, err := lead.ImageRetain(edited)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited.Retain = ret
+	for name, c := range map[string]struct {
+		src     string
+		store   bool
+		differs bool
+	}{
+		"loads the edit": {imgMain, true, false},
+		"another build":  {body, true, true},
+		"no store":       {imgMain, false, true},
+	} {
+		stby := newImgRuntime(t, clk, c.src)
+		if !c.store {
+			stby.retainStore = nil
+		}
+		rep, err := stby.NewShadow().Apply(edited)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := len(rep.SourceDiffers) != 0; got != c.differs {
+			t.Errorf("%s: report %+v, want differs %v", name, rep, c.differs)
+		}
 	}
 }
 
@@ -636,6 +704,13 @@ func TestImageAfterAnOnlineEditStillApplies(t *testing.T) {
 	if after.Tasks[0].Scans >= before.Tasks[0].Scans {
 		t.Fatalf("the edit did not reset the scan count (%d, then %d): the test proves nothing", before.Tasks[0].Scans, after.Tasks[0].Scans)
 	}
+	// The image carries the edit, as the stream's does: the standby's boot
+	// source is then no difference.
+	ret, err := lead.ImageRetain(after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after.Retain = ret
 	rep, err := sh.Apply(after)
 	if err != nil || !rep.InSync() {
 		t.Fatalf("the image after an online edit: %+v, %v", rep, err)
