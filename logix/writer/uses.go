@@ -223,6 +223,11 @@ func (lw *lowered) declareUnnamed() {
 			continue
 		}
 		v := ld.VarDecl{Name: name, Type: lw.opts.Tags[name], Section: "VAR_EXTERNAL"}
+		// A PID no program names is written as its Add-On Instruction,
+		// data and all. One a program names is still refused (declare).
+		if isPIDType(v.Type) && !lw.ownsPIDName() {
+			v.Type = pidAOI
+		}
 		n, tags, strs := len(lw.diags), len(lw.ctrlTags), lw.strInits
 		lw.declare(v)
 		if len(lw.diags) > n {

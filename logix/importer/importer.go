@@ -281,10 +281,9 @@ func lowerExport(f *l5x.File, opts Options, refused map[rungAt]*refusal, forced 
 	// Add-On Instructions: a FUNCTION_BLOCK each, in lib/. The writer's
 	// twin of nautilus's PID is that PID, not a block of the project's
 	// (nautilusPID below).
-	pid := false
 	for _, a := range c.AOIs {
 		if writer.IsPIDTwin(a) {
-			pid = true
+			im.pidTwin = a
 			continue
 		}
 		im.importAOI(a)
@@ -365,7 +364,7 @@ func lowerExport(f *l5x.File, opts Options, refused map[rungAt]*refusal, forced 
 		}
 	}
 	im.noteLostPresets()
-	if pid {
+	if im.pidTwin != nil {
 		nautilusPID(p.Files)
 	}
 	return im, nil
@@ -462,12 +461,27 @@ func (im *importer) finish() (*Project, error) {
 			// init: it would never be seeded (a typed input no driver
 			// delivers is not), so the first rung reading it would fault
 			// the scan "undefined tag" on every scan (#774).
-			if a := im.aois[strings.ToLower(src.DataType)]; a != nil && t.Type == l5x.Ident(a.Name) {
+			a := im.aois[strings.ToLower(src.DataType)]
+			typed := a != nil && t.Type == l5x.Ident(a.Name)
+			var held map[string]bool // Required parameters that keep their stored value
+			// The twin has no block in lib/ to declare a type of its own
+			// name: its tag is typed PID, as its declarations are.
+			if tw := im.pidTwin; tw != nil && strings.EqualFold(src.DataType, tw.Name) && strings.HasSuffix(t.Type, tw.Name) {
+				t.Type = strings.TrimSuffix(t.Type, tw.Name) + "PID"
+				a, typed = tw, t.Type == "PID"
+				// No call passes this instance's parameters, so the tag's
+				// data is all that holds its gains and limits.
+				held = map[string]bool{}
+				for _, pr := range tw.Parameters {
+					held[strings.ToLower(pr.Name)] = true
+				}
+			}
+			if typed {
 				// The instance's configuration: what differs from the
 				// parameters' defaults, as the writer's init: reads it.
 				// A tag holds a block instance only as role: state.
 				t.Role = "state"
-				_, _, vals := aoiCarried(a, src.Value, im, nil)
+				_, _, vals := aoiCarried(a, src.Value, im, held)
 				if len(vals) > 0 {
 					init := map[string]any{}
 					for k, v := range vals {
@@ -1093,6 +1107,9 @@ type importer struct {
 	// some program declares (a rung calls it, or reads its members): the
 	// program owns the instance, so the tag file does not type it too.
 	aoiDeclared map[string]bool
+	// pidTwin is the export's NT_PID where it is the writer's own
+	// (writer.IsPIDTwin): not in aois, and typed PID wherever it is named.
+	pidTwin *l5x.AddOnInstruction
 	// moved are controller tags declared as block instances in a program
 	// (program-scoped in nautilus); external are controller tags some
 	// program declares VAR_EXTERNAL. A moved tag nothing names as a tag
