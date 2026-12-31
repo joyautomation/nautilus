@@ -45,9 +45,9 @@ func TestEquipmentAddPeristaltic(t *testing.T) {
 	}
 }
 
-// restartPeristaltic runs the project for d over the retain file (none when
+// restartEquipment runs the project for d over the retain file (none when
 // file is empty), saving at the end, as a controller that then loses power.
-func restartPeristaltic(t *testing.T, dir, file string, d time.Duration, set map[string]any) *runtime.Runtime {
+func restartEquipment(t *testing.T, dir, file string, d time.Duration, set map[string]any) *runtime.Runtime {
 	t.Helper()
 	proj, err := project.Load(project.DirFS(dir), "")
 	if err != nil {
@@ -117,7 +117,7 @@ func TestEquipmentPeristalticRestart(t *testing.T) {
 			if keeps {
 				file = filepath.Join(t.TempDir(), "retain.json")
 			}
-			before := restartPeristaltic(t, dir, file, 10*time.Second, map[string]any{"P101.Auto": true, "P101.AutoRun": true})
+			before := restartEquipment(t, dir, file, 10*time.Second, map[string]any{"P101.Auto": true, "P101.AutoRun": true})
 			if global(t, before, "P101.RunCmd") != "true" || global(t, before, "P101_TubeRevs") == "0" {
 				t.Fatalf("not running and counting before the restart: RunCmd %s, turns %s", global(t, before, "P101.RunCmd"), global(t, before, "P101_TubeRevs"))
 			}
@@ -125,7 +125,7 @@ func TestEquipmentPeristalticRestart(t *testing.T) {
 			if !keeps {
 				turns = "0"
 			}
-			after := restartPeristaltic(t, dir, file, time.Second, nil)
+			after := restartEquipment(t, dir, file, time.Second, nil)
 			for tag, want := range map[string]string{"P101.RunCmd": "false", "P101.Running": "false", "P101_TubeRevs": turns} {
 				if got := global(t, after, tag); got != want {
 					t.Errorf("after the restart %s is %s, want %s", tag, got, want)
@@ -155,7 +155,7 @@ func TestEquipmentPeristalticTurns(t *testing.T) {
 	start := map[string]any{"P101.MaxRpm": 60.0, "P101.Auto": true, "P101.AutoRun": true}
 	writeProjectFile(t, dir, "nautilus.yaml", slow)
 	// 60 s at a turn a second, less the start
-	if n := turns(restartPeristaltic(t, dir, "", time.Minute, start)); n < 57 || n > 60 {
+	if n := turns(restartEquipment(t, dir, "", time.Minute, start)); n < 57 || n > 60 {
 		t.Errorf("on a 300 ms task: %d turns in a minute at 60 rpm", n)
 	}
 

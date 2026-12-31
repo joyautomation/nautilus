@@ -196,6 +196,42 @@ section when the pump is added. Without one they reset on restart until you add
 keeps every setpoint and online edit across restarts. The pump's own tag is
 not retained: it comes back stopped.
 
+```
+naut equipment add Pump --kind vfd
+```
+
+puts in a centrifugal pump on a variable-speed drive: the next free P id, of the
+type `VFDPump`, drawn with the `Pump` symbol. Beside the pump's start, stop and
+fail to run it has a speed setpoint and feedback, a minimum speed
+(`MinSpeedPct`, 30 %), and two trips that hold until Reset:
+
+- **low flow:** `Flow` under `MinFlow` for `LowFlowTime` (10 s) while running;
+- **high pressure:** `Pressure` over `MaxPressure` for 2 s while running.
+
+Low-flow and high-pressure trips are off until MinFlow / MaxPressure are set, so
+this pump has no dry-run protection yet. Set them with `init:` on the tag.
+`Flow` and `Pressure` come from your instruments, in your units. This is general
+engineering practice, not taken from a datasheet: check it against your pump's.
+
+To control the flow (or the pressure) with the pump, `naut equipment add Loop`,
+then give it the measurement and give the pump its output, in a program of your
+own:
+
+```iecst
+PROGRAM P101_Flow
+  FIC101.Raw := P101.Flow;
+  IF P101.Auto THEN            (* in hand the operator sets the speed *)
+    P101.SpeedSpPct := FIC101.OutPct;
+  END_IF;
+END_PROGRAM
+```
+
+On the loop's tag, set `RawLo` and `PvLo` to the bottom of the flow's range and
+`RawHi` and `PvHi` to the top, with `init:`. Add the program to `tasks:` and take
+the `FIC101_sim` task out, or the loop goes on controlling its own simulated
+process. Then tune the loop, and change or remove `p101_test.yaml`: it expects
+the pump to stand alone, and the loop's alarms now show beside the pump's.
+
 The pumps and both motors added this way run on one shared block,
 `lib/EquipmentStartStop.st`. It is the project's copy: a change there changes
 all of them. A `lib/Pump.st` or `lib/Motor.st` that an earlier naut added is
