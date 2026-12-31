@@ -94,5 +94,5 @@ const hints = await renderer('LoopFaceplate', {
 const hint = (mode, loopWiring, extra = {}) => hints({ loop: loopWiring, tags: { ...tags(mode), ...extra } }).match(/<i>(.*?)<\/i>/)[1].replace(/<!--[^>]*-->/g, '');
 assert.equal(hint(1, wiring), 'undefined undefined', 'no setpoint range, no hint');
 assert.equal(hint(1, ranged, { 'F.Lo': -50, 'F.Hi': 150 }), '-50 150');
-assert.equal(hint(0, limited, limits(-100, 100)), '-100 100');
+assert.equal(hint(0, limited, limits(-100, 80)), '-100 80');
 console.log('loop style: ok');
