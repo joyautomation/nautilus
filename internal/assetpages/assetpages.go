@@ -329,6 +329,12 @@ func TypePanel(t *plant.AssetType, tag string) map[string]any {
 		if l.Hi != "" {
 			m["hi"] = x(l.Hi)
 		}
+		if l.OutLo != "" {
+			m["outLo"] = x(l.OutLo)
+		}
+		if l.OutHi != "" {
+			m["outHi"] = x(l.OutHi)
+		}
 		panel["loop"] = m
 	}
 	return panel

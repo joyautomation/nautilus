@@ -152,6 +152,8 @@ type mimicPanel struct {
 		Mode   string `json:"mode"`
 		Lo     string `json:"lo"`
 		Hi     string `json:"hi"`
+		OutLo  string `json:"outLo"`
+		OutHi  string `json:"outHi"`
 	} `json:"loop"`
 	Links []string `json:"links"`
 }
@@ -680,7 +682,7 @@ func (p *Project) CheckMimics(fsys fs.FS, rt *runtime.Runtime, strict bool, noRu
 						tag(fmt.Sprintf("%s's loop reading %d", where, i+1), t)
 					}
 				}
-				for i, t := range []string{l.Lo, l.Hi} {
+				for i, t := range []string{l.Lo, l.Hi, l.OutLo, l.OutHi} {
 					if t != "" {
 						tag(fmt.Sprintf("%s's loop range %d", where, i+1), t)
 					}

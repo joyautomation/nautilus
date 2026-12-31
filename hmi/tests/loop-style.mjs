@@ -77,4 +77,22 @@ assert.deepEqual(await typed(1, [99.9, 100.1], ranged, { 'F.Lo': Math.fround(99.
 assert.deepEqual(await typed(1, [-5, 200], wiring), [[null, null], [-5, 200]], 'no range named');
 assert.deepEqual(await typed(1, [-5, 450], ranged), [[null, null], [-5, 450]], 'unread range');
 assert.deepEqual(await typed(1, [450, -1], ranged, { 'F.Lo': 0 }), [[null, '0 gpm or more'], [450]], 'only the low end read');
+// The output is held to the block's own limits when the panel names them.
+const limited = { ...wiring, outLo: 'F.OutMin', outHi: 'F.OutMax' };
+const limits = (a, b) => ({ 'F.OutMin': a, 'F.OutMax': b });
+assert.deepEqual(await typed(0, [-150, -100, -50, 100, 101], limited, limits(-100, 100)), [['-100 % or more', null, null, null, '100 % or less'], [-100, -50, 100]], 'a negative OutMin');
+assert.deepEqual(await typed(0, [-1, 100, 100.5], limited, limits(0, 0)), [['0 % or more', null, '100 % or less'], [100]], 'both 0 is 0..100');
+assert.deepEqual(await typed(0, [-60, -50, 50, 60], limited, limits(50, -50)), [['-50 % or more', null, null, '50 % or less'], [-50, 50]], 'a reversed pair');
+assert.deepEqual(await typed(0, [-50, 150], limited, { 'F.OutMin': -100 }), [['0 % or more', '100 % or less'], []], 'one limit unread');
+assert.deepEqual(await typed(0, [99.9], limited, limits(Math.fround(99.9), 100)), [[null], [99.9]], 'a float32 output limit');
+assert.deepEqual(await typed(1, [0, 150, 200], ranged, { 'F.Lo': 150, 'F.Hi': -50 }), [[null, null, '150 gpm or less'], [0, 150]], 'a reversed setpoint range');
+
+// The fields hint at the limits they enforce, and no others.
+const hints = await renderer('LoopFaceplate', {
+	'WriteNumber.svelte': '<script>let { min, max } = $props();</script><i>{String(min)} {String(max)}</i>'
+});
+const hint = (mode, loopWiring, extra = {}) => hints({ loop: loopWiring, tags: { ...tags(mode), ...extra } }).match(/<i>(.*?)<\/i>/)[1].replace(/<!--[^>]*-->/g, '');
+assert.equal(hint(1, wiring), 'undefined undefined', 'no setpoint range, no hint');
+assert.equal(hint(1, ranged, { 'F.Lo': -50, 'F.Hi': 150 }), '-50 150');
+assert.equal(hint(0, limited, limits(-100, 100)), '-100 100');
 console.log('loop style: ok');

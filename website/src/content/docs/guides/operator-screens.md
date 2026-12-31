@@ -377,13 +377,15 @@ loop's `PvLo` and `PvHi`; the unit it shows is the asset type's, in
 ```json
 "panel": { "loop": { "pv": "FIC101.Pv", "sp": "FIC101.Sp", "out": "FIC101.OutPct",
   "manual": "FIC101.ManPct", "mode": "FIC101.Mode", "unit": "gpm",
-  "lo": "FIC101.PvLo", "hi": "FIC101.PvHi" } }
+  "lo": "FIC101.PvLo", "hi": "FIC101.PvHi",
+  "outLo": "FIC101.OutMin", "outHi": "FIC101.OutMax" } }
 ```
 
-Name `lo` and `hi` to have the faceplate refuse a typed setpoint outside them.
-Without them, or while their tags can't be read, the setpoint is written as
-typed, though the bars still draw 0 to 100. A manual output outside 0 to 100 is
-always refused.
+The faceplate refuses a typed value outside its range. For the setpoint, name
+`lo` and `hi`: without them, or while their tags can't be read, it is written as
+typed, though the bars still draw 0 to 100. A manual output is held to the
+`outLo` and `outHi` tags, read as the PID reads them (both 0 is 0 to 100), and to
+0 to 100 when the panel doesn't name both or they can't be read.
 
 The Siemens and Logix targets both take
 the loop.

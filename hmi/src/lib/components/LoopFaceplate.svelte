@@ -61,6 +61,17 @@
 		const v = t ? num(t) : Number.NaN;
 		return Number.isFinite(v) ? Number(v.toPrecision(7)) : undefined;
 	};
+	const ordered = (a?: number, b?: number): [number?, number?] =>
+		a !== undefined && b !== undefined && a > b ? [b, a] : [a, b];
+	const spRange = $derived(ordered(limit(loop.lo), limit(loop.hi)));
+	// The output's limits as the PID block reads them: both 0 is 0..100, a
+	// reversed pair is swapped. Unnamed or unread, 0..100, the block's own.
+	const outRange = $derived.by(() => {
+		const a = limit(loop.outLo);
+		const b = limit(loop.outHi);
+		if (a === undefined || b === undefined || (a === 0 && b === 0)) return ordered(0, 100);
+		return ordered(a, b);
+	});
 	const within = (min?: number, max?: number, u?: string) => async (name: string, v: number) =>
 		outsideLimits(v, min, max, u) ?? (write ?? noWrite)(name, v);
 
@@ -104,9 +115,9 @@
 			present={hasTag(tags, loop.sp)}
 			precision={1}
 			step={1}
-			min={lo}
-			max={hi}
-			write={within(limit(loop.lo), limit(loop.hi), unit)}
+			min={spRange[0]}
+			max={spRange[1]}
+			write={within(...spRange, unit)}
 		/>
 	{:else if mode === 0}
 		<WriteNumber
@@ -117,9 +128,9 @@
 			present={hasTag(tags, loop.manual)}
 			precision={1}
 			step={1}
-			min={0}
-			max={100}
-			write={within(0, 100, '%')}
+			min={outRange[0]}
+			max={outRange[1]}
+			write={within(...outRange, '%')}
 		/>
 	{:else if mode === 2}
 		<p class="note">The setpoint comes from the controller above this one.</p>

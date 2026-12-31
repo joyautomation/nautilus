@@ -426,3 +426,32 @@ func TestMimicEquipmentMayNameItsPlant(t *testing.T) {
 		t.Errorf("plant is an equipment key: %s", all)
 	}
 }
+
+// A loop's output limit tags are checked like its range tags.
+func TestCheckMimicsLoopOutputLimits(t *testing.T) {
+	file := func(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
+	fsys := fstest.MapFS{
+		"nautilus.yaml": file(`name: p
+tasks:
+  - program: main.st
+    scan: 100ms
+tags:
+  - { name: X, type: REAL, role: setpoint }
+`),
+		"main.st": file("PROGRAM main\nEND_PROGRAM\n"),
+		"screen.mimic.json": file(`{"canvas":{"width":2000,"height":1200},"equipment":[
+			{"id":"L1","component":"Loop","x":0,"y":0,"panel":{"loop":
+				{"pv":"X","sp":"X","out":"X","manual":"X","mode":"X","outLo":"NoLow","outHi":"NoHigh"}}}]}`),
+	}
+	p, err := Load(fsys, ManifestName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, errs, _ := p.CheckMimics(fsys, nil, true)
+	all := strings.Join(errs, "\n")
+	for _, want := range []string{"NoLow", "NoHigh"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("no error for %s in:\n%s", want, all)
+		}
+	}
+}

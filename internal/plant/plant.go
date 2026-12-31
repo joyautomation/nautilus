@@ -121,6 +121,8 @@ type LoopPanel struct {
 	Unit   string `yaml:"unit"` // of the value and setpoint
 	Lo     string `yaml:"lo"`   // the tags of the value's range; 0..100 without
 	Hi     string `yaml:"hi"`
+	OutLo  string `yaml:"outLo"` // the tags of the output's limits; 0..100 without
+	OutHi  string `yaml:"outHi"`
 }
 
 // TypeAlarm is one alarm of an asset type: a BOOL member of the equipment's
@@ -431,7 +433,7 @@ func (t *AssetType) Templates() []string {
 		add(s)
 	}
 	if l := t.Loop; l != nil {
-		for _, s := range []string{l.PV, l.SP, l.Out, l.Manual, l.Mode, l.Lo, l.Hi} {
+		for _, s := range []string{l.PV, l.SP, l.Out, l.Manual, l.Mode, l.Lo, l.Hi, l.OutLo, l.OutHi} {
 			add(s)
 		}
 	}

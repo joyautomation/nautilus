@@ -88,7 +88,7 @@ export function assetTags(a: AssetDescriptor): string[] {
 		...(p.setpoints ?? []).map((s) => s.tag),
 		...(p.commands ?? []).flatMap((c) => (c.held ? [c.tag, c.held] : [c.tag])),
 		...(p.toggles ?? []).map((t) => t.tag),
-		...(p.loop ? [p.loop.pv, p.loop.sp, p.loop.out, p.loop.manual, p.loop.mode, p.loop.lo ?? '', p.loop.hi ?? ''] : []),
+		...(p.loop ? [p.loop.pv, p.loop.sp, p.loop.out, p.loop.manual, p.loop.mode, p.loop.lo ?? '', p.loop.hi ?? '', p.loop.outLo ?? '', p.loop.outHi ?? ''] : []),
 		...trendTags(a)
 	];
 	return [...new Set(all.filter(Boolean))];
