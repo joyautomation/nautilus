@@ -307,3 +307,24 @@ func TestEquipmentGrinderRestart(t *testing.T) {
 		}
 	}
 }
+
+// A sequence that was stopped is forgotten: the next command starts forward,
+// with no retries spent.
+func TestEquipmentGrinderStartsForwardAgain(t *testing.T) {
+	g := newGrinder(t, 20)
+	g.set("Start", true)
+	g.step()
+	g.set("Start", false)
+	g.amps = 30
+	g.until("reverses", func() bool { return g.rev })
+	g.set("Stop", true)
+	g.step()
+	g.set("Stop", false)
+	g.amps = 10
+	g.off("stopped", 10*time.Second)
+	g.set("Start", true)
+	g.until("runs", func() bool { return g.fwd || g.rev })
+	if !g.fwd || global(t, g.rt, "P101.Retries") != "0" {
+		t.Errorf("forward %v, reverse %v, retries %s", g.fwd, g.rev, global(t, g.rt, "P101.Retries"))
+	}
+}
