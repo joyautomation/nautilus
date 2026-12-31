@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -200,10 +201,10 @@ func LowerWithOpts(prog *Program, opts LowerOpts) (*ir.Program, error) {
 			return nil, err
 		}
 	}
-	// A block that holds itself, directly or through other blocks (A holds
-	// B, B holds A), has no finite instance: refuse it by name here, not
-	// overflow the stack building one (#1568).
-	if err := fbHoldCycle(prog.FBDecls, inFile); err != nil {
+	// A block or STRUCT that holds itself, directly or through what it
+	// holds (A holds ARRAY OF W, W holds A), has no finite instance: refuse
+	// it by name here, not overflow the stack building one (#1568).
+	if err := l.holdCycle(inFile); err != nil {
 		return nil, err
 	}
 	// The FBs' structured initializers go before the FUNCTION signatures:
@@ -1045,6 +1046,8 @@ func (l *lowerer) collectHeld(f VarDecl, ft *ir.Type, done map[string]bool, chai
 	if ft.Struct == nil {
 		return nil
 	}
+	// This struct is on the way to its members, so a loop is named in full.
+	chain = append(slices.Clip(chain), ft.Struct.Name)
 	for _, m := range ft.Struct.Fields {
 		if err := l.collectHeld(f, m.Type, done, chain, seen); err != nil {
 			return err
@@ -3288,53 +3291,104 @@ func isBitMember(name string) bool {
 	return true
 }
 
-// fbHoldCycle finds a FUNCTION_BLOCK of this file that holds an instance of
-// itself, directly or through the blocks it holds (an array of blocks
-// counts), and names the loop: "FUNCTION_BLOCK A holds itself: A -> B -> A".
-func fbHoldCycle(decls []*FunctionBlockDecl, defs map[string]*ir.FBDef) error {
+// holdCycle finds a FUNCTION_BLOCK or STRUCT of this file that holds an
+// instance of itself, directly or through what it holds (blocks, structures,
+// and arrays of either, at any depth), and names the loop:
+// "FUNCTION_BLOCK A holds itself (A -> W -> A)".
+func (l *lowerer) holdCycle(defs map[string]*ir.FBDef) error {
 	const (
 		visiting = 1
 		done     = 2
 	)
-	state := map[*ir.FBDef]int{}
-	var path []string
-	var walk func(d *ir.FBDef) []string
-	walk = func(d *ir.FBDef) []string {
+	// Keyed by the *ir.FBDef or *ir.StructDef: a block and a TYPE are
+	// walked once however many members hold them.
+	state := map[any]int{}
+	var path []any
+	name := func(d any) string {
+		if fb, ok := d.(*ir.FBDef); ok {
+			return fb.Name
+		}
+		return d.(*ir.StructDef).Name
+	}
+	var walk func(t *ir.Type) []any
+	walk = func(t *ir.Type) []any {
+		for t != nil && t.Kind == ir.TypeArray {
+			t = t.Elem
+		}
+		var d any
+		var held []*ir.Type
+		switch {
+		case t == nil:
+			return nil
+		case t.Kind == ir.TypeFB && t.FB != nil:
+			d = t.FB
+			for _, slot := range t.FB.AllSlots() {
+				held = append(held, slot.Type)
+			}
+		case t.Kind == ir.TypeStruct && t.Struct != nil:
+			d = t.Struct
+			for _, f := range t.Struct.Fields {
+				held = append(held, f.Type)
+			}
+		default:
+			return nil
+		}
 		switch state[d] {
 		case visiting:
-			for i, n := range path {
-				if n == d.Name {
-					return append(append([]string{}, path[i:]...), d.Name)
-				}
-			}
-			return []string{d.Name, d.Name}
+			i := slices.Index(path, d)
+			return append(append([]any{}, path[i:]...), d)
 		case done:
 			return nil
 		}
 		state[d] = visiting
-		path = append(path, d.Name)
-		for _, slot := range d.AllSlots() {
-			t := slot.Type
-			for t != nil && t.Kind == ir.TypeArray {
-				t = t.Elem
-			}
-			if t != nil && t.Kind == ir.TypeFB && t.FB != nil {
-				if c := walk(t.FB); c != nil {
-					return c
-				}
+		path = append(path, d)
+		for _, h := range held {
+			if c := walk(h); c != nil {
+				return c
 			}
 		}
 		path = path[:len(path)-1]
 		state[d] = done
 		return nil
 	}
-	for _, fd := range decls {
-		d := defs[fd.Name]
-		if d == nil {
-			continue
+	refuse := func(c []any) error {
+		names := make([]string, len(c))
+		for i, d := range c {
+			names[i] = name(d)
 		}
-		if c := walk(d); c != nil {
-			return errAt(fd.Pos, fmt.Errorf("FUNCTION_BLOCK %s holds itself (%s), so it has no finite size: hold a reference, or take the inner block out", fd.Name, strings.Join(c, " -> ")))
+		loop := strings.Join(names, " -> ")
+		// Say it at the block on the loop, if there is one: that is where
+		// the instance is taken out.
+		for i, d := range c {
+			fb, ok := d.(*ir.FBDef)
+			if !ok {
+				continue
+			}
+			for _, fd := range l.prog.FBDecls {
+				if defs[fd.Name] == fb {
+					// The loop, started (and ended) at this block.
+					turned := append(append([]string{}, names[i:len(names)-1]...), names[:i+1]...)
+					return errAt(fd.Pos, fmt.Errorf("FUNCTION_BLOCK %s holds itself (%s), so it has no finite size: take the inner block out", fd.Name, strings.Join(turned, " -> ")))
+				}
+			}
+		}
+		for _, td := range l.prog.TypeDecls {
+			if t := l.types[td.Name]; t != nil && t.Struct != nil && any(t.Struct) == c[0] {
+				return errAt(td.Pos, fmt.Errorf("TYPE %s: a STRUCT cannot hold itself: %s", td.Name, loop))
+			}
+		}
+		return fmt.Errorf("%s holds itself (%s), so it has no finite size", names[0], loop)
+	}
+	for _, fd := range l.prog.FBDecls {
+		if d := defs[fd.Name]; d != nil {
+			if c := walk(&ir.Type{Kind: ir.TypeFB, FB: d}); c != nil {
+				return refuse(c)
+			}
+		}
+	}
+	for _, td := range l.prog.TypeDecls {
+		if c := walk(l.types[td.Name]); c != nil {
+			return refuse(c)
 		}
 	}
 	return nil
