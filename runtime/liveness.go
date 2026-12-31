@@ -42,9 +42,11 @@ type loopLive struct {
 	// before it does: a reader that loads edges first never takes a new
 	// scan's age from an old edge (StuckScans).
 	edgeAt atomic.Int64
-	// step is the period of the task whose first scan the main loop runs in
-	// its start pass (startpass.go), 0 outside one.
-	step atomic.Int64
+	// step is the task whose first scan the main loop runs in its start
+	// pass (startpass.go), nil outside one. It moves only between two scans,
+	// so a reader loads it before the edges or edgeAt: then a scan that is
+	// old by those is that task's.
+	step atomic.Pointer[taskRun]
 	// exited: the loop returned (Run's context ended). Its count stays
 	// even and frozen from then on, which is an orderly stop, not a loop
 	// starved between scans: Run itself is still finishing (the saver's
@@ -63,9 +65,12 @@ func (l *loopLive) begin() { l.edge() }
 func (l *loopLive) end()   { l.edge() }
 
 // scanPeriod is the period a scan in progress is judged by: the loop's own,
-// or in a start pass that of the task it scans, when longer.
-func (l *loopLive) scanPeriod() time.Duration {
-	return max(l.period, time.Duration(l.step.Load()))
+// or in a start pass that of the task it scans (step), when longer.
+func (l *loopLive) scanPeriod(step *taskRun) time.Duration {
+	if step == nil {
+		return l.period
+	}
+	return max(l.period, step.scan)
 }
 
 func (l *loopLive) edge() {
@@ -161,10 +166,10 @@ func (r *Runtime) Liveness(now time.Time, max time.Duration) error {
 	var stuck []string
 	var fresh []StalledTask
 	var period time.Duration
-	flag := func(l *loopLive, b time.Duration, starved bool) {
+	flag := func(l *loopLive, name string, b time.Duration, starved bool) {
 		if !l.stuck {
 			l.stuck = true
-			fresh = append(fresh, StalledTask{Name: l.name, Bound: b, Starved: starved})
+			fresh = append(fresh, StalledTask{Name: name, Bound: b, Starved: starved})
 			if l.period > period {
 				period = l.period
 			}
@@ -174,12 +179,13 @@ func (r *Runtime) Liveness(now time.Time, max time.Duration) error {
 		if l.exited.Load() {
 			continue // stopping, not stuck
 		}
+		step := l.step.Load() // before the edges
 		v := l.edges.Load()
 		if v != l.seen || l.seenAt.IsZero() {
 			l.seen, l.seenAt, l.stuck = v, now, false
 			continue
 		}
-		b := StallBound(l.scanPeriod(), max)
+		b := StallBound(l.scanPeriod(step), max)
 		if v&1 == 0 {
 			// Between scans: sleeping to its next slot, which is at most a
 			// period after the count last moved. Unchanged for longer than
@@ -189,15 +195,19 @@ func (r *Runtime) Liveness(now time.Time, max time.Duration) error {
 			// standby's gated ticks move the count like any scan.
 			if checkOverdue && now.Sub(l.seenAt) > l.period+b {
 				stuck = append(stuck, fmt.Sprintf("task %s: its next scan is overdue by more than %s", l.name, b))
-				flag(l, b, true)
+				flag(l, l.name, b, true)
 			}
 			continue
 		}
 		if now.Sub(l.seenAt) > b {
 			// No running duration in the text: the elector logs a change
 			// of answer, and this one must read the same every tick.
-			stuck = append(stuck, fmt.Sprintf("task %s: a scan has not finished within %s", l.name, b))
-			flag(l, b, false)
+			name, what := l.name, "a scan"
+			if step != nil {
+				name, what = step.name, "its first scan, which the start waits for,"
+			}
+			stuck = append(stuck, fmt.Sprintf("task %s: %s has not finished within %s", name, what, b))
+			flag(l, name, b, false)
 		}
 	}
 	if r.coord != nil {
@@ -219,6 +229,10 @@ type StuckScan struct {
 	Since time.Time
 	// Late: no scan is in progress, but the next is overdue (starved).
 	Late bool
+	// First is the task whose first scan it is, when the main task's loop
+	// is held up in the start pass: that program does not end, and main,
+	// which waits for it, sends no outputs. "" otherwise.
+	First string
 	// LocalsAt is when the task's locals were as Program.Locals answers
 	// them: before Since by as long as nobody read them. Zero when nobody
 	// has, and it answers none.
@@ -247,7 +261,8 @@ func (r *Runtime) StuckScans(least time.Duration) []StuckScan {
 	}
 	var out []StuckScan
 	for _, l := range r.live.loops {
-		edges := l.edges.Load() // before edgeAt
+		step := l.step.Load()   // before edgeAt
+		edges := l.edges.Load() // likewise
 		if edges == 0 || l.exited.Load() {
 			continue
 		}
@@ -259,8 +274,11 @@ func (r *Runtime) StuckScans(least time.Duration) []StuckScan {
 			}
 			age -= l.period
 		}
-		if age > max(least, StallBound(l.scanPeriod(), stuckBound)) {
+		if age > max(least, StallBound(l.scanPeriod(step), stuckBound)) {
 			s := StuckScan{Task: l.name, Since: time.Now().Add(-age), Late: late}
+			if step != nil && !late {
+				s.First = step.name
+			}
 			if c := r.TaskProgram(l.name).lastLocals.Load(); c != nil {
 				s.LocalsAt = c.at
 				if mutRuntime("locals_age_unsaid") {

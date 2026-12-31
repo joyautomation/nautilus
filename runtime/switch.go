@@ -52,7 +52,9 @@ var ErrNotSwitching = errors.New("runtime: no switchover of this leadership is u
 // leads in, and returns once every scan under way has ended (each task's
 // last scan has pushed its outputs). It refuses forces (a takeover drops
 // them, so a standby would run without them) and a takeover hold (the
-// outputs it holds are not the program's to pass on). ctx bounds the wait
+// outputs it holds are not the program's to pass on). So does a start pass
+// still to run (startpass.go): a peer that went on from half of one would
+// send outputs with some task never scanned. ctx bounds the wait
 // for the scans: when it ends first the switching state ends too, and the
 // scans go on.
 func (r *Runtime) BeginSwitch(ctx context.Context, term uint64) error {
@@ -78,6 +80,11 @@ func (r *Runtime) BeginSwitch(ctx context.Context, term uint64) error {
 		if !r.leading || r.ledTerm != term {
 			r.leadMu.Unlock()
 			return fmt.Errorf("switchover: this controller does not lead in term %d", term)
+		}
+		// Under leadMu no takeover asks for another pass before the flag.
+		if r.startOwed() {
+			r.leadMu.Unlock()
+			return errors.New("switchover: this controller is still starting: every task scans once first; try again in a moment")
 		}
 	}
 	r.tags.mu.Lock() // a write that holds the lock now lands before the flag

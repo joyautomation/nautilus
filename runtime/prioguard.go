@@ -140,6 +140,7 @@ func (g *guarded) check(now time.Time) string {
 	if g.done {
 		return ""
 	}
+	step := g.live.step.Load() // before the edges
 	v := g.live.edges.Load()
 	if v > 0 && !g.held(int(g.tid.Load())) { // its setup has run (runLoop)
 		g.done = true
@@ -151,7 +152,7 @@ func (g *guarded) check(now time.Time) string {
 	}
 	// In a start pass (startpass.go) the scan is another task's first: its
 	// bound is stretched as its period is.
-	period := g.live.scanPeriod()
+	period := g.live.scanPeriod(step)
 	bound := g.bound
 	if period > g.live.period {
 		bound = min(time.Duration(float64(bound)*(float64(period)/float64(g.live.period))), maxGuardBound)

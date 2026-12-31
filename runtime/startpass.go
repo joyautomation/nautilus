@@ -11,10 +11,12 @@ import "time"
 // on some starts and not on others.
 //
 // The other loops keep ticking meanwhile and skip the slots due before the
-// pass was over, so no task scans twice in a row and every later slot stays
-// where it was. A first scan that faults counts as done. A task the gate
-// refuses (leadership lost, a switchover begun) cuts the pass short:
-// nothing is pushed, and main's next scan starts it over.
+// pass was over. Run counts every loop's slots from one instant, so a task
+// at main's rate has its first slot in main's, inside the pass, and scans
+// next a whole period later; every later slot stays where it was. A first
+// scan that faults counts as done. A task the gate refuses (leadership
+// lost) cuts the pass short: nothing is pushed, and main's next scan starts
+// it over. A switchover is refused while Run owes a pass (BeginSwitch).
 //
 // A hot takeover and a leadership resumed in the same term carry the frames
 // on, so they run no pass. Scan and ScanTask run none either: whoever calls
@@ -26,6 +28,11 @@ func (r *Runtime) startsAgain() { r.startWant.Add(1) }
 // startsCarried drops a pass still owed: a hot takeover's frames have
 // scanned already. Called under leadMu.
 func (r *Runtime) startsCarried() { r.startDone.Store(r.startWant.Load()) }
+
+// startOwed reports whether Run still owes a start pass, or is in one.
+func (r *Runtime) startOwed() bool {
+	return r.live.state.Load() == runRunning && r.startDone.Load() != r.startWant.Load()
+}
 
 // startHolds answers, for a task's own slot past its gate, whether the
 // start pass has it: the pass is still owed or running, or the slot was due
@@ -45,12 +52,17 @@ func (r *Runtime) startHolds(due time.Time) bool {
 // the priority guard judge the scan that is running and not the sum.
 func (r *Runtime) scanFirst(tasks []*taskRun, live *loopLive) bool {
 	if live != nil {
-		defer live.step.Store(0)
+		// Main's own scan goes on after the last: timed from here.
+		defer func() {
+			live.end()
+			live.step.Store(nil)
+			live.begin()
+		}()
 	}
 	for _, tr := range tasks {
 		if live != nil {
 			live.end()
-			live.step.Store(int64(tr.scan))
+			live.step.Store(tr)
 			live.begin()
 		}
 		if !r.scanTaskAt(tr, time.Time{}) {
@@ -63,9 +75,10 @@ func (r *Runtime) scanFirst(tasks []*taskRun, live *loopLive) bool {
 // ScanStart is Scan with a start pass in it, for a scheduler of your own
 // (Run does this by itself): the main task reads the inputs and runs, each
 // named task then scans once in list order whatever the order of the names,
-// and the outputs go out after the last. It reports whether the whole pass
-// ran: false while the first scan still waits for the drivers' inputs, and
-// on a standby.
+// and the outputs go out after the last. A name that is no task is ignored.
+// It reports whether the whole pass ran: false while the first scan still
+// waits for the drivers' inputs, on a standby, and when leadership was lost
+// on the way, all of which a later call may mend.
 //
 // Experimental.
 func (r *Runtime) ScanStart(tasks ...string) bool {

@@ -150,7 +150,9 @@ func scanHungText(stuck []runtime.StuckScan) (string, bool) {
 	mainHung := false
 	for _, t := range stuck {
 		mainHung = mainHung || t.Task == runtime.MainTaskName
-		if t.Late {
+		if t.First != "" {
+			what = append(what, fmt.Sprintf("the first scan of task %s does not end, and the start waits for it", t.First))
+		} else if t.Late {
 			what = append(what, fmt.Sprintf("task %s does not start its scans", t.Task))
 		} else {
 			what = append(what, fmt.Sprintf("a scan of task %s does not end", t.Task))

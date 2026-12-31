@@ -1458,14 +1458,20 @@ func (r *Runtime) Run(ctx context.Context) {
 	if len(guarded) > 0 {
 		go monitorPriority(ctx, guarded, demoteTid)
 	}
-	var loops sync.WaitGroup
+	// Every loop counts its slots from one instant, taken once all have set
+	// up their thread: tasks at one rate are then due together, not one
+	// goroutine's start apart (startpass.go).
+	var loops, ready sync.WaitGroup
+	ready.Add(1 + len(r.tasks))
+	now := sync.OnceValue(time.Now)
+	start := func() time.Time { ready.Wait(); return now() }
 	for i, tr := range r.tasks {
 		loops.Add(1)
 		live := r.live.loops[i+1]
 		go func(tr *taskRun) {
 			defer loops.Done()
 			defer live.exited.Store(true)
-			runLoop(ctx, tr.scan, r.loopClockFor(tr.name), func(due time.Time) {
+			runLoop(ctx, start, tr.scan, r.loopClockFor(tr.name), func(due time.Time) {
 				live.begin()
 				r.scanTaskAt(tr, due)
 				live.end()
@@ -1487,11 +1493,12 @@ func (r *Runtime) Run(ctx context.Context) {
 				tr.stats.Sched.Guard = guardStat(tr.prio, tr.guard, rtLimitInForce())
 				tr.mu.Unlock()
 				logSched(tr.name, tr.cpus, tr.prio, err)
+				ready.Done()
 			})
 		}(tr)
 	}
 	mainLive := r.live.loops[0]
-	runLoop(ctx, r.scan, r.loopClockFor(MainTaskName), func(due time.Time) {
+	runLoop(ctx, start, r.scan, r.loopClockFor(MainTaskName), func(due time.Time) {
 		mainLive.begin()
 		r.scanAt(due, nil)
 		mainLive.end()
@@ -1513,6 +1520,7 @@ func (r *Runtime) Run(ctx context.Context) {
 		r.stats.Sched.Guard = guardStat(r.prio, r.guard, rtLimitInForce())
 		r.mu.Unlock()
 		logSched(MainTaskName, r.cpus, r.prio, err)
+		ready.Done()
 	})
 	mainLive.exited.Store(true)
 	loops.Wait()
@@ -1573,7 +1581,7 @@ func logSched(task string, cpus []int, prio int, err error) {
 }
 
 // runLoop calls scan once per period on an ABSOLUTE schedule — slot n is
-// due at start + n·period, whatever happened to slot n−1 — until ctx is
+// due at start() + n·period (start is asked after setup), whatever happened to slot n−1 — until ctx is
 // done. A scan that wakes late does not push the next one later: the
 // following sleep is just shorter. A loop that falls more than a whole
 // period behind (an overrun, a stall) skips the slots it has lost, reports
@@ -1586,13 +1594,13 @@ func logSched(task string, cpus []int, prio int, err error) {
 // arriving one wake-up latency after the PREVIOUS tick rather than on the
 // schedule: the schedule drifted ~65 µs a tick and 4–6 % of ticks were
 // dropped on an idle desktop. See docs/design/realtime.md, finding F1.
-func runLoop(ctx context.Context, period time.Duration, clk loopClock, scan func(due time.Time), missed func(uint64), setup func()) {
+func runLoop(ctx context.Context, start func() time.Time, period time.Duration, clk loopClock, scan func(due time.Time), missed func(uint64), setup func()) {
 	defer loopThread()()
 	if setup != nil {
 		setup() // on the locked thread: affinity and priority stick to it
 		defer releaseSched()
 	}
-	runSchedule(ctx, period, clk, scan, missed)
+	runSchedule(ctx, start(), period, clk, scan, missed)
 }
 
 // loopClockFor is a loop's clock: the wall clock, with Options.LoopSleep in
@@ -1631,8 +1639,7 @@ func (wallLoopClock) SleepUntil(ctx context.Context, deadline time.Time) bool {
 }
 
 // runSchedule is runLoop's schedule on a given clock.
-func runSchedule(ctx context.Context, period time.Duration, clk loopClock, scan func(due time.Time), missed func(uint64)) {
-	start := clk.Now()
+func runSchedule(ctx context.Context, start time.Time, period time.Duration, clk loopClock, scan func(due time.Time), missed func(uint64)) {
 	for n := int64(1); ; n++ {
 		next := start.Add(time.Duration(n) * period)
 		if behind := clk.Now().Sub(next); behind > 0 {
@@ -1735,7 +1742,7 @@ func (r *Runtime) Scan() { r.scanAt(time.Time{}, nil) }
 
 // scanAt is Scan with the slot the scan was due at (zero when the caller
 // is not Run's scheduler), for the lateness sample. Between the logic and
-// the outputs each of first scans once, or every task when Run owes a start
+// the outputs each task in first scans once, or every task when Run owes a start
 // pass (startpass.go). It reports whether the scan ran, and all of those.
 func (r *Runtime) scanAt(due time.Time, first []*taskRun) bool {
 	ok, edge := r.gateEdge()

@@ -164,9 +164,11 @@ each with its own measured-`dt` tag and its own health in `Stats().Tasks`
 At a start, the tasks don't race each other to their first scan. The main
 task reads the inputs and runs its program, then every other task scans once
 in the order you list them, and only then do the outputs go out. After that
-each task scans at its own rate. A cold redundancy takeover starts the same
-way, and so does `naut test`; a hot takeover and an online edit carry the
-running programs on, so they don't.
+each task scans at its own rate. A restart with retained values and a cold
+redundancy takeover start the same way, and so does `naut test`; a hot
+takeover and an online edit carry the running programs on, so they don't.
+(`READ` and `WRITE` requests on a channel are not outputs: they go out as
+soon as a program makes them.)
 
 Two habits make a start safe:
 
@@ -185,7 +187,10 @@ What to expect from the rest of the schedule:
   beside a 100 ms main task scans at 0.1 s, then at 1 s, 2 s and so on.
 - A first scan that faults is logged like any other fault, and the start
   goes on. One that never ends stops the start: no output is sent, and the
-  main task is reported as stuck.
+  hang is reported with that task's name.
+- The first scans all run on the main task's thread, with its core and
+  priority. If the main task has a `priority:`, keep every task's first scan
+  short ([why](/guides/real-time/#priority-and-pinning)).
 
 A task can also be placed: `cpu: 2` pins its thread to a core and
 `priority: 50` runs it under `SCHED_FIFO` (Linux; needs `CAP_SYS_NICE`).

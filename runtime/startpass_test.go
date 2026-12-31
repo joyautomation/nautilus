@@ -2,6 +2,8 @@ package runtime
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -279,9 +281,10 @@ func TestStartPassCutShortStartsOver(t *testing.T) {
 	wantOrder(t, rt, 2, 3, 4)
 }
 
-// Tasks refused by a switchover begun during the pass, on a controller that
-// still leads: main's outputs wait with them.
-func TestStartPassCutShortBySwitchoverPushesNothing(t *testing.T) {
+// Tasks refused during the pass on a controller that still leads: main's
+// outputs wait with them. (A switchover's flag is what refuses them here;
+// BeginSwitch itself waits for the pass.)
+func TestStartPassCutShortWhileLeadingPushesNothing(t *testing.T) {
 	d := &passDriver{}
 	rt := newPass(t, passOptions(d))
 	d.onRead = func() { rt.sw.term.Store(1) }
@@ -295,15 +298,17 @@ func TestStartPassCutShortBySwitchoverPushesNothing(t *testing.T) {
 	}
 }
 
-// passClock notes the period main's loop is judged by at each reading.
+// passClock notes the task main's loop is judged by at each reading.
 type passClock struct {
 	l    *loopLive
-	seen map[int64]bool
+	seen map[string]bool
 }
 
 func (c *passClock) Now() time.Time {
 	if c.l != nil {
-		c.seen[c.l.step.Load()] = true
+		if tr := c.l.step.Load(); tr != nil {
+			c.seen[tr.name] = true
+		}
 	}
 	return time.Now()
 }
@@ -330,7 +335,7 @@ func TestScanStart(t *testing.T) {
 // first scan does not cost a fast main its priority, and each first scan is
 // timed alone.
 func TestStartPassGuardsEachFirstScan(t *testing.T) {
-	o, clk := passOptions(&passDriver{}), &passClock{seen: map[int64]bool{}}
+	o, clk := passOptions(&passDriver{}), &passClock{seen: map[string]bool{}}
 	o.Clock = clk
 	rt := newPass(t, o)
 	l := rt.live.loops[0]
@@ -338,21 +343,127 @@ func TestStartPassGuardsEachFirstScan(t *testing.T) {
 	l.begin()
 	rt.scanAt(time.Now(), nil)
 	l.end()
-	if n := l.edges.Load(); n != 6 || l.step.Load() != 0 {
-		t.Errorf("edges %d, step %d; want 6 (main, a and b) and 0", n, l.step.Load())
+	if n := l.edges.Load(); n != 8 || l.step.Load() != nil {
+		t.Errorf("edges %d, step %v; want 8 (main, a, b, and main again) and none", n, l.step.Load())
 	}
-	if !clk.seen[int64(time.Second)] || !clk.seen[int64(10*time.Millisecond)] {
-		t.Errorf("a and b scanned under the periods %v; want their own", clk.seen)
+	if !clk.seen["a"] || !clk.seen["b"] {
+		t.Errorf("judged by %v; want a and b, each in its own scan", clk.seen)
 	}
 	g := &guarded{live: l, bound: 2 * time.Second, tid: tid7(), held: heldBy7}
 	now := time.Now()
 	l.begin()
-	l.step.Store(int64(time.Second)) // ten times main's period
+	l.step.Store(rt.tasks[0]) // a: ten times main's period
 	g.check(now)
 	if why := g.check(now.Add(19 * time.Second)); why != "" {
 		t.Errorf("demoted within a's own bound: %s", why)
 	}
 	if g.check(now.Add(21*time.Second)) == "" {
 		t.Error("a first scan past a's own bound kept the priority")
+	}
+}
+
+// A task whose first scan never ends stops the start: nothing is pushed,
+// and it is reported by its own name, as the scan main waits for.
+func TestStartPassHungFirstScanStopsTheStart(t *testing.T) {
+	hang, d := newLogicHang(), &passDriver{}
+	rt := newPass(t, Options{
+		Program: "PROGRAM Main\nVAR_EXTERNAL Y : DINT; END_VAR\nY := Y + 1;\nEND_PROGRAM",
+		Scan:    5 * time.Millisecond, Clock: hang, Driver: d,
+		Tags:  []TagDef{{Name: "Y", Role: RoleOutput, Init: int64(0)}, {Name: "Out", Role: RoleState, Init: int64(0)}},
+		Tasks: []Task{{Name: "side", Program: strings.Replace(tonProgram, "Main", "Side", 1), Scan: 5 * time.Millisecond}},
+	})
+	hang.armed.Store(true) // before the start
+	runUntilEnd(t, rt, hang.release)
+	<-hang.hung
+	now := time.Now()
+	_ = rt.Liveness(now, 2*time.Second)
+	if err := rt.Liveness(now.Add(3*time.Second), 2*time.Second); err == nil || !strings.Contains(err.Error(), "task side: its first scan") {
+		t.Errorf("liveness: %v; want side's first scan named", err)
+	}
+	var s []StuckScan
+	eventually(t, "the stuck scan", func() bool { s = rt.StuckScans(0); return len(s) > 0 })
+	if len(s) != 1 || s[0].Task != MainTaskName || s[0].First != "side" || s[0].Late {
+		t.Errorf("stuck %+v; want main, in side's first scan", s)
+	}
+	if n := rt.Stats().Count; n != 0 || len(d.pushes) != 0 {
+		t.Errorf("main counts %d scans and pushed %v with side's first scan not over", n, d.pushes)
+	}
+}
+
+// After the last first scan main's own scan is timed afresh, by its own
+// period: a slow task's long first scan is not held against main's push.
+func TestStartPassTimesMainAfreshAfterTheLast(t *testing.T) {
+	d := &passDriver{}
+	rt := newPass(t, passOptions(d))
+	l := rt.live.loops[0]
+	var edges uint64
+	var step *taskRun
+	rt.OnScan(func(*Tags) { edges, step = l.edges.Load(), l.step.Load() }) // after the push, in the scan
+	l.begin()
+	rt.scanAt(time.Now(), nil)
+	l.end()
+	if edges != 7 || step != nil {
+		t.Errorf("at the scan's end: edges %d, judged by %v; want 7, a scan of main's own", edges, step)
+	}
+}
+
+// Every loop counts its slots from one instant, so a task at main's rate is
+// due with main and scans once in the pass, not again an instant later.
+// (With a start each, a goroutine that started late had its first slot just
+// after the pass: 1 start in 200.)
+func TestLoopsShareOneStart(t *testing.T) {
+	const period = 20 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var mu sync.Mutex
+	first := map[string]time.Time{}
+	o := passOptions(&passDriver{})
+	o.Scan, o.Tasks[0].Scan, o.Tasks[1].Scan = period, period, period
+	o.LoopSleep = func(task string, _ context.Context, due time.Time) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		first[task] = due
+		return false // the first slot is all we ask
+	}
+	newPass(t, o).Run(ctx)
+	if len(first) != 3 || !first["a"].Equal(first[MainTaskName]) || !first["b"].Equal(first[MainTaskName]) {
+		t.Errorf("first slots %v; want one instant", first)
+	}
+}
+
+// A switchover waits for the start pass: the final image of half a pass
+// would have the peer send outputs with a task never scanned.
+func TestNoSwitchoverDuringTheStartPass(t *testing.T) {
+	coord := &keepTerm{}
+	coord.term.Store(4)
+	coord.lead.Store(true)
+	d := &passDriver{}
+	o := passOptions(d)
+	o.Coordinator = coord
+	rt := newPass(t, o)
+	rt.live.state.Store(runRunning)
+	var during error
+	d.onRead = func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		during = rt.BeginSwitch(ctx, 4)
+	}
+	if !rt.scanAt(time.Now(), nil) {
+		t.Fatal("the pass was cut short")
+	}
+	wantOrder(t, rt, 1, 2, 3)
+	if during == nil || !strings.Contains(during.Error(), "still starting") || rt.Switching() != 0 {
+		t.Fatalf("a switchover during the pass: %v, switching %d; want it refused", during, rt.Switching())
+	}
+	d.onRead = nil
+	if err := rt.BeginSwitch(context.Background(), 4); err != nil {
+		t.Fatalf("after the pass: %v", err)
+	}
+	img, err := rt.FinalImage(4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(img.Tasks, func(tk TaskImage) bool { return tk.Scans == 0 }) {
+		t.Error("the final image has a task that never scanned")
 	}
 }

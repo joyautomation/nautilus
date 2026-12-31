@@ -236,17 +236,20 @@ claims:
       - go ./runtime TestStartPassAfterRetainedValues
       - go ./runtime TestStartPassOnAColdTakeoverOnly
       - go ./runtime TestNoStartPassOnAHotTakeover
+      - go ./runtime TestStartPassCutShortStartsOver
+      - go ./runtime TestNoSwitchoverDuringTheStartPass
+      - go ./runtime TestLoopsShareOneStart
       - go ./acceptance TestStartPassInVirtualTime
   - id: TASK-020
     claim: >-
       No task scans before the main task's first scan; a slower task gets
       one scan at the start on top of its own slots; a first scan that
-      faults does not stop the start.
+      faults does not stop the start, and one that never ends does: no
+      output is sent, and the hang is reported with that task's name.
     source: "#the-start-every-task-once-in-list-order"
     tests:
       - go ./runtime TestStartPassMixedRates
       - go ./runtime TestStartPassGoesOnPastAFault
+      - go ./runtime TestStartPassHungFirstScanStopsTheStart
+      - go ./cmd/naut TestAHungFirstScanIsPagedByItsOwnName
       - go ./acceptance TestStartPassInVirtualTime
-    partial: true
-    note: >-
-      A first scan that never ends stopping the start is not asserted.
