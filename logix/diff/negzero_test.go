@@ -64,3 +64,17 @@ func TestNegativeZeroIsAChange(t *testing.T) {
 		want(t, verdictOf(t, r, "aoi-param", "A.Gain"), Changed)
 	})
 }
+
+// The raw pass drops a zero scalar's Data (a tag with none reads as zero);
+// a -0.0's Data is not that.
+func TestNegativeZeroDataIsNotDropped(t *testing.T) {
+	for v, want := range map[string]bool{"0.0": true, "-0.0": false} {
+		tag := &xnode{name: "Tag", attrs: [][2]string{{"DataType", "REAL"}}}
+		data := &xnode{name: "Data", attrs: [][2]string{{"Format", "Decorated"}}, kids: []*xnode{
+			{name: "DataValue", attrs: [][2]string{{"DataType", "REAL"}, {"Value", v}}},
+		}}
+		if got := zeroScalarData(tag, data); got != want {
+			t.Errorf("zeroScalarData(%s) = %v, want %v", v, got, want)
+		}
+	}
+}
