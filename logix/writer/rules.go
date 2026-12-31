@@ -102,7 +102,7 @@ var Rules = []struct{ ID, Description string }{
 	{ruleType, "the types are BOOL, SINT, INT, DINT, REAL, LREAL, STRING (and an alias of it with its @logix STRING n length), TON, TOF, CTU, library STRUCTs (UDTs), enumerations (DINT, members as their values) and user blocks (AOIs); an AOI takes structures, strings and arrays only as VAR_IN_OUT"},
 	{ruleTime, "a TIME variable is carried as DINT milliseconds only where it feeds a preset (a STRUCT's TIME member is a DINT wherever it is used)"},
 	{ruleArrayShape, "arrays start at 0, are one-dimensional, and BOOL arrays are a multiple of 32"},
-	{ruleArrayInit, "array initializers are not in the v1 subset"},
+	{ruleArrayInit, "a [...] initial value is written only for a program's own one-dimensional array of numbers or BOOLs"},
 	{ruleInit, "an initial value must be a literal the tag can carry"},
 	{rulePragma, "a (* @logix key: value *) pragma gives a member, parameter or block the Logix attributes the language does not model (external-access, radix, constant, required, visible, hidden, revision, vendor, class); it binds to the declaration on its line or the line below, and a bad key, value or binding is an error"},
 	{ruleSystemTag, "a program reads a nautilus runtime system tag (__SubstitutesUnacked, __Substitute_Expired, __Substitute_Fault, <input>__Substituted); a controller has none of them yet (#1808)"},

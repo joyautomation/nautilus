@@ -832,6 +832,32 @@ var scalarTypes = map[string]string{
 	"REAL": "REAL", "LREAL": "LREAL",
 }
 
+const arrayInitRefused = "a [...] initial value is written only for a program's own one-dimensional array of BOOL, SINT, INT, DINT, REAL or LREAL; this array would download as zeros, so set its values from logic or the HMI"
+
+// arrayLits folds a program array's `[...]` initial value (repeat counts
+// and library constants included) to one Logix literal per element of
+// Logix type typ.
+func (lw *lowered) arrayLits(v ld.VarDecl, typ string) ([]string, string) {
+	p, err := st.Parse("PROGRAM nautilus_init\nVAR a : " + v.Type + " := " + v.Init + "; END_VAR\nEND_PROGRAM\n")
+	if err != nil {
+		return nil, "initial value: " + err.Error()
+	}
+	cs := lw.scope()
+	text, why := declInit(cs.file, p.VarBlocks, p.VarBlocks[0].Variables[0], cs.libs)
+	if why != "" {
+		return nil, why
+	}
+	var lits []string
+	for i, e := range strings.Split(strings.Trim(text, "[]"), ", ") {
+		lit, ok := literal(typ, e)
+		if !ok {
+			return nil, fmt.Sprintf("element %d: initial value %q is not a literal the Logix tag can carry", i, e)
+		}
+		lits = append(lits, lit)
+	}
+	return lits, ""
+}
+
 // blockTypes are the standard blocks with a Logix structure behind them.
 // TONR is the Logix dialect's resettable timer (internal/dialect): a TIMER
 // with a RES rung ahead of the timer's.
@@ -904,8 +930,8 @@ func (lw *lowered) declare(v ld.VarDecl) {
 			lw.diag(ruleArrayShape, v.Line, "", "%s: Logix arrays start at 0, this one starts at %d; declare ARRAY [0..%d]", v.Name, lo, hi-lo)
 			return
 		}
-		if v.Init != "" {
-			lw.diag(ruleArrayInit, v.Line, "", "%s: array initializers are not in the v1 subset; the array downloads as zeros, set values from logic or the HMI", v.Name)
+		if v.Init != "" && (external || lw.inAOI || scalarTypes[strings.ToUpper(m[4])] == "") {
+			lw.diag(ruleArrayInit, v.Line, "", "%s: %s", v.Name, arrayInitRefused)
 			return
 		}
 		dim = hi + 1
@@ -968,7 +994,17 @@ func (lw *lowered) declare(v ld.VarDecl) {
 		lw.addTag(tagDef{Name: v.Name, DataType: dt, Scope: scope, Line: v.Line, Str: true, StrText: text})
 		return
 	}
+	var lits []string // a declaration's [...], as literals
+	if dim > 0 && init != "" {
+		var why string
+		if lits, why = lw.arrayLits(v, scalarTypes[u]); why != "" {
+			lw.diag(ruleInit, v.Line, "", "%s: %s", v.Name, why)
+			return
+		}
+	}
 	switch {
+	case lits != nil:
+		lw.addTag(tagDef{Name: v.Name, DataType: scalarTypes[u], Dim: dim, Elems: lits, Scope: scope, Line: v.Line})
 	case scalarTypes[u] != "" && elems != nil:
 		if len(elems) > dim {
 			lw.diag(ruleInit, v.Line, "", "%s: %d initial values for an array of %d", v.Name, len(elems), dim)

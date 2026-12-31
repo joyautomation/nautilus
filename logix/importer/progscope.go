@@ -2,6 +2,7 @@ package importer
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/l5x"
@@ -52,6 +53,9 @@ func (im *importer) promotedStructs(prog *l5x.Program) map[string]bool {
 			if strings.EqualFold(t.DataType, "TIMER") {
 				continue // noteLostPresets says what is lost
 			}
+			if _, carried := varList(t.Value, t.DataType, t.Dimensions); carried && oneTextRoutine(prog) {
+				continue // the VAR declares the values
+			}
 			im.proj.note(prog.Name, -1, "init", fmt.Sprintf("%s (%s): the export's start values are not carried, because %s_%s is the name of another tag of the program; rename one of them in Logix and export again", t.Name, logixTypeOf(t), l5x.Ident(prog.Name), l5x.Ident(t.Name)))
 			continue
 		}
@@ -60,6 +64,9 @@ func (im *importer) promotedStructs(prog *l5x.Program) map[string]bool {
 			// program's VAR, as it was, with its rungs.
 			if strings.EqualFold(t.DataType, "TIMER") {
 				continue // noteLostPresets says what is lost
+			}
+			if _, carried := varList(t.Value, t.DataType, t.Dimensions); carried && oneTextRoutine(prog) {
+				continue // the VAR declares the values
 			}
 			im.proj.note(prog.Name, -1, "init", fmt.Sprintf("%s (%s): the export's start values are not carried, because %s_%s is a controller tag's name (%s); rename one of them in Logix and export again", t.Name, logixTypeOf(t), l5x.Ident(prog.Name), l5x.Ident(t.Name), c.Name))
 			continue
@@ -118,4 +125,71 @@ func (im *importer) soleProgram() bool {
 		}
 	}
 	return n == 1
+}
+
+// oneTextRoutine: the program is one ladder or ST routine, whose VAR the
+// Logix writer takes an array's [...] from.
+func oneTextRoutine(prog *l5x.Program) bool {
+	return len(prog.Routines) == 1 && prog.Routines[0].Type != "FBD"
+}
+
+// varList is the `[...]` initial value of an array tag that stays its
+// program's VAR: the export's elements, a run of four or more written
+// n(v), trailing zeros left to the type's default. ok is false when the
+// Logix writer carries no list for the array (a structure, a string,
+// several dimensions) or has nothing to write.
+func varList(v any, dtype, dims string) (string, bool) {
+	dt := strings.ToUpper(dtype)
+	list, _ := v.([]any)
+	switch dt {
+	case "BOOL", "SINT", "INT", "DINT", "REAL", "LREAL":
+	default:
+		return "", false
+	}
+	if dims == "" || strings.ContainsAny(strings.TrimSpace(dims), " ,") {
+		return "", false
+	}
+	var vals []string
+	last := 0
+	for _, e := range list {
+		x, ok := elemValue(e, dt)
+		if !ok {
+			return "", false
+		}
+		if f, isReal := x.(float64); isReal && (math.IsNaN(f) || math.IsInf(f, 0)) {
+			return "", false
+		}
+		text := initText(x, dt)
+		if text == "" {
+			switch dt {
+			case "BOOL":
+				text = "FALSE"
+			case "REAL", "LREAL":
+				text = "0.0"
+			default:
+				text = "0"
+			}
+		}
+		vals = append(vals, text)
+		if !isZero(x) {
+			last = len(vals)
+		}
+	}
+	if last == 0 {
+		return "", false
+	}
+	var items []string
+	for i := 0; i < last; {
+		n := 1
+		for i+n < last && vals[i+n] == vals[i] {
+			n++
+		}
+		if n >= 4 {
+			items = append(items, fmt.Sprintf("%d(%s)", n, vals[i]))
+		} else {
+			items = append(items, vals[i:i+n]...)
+		}
+		i += n
+	}
+	return "[" + strings.Join(items, ", ") + "]", true
 }

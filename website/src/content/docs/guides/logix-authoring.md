@@ -264,7 +264,7 @@ message:
 | `logix/reset` | a counter reset is a plain BOOL reference |
 | `logix/block-position` | a `TOF` or `CTU` sits on the rung itself, not inside a branch |
 | `logix/array-shape` | arrays start at 0, are one-dimensional; BOOL arrays are a multiple of 32 |
-| `logix/array-init` | no array initializers |
+| `logix/array-init` | a `[...]` initial value is written only for a program's own one-dimensional array of `BOOL`, `SINT`, `INT`, `DINT`, `REAL` or `LREAL` |
 | `logix/init` | an initial value is a literal the tag can carry; an instance's initializer names the block's inputs and outputs, each with a literal of its type |
 | `logix/global-instance` | a global `READ`/`WRITE` instance: a message is a tag of the program that sends it |
 | `logix/name` | at most 40 characters, no consecutive or trailing underscores, judged on the name the controller gets: a program tag `Line_Speed` of program `Line` is `Speed` there, and `Retain_` is `Retain` ([names that are keywords](#names-that-are-iec-keywords)); no name made of a Logix operator or literal (`mod_`, `true_`) but a type's member, none of the 25 words Logix refuses for a tag, type, block, parameter or local (`if_`, `return_`, [names that are keywords](#names-that-are-iec-keywords)), no type or block called like one of Logix's own (`Int_`, `For_`, `Timer`), and no two tags that are one on the controller (`retain_` beside `retain`); a generated storage bit (`rt_<rung>_<tag>`) is never shared by two instructions |

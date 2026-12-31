@@ -45,8 +45,10 @@ func ConstInit(file *Program, blocks []VarBlock, vd VarDecl, libs ...*Program) (
 	if err != nil {
 		return ir.Value{}, err
 	}
-	switch t.Kind {
-	case ir.TypeBool, ir.TypeInt, ir.TypeReal, ir.TypeTime, ir.TypeString:
+	switch {
+	case t.Kind == ir.TypeBool || t.Kind == ir.TypeInt || t.Kind == ir.TypeReal || t.Kind == ir.TypeTime || t.Kind == ir.TypeString:
+	case t.Kind == ir.TypeArray && (t.Elem.Kind == ir.TypeBool || t.Elem.Kind == ir.TypeReal || t.Elem.Kind == ir.TypeInt && t.Elem.Enum == nil):
+		// a one-dimensional array of numbers or BOOLs, from its [...] list
 	default:
 		return ir.Value{}, fmt.Errorf("a %s is not a value one initial value folds to", t)
 	}
