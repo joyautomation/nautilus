@@ -252,8 +252,10 @@ reversals.
 - A stop or a fault during the retries ends them. After that, and after a jam
   trip, auto is held off (`Held`): it starts again once `AutoRun` has dropped, or
   from hand. Reset alone does not start it.
-- In auto, Stop acts only during the retries, as with the other pumps it is
-  otherwise a hand button.
+- Stop is a hand button, as with the other pumps, except that in auto it also
+  acts from a jam until `ClearTime` of clean running has forgotten it.
+- A restart of the controller forgets `JamTrip`, `Held` and the retries: in
+  auto the pump starts again if `AutoRun` is on.
 - Reversing is not watched for a jam.
 
 ```yaml

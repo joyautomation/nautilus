@@ -328,3 +328,42 @@ func TestEquipmentGrinderStartsForwardAgain(t *testing.T) {
 		t.Errorf("forward %v, reverse %v, retries %s", g.fwd, g.rev, global(t, g.rt, "P101.Retries"))
 	}
 }
+
+// Reset with no trip latched leaves the retries under way: a stop or a trip
+// after it is still held, and it gives no fresh retries.
+func TestEquipmentGrinderResetMidRetry(t *testing.T) {
+	phases := map[string]func(*grinder){
+		"dead before forward": func(g *grinder) {
+			g.until("reverses", func() bool { return g.rev })
+			g.amps = 10
+			g.until("stops reversing", func() bool { return !g.rev })
+		},
+		"forward again": func(g *grinder) {
+			g.until("reverses", func() bool { return g.rev })
+			g.amps = 10
+			g.until("runs forward", func() bool { return g.fwd })
+		},
+	}
+	for phase, reach := range phases {
+		for _, stop := range []string{"Stop", "Tripped"} {
+			t.Run(phase+", "+stop, func(t *testing.T) {
+				g := newGrinder(t, 20)
+				g.set("Auto", true)
+				g.set("AutoRun", true)
+				g.amps = 30
+				reach(g)
+				g.set("Reset", true)
+				g.step()
+				g.set("Reset", false)
+				g.step()
+				if n := global(t, g.rt, "P101.Retries"); n != "1" {
+					t.Errorf("Reset left %s retries, want 1", n)
+				}
+				g.set(stop, true)
+				g.step()
+				g.set(stop, false)
+				g.off("after "+stop, 10*time.Second)
+			})
+		}
+	}
+}

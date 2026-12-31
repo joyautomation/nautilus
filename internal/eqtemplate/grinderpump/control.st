@@ -10,7 +10,8 @@ TYPE
     Auto        : BOOL; (* TRUE: AutoRun decides; FALSE: Start and Stop *)
     AutoRun     : BOOL; (* what your logic asks for in auto *)
     Start       : BOOL; (* operator buttons *)
-    Stop        : BOOL; (* in auto it acts only during a jam's retries *)
+    Stop        : BOOL; (* in auto it acts only from a jam until ClearTime of
+                  clean running has forgotten it *)
     Reset       : BOOL; (* clears a fail-to-run and a jam trip *)
     JamAmps     : REAL; (* current above this is a jam. 0: off, and there is
                   no jam protection. Set it for each pump with init: *)
@@ -78,7 +79,8 @@ fwdWas(IN := p.RunCmd, PT := dead);
 revWas(IN := p.RevCmd, PT := dead);
 
 cleared(CLK := p.Reset);
-IF cleared.Q THEN
+(* only of a trip: a Reset during the retries must not end them *)
+IF cleared.Q AND p.JamTrip THEN
     p.JamTrip := FALSE;
     p.Retries := 0;
 END_IF;
