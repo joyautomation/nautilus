@@ -128,3 +128,30 @@ func TestLogixImportTypesAControllerScopedPID(t *testing.T) {
 		}
 	})
 }
+
+// An instance called every scan starts at the export's outputs too, though
+// its body rewrites them: import and write change nothing (CV 7.5).
+func TestLogixRoundTripKeepsACalledInstancesOutputs(t *testing.T) {
+	doc, diags, err := writer.WriteProgram("main.st",
+		"PROGRAM Main\nVAR c : PID; PV : REAL; END_VAR\nc(PV := PV, SP := 50.0);\nEND_PROGRAM\n",
+		writer.Options{Controller: "C"})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	const zero, stored = `Name="CV" DataType="REAL" Radix="Float" Value="0.0"`, `Name="CV" DataType="REAL" Radix="Float" Value="7.5"`
+	x := strings.Replace(string(doc), zero, stored, 1)
+	if x == string(doc) {
+		t.Fatalf("no stored CV to set:\n%s", x)
+	}
+	dir := t.TempDir()
+	src, proj := filepath.Join(dir, "C.L5X"), filepath.Join(dir, "c")
+	if err := os.WriteFile(src, []byte(x), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := capture(t, func() int { return runLogix([]string{"import", "--project", proj, src}) }); code != 0 {
+		t.Fatalf("import: exit %d\n%s", code, out)
+	}
+	if out, code := capture(t, func() int { return runLogix([]string{"diff", "--project", proj, src}) }); code != 0 {
+		t.Errorf("diff: exit %d\n%s", code, out)
+	}
+}

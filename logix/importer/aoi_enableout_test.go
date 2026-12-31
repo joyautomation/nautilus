@@ -403,31 +403,38 @@ func TestAOICoilAheadOfBareCallRoundTrip(t *testing.T) {
 	}
 }
 
-// The body writes Pass on every run, so an instance called every scan does
-// not carry its stored Pass (a snapshot). A call with a condition ahead of
-// it is skipped while the rung is off: the stored value is what Pass holds
-// until the rung first goes true, and is carried.
-func TestConditionedCallKeepsAStoredOutput(t *testing.T) {
+// The body writes Pass on every run, and the stored Pass is still the
+// instance's start value, with a condition ahead of the call or without: a
+// write-back gives the controller's data back. The body's result replaces it
+// at the first call: the rung ahead of the call sees the stored value on the
+// first scan only.
+func TestCalledInstanceKeepsAStoredOutput(t *testing.T) {
 	stored := `<Tag Name="Inst" TagType="Base" DataType="Tally" Constant="false" ExternalAccess="Read/Write">
 <Data Format="Decorated"><Structure DataType="Tally">
 <DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/>
 <DataValueMember Name="EnableOut" DataType="BOOL" Value="0"/>
-<DataValueMember Name="N" DataType="DINT" Radix="Decimal" Value="0"/>
+<DataValueMember Name="N" DataType="DINT" Radix="Decimal" Value="5"/>
 <DataValueMember Name="Pass" DataType="BOOL" Value="1"/>
 </Structure></Data>
 </Tag>`
-	for _, c := range []struct {
-		rung string
-		want bool
-	}{{"XIC(A)Tally(Inst,2)OTE(Y);", true}, {"Tally(Inst,2)OTE(Y);", false}} {
+	for _, call := range []string{"XIC(A)Tally(Inst,2)OTE(Y);", "Tally(Inst,2)OTE(Y);"} {
 		main := `<Routine Name="Main" Type="RLL"><RLLContent>
-<Rung Number="0" Type="N"><Text><![CDATA[` + c.rung + `]]></Text></Rung>
+<Rung Number="0" Type="N"><Text><![CDATA[XIC(Inst.Pass)OTE(X);]]></Text></Rung>
+<Rung Number="1" Type="N"><Text><![CDATA[@CALL@]]></Text></Rung>
 </RLLContent></Routine>`
-		d := strings.Replace(strings.Replace(enoDoc, "@LOGIC@", enoRLL, 1), "@MAIN@", main, 1)
+		d := strings.Replace(strings.Replace(enoDoc, "@LOGIC@", enoRLL, 1), "@MAIN@", strings.Replace(main, "@CALL@", call, 1), 1)
 		d = strings.Replace(d, `<Tag Name="Inst" TagType="Base" DataType="Tally" Constant="false" ExternalAccess="Read/Write"/>`, stored, 1)
-		got := string(mustImport(t, []byte(d)).Files["Fill.ld"])
-		if has := strings.Contains(got, "Pass := TRUE"); has != c.want {
-			t.Errorf("%s: carries the stored Pass: %v, want %v\n%s", c.rung, has, c.want, got)
+		p := mustImport(t, []byte(d))
+		if got := string(p.Files["Fill.ld"]); !strings.Contains(got, "Pass := TRUE") {
+			t.Errorf("%s: the stored Pass is not the start value\n%s", call, got)
+		}
+		h, scan := simulate(t, p, "Fill")
+		for i, want := range []bool{true, false} {
+			h["A"] = ir.BoolVal(true)
+			scan()
+			if h["X"].B != want {
+				t.Errorf("%s: scan %d reads Pass %v, want %v", call, i, h["X"].B, want)
+			}
 		}
 	}
 }

@@ -1298,3 +1298,15 @@ func TestFBDNamesOfASplitProgram(t *testing.T) {
 		t.Errorf("names %v, want %v", got, want)
 	}
 }
+
+// The fixture's Scaler writes Fault on every run (an OTE). Its stored value
+// is the instance's start value all the same: a write-back gives it back.
+func TestFBDKeepsAnAOIsStoredOutputs(t *testing.T) {
+	doc := edit(t, string(fbdFixture(t)),
+		`<DataValueMember Name="Value" DataType="REAL" Radix="Float" Value="0.0"/>`, `<DataValueMember Name="Value" DataType="REAL" Radix="Float" Value="1.5"/>`,
+		`<DataValueMember Name="Fault" DataType="BOOL" Value="0"/>`, `<DataValueMember Name="Fault" DataType="BOOL" Value="1"/>`)
+	src := string(mustImport(t, doc).Files["Line_Logic.fbd"])
+	if !strings.Contains(src, "LevelScale : Scaler := (Value := 1.5, Fault := TRUE)") {
+		t.Errorf("a stored output is not the start value:\n%s", src)
+	}
+}
