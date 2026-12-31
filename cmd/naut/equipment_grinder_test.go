@@ -296,11 +296,11 @@ func TestEquipmentGrinderRestart(t *testing.T) {
 	writeProjectFile(t, dir, "nautilus.yaml", readProjectFile(t, dir, "nautilus.yaml")+"retain: {}\n")
 	addGrinder(t, dir)
 	file := t.TempDir() + "/retain.json"
-	before := restartPeristaltic(t, dir, file, 10*time.Second, map[string]any{"P101.Auto": true, "P101.AutoRun": true, "P101_JamCount": 7})
+	before := restartEquipment(t, dir, file, 10*time.Second, map[string]any{"P101.Auto": true, "P101.AutoRun": true, "P101_JamCount": 7})
 	if global(t, before, "P101.RunCmd") != "true" {
 		t.Fatal("not running before the restart")
 	}
-	after := restartPeristaltic(t, dir, file, time.Second, nil)
+	after := restartEquipment(t, dir, file, time.Second, nil)
 	for tag, want := range map[string]string{"P101.RunCmd": "false", "P101.RevCmd": "false", "P101_JamCount": "7"} {
 		if got := global(t, after, tag); got != want {
 			t.Errorf("after the restart %s is %s, want %s", tag, got, want)
