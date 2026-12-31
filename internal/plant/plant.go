@@ -121,7 +121,7 @@ type LoopPanel struct {
 	Unit   string `yaml:"unit"` // of the value and setpoint
 	Lo     string `yaml:"lo"`   // the tags of the value's range; 0..100 without
 	Hi     string `yaml:"hi"`
-	OutLo  string `yaml:"outLo"` // the tags of the output's limits; 0..100 without
+	OutLo  string `yaml:"outLo"` // the tags of the output's limits; a manual entry is unguarded without
 	OutHi  string `yaml:"outHi"`
 }
 

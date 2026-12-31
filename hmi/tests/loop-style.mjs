@@ -63,7 +63,7 @@ async function typed(mode, values, loopWiring, extra = {}) {
 	return [await Promise.all(answers), writes.map(([, v]) => v)];
 }
 
-assert.deepEqual(await typed(0, [-5, 0, 100, 100.5], wiring), [['0 % or more', null, null, '100 % or less'], [0, 100]], 'output');
+assert.deepEqual(await typed(0, [-50, 150], wiring), [[null, null], [-50, 150]], 'no output limits named');
 const ranged = { ...wiring, unit: 'gpm', lo: 'F.Lo', hi: 'F.Hi' };
 assert.deepEqual(
 	await typed(1, [-50.5, -50, 0, 150, 150.5], ranged, { 'F.Lo': -50, 'F.Hi': 150 }),
@@ -83,7 +83,8 @@ const limits = (a, b) => ({ 'F.OutMin': a, 'F.OutMax': b });
 assert.deepEqual(await typed(0, [-150, -100, -50, 100, 101], limited, limits(-100, 100)), [['-100 % or more', null, null, null, '100 % or less'], [-100, -50, 100]], 'a negative OutMin');
 assert.deepEqual(await typed(0, [-1, 100, 100.5], limited, limits(0, 0)), [['0 % or more', null, '100 % or less'], [100]], 'both 0 is 0..100');
 assert.deepEqual(await typed(0, [-60, -50, 50, 60], limited, limits(50, -50)), [['-50 % or more', null, null, '50 % or less'], [-50, 50]], 'a reversed pair');
-assert.deepEqual(await typed(0, [-50, 150], limited, { 'F.OutMin': -100 }), [['0 % or more', '100 % or less'], []], 'one limit unread');
+assert.deepEqual(await typed(0, [-150, 150], limited, { 'F.OutMin': -100 }), [[null, null], [-150, 150]], 'one limit unread');
+assert.deepEqual(await typed(0, [-150, 150], { ...wiring, outHi: 'F.OutMax' }, { 'F.OutMax': 100 }), [[null, null], [-150, 150]], 'one limit named');
 assert.deepEqual(await typed(0, [99.9], limited, limits(Math.fround(99.9), 100)), [[null], [99.9]], 'a float32 output limit');
 assert.deepEqual(await typed(1, [0, 150, 200], ranged, { 'F.Lo': 150, 'F.Hi': -50 }), [[null, null, '150 gpm or less'], [0, 150]], 'a reversed setpoint range');
 
@@ -93,6 +94,7 @@ const hints = await renderer('LoopFaceplate', {
 });
 const hint = (mode, loopWiring, extra = {}) => hints({ loop: loopWiring, tags: { ...tags(mode), ...extra } }).match(/<i>(.*?)<\/i>/)[1].replace(/<!--[^>]*-->/g, '');
 assert.equal(hint(1, wiring), 'undefined undefined', 'no setpoint range, no hint');
+assert.equal(hint(0, wiring), 'undefined undefined', 'no output limits, no hint');
 assert.equal(hint(1, ranged, { 'F.Lo': -50, 'F.Hi': 150 }), '-50 150');
 assert.equal(hint(0, limited, limits(-100, 80)), '-100 80');
 console.log('loop style: ok');

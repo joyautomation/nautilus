@@ -381,11 +381,11 @@ loop's `PvLo` and `PvHi`; the unit it shows is the asset type's, in
   "outLo": "FIC101.OutMin", "outHi": "FIC101.OutMax" } }
 ```
 
-The faceplate refuses a typed value outside its range. For the setpoint, name
-`lo` and `hi`: without them, or while their tags can't be read, it is written as
-typed, though the bars still draw 0 to 100. A manual output is held to the
-`outLo` and `outHi` tags, read as the PID reads them (both 0 is 0 to 100), and to
-0 to 100 when the panel doesn't name both or they can't be read.
+Naming the limits turns the guard on: the faceplate then refuses a typed
+setpoint outside `lo` and `hi`, and a typed manual output outside `outLo` and
+`outHi` (read as the PID reads them: both 0 is 0 to 100). Without the names, or
+while their tags can't be read, the value is written as typed, though the bars
+still draw 0 to 100. The output needs both names.
 
 The Siemens and Logix targets both take
 the loop.

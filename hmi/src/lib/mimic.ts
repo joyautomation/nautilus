@@ -290,9 +290,10 @@ export interface MimicPanelLoop {
 	 * and a typed setpoint is not limited; name them to have it refused. */
 	lo?: string;
 	hi?: string;
-	/** Tags of the output's limits, for a typed manual output. Without, or
-	 * while either can't be read, 0..100. Both 0 is 0..100 and a reversed
-	 * pair is swapped, as the PID block reads them. */
+	/** Tags of the output's limits; name both to have a typed manual output
+	 * refused outside them. Without, or while either can't be read, it is not
+	 * limited. Both 0 is 0..100 and a reversed pair is swapped, as the PID
+	 * block reads them. */
 	outLo?: string;
 	outHi?: string;
 }

@@ -1,7 +1,3 @@
 ### Fixed
 
-- **A loop faceplate wrote a setpoint or output outside its range**: a typed number past the limits is now refused and nothing is written. The setpoint is held to the loop's `lo` and `hi` only when the panel names them and their tags read. The output is held to the `outLo` and `outHi` tags, or 0 to 100 without them.
-
-### Upgrading
-
-- A project keeps its own `asset-types/Loop.asset.yaml`. Add `outLo: "{tag}.OutMin"` and `outHi: "{tag}.OutMax"` under `loop:`, or a loop whose output limits are not 0 to 100 refuses manual values the block would take.
+- **A loop faceplate wrote a setpoint or output outside its limits**: a typed number past them is now refused and nothing is written. The guard is on only when the panel names the limits and their tags read: `lo` and `hi` for the setpoint, `outLo` and `outHi` for the manual output. A new Loop asset type names all four; in an existing project, naming them in `asset-types/Loop.asset.yaml` turns the guard on.

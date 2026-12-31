@@ -65,12 +65,13 @@
 		a !== undefined && b !== undefined && a > b ? [b, a] : [a, b];
 	const spRange = $derived(ordered(limit(loop.lo), limit(loop.hi)));
 	// The output's limits as the PID block reads them: both 0 is 0..100, a
-	// reversed pair is swapped. Unnamed or unread, 0..100, the block's own.
-	const outRange = $derived.by(() => {
+	// reversed pair is swapped. Unless both are named and read, nothing is
+	// refused: the block may take what a guessed 0..100 would not.
+	const outRange = $derived.by((): [number?, number?] => {
 		const a = limit(loop.outLo);
 		const b = limit(loop.outHi);
-		if (a === undefined || b === undefined || (a === 0 && b === 0)) return ordered(0, 100);
-		return ordered(a, b);
+		if (a === undefined || b === undefined) return [undefined, undefined];
+		return a === 0 && b === 0 ? [0, 100] : ordered(a, b);
 	});
 	const within = (min?: number, max?: number, u?: string) => async (name: string, v: number) =>
 		outsideLimits(v, min, max, u) ?? (write ?? noWrite)(name, v);
