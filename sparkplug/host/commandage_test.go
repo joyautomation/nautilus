@@ -19,10 +19,16 @@ import (
 	"github.com/joyautomation/nautilus/sparkplug/internal/linkcut"
 )
 
-// testClock is time.Now plus what the test has added.
-type testClock struct{ ahead atomic.Int64 }
+// testClock stands still until the test advances it: waiting for the driver
+// ages nothing.
+type testClock struct {
+	start time.Time
+	ahead atomic.Int64
+}
 
-func (c *testClock) now() time.Time          { return time.Now().Add(time.Duration(c.ahead.Load())) }
+func newTestClock() *testClock { return &testClock{start: time.Now()} }
+
+func (c *testClock) now() time.Time          { return c.start.Add(time.Duration(c.ahead.Load())) }
 func (c *testClock) advance(d time.Duration) { c.ahead.Add(int64(d)) }
 
 // lockedBuf is a log the driver writes while the test reads it.
@@ -66,7 +72,7 @@ func startAgeHost(t *testing.T, id string, via func(addr string) string, install
 	}
 	cfg := testConfig(hostAddr, id)
 	cfg.NoRebirthOnStart = true
-	h := &ageHost{clock: &testClock{}, w: watchHost(t, addr, "watch-"+id, id), log: &lockedBuf{}, addr: addr}
+	h := &ageHost{clock: newTestClock(), w: watchHost(t, addr, "watch-"+id, id), log: &lockedBuf{}, addr: addr}
 	d, err := New(testManifest(), cfg, WithLogger(slog.New(slog.NewTextHandler(h.log, nil))))
 	if err != nil {
 		t.Fatal(err)
@@ -203,8 +209,12 @@ func TestCommandAgeSpansABrokerBreak(t *testing.T) {
 		return px.Addr()
 	}, nil)
 	px.Cut()
-	waitUntil(t, "the host to notice the cut", func() bool { return !h.Status().Connected })
+	waitUntil(t, "the host to notice the cut", func() bool { return !h.Status().Connected && h.publisher() == nil })
 	writeSpeed(t, h.Driver, 33)
+	h.flushWrites()
+	if n := h.Status().QueuedWrites; n != 0 {
+		t.Fatalf("%d commands parked with no broker session, want the 33 held until there is one", n)
+	}
 	h.clock.advance(8 * time.Second)
 	px.Restore()
 	waitConnected(t, h.Driver)
@@ -360,7 +370,7 @@ func TestFirstHandOverAfterAStartCommandsNothing(t *testing.T) {
 // A passive host sends no commands, so none of its expire.
 func TestPassiveHostExpiresNothing(t *testing.T) {
 	d, _ := newTestDriver(t, testManifest(), Config{})
-	c := &testClock{}
+	c := newTestClock()
 	d.ages.clock = c.now
 	d.log = quietLogger()
 	d.wkick = make(chan struct{}, 1)
