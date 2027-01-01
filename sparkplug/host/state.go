@@ -215,6 +215,7 @@ func (d *Driver) applyNBirthLocked(ns *nodeState, p sparkplug.Payload) {
 	ns.seqPrimed = true
 	ns.birthMs = birthTimestamp(p)
 	ns.aliases = map[uint64]metricRef{}
+	ns.born = nil
 
 	// A node rebirth invalidates every device: the spec requires a DBIRTH
 	// before any device data, so hold the rows but mark them dark. A device
@@ -229,6 +230,7 @@ func (d *Driver) applyNBirthLocked(ns *nodeState, p sparkplug.Payload) {
 	}
 	d.harvestTemplatesLocked(ns, p.Metrics)
 	d.registerAliasesLocked(ns, "", p.Metrics)
+	ns.recordBornLocked("", p.Metrics)
 	ns.metrics = d.applyMetricsLocked(ns, "", p.Metrics)
 	d.checkBirthLocked(ns, "", p.Metrics)
 	d.syncTagsLocked(ns)
@@ -247,6 +249,7 @@ func (d *Driver) applyDBirthLocked(ns *nodeState, device string, p sparkplug.Pay
 	d.noteDeviceBirthLocked(ns.group, ns.edge, device)
 	dev.birthMs = birthTimestamp(p)
 	d.registerAliasesLocked(ns, device, p.Metrics)
+	ns.recordBornLocked(device, p.Metrics)
 	dev.metrics = d.applyMetricsLocked(ns, device, p.Metrics)
 	d.checkBirthLocked(ns, device, p.Metrics)
 	d.syncTagsLocked(ns)
@@ -602,6 +605,7 @@ func (d *Driver) applyMetricsLocked(ns *nodeState, device string, ms []sparkplug
 			continue
 		}
 		n++
+		m = typedByBirth(m, ns.born[metricRef{Device: dev, Metric: name}])
 		key := metricKey{EdgeNode: ns.edge, Device: dev, Metric: name}
 		b, bound := d.byMetric[key]
 		if !bound {

@@ -617,6 +617,9 @@ type nodeState struct {
 	// aliases is the ONE alias table per edge node, shared with its devices.
 	aliases map[uint64]metricRef
 	devices map[string]*deviceState
+	// born is each metric's datatype as the last birth of its scope stated
+	// it, for the data that carries none (borntype.go).
+	born map[metricRef]bornType
 	// tmpl holds the NBIRTH Template definitions by type name, and defs the
 	// ir.StructDefs built from them.
 	tmpl map[string]*sparkplug.Template

@@ -122,6 +122,15 @@ again no sooner than ten minutes later. A birth that does not carry a
 bound metric makes its tag not `Good` in the same way, and the log says
 `born=none`.
 
+Data messages SHOULD NOT state a datatype (Sparkplug 3.0,
+`tck-id-payloads-metric-datatype-not-req`), and an edge node may leave it
+out of any metric or template member. The host reads such a value as the
+datatype its birth stated, and holds it against the manifest as above. A
+value it cannot read that way (no birth gave the metric a datatype, a float
+arrives for a metric born an integer, or an Int64 arrives as an `int_value`
+with its top bit set) is not applied, and the tag is not `Good`. A template born null states no types for its members, so they
+stay unread until a birth carries them.
+
 An array is written as its element plus a length, the
 way `eip_manifest.yaml` writes one:
 
