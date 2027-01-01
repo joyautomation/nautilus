@@ -1142,6 +1142,7 @@ var table = []mutation{
 	{"rearm_per_write", []string{"TestAFrontDoorWriteOfTheValueAnOutputHoldsRearmsIt"}},
 	{"rearm_kept_on_standby", []string{"TestAStandbyDropsTheRearms", "TestANewTermDropsTheRearms"}},
 	{"rearm_whole_struct", []string{"TestAFrontDoorWriteOfTheValueAnOutputHoldsRearmsIt"}},
+	{"rearm_any_value", []string{"TestARearmGoesOnlyWithTheValueWritten"}},
 	{"rearm_unpushed", []string{"TestAFrontDoorWriteOfTheValueAnOutputHoldsRearmsIt", "TestARearmedOutputIsHandedOver", "TestAToMemberWrittenAgainIsRearmed"}},
 }
 
@@ -1823,6 +1824,7 @@ var rowPkgs = map[string][]string{
 	"rearm_kept_on_standby":              {"./runtime"},
 	"rearm_unpushed":                     {"./runtime"},
 	"rearm_whole_struct":                 {"./runtime"},
+	"rearm_any_value":                    {"./runtime"},
 }
 
 // pkgs are the packages m's tests are in.

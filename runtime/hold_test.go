@@ -5,6 +5,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -39,6 +40,8 @@ type holdDriver struct {
 	deliver     bool // safe values land at once
 	undelivered []string
 	wanted      atomic.Bool
+	// named logs each ForgetOutput as "name@n", n the pushes before it.
+	named []string
 }
 
 func (d *holdDriver) ReadInputs() (nio.Values, error) {
@@ -81,6 +84,18 @@ func (d *holdDriver) ForgetOutputs() {
 	d.mu.Lock()
 	d.forgets++
 	d.mu.Unlock()
+}
+
+func (d *holdDriver) ForgetOutput(name string) {
+	d.mu.Lock()
+	d.named = append(d.named, fmt.Sprintf("%s@%d", name, len(d.pushes)))
+	d.mu.Unlock()
+}
+
+func (d *holdDriver) forgotten() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.named)
 }
 
 func (d *holdDriver) land() {
@@ -319,6 +334,39 @@ func TestTakeoverHoldHoldsUntilTheProgramReleases(t *testing.T) {
 	r.scan(100 * time.Millisecond)
 	if r.held(t) || r.stby.HoldStatus().Holding {
 		t.Fatal("still held after the release")
+	}
+}
+
+// An operator's press of the value an output holds, made while the hold
+// holds the outputs back, is kept and goes out at the release, as a changed
+// write does: the release's push has the driver forget it first (rearm.go).
+func TestARearmInATakeoverHoldGoesAtTheRelease(t *testing.T) {
+	cfg := holdCfg
+	r := newHoldRig(t, &cfg)
+	r.maxAge = 0 // cold
+	r.stream(t, nil)
+	r.takeOver(t)
+	r.next(t, HoldStarted)
+	r.scan(100 * time.Millisecond)
+	if err := r.stby.Tags().Write([]WriteOp{{Path: "Pump", Value: true}})[0]; err != nil {
+		t.Fatal(err)
+	}
+	r.scan(100 * time.Millisecond)
+	r.scan(100 * time.Millisecond)
+	if pushes, _, _ := r.sd.counts(); pushes != 0 {
+		t.Fatalf("%d pushes while the hold held", pushes)
+	}
+	if got := r.sd.forgotten(); len(got) != 0 {
+		t.Fatalf("forgot %v while the hold held, want nothing yet", got)
+	}
+	r.sd.setReady(true) // the program releases on this scan
+	r.scan(100 * time.Millisecond)
+	r.next(t, HoldReleased)
+	if got := r.sd.forgotten(); !slices.Equal(got, []string{"Pump@0"}) {
+		t.Fatalf("forgot %v, want Pump once, before the release's push", got)
+	}
+	if p := r.sd.lastPush(); p["Pump"] != true {
+		t.Fatalf("the release pushed %v, want Pump TRUE", p)
 	}
 }
 

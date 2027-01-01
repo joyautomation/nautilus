@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -119,9 +120,15 @@ func TestAFrontDoorWriteOfTheValueAnOutputHoldsRearmsIt(t *testing.T) {
 		{"a member of a struct output (the whole struct would go again)", "IF Cnt = 0 THEN Qs.X := 5; END_IF;", func(t testing.TB, r *outsideRig) { r.put(t, "Qs.X", 5) }, ""},
 		{"a struct output written as an object", "IF Cnt = 0 THEN Qs.X := 5; END_IF;", func(t testing.TB, r *outsideRig) { r.put(t, "Qs", map[string]any{"X": 5}) }, ""},
 		{"a tag that is no output", "IF Cnt = 0 THEN Q := 5; SP := 3.0; END_IF;", func(t testing.TB, r *outsideRig) { r.put(t, "SP", 3.0) }, ""},
+		{"an array output written whole (the whole array would go again)", "", func(t testing.TB, r *outsideRig) { r.put(t, "Qa", []any{1, 2, 3, 4}) }, ""},
+		{"an array output written as a partial list", "", func(t testing.TB, r *outsideRig) { r.put(t, "Qa", []any{nil, 2}) }, ""},
+		{"an element of an array output", "", func(t testing.TB, r *outsideRig) { r.put(t, "Qa[2]", 2) }, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r, fd := newRearmRig(t, c.body)
+			r, fd := newRearmRig(t, c.body, withArrayOutput)
+			r.put(t, "Qa", []any{1, 2, 3, 4})
+			r.Scan()
+			fd.forgets()
 			c.write(t, r)
 			r.Scan()
 			r.Scan()
@@ -130,6 +137,83 @@ func TestAFrontDoorWriteOfTheValueAnOutputHoldsRearmsIt(t *testing.T) {
 			}
 		})
 	}
+}
+
+// withArrayOutput adds Qa, an ARRAY[1..4] OF DINT output no program writes.
+func withArrayOutput(o *Options) {
+	o.Tags = append(o.Tags, Typed("Qa", RoleOutput, "ARRAY[1..4] OF DINT"))
+}
+
+// A re-arm is for the value written: a push that hands another value does
+// not forget (rearm.go). Here the operator writes 7 twice where the driver
+// last sent 5. The first write changes the store, the second re-arms; but
+// the push carries 5 (held back from the push window, or the program's),
+// and a forget there would send 5 again: a Run = TRUE nobody asked for
+// again, ahead of the STOP. rearm_any_value turns it red.
+func TestARearmGoesOnlyWithTheValueWritten(t *testing.T) {
+	check := func(t *testing.T, fd *forgetDriver, key string, want []any) {
+		t.Helper()
+		if got := fd.forgets(); got != "" {
+			t.Errorf("the driver saw %q, want no forget", got)
+		}
+		if got := fd.values(key); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s was handed %v, want %v", key, got, want)
+		}
+	}
+	t.Run("twice in the push window", func(t *testing.T) {
+		r, fd := newRearmRig(t, "IF Cnt = 0 THEN Q := 5; END_IF;")
+		fd.forget()
+		fd.inWindow = func() { r.put(t, "Q", 7); r.put(t, "Q", 7) }
+		for range 3 {
+			r.Scan()
+		}
+		if fd.inWindow != nil {
+			t.Fatal("setup: the scan never came to the push window")
+		}
+		check(t, fd, "Q", []any{int64(5), int64(7)})
+	})
+	t.Run("twice, and the program assigns its own", func(t *testing.T) {
+		r, fd := newRearmRig(t, "Q := 5;")
+		fd.forget()
+		r.put(t, "Q", 7)
+		r.put(t, "Q", 7)
+		r.Scan()
+		r.Scan()
+		check(t, fd, "Q", []any{int64(5)})
+	})
+	t.Run("a to: member twice in the push window", func(t *testing.T) {
+		fd := &forgetDriver{traceDriver: &traceDriver{}}
+		r, err := New(Options{
+			Program:   "PROGRAM Main\nVAR_EXTERNAL D1 : Dev; END_VAR\nEND_PROGRAM",
+			Libraries: []string{devLib}, Driver: fd,
+			Tags: []TagDef{InstanceTag("D1", "Dev", InstanceDef{Members: map[string]MemberDef{"Cmd": {Kind: MemberTo}}})},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Scan()
+		if err := r.Tags().Write([]WriteOp{{Path: "D1.Cmd", Value: true}})[0]; err != nil {
+			t.Fatal(err)
+		}
+		r.Scan()
+		r.Scan()
+		fd.forgets()
+		fd.forget()
+		fd.inWindow = func() {
+			for range 2 {
+				if err := r.Tags().Write([]WriteOp{{Path: "D1.Cmd", Value: false}})[0]; err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		for range 3 {
+			r.Scan()
+		}
+		if fd.inWindow != nil {
+			t.Fatal("setup: the scan never came to the push window")
+		}
+		check(t, fd, "D1.Cmd", []any{true, false})
+	})
 }
 
 // The forget is followed by a push that hands the value over.
@@ -145,8 +229,8 @@ func TestARearmedOutputIsHandedOver(t *testing.T) {
 	}
 }
 
-// A write in the push window, after the scan read what moved, still re-arms:
-// in that push or the next, once.
+// A write in the push window, after the scan read what moved, still re-arms,
+// once: the push hands the value it asked for again (what the output held).
 func TestARewriteInThePushWindowRearms(t *testing.T) {
 	r, fd := newRearmRig(t, "IF Cnt = 0 THEN Q := 5; END_IF;")
 	fd.inWindow = func() { r.put(t, "Q", 5) }

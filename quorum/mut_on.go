@@ -949,6 +949,7 @@ var Mutations = []string{
 	"rearm_kept_on_standby",         // runtime: a press asked for before a step-down is replayed at the promotion
 	"rearm_unpushed",                // runtime: a re-arm alone does not make the scan push, so the driver forgets and is handed nothing
 	"rearm_whole_struct",            // runtime: a same-value write to a member of a struct output re-arms the whole struct, which the driver then sends whole
+	"rearm_any_value",               // runtime: a re-armed output is forgotten whatever value the push hands, so a value held back or the program's goes out again
 }
 
 var mutOn = os.Getenv("QUORUM_MUT")

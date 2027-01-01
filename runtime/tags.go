@@ -183,14 +183,9 @@ type Tags struct {
 	// newCmds are the both: leaves the last push handed as new commands
 	// (takeForgets). Under mu.
 	newCmds []string
-	// rearm are the driver outputs a front-door write asked for again at
-	// the value they hold (rearm.go): the next push has the driver forget
-	// what it last sent of each, so the value goes out again. A set, so
-	// repeated writes before a push forget once. Under mu.
-	rearm map[string]struct{}
-	// rearmSeq is rearm as the mutant rearm_per_write keeps it: one entry
-	// per write. Under mu.
-	rearmSeq []string
+	// rearm are what front-door writes asked for again (rearm.go), until a
+	// push spends them. Under mu.
+	rearm rearms
 }
 
 // tagVal is one stored tag: its value and the store generation at which
@@ -344,7 +339,7 @@ func (t *Tags) storeLocked(name string, cur *tagVal, v ir.Value) bool {
 			cur.held = false
 		} else if sameStoredValue(&cur.v, &v) {
 			if cur.out && mutRuntime("rearm_program_writes") {
-				t.addRearmLocked(name)
+				t.addRearmLocked(name, pushForm(v))
 			}
 			return false
 		}

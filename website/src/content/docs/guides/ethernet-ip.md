@@ -242,9 +242,12 @@ driver diffs again against its own last-written set, so a value the
 program leaves unchanged never reaches the wire twice. An operator who
 writes an elementary output again at the value it holds (a screen,
 `POST /api/tags`, OPC UA) sends it again, as the controller may have
-moved off it since (Not in a release yet: after v0.25.0). A structure
-output is not written again that way, as it would go whole, over members
-the controller has moved. Queued writes flush between
+moved off it since (Not in a release yet: after v0.25.0). That is at most
+one write per tag per scan: unlike the Sparkplug host, the driver has no
+merge window, so a client that repeats its write every scan writes the
+controller every scan. A structure or array output is not written again
+that way, as it would go whole, over members the controller has moved.
+Queued writes flush between
 polls on the same connection: a write kicks the poll loop awake rather than
 waiting out the next interval.
 

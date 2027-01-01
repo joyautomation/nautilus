@@ -561,11 +561,15 @@ the same way. A program's assignment never does.
 - **Repeated presses don't flood the site.** A held button or a client
   that repeats its write sends at most one command per tag per scan, and
   the host merges those within its 100 ms command interval.
+- **A client that repeats its write keeps its command alive.** Each repeat
+  is a new ask with a new `command-max-age`, so a STOP that a cyclic OPC UA
+  writer or an upstream host re-sending its NCMD writes while the site is
+  dark is delivered when the site comes back, however long the outage.
 - **`__Rebirth` keeps its rule:** only a change from `FALSE` to `TRUE`
   asks for a rebirth, so writing `TRUE` again asks for nothing.
   [`both:` members](/guides/struct-wiring/) keep their own rule too.
 - **Logix (EtherNet/IP) outputs** are written again the same way, when
-  they are elementary (not a structure). Other drivers (Modbus, OPC UA
+  they are elementary (not a structure or an array). Other drivers (Modbus, OPC UA
   client, Siemens and the rest) are unchanged.
 
 Don't make a program command a value again by handing over the site's own

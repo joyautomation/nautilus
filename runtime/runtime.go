@@ -1944,26 +1944,31 @@ func (r *Runtime) scanAt(due time.Time, first []*taskRun) bool {
 			r.tags.rebaseEvents()
 		}
 		instMoved := r.tags.instancePush(r.outBuf)
-		keys, rearmed := r.tags.takeForgets()
-		if len(keys) > 0 {
+		keys, re := r.tags.takeForgets()
+		forgetter, _ := r.driver.(nio.OutputForgetter)
+		if len(keys) > 0 && forgetter != nil {
 			// A both: member's new command goes out even if it repeats the
 			// value the driver last sent: the peer may have moved off it.
-			// So does an output an operator wrote again at the value it
-			// holds (rearm.go). The push below runs whenever there is one,
-			// so a forget is always followed by the hand-over.
-			if f, ok := r.driver.(nio.OutputForgetter); ok {
-				for _, k := range keys {
-					f.ForgetOutput(k)
-				}
+			// The push below runs whenever there is one, so a forget is
+			// always followed by the hand-over.
+			for _, k := range keys {
+				forgetter.ForgetOutput(k)
 			}
 		}
-		if r.alwaysWrite || wanted || rearmed && !mutRuntime("rearm_unpushed") || !r.outSent.Load() || gen != r.outGen.Load() || instMoved || r.tags.hasHeldBack.Load() {
+		if r.alwaysWrite || wanted || re.any() && !mutRuntime("rearm_unpushed") || !r.outSent.Load() || gen != r.outGen.Load() || instMoved || r.tags.hasHeldBack.Load() {
 			// Compound values (UDTs, arrays) cross the seam as ir.Value so
 			// typed drivers keep field names and integer widths; scalars
 			// stay plain Go values for simple drivers.
 			out := r.outBuf
 			r.tags.readMany(r.outputs, out)
 			r.tags.pushHeldBack(r.outputs, out)
+			if forgetter != nil {
+				// So does an output an operator wrote again at the value it
+				// holds, if this push hands that value (rearm.go).
+				for _, k := range re.spend(out) {
+					forgetter.ForgetOutput(k)
+				}
+			}
 			held := r.tags.closePush()
 			closed = true
 			err := r.driver.WriteOutputs(out)

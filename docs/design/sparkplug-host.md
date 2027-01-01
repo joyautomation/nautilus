@@ -278,7 +278,11 @@ so a leader that wins its lease back sends neither as new. An operator's write o
 a tag holds is the exception: the runtime names the tag through `ForgetOutput` before the
 push (`runtime/rearm.go`), and the host takes the value as a new command with a new age. It
 forgets `lastOut`, `remote` and the old age at that hand-over, not at the forget, so a value
-still held in between keeps its age record and is never dropped as an orphan. Signs: one Warn per node and sweep,
+still held in between keeps its age record and is never dropped as an orphan. The runtime
+forgets only when that push hands the value the write asked for: a write held back from the
+push window, or overridden by the program, re-arms nothing, so no other value goes out again.
+A re-arm made while a takeover hold or a first pass holds the outputs waits for the release's
+push; a standby's scan, a step-down and a takeover drop it. Signs: one Warn per node and sweep,
 `Status.WriteExpired` (total and per node), an `expired writes` metric. The driver cannot tell an
 operator's write from a program's, so a STOP expires like any value. `both:` commands keep their
 stricter `CommandGiveUp`. Not covered: a command published just before the host sees the node
