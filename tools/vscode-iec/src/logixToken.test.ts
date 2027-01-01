@@ -198,6 +198,7 @@ const prompts: { password?: boolean; title?: string }[] = [];
 const terminals: { env?: Record<string, string>; line: string; dispose: () => void }[] = [];
 let serveToken: string | undefined;
 let echo = false;
+const runAsked: string[] = [];
 const posted: string[] = [];
 
 const uri = (p: string) => ({ scheme: "file", path: p, fsPath: p });
@@ -231,7 +232,8 @@ const vscode = {
   commands: { registerCommand: (id: string, fn: () => Promise<void>) => (commands.set(id, fn), disposable), executeCommand: async () => undefined },
 };
 
-const notify = async (m: string) => void shown.push(m);
+// The Run confirmation is answered with its button.
+const notify = async (m: string, ...rest: unknown[]) => (shown.push(m), rest.find((r) => r === "Put Controller in Run") as string | undefined);
 const fakes: Record<string, unknown> = {
   vscode,
   "./cli": {
@@ -248,7 +250,10 @@ const fakes: Record<string, unknown> = {
   "./testHooks": { notifyError: notify, notifyInfo: notify, notifyWarning: notify },
   "./projectFiles": { projectDirFor: async () => uri(dir) },
   "./apiFetch": {
+    apiLongFetch: async (url: string) => (runAsked.push(url), { status: 200, statusText: "OK", body: JSON.stringify({ mode: "Run" }) }),
     apiFetch: async (url: string, init?: { body?: unknown }) => {
+      // Past 300 s without an answer's headers, fetch() gives up.
+      if (url.endsWith("/api/logix/run")) throw new TypeError("fetch failed");
       if (serveToken === undefined) throw new Error("ECONNREFUSED");
       if (!url.endsWith("/api/logix/deploy")) return new Response(JSON.stringify({ target: "logix", controller: "DemoLine", canDownload: true, canPlan: true }));
       const line =
@@ -380,4 +385,12 @@ test("a token the server echoes is not shown, and no second serve starts during 
   assert.equal(await inside.logixInfo(uri(dir), "a download"), undefined);
   assert.ok(shown.at(-1)!.includes("being restarted"), shown.at(-1));
   deploy.dispose();
+});
+
+test("Put Controller in Run does not wait with fetch, which gives up on a slow Run", async () => {
+  shown.length = runAsked.length = 0;
+  const deploy = new LogixDeploy({} as never, { get: () => undefined, update: async () => undefined } as never) as unknown as { runAfter(info: unknown): Promise<void> };
+  await deploy.runAfter({ target: "logix", controller: "DemoLine" });
+  assert.equal(runAsked.length, 1);
+  assert.equal(shown.at(-1), "nautilus: DemoLine is in Run");
 });
