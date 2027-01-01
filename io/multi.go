@@ -810,9 +810,12 @@ var (
 // OutputForgetter is a driver that sends an output only when its value
 // differs from what it last sent. ForgetOutput makes it forget that for one
 // output, so the next value handed over is sent even if it repeats the
-// last. The runtime calls it for a struct wiring both: member's new command
-// (#1458 slice 12): the peer may have moved off the value since, and the
-// command must go out though the value is the one last sent.
+// last. The runtime calls it, just before the push that hands the value
+// over, for a struct wiring both: member's new command (#1458 slice 12),
+// and for an output an operator wrote again at the value it holds (a
+// front-door write: the API, OPC UA, a Sparkplug edge's NCMD). In both the
+// peer may have moved off the value since, and it must go out though it is
+// the one last sent.
 type OutputForgetter interface {
 	ForgetOutput(name string)
 }

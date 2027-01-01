@@ -84,6 +84,8 @@ import "os"
 //   - forget_at_once: ForgetOutput forgets the old command's age at once,
 //     not at the hand-over, so a value still held for the tag in between
 //     is dropped as an orphan.
+//   - rebirth_rearmed: an operator's write of TRUE to a __Rebirth that
+//     holds TRUE requests another rebirth.
 //
 // And of a member write's encoding (every member binding):
 //

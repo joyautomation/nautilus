@@ -1055,6 +1055,14 @@ func TestMqttRebirthTagRisingEdge(t *testing.T) {
 	if n := obs.count(isRebirth); n != 1 {
 		t.Fatalf("a held-true __Rebirth produced %d NCMDs in total; want 1", n)
 	}
+	// An operator's write of TRUE again, which the runtime names through
+	// ForgetOutput, is no rising edge either.
+	d.ForgetOutput("W6__Rebirth")
+	write(true)
+	settle()
+	if n := obs.count(isRebirth); n != 1 {
+		t.Fatalf("TRUE written again produced %d NCMDs in total; want 1", n)
+	}
 	// A falling edge sends nothing either, and the next rising edge sends
 	// again.
 	write(false)

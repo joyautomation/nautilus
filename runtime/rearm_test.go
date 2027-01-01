@@ -93,7 +93,7 @@ func TestAFrontDoorWriteOfTheValueAnOutputHoldsRearmsIt(t *testing.T) {
 				r.put(t, "Qb", true)
 			}
 		}, "forget Qb, push"},
-		{"a member of an output", "IF Cnt = 0 THEN Qs.X := 5; END_IF;", func(t testing.TB, r *outsideRig) { r.put(t, "Qs.X", 5) }, "forget Qs, push"},
+		{"the value the program assigns every scan", "Q := 5;", func(t testing.TB, r *outsideRig) { r.put(t, "Q", 5) }, "forget Q, push"},
 		{"two outputs in one request", "IF Cnt = 0 THEN Q := 5; Qb := TRUE; END_IF;", func(t testing.TB, r *outsideRig) {
 			for i, err := range r.Tags().Write([]WriteOp{{Path: "Q", Value: 5}, {Path: "Qb", Value: true}}) {
 				if err != nil {
@@ -116,6 +116,8 @@ func TestAFrontDoorWriteOfTheValueAnOutputHoldsRearmsIt(t *testing.T) {
 				t.Fatalf("import: %+v", o[0])
 			}
 		}, ""},
+		{"a member of a struct output (the whole struct would go again)", "IF Cnt = 0 THEN Qs.X := 5; END_IF;", func(t testing.TB, r *outsideRig) { r.put(t, "Qs.X", 5) }, ""},
+		{"a struct output written as an object", "IF Cnt = 0 THEN Qs.X := 5; END_IF;", func(t testing.TB, r *outsideRig) { r.put(t, "Qs", map[string]any{"X": 5}) }, ""},
 		{"a tag that is no output", "IF Cnt = 0 THEN Q := 5; SP := 3.0; END_IF;", func(t testing.TB, r *outsideRig) { r.put(t, "SP", 3.0) }, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -174,6 +176,28 @@ func TestAStandbyDropsTheRearms(t *testing.T) {
 	}
 	if got := fd.forgets(); strings.Contains(got, "forget") {
 		t.Fatalf("after a standby scan and a promotion the driver saw %q, want no forget", got)
+	}
+}
+
+// termFlag is a leader whose term a test moves by hand.
+type termFlag struct{ term atomic.Uint64 }
+
+func (f *termFlag) IsLeader() bool { return true }
+func (f *termFlag) Term() uint64   { return f.term.Load() }
+
+// A lease lost and won again between two scans is a new term, with no
+// step-down seen: a press from the earlier term is not replayed either.
+func TestANewTermDropsTheRearms(t *testing.T) {
+	term := &termFlag{}
+	term.term.Store(1)
+	r, fd := newRearmRig(t, "IF Cnt = 0 THEN Q := 5; END_IF;", func(o *Options) { o.Coordinator = term })
+	r.put(t, "Q", 5)
+	term.term.Store(2)
+	for range 3 {
+		r.Scan()
+	}
+	if got := fd.forgets(); strings.Contains(got, "forget") {
+		t.Fatalf("after a new term the driver saw %q, want no forget", got)
 	}
 }
 

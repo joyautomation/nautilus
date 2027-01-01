@@ -187,9 +187,9 @@ import "os"
 //   - locals_age_unsaid: StuckScans dates the locals of a hung task at the
 //     hang's start, however long before they were read (#2098).
 //   - rearm_nothing, rearm_program_writes, rearm_nonstrict, rearm_per_write,
-//     rearm_kept_on_standby, rearm_unpushed: an operator's write of the
-//     value an output holds, which the next push has the driver send again
-//     (rearm.go).
+//     rearm_kept_on_standby, rearm_unpushed, rearm_whole_struct: an
+//     operator's write of the value an output holds, which the next push
+//     has the driver send again (rearm.go).
 var mutOn = os.Getenv("QUORUM_MUT")
 
 func mutRuntime(name string) bool { return name == mutOn }

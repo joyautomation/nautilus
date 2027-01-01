@@ -16,7 +16,7 @@ import (
 	"github.com/joyautomation/nautilus/sparkplug/spb"
 )
 
-// The STOP of #813, end to end: the operator starts the pump, a STOP written
+// Pressing STOP again, end to end: the operator starts the pump, a STOP written
 // while the site is dark expires (command-max-age 1s), the site comes back
 // running, and the operator presses STOP again through POST /api/tags: one
 // NCMD carries Run FALSE. The host is one of two drivers, so the forget goes through io.Multi.

@@ -14,16 +14,24 @@
 
 package runtime
 
+import "github.com/joyautomation/nautilus/lang/ir"
+
 // rearmLocked notes what a front-door write to path that changed nothing
-// asks for again: the output tag key, or the struct wiring to: members the
-// write reached. A both: member has its own rule (markWrittenLocked), and
-// an event: member commands on a change only. Caller holds t.mu.
+// asks for again: the output tag, when the write named it whole, or the
+// struct wiring to: members the write reached. A write to a member of a
+// struct output re-arms nothing: the driver would send the whole struct
+// again, over members the device may have moved since. A both: member has
+// its own rule (markWrittenLocked), and an event: member commands on a
+// change only. Caller holds t.mu.
 func (t *Tags) rearmLocked(key, path string, v any) {
 	if mutRuntime("rearm_nothing") {
 		return
 	}
 	if tv, _, ok := t.lookupLocked(key); ok && tv.out {
-		t.addRearmLocked(key)
+		_, segs := ir.SplitAddress(path)
+		if _, merge := v.(map[string]any); len(segs) == 0 && !merge || mutRuntime("rearm_whole_struct") {
+			t.addRearmLocked(key)
+		}
 		return
 	}
 	in, under := t.writtenLeavesLocked(path, v)

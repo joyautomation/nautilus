@@ -487,8 +487,8 @@ is full.
 
 :::note[Not in a release yet]
 `command-max-age` and the expiry it sets come after v0.25.0; an earlier
-`naut check` refuses the key. So does an operator's repeated write going
-out again ([Commanding it again](#commanding-it-again)).
+`naut check` refuses the key. Sending an operator's repeated write again
+([Commanding it again](#commanding-it-again)) also comes after v0.25.0.
 :::
 
 **The host sends a command within `command-max-age` of the moment your
@@ -555,14 +555,18 @@ or the site has moved off it since. It is a new command with its own
 `command-max-age`. Writes through OPC UA and a Sparkplug edge's NCMD count
 the same way. A program's assignment never does.
 
-- **The screen must write the tag itself.** If the program assigns the
-  tag on every scan, the operator's write is overwritten anyway.
+- **The program still has the last word.** A press of the value the
+  program assigns goes out. A press of another value is replaced by the
+  program's at its next scan, as any write to a tag the program assigns.
 - **Repeated presses don't flood the site.** A held button or a client
   that repeats its write sends at most one command per tag per scan, and
   the host merges those within its 100 ms command interval.
-- **Logix (EtherNet/IP) outputs** are written again the same way. Other
-  drivers (Modbus, OPC UA client, Siemens and the rest) send nothing for a
-  value they already wrote, as before.
+- **`__Rebirth` keeps its rule:** only a change from `FALSE` to `TRUE`
+  asks for a rebirth, so writing `TRUE` again asks for nothing.
+  [`both:` members](/guides/struct-wiring/) keep their own rule too.
+- **Logix (EtherNet/IP) outputs** are written again the same way, when
+  they are elementary (not a structure). Other drivers (Modbus, OPC UA
+  client, Siemens and the rest) are unchanged.
 
 Don't make a program command a value again by handing over the site's own
 value (`Run := Run__Reported`) for a scan:

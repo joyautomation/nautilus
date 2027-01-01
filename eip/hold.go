@@ -12,8 +12,9 @@ var _ nio.OutputsForgetter = (*Driver)(nil)
 // ForgetOutput is the driver's io.OutputForgetter: what was last written
 // to one output is forgotten, so the next value handed over is sent even
 // if it repeats it. The runtime calls it for a struct wiring both:
-// member's new command (#1458 slice 12), which the controller may have
-// moved off since.
+// member's new command (#1458 slice 12), and for an output an operator
+// wrote again at the value it holds (runtime/rearm.go): the controller may
+// have moved off it since.
 func (d *Driver) ForgetOutput(name string) {
 	d.wmu.Lock()
 	delete(d.written, name)

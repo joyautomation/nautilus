@@ -240,6 +240,7 @@ func (r *Runtime) gateEdge() (bool, uint64) {
 			r.switchEnded()
 		}
 		r.takeover()
+		r.tags.dropRearms() // nor one from an earlier term, whether or not a step-down was seen
 		r.edge = edgeTimes{}
 		r.ioReset()
 		r.flushReset()

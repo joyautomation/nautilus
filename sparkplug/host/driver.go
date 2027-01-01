@@ -537,6 +537,11 @@ func (d *Driver) WriteOutputs(vals nio.Values) error {
 			}
 			continue
 		}
+		if d.fresh[name] && isRebirth && !mut("rebirth_rearmed") {
+			// A __Rebirth keeps its rule: only a rising edge requests one,
+			// so a client that writes TRUE over and over asks once.
+			delete(d.fresh, name)
+		}
 		if d.fresh[name] {
 			// Asked for again (ForgetOutput): a new command, with a new
 			// age. Forgotten here and not in ForgetOutput, so what is held

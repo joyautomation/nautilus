@@ -19,7 +19,7 @@ func (h *ageHost) repress(t *testing.T, v float64) {
 	writeSpeed(t, h.Driver, v)
 }
 
-// The STOP of #813: a command that expired while the site was dark is sent
+// Pressing STOP again: a command that expired while the site was dark is sent
 // when the operator writes it again, and that write has its own age: it is
 // parked, does not expire at once, and goes out at the birth, once, however
 // often it was pressed meanwhile. Nothing else counts as expired.

@@ -637,7 +637,9 @@ claims:
       An operator's write of the value a written tag holds (a screen,
       POST /api/tags, OPC UA, a Sparkplug edge's NCMD) is sent again as a
       new command with its own command-max-age, also after that value
-      expired. Presses before it can go out give one command. A program's
+      expired, and when the program assigns that value. A __Rebirth written
+      TRUE again asks for nothing. Presses before it can go out give one
+      command. A program's
       assignment, a Go host's write and an import that finds the value
       unchanged send nothing, and a press made before the leader stepped
       down is not sent after a promotion.
@@ -645,9 +647,11 @@ claims:
     tests:
       - go ./sparkplug/host TestRepressSendsAnExpiredCommandAgain
       - go ./sparkplug/host TestHeldValueSurvivesTheForgetUntilThePush
+      - go ./sparkplug/host TestMqttRebirthTagRisingEdge
       - go ./internal/project TestPressingStopAgainSendsIt
       - go ./runtime TestAFrontDoorWriteOfTheValueAnOutputHoldsRearmsIt
       - go ./runtime TestARearmedOutputIsHandedOver
       - go ./runtime TestARewriteInThePushWindowRearms
       - go ./runtime TestAStandbyDropsTheRearms
+      - go ./runtime TestANewTermDropsTheRearms
       - go ./runtime TestAToMemberWrittenAgainIsRearmed
