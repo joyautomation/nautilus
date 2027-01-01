@@ -305,6 +305,14 @@ is refused rather than changing the tag's type, and a forced tag refuses command
 removed. Every refusal is logged once per tag and counted as
 `commandsRefused` in the node's status.
 
+A command SHOULD NOT state a datatype (Sparkplug 3.0,
+`tck-id-payloads-metric-datatype-not-req`). The node reads such a value as
+the datatype it births that metric as, template members included, and
+refuses one it cannot: a float for an integer tag, an integer for a `REAL`
+born as a Double. Integers are born `Int64`, which is sent in `long_value`;
+an `int_value` with its top bit set is refused, since it could be a negative
+number or one past 2147483647.
+
 ### Under `auth:`
 
 With an [`auth:` block](/guides/auth/#sparkplug), a command write also needs
