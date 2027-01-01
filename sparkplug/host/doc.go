@@ -8,7 +8,8 @@
 // node (and whose primaryhost.go watches a host's STATE, the other side of the
 // same handshake). Everything this package needs from the parent is already
 // exported: DecodePayload, Payload, Payload.Encode, Payload.OmitSeq, Metric,
-// Template, spb.DataType, ValueFromMetric and StructDefsFromTemplates.
+// Metric.TypedAs, Template, spb.DataType, ValueFromMetric and
+// StructDefsFromTemplates.
 //
 // Shape: a manifest-tier io.Driver (driver: {type: sparkplug-host}) plus
 // `naut sparkplug import`, mirroring the eip driver end to end. The
