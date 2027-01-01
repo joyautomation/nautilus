@@ -726,3 +726,17 @@ func TestStreamAskedFormat(t *testing.T) {
 		}
 	}
 }
+
+// A leader's next frame waits up to streamCaptureWait for a task's scan-end
+// copy, so the standby's watchdog must outlast that wait plus the frame
+// interval. At a 5 s task period with the floor interval and a 1 s lease the
+// old bound was 3.2 s, so the standby gave up a healthy stream.
+func TestStreamWatchdogOutlastsACaptureWait(t *testing.T) {
+	const lease = time.Second
+	for _, ms := range []int64{streamMinInterval.Milliseconds(), streamTooBigEvery.Milliseconds()} {
+		want := streamCaptureWait + time.Duration(ms)*time.Millisecond
+		if got := streamIdle(ms, lease); got < want {
+			t.Errorf("streamIdle(%d ms, %v) = %v, want at least the capture wait plus the interval, %v", ms, lease, got, want)
+		}
+	}
+}
