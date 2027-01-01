@@ -7,22 +7,23 @@
 	// changes them. Not a dialog: the plant keeps running and stays
 	// clickable behind it. × or Escape closes it.
 	//
-	//   <Mimic {doc} {tags} {write} onequipmentclick={(eq) => (selected = eq.id)}
+	//   <Mimic {doc} {tags} {quality} {write} onequipmentclick={(eq) => (selected = eq.id)}
 	//     clickable={(eq) => !!panelFor(doc, eq.id)} {selected} />
-	//   <EquipmentPanel {doc} {tags} {write} bind:selected />
+	//   <EquipmentPanel {doc} {tags} {quality} {write} bind:selected />
 	//
 	// Place it in a positioned box (it sits at that box's top right).
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import { expandUnits, panelFor, resolveBindings, type MimicDoc, type MimicPanelReading } from '../mimic.js';
 	import { hasTag, listedReadings, scaled, unscaled } from '../asset.js';
-	import { tagQuality } from '../quality.js';
+	import { commandQuality, tagQuality } from '../quality.js';
 	import type { Quality } from '../types.js';
 	import { sampleTag, tagHistory } from '../taghistory.svelte.js';
 	import Sparkline from './Sparkline.svelte';
 	import StatusPill from './StatusPill.svelte';
 	import SetpointGroup from './SetpointGroup.svelte';
 	import CommandButton from './CommandButton.svelte';
+	import QualityBadge from './QualityBadge.svelte';
 	import WriteToggle from './WriteToggle.svelte';
 	import LoopFaceplate from './LoopFaceplate.svelte';
 
@@ -36,7 +37,7 @@
 		doc: MimicDoc;
 		/** The live tag values, by name (the frame's tags). */
 		tags?: Record<string, unknown>;
-		/** The frame's per-tag quality (`frame.quality`): badges the setpoints and switches that are not Good. */
+		/** The frame's per-tag quality (`frame.quality`): badges the readings, setpoints, switches and commands that are not Good. */
 		quality?: Record<string, Quality>;
 		write?: (name: string, value: unknown) => Promise<string | null>;
 		/** The id of the equipment clicked; null closes the panel. */
@@ -104,6 +105,7 @@
 									</span>
 								{/if}
 							{/if}
+							<QualityBadge quality={tagQuality(quality, r.tag ?? '')} />
 						</dd>
 					{/each}
 				</dl>
@@ -117,6 +119,7 @@
 							kind={c.kind ?? 'neutral'}
 							pulseMs={c.pulseMs ?? 400}
 							held={c.held ? value(c.held) === true : false}
+							quality={commandQuality(quality, c)}
 							write={write ?? noWrite}
 						/>
 					{/each}
