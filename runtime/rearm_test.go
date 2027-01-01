@@ -1,0 +1,219 @@
+package runtime
+
+import (
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	nio "github.com/joyautomation/nautilus/io"
+)
+
+// A front-door write of the value a driver output already holds asks for it
+// again (rearm.go): the next push has the driver forget what it last sent,
+// and hands the value over, so pressing STOP again puts a STOP on the wire.
+// Nothing else re-arms: not a program, not a Go host, not an import.
+
+// forgetDriver is a traceDriver that is also an io.OutputForgetter, and logs
+// each forget and each push in order. inWindow, when set, runs once inside
+// the push window (from OutputsWanted), before the push takes its forgets.
+type forgetDriver struct {
+	*traceDriver
+	lmu      sync.Mutex
+	log      []string
+	inWindow func()
+}
+
+func (d *forgetDriver) ForgetOutput(name string) {
+	d.lmu.Lock()
+	defer d.lmu.Unlock()
+	d.log = append(d.log, "forget "+name)
+}
+
+func (d *forgetDriver) WriteOutputs(v nio.Values) error {
+	d.lmu.Lock()
+	d.log = append(d.log, "push")
+	d.lmu.Unlock()
+	return d.traceDriver.WriteOutputs(v)
+}
+
+func (d *forgetDriver) OutputsWanted() bool {
+	if f := d.inWindow; f != nil {
+		d.inWindow = nil
+		f()
+	}
+	return false
+}
+
+// forgets is the log since the last call, pushes left out unless they
+// follow a forget: "forget Q, push".
+func (d *forgetDriver) forgets() string {
+	d.lmu.Lock()
+	defer d.lmu.Unlock()
+	var out []string
+	for i, e := range d.log {
+		if e != "push" || i > 0 && d.log[i-1] != "push" {
+			out = append(out, e)
+		}
+	}
+	d.log = nil
+	return strings.Join(out, ", ")
+}
+
+// leadFlag is a Coordinator a test flips by hand.
+type leadFlag struct{ lead atomic.Bool }
+
+func (f *leadFlag) IsLeader() bool { return f.lead.Load() }
+
+func newRearmRig(t testing.TB, body string, opt ...func(*Options)) (*outsideRig, *forgetDriver) {
+	t.Helper()
+	var fd *forgetDriver
+	wrap := func(o *Options) {
+		fd = &forgetDriver{traceDriver: o.Driver.(*traceDriver)}
+		o.Driver = fd
+	}
+	r := newOutsideRig(t, body, append([]func(*Options){wrap}, opt...)...)
+	for range 3 {
+		r.Scan()
+	}
+	fd.forgets()
+	return r, fd
+}
+
+func TestAFrontDoorWriteOfTheValueAnOutputHoldsRearmsIt(t *testing.T) {
+	for _, c := range []struct {
+		name, body string
+		write      func(testing.TB, *outsideRig)
+		want       string
+	}{
+		{"a whole output", "IF Cnt = 0 THEN Q := 5; END_IF;", func(t testing.TB, r *outsideRig) { r.put(t, "Q", 5) }, "forget Q, push"},
+		{"a BOOL output, pressed five times in a scan", "IF Cnt = 0 THEN Qb := TRUE; END_IF;", func(t testing.TB, r *outsideRig) {
+			for range 5 {
+				r.put(t, "Qb", true)
+			}
+		}, "forget Qb, push"},
+		{"a member of an output", "IF Cnt = 0 THEN Qs.X := 5; END_IF;", func(t testing.TB, r *outsideRig) { r.put(t, "Qs.X", 5) }, "forget Qs, push"},
+		{"two outputs in one request", "IF Cnt = 0 THEN Q := 5; Qb := TRUE; END_IF;", func(t testing.TB, r *outsideRig) {
+			for i, err := range r.Tags().Write([]WriteOp{{Path: "Q", Value: 5}, {Path: "Qb", Value: true}}) {
+				if err != nil {
+					t.Fatalf("write %d: %v", i, err)
+				}
+			}
+		}, "forget Q, forget Qb, push"},
+
+		// Never a re-arm:
+		{"a changed value (an ordinary push)", "IF Cnt = 0 THEN Q := 5; END_IF;", func(t testing.TB, r *outsideRig) { r.put(t, "Q", 7) }, ""},
+		{"the program, every scan", "Q := 5;", func(testing.TB, *outsideRig) {}, ""},
+		{"a Go host's Set", "IF Cnt = 0 THEN Q := 5; END_IF;", func(_ testing.TB, r *outsideRig) { r.Tags().Set("Q", int64(5)) }, ""},
+		{"a Go host's SetPath", "IF Cnt = 0 THEN Q := 5; END_IF;", func(t testing.TB, r *outsideRig) {
+			if err := r.Tags().SetPath("Q", 5); err != nil {
+				t.Fatal(err)
+			}
+		}, ""},
+		{"an import that finds it unchanged", "IF Cnt = 0 THEN Q := 5; END_IF;", func(t testing.TB, r *outsideRig) {
+			if o := r.Tags().WriteSet([]WriteOp{{Path: "Q", Value: 5}}, "", false); o[0].Err != nil || !o[0].Unchanged {
+				t.Fatalf("import: %+v", o[0])
+			}
+		}, ""},
+		{"a tag that is no output", "IF Cnt = 0 THEN Q := 5; SP := 3.0; END_IF;", func(t testing.TB, r *outsideRig) { r.put(t, "SP", 3.0) }, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, fd := newRearmRig(t, c.body)
+			c.write(t, r)
+			r.Scan()
+			r.Scan()
+			if got := fd.forgets(); got != c.want {
+				t.Errorf("after the write and two scans the driver saw %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// The forget is followed by a push that hands the value over.
+func TestARearmedOutputIsHandedOver(t *testing.T) {
+	r, fd := newRearmRig(t, "IF Cnt = 0 THEN Q := 5; END_IF;")
+	n := len(fd.pushes)
+	r.put(t, "Q", 5)
+	r.Scan()
+	fd.mu.Lock()
+	defer fd.mu.Unlock()
+	if len(fd.pushes) != n+1 || fd.pushes[n]["Q"] != int64(5) {
+		t.Fatalf("pushes after the write: %v, want one carrying Q = 5", fd.pushes[n:])
+	}
+}
+
+// A write in the push window, after the scan read what moved, still re-arms:
+// in that push or the next, once.
+func TestARewriteInThePushWindowRearms(t *testing.T) {
+	r, fd := newRearmRig(t, "IF Cnt = 0 THEN Q := 5; END_IF;")
+	fd.inWindow = func() { r.put(t, "Q", 5) }
+	for range 3 {
+		r.Scan()
+	}
+	if fd.inWindow != nil {
+		t.Fatal("setup: the scan never came to the push window")
+	}
+	if got := fd.forgets(); got != "forget Q, push" {
+		t.Fatalf("the driver saw %q, want one forget and its push", got)
+	}
+}
+
+// A leader that loses the lease before its next push drops what was asked
+// for again: a promotion does not replay a press from before it.
+func TestAStandbyDropsTheRearms(t *testing.T) {
+	lead := &leadFlag{}
+	lead.lead.Store(true)
+	r, fd := newRearmRig(t, "IF Cnt = 0 THEN Q := 5; END_IF;", func(o *Options) { o.Coordinator = lead })
+	r.put(t, "Q", 5)
+	lead.lead.Store(false)
+	r.Scan()
+	lead.lead.Store(true)
+	for range 3 {
+		r.Scan()
+	}
+	if got := fd.forgets(); strings.Contains(got, "forget") {
+		t.Fatalf("after a standby scan and a promotion the driver saw %q, want no forget", got)
+	}
+}
+
+// A struct wiring's to: member written again at its value is re-armed under
+// its full path, as the push hands it.
+func TestAToMemberWrittenAgainIsRearmed(t *testing.T) {
+	fd := &forgetDriver{traceDriver: &traceDriver{}}
+	r, err := New(Options{
+		Program:   "PROGRAM Main\nVAR_EXTERNAL D1 : Dev; END_VAR\nEND_PROGRAM",
+		Libraries: []string{devLib}, Driver: fd,
+		Tags: []TagDef{InstanceTag("D1", "Dev", InstanceDef{Members: map[string]MemberDef{"Cmd": {Kind: MemberTo}}})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Scan()
+	put := func(v bool) {
+		t.Helper()
+		if err := r.Tags().Write([]WriteOp{{Path: "D1.Cmd", Value: v}})[0]; err != nil {
+			t.Fatal(err)
+		}
+		r.Scan()
+		r.Scan()
+	}
+	put(true)
+	if got := fd.forgets(); got != "" {
+		t.Fatalf("the first write: the driver saw %q, want no forget", got)
+	}
+	if v := fd.values("D1.Cmd"); !slices.Contains(v, any(true)) {
+		t.Fatalf("setup: D1.Cmd was handed %v, want true", v)
+	}
+	put(true)
+	if got := fd.forgets(); got != "forget D1.Cmd, push" {
+		t.Fatalf("written again: the driver saw %q, want %q", got, "forget D1.Cmd, push")
+	}
+	if err := r.Tags().SetPath("D1.Cmd", true); err != nil { // a Go host's write: nothing
+		t.Fatal(err)
+	}
+	r.Scan()
+	if got := fd.forgets(); got != "" {
+		t.Fatalf("a Go host's write: the driver saw %q", got)
+	}
+}

@@ -1929,6 +1929,7 @@ func (r *Runtime) scanAt(due time.Time, first []*taskRun) bool {
 	if r.driver != nil && pushes && r.coord != nil && !r.coord.IsLeader() {
 		r.outSent.Store(false)
 		r.outputsHeldShut()
+		r.tags.dropRearms() // a standby's press is not replayed at a promotion
 	} else if !whole {
 		r.outSent.Store(false) // the pass starts over: nothing goes out yet
 	} else if r.holdScan() {
@@ -1943,16 +1944,20 @@ func (r *Runtime) scanAt(due time.Time, first []*taskRun) bool {
 			r.tags.rebaseEvents()
 		}
 		instMoved := r.tags.instancePush(r.outBuf)
-		if keys := r.tags.takeNewCommands(); len(keys) > 0 {
+		keys, rearmed := r.tags.takeForgets()
+		if len(keys) > 0 {
 			// A both: member's new command goes out even if it repeats the
 			// value the driver last sent: the peer may have moved off it.
+			// So does an output an operator wrote again at the value it
+			// holds (rearm.go). The push below runs whenever there is one,
+			// so a forget is always followed by the hand-over.
 			if f, ok := r.driver.(nio.OutputForgetter); ok {
 				for _, k := range keys {
 					f.ForgetOutput(k)
 				}
 			}
 		}
-		if r.alwaysWrite || wanted || !r.outSent.Load() || gen != r.outGen.Load() || instMoved || r.tags.hasHeldBack.Load() {
+		if r.alwaysWrite || wanted || rearmed && !mutRuntime("rearm_unpushed") || !r.outSent.Load() || gen != r.outGen.Load() || instMoved || r.tags.hasHeldBack.Load() {
 			// Compound values (UDTs, arrays) cross the seam as ir.Value so
 			// typed drivers keep field names and integer widths; scalars
 			// stay plain Go values for simple drivers.

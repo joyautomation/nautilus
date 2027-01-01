@@ -481,7 +481,9 @@ func (d *Driver) ReadInputsInto(dst nio.Values) error {
 //     MTN.OILSP and every other commissioned setpoint in the writable globs.
 //  2. CHANGE. Thereafter a value that equals lastOut is not a command and
 //     produces nothing. Only a value an operator or a program actually moved
-//     goes further.
+//     goes further, or one an operator wrote again at the value it holds,
+//     which the runtime names through ForgetOutput: that one is a new
+//     command, whatever lastOut and the node hold.
 //  3. REDUNDANCY. A changed value the node is already known to hold — we
 //     published it, or its birth/data reported it (adoptMembersLocked) — is
 //     accounted for but not sent.
@@ -534,6 +536,19 @@ func (d *Driver) WriteOutputs(vals nio.Values) error {
 				changed = true
 			}
 			continue
+		}
+		if d.fresh[name] {
+			// Asked for again (ForgetOutput): a new command, with a new
+			// age. Forgotten here and not in ForgetOutput, so what is held
+			// for the tag keeps its age record until this hand-over
+			// withdraws it, and nothing held in between looks like an
+			// orphan.
+			delete(d.fresh, name)
+			delete(d.lastOut, name)
+			delete(d.remote, name)
+			if !mut("forget_keeps_age") {
+				delete(d.ages.asked, name)
+			}
 		}
 		if baseline {
 			// Record, never publish. A tag with a command already queued
@@ -646,22 +661,23 @@ func (d *Driver) initWriteMapsLocked() {
 	}
 }
 
-// ForgetOutput is the driver's io.OutputForgetter. For a Command binding
-// (a struct wiring both: leaf) it is the runtime saying the value it hands
-// next is a new command: it goes out once (WriteOutputs). For any other
-// output the driver forgets what it last sent and what it believes the
-// node holds, so the next value handed over goes out even if it repeats.
+// ForgetOutput is the driver's io.OutputForgetter: the runtime saying the
+// value it hands next for name is a new command. For a Command binding (a
+// struct wiring both: leaf) it goes out once. For any other output it is an
+// operator's write of the value the tag holds (runtime/rearm.go): the next
+// hand-over forgets what the host last sent, what it believes the node
+// holds and the old command's age, so the value goes out again with an age
+// of its own (WriteOutputs).
 func (d *Driver) ForgetOutput(name string) {
 	d.wmu.Lock()
 	defer d.wmu.Unlock()
 	d.initWriteMapsLocked()
-	if d.byName[name].Command {
-		d.fresh[name] = true
-		return
+	d.fresh[name] = true
+	if mut("forget_at_once") && !d.byName[name].Command {
+		delete(d.lastOut, name)
+		delete(d.remote, name)
+		delete(d.ages.asked, name)
 	}
-	delete(d.lastOut, name)
-	delete(d.remote, name)
-	delete(d.ages.asked, name)
 }
 
 var _ nio.OutputForgetter = (*Driver)(nil)

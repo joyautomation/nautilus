@@ -181,8 +181,16 @@ type Tags struct {
 	// bothTick looks at (instance_push.go). Under mu.
 	watch int
 	// newCmds are the both: leaves the last push handed as new commands
-	// (takeNewCommands). Under mu.
+	// (takeForgets). Under mu.
 	newCmds []string
+	// rearm are the driver outputs a front-door write asked for again at
+	// the value they hold (rearm.go): the next push has the driver forget
+	// what it last sent of each, so the value goes out again. A set, so
+	// repeated writes before a push forget once. Under mu.
+	rearm map[string]struct{}
+	// rearmSeq is rearm as the mutant rearm_per_write keeps it: one entry
+	// per write. Under mu.
+	rearmSeq []string
 }
 
 // tagVal is one stored tag: its value and the store generation at which
@@ -335,6 +343,9 @@ func (t *Tags) storeLocked(name string, cur *tagVal, v ir.Value) bool {
 			// so it is a change.
 			cur.held = false
 		} else if sameStoredValue(&cur.v, &v) {
+			if cur.out && mutRuntime("rearm_program_writes") {
+				t.addRearmLocked(name)
+			}
 			return false
 		}
 		cur.v = v
@@ -865,8 +876,11 @@ func (t *Tags) setPathLocked(path string, v any, strict bool) error {
 		return err
 	}
 	was := t.beforeOutsideLocked(key)
-	t.writeLocked(key, nv)
+	changed := t.writeLocked(key, nv)
 	t.markOutsideLocked(path, v)
+	if !changed && (strict || mutRuntime("rearm_nonstrict")) {
+		t.rearmLocked(key, path, v)
+	}
 	kind := hostCmd
 	if strict {
 		kind = doorCmd

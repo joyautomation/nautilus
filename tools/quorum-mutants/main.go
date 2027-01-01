@@ -1134,6 +1134,14 @@ var table = []mutation{
 	{"self_load_no_kick", []string{"TestASelfLoadIsSavedPromptly"}},
 	{"own_saved_kept_on_failure", []string{"TestAFailedSaveMakesTheNextTakeoverLoadTheStore", "TestAFailedLoadMakesTheNextTakeoverLoadTheStore"}},
 	{"saver_ignores_term", []string{"TestTheSaverWaitsForTheTakeoverOfItsTerm", "TestTheSaversConflictRetryWaitsForTheTakeoverOfItsTerm"}},
+	// operator-rewrite-rearms: a front-door write of the value an output
+	// holds is sent again.
+	{"rearm_nothing", []string{"TestAFrontDoorWriteOfTheValueAnOutputHoldsRearmsIt", "TestARearmedOutputIsHandedOver", "TestARewriteInThePushWindowRearms", "TestAToMemberWrittenAgainIsRearmed", "TestPressingStopAgainSendsIt"}},
+	{"rearm_program_writes", []string{"TestAFrontDoorWriteOfTheValueAnOutputHoldsRearmsIt"}},
+	{"rearm_nonstrict", []string{"TestAFrontDoorWriteOfTheValueAnOutputHoldsRearmsIt", "TestAToMemberWrittenAgainIsRearmed"}},
+	{"rearm_per_write", []string{"TestAFrontDoorWriteOfTheValueAnOutputHoldsRearmsIt"}},
+	{"rearm_kept_on_standby", []string{"TestAStandbyDropsTheRearms"}},
+	{"rearm_unpushed", []string{"TestAFrontDoorWriteOfTheValueAnOutputHoldsRearmsIt", "TestARearmedOutputIsHandedOver", "TestAToMemberWrittenAgainIsRearmed"}},
 }
 
 // rowPkgs are the packages a row runs instead of ./quorum/..., filtered
@@ -1807,6 +1815,12 @@ var rowPkgs = map[string][]string{
 	"self_load_no_kick":                  {"./runtime"},
 	"own_saved_kept_on_failure":          {"./runtime"},
 	"saver_ignores_term":                 {"./runtime"},
+	"rearm_nothing":                      {"./runtime", "./internal/project"},
+	"rearm_program_writes":               {"./runtime"},
+	"rearm_nonstrict":                    {"./runtime"},
+	"rearm_per_write":                    {"./runtime"},
+	"rearm_kept_on_standby":              {"./runtime"},
+	"rearm_unpushed":                     {"./runtime"},
 }
 
 // pkgs are the packages m's tests are in.
