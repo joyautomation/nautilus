@@ -28,6 +28,7 @@ test("the mode the serve answers is what is said", async () => {
     (req, res) => {
       assert.equal(req.method, "POST");
       assert.equal(req.url, "/api/logix/run");
+      assert.equal(req.headers["content-type"], "application/json");
       setTimeout(() => answer(res, 200, { mode: "Run" }), 50);
     },
     async (url) => assert.deepEqual(await requestRun(url, longRequest), { kind: "run", mode: "Run" })
@@ -78,4 +79,33 @@ test("nothing listening: failed, naming where", async () => {
   const o = await requestRun(url, longRequest);
   assert.equal(o.kind, "failed");
   assert.match(runOutcomeMessage(o, "DemoLine").text, /nothing answers at http:\/\/127\.0\.0\.1:\d+ \(.*ECONNREFUSED/);
+});
+
+// apiFetch.ts's own: the long wait carries the token like every request.
+test("apiLongFetch sends the token to the configured controller", async () => {
+  let configured = "";
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const Module = require("module");
+  const load = Module._load;
+  const values: Record<string, () => string> = { token: () => "fake-token", runtimeUrl: () => configured };
+  const get = (key: string, d: string) => values[key]?.() ?? d;
+  Module._load = function (request: string, ...rest: unknown[]) {
+    if (request !== "vscode") return load.call(this, request, ...rest);
+    return { env: {}, workspace: { getConfiguration: () => ({ get, inspect: (key: string) => ({ globalValue: values[key]?.() }) }) } };
+  };
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { apiLongFetch } = require("./apiFetch") as typeof import("./apiFetch");
+    let sent: string | undefined;
+    await serve(
+      (req, res) => ((sent = req.headers.authorization), answer(res, 200, { mode: "Run" })),
+      async (url) => {
+        configured = url;
+        assert.deepEqual(await requestRun(url, apiLongFetch), { kind: "run", mode: "Run" });
+      }
+    );
+    assert.equal(sent, "Bearer fake-token");
+  } finally {
+    Module._load = load;
+  }
 });
