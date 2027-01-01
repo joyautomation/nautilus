@@ -189,7 +189,7 @@ format side by side.
 
 ## Serial devices: Modbus RTU
 
-*New after v0.24: v0.24 and earlier releases speak Modbus TCP only.*
+*New in v0.25: v0.24 and earlier releases speak Modbus TCP only.*
 
 A source with `serial:` in place of `host:` and `port:` is polled as Modbus
 RTU on that port:

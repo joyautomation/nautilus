@@ -261,7 +261,7 @@ it also sets no limit on time or memory.
 
 ### Running a project you do not trust
 
-*New after v0.24: in v0.24 and earlier releases only `naut check` has `--sim-only`, not `naut run`.*
+*New in v0.25: in v0.24 and earlier releases only `naut check` has `--sim-only`, not `naut run`.*
 
 `naut run --sim-only [--state-dir STATE] [--sim-drivers=offline] [--retain-from-project] DIR` starts the controller under the same
 rules: the project is looked at first, nothing is started when a link leads out of

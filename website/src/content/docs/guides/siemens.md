@@ -320,7 +320,7 @@ one project at a time, so close any open session first.
 
 ### naut siemens pull
 
-*New after v0.24: v0.24 and earlier releases have no `naut siemens pull`.*
+*New in v0.25: v0.24 and earlier releases have no `naut siemens pull`.*
 
 ```
 naut siemens pull --trust-certificate SHA256 [--json] [dir]
