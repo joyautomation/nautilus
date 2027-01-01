@@ -611,3 +611,13 @@ claims:
       - go ./internal/project TestEIPOnlineTagResolution
       - go ./internal/project TestEIPOnlineTagAgreesWithLoad
       - go ./eip/codegen TestTagsYAMLEmitsTheOnlineCompanion
+  - id: EIP-054
+    claim: >-
+      An operator's write of the value an output holds (a screen,
+      POST /api/tags, OPC UA) is written to the controller again, also when
+      the driver last wrote that value and the controller has moved off it.
+      A value the program leaves unchanged is not written twice.
+    source: "#writes"
+    tests:
+      - go ./eip TestSameValueIsWrittenAgainAfterAForget
+      - go ./runtime TestAFrontDoorWriteOfTheValueAnOutputHoldsRearmsIt

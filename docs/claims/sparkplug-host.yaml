@@ -590,8 +590,9 @@ claims:
       - go ./sparkplug/host TestHeldValueWithNoAgeIsDropped
   - id: SPH-052
     claim: >-
-      An expired value stays the program's last one: handing it over again
-      sends nothing, and only a changed value commands again. A leader that
+      An expired value stays the program's last one: the program handing it
+      over again sends nothing, and only a changed value or an operator's
+      write of it (SPH-056) commands again. A leader that
       loses its lease and wins it back does not send a value it never sent
       as a new command, a value held since its baseline included. A standby
       promoted for the first time takes its first push as its baseline. A
@@ -631,3 +632,22 @@ claims:
     source: "#commands-expire-command-max-age"
     tests:
       - go ./sparkplug/host TestExpiredStopIsSeenAsNotDelivered
+  - id: SPH-056
+    claim: >-
+      An operator's write of the value a written tag holds (a screen,
+      POST /api/tags, OPC UA, a Sparkplug edge's NCMD) is sent again as a
+      new command with its own command-max-age, also after that value
+      expired. Presses before it can go out give one command. A program's
+      assignment, a Go host's write and an import that finds the value
+      unchanged send nothing, and a press made before the leader stepped
+      down is not sent after a promotion.
+    source: "#commanding-it-again"
+    tests:
+      - go ./sparkplug/host TestRepressSendsAnExpiredCommandAgain
+      - go ./sparkplug/host TestHeldValueSurvivesTheForgetUntilThePush
+      - go ./internal/project TestPressingStopAgainSendsIt
+      - go ./runtime TestAFrontDoorWriteOfTheValueAnOutputHoldsRearmsIt
+      - go ./runtime TestARearmedOutputIsHandedOver
+      - go ./runtime TestARewriteInThePushWindowRearms
+      - go ./runtime TestAStandbyDropsTheRearms
+      - go ./runtime TestAToMemberWrittenAgainIsRearmed

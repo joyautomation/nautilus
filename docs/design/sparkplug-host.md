@@ -274,7 +274,11 @@ pending or parked, so a replaced value never goes out, and a held value of a pla
 matching age record is dropped and counted rather than sent (fail closed). An expired value
 stays in `lastOut`, so the same value handed over again is no command; a term move keeps the
 timestamp of a value never sent, and keeps `lastOut` for values never commanded (the baseline),
-so a leader that wins its lease back sends neither as new. Signs: one Warn per node and sweep,
+so a leader that wins its lease back sends neither as new. An operator's write of the value
+a tag holds is the exception: the runtime names the tag through `ForgetOutput` before the
+push (`runtime/rearm.go`), and the host takes the value as a new command with a new age. It
+forgets `lastOut`, `remote` and the old age at that hand-over, not at the forget, so a value
+still held in between keeps its age record and is never dropped as an orphan. Signs: one Warn per node and sweep,
 `Status.WriteExpired` (total and per node), an `expired writes` metric. The driver cannot tell an
 operator's write from a program's, so a STOP expires like any value. `both:` commands keep their
 stricter `CommandGiveUp`. Not covered: a command published just before the host sees the node
