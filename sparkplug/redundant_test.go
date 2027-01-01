@@ -199,7 +199,7 @@ func TestANewSessionsBdSeqSkipsThePeersLast(t *testing.T) {
 	n.mu.Lock()
 	old := n.cli
 	n.mu.Unlock()
-	n.newSession(old, true)
+	n.newSession(old, true, 0)
 	w.waitCount(t, "NBIRTH", 2)
 	var last Payload
 	for _, m := range w.all() {

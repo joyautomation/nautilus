@@ -129,7 +129,7 @@ func (n *Node) handleState(c mqtt.Client, msg mqtt.Message) {
 // an earlier endSession has already ended that session (offline, online,
 // offline in quick succession), and this one does nothing.
 func (n *Node) endSession(c mqtt.Client) {
-	n.newSession(c, true)
+	n.newSession(c, true, 0)
 }
 
 // parseState decodes either STATE encoding. Returns online, timestamp (0 if

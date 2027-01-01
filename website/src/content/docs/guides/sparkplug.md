@@ -415,6 +415,18 @@ will from the old connection that arrives late, after the new birth.
 Commands, the primary host's STATE and store-and-forward carry on across
 the reconnect as above.
 
+Each node needs its own MQTT client ID (`client-id`, by default
+`<group>-<edge-node>`; a redundant pair's members add their own name): a
+broker closes a connection when another one arrives with the same ID. So
+when the same project runs on two boxes, each takes the session from the
+other. The node cannot tell this from any other loss, but it can see
+that its connections do not last. After a second one in a row that ended
+within a minute, it waits before connecting again, about 1 s, then twice
+as long each time up to about 30 s, until a connection lasts a minute.
+After the third it warns once, naming the client ID. The same applies to
+a link that keeps flapping; with store-and-forward, what changes during
+a wait is buffered.
+
 ## From Go
 
 The manifest section is the manifest form of the `sparkplug` package —

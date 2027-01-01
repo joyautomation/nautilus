@@ -149,6 +149,7 @@ network snmp/agent/agent.go command
 network snmp/agent/plant.go command
 network snmp/client.go driver
 network sparkplug/command.go off
+network sparkplug/holdoff.go off
 network sparkplug/host/mqtt.go driver
 network sparkplug/host/observe.go driver
 network sparkplug/internal/linkcut/linkcut.go test
