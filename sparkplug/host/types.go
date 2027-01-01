@@ -43,6 +43,12 @@ type Config struct {
 	CommandInterval    time.Duration // coalesce window for outbound NCMD/DCMD (default 100ms)
 	Log                *slog.Logger
 
+	// CommandMaxAge is how old a command may be when it is sent, from the
+	// moment the runtime handed its value over (commandage.go). One held
+	// longer, for any reason, is never sent. Zero is the default, 10 s. A
+	// both: command has the stricter CommandGiveUp.
+	CommandMaxAge time.Duration
+
 	// ADDED BY B3 (mqtt.go).
 
 	// NoRebirthOnStart is the explicit opt-out from RebirthOnStart, which
@@ -414,6 +420,7 @@ type Driver struct {
 	// command to a dark site is delivered when the site comes back, ONCE,
 	// unless the site's own birth already reports that value — so the queue
 	// is drained against remote (see releaseQueued), never replayed blindly.
+	// One older than Config.CommandMaxAge is dropped (expireCommands).
 	//
 	// It replaces the old drop-and-unaccount dance, which relied on
 	// WriteOutputs being called every scan to re-raise the write. Under the
@@ -427,6 +434,8 @@ type Driver struct {
 	// for CommandGiveUp.
 	fresh map[string]bool
 	cmdAt map[string]time.Time
+	// ages is how old every other command is (commandage.go).
+	ages commandAges
 	// cmdDrops counts the both: commands dropped, under wmu, which never
 	// nests with mu (Status adds it into WriteDrops).
 	cmdDrops atomic.Uint64
@@ -516,7 +525,8 @@ type stats struct {
 	// WriteDrops counts commands that will NEVER be sent: the destination
 	// node is unaddressable (not in the manifest, so there is no topic for
 	// it) or its queue is full. A write to a node that is merely dark is not
-	// a drop — it is queued (WriteQueued) and delivered on the next birth.
+	// a drop — it is queued (WriteQueued) and delivered on the next birth, or
+	// expires (Status.WriteExpired).
 	// A struct wiring both: command is never queued: one it could not send
 	// at its one chance is a drop too (Driver.cmdDrops).
 	WriteDrops uint64
@@ -709,6 +719,9 @@ type Status struct {
 	LinkLosses   uint64
 	LastLinkLoss string
 	QueuedWrites int
+	// WriteExpired counts commands the host held past Config.CommandMaxAge
+	// and so never sent, cumulatively.
+	WriteExpired uint64
 	Unknown      int
 	// Degraded is set when the discovery policy is DiscoveryStrict and an
 	// unmanifested metric has been seen — /api/drivers reports the driver
@@ -730,6 +743,8 @@ type NodeStatus struct {
 	// waiting for it to come back — an HMI's "3 pending" badge on a dark
 	// site. Zero for an online node.
 	QueuedWrites int
+	// WriteExpired is Status.WriteExpired for this node.
+	WriteExpired uint64
 	Devices      []DeviceStatus
 }
 

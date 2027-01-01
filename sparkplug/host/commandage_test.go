@@ -1,0 +1,373 @@
+package host
+
+// A command is sent within CommandMaxAge of being handed over, or never
+// (commandage.go). The clock here is the test's own, so "200 s later" takes
+// no time and "within the limit" does not depend on how fast the test runs.
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	nio "github.com/joyautomation/nautilus/io"
+	"github.com/joyautomation/nautilus/sparkplug/internal/linkcut"
+)
+
+// testClock is time.Now plus what the test has added.
+type testClock struct{ ahead atomic.Int64 }
+
+func (c *testClock) now() time.Time          { return time.Now().Add(time.Duration(c.ahead.Load())) }
+func (c *testClock) advance(d time.Duration) { c.ahead.Add(int64(d)) }
+
+// lockedBuf is a log the driver writes while the test reads it.
+type lockedBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuf) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuf) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// ageHost is a started host with the default limit, the test's clock, W6 and
+// its PLC1 born, and the baseline taken.
+type ageHost struct {
+	*Driver
+	clock *testClock
+	w     *stateLog
+	log   *lockedBuf
+	addr  string
+	bd    int64
+	birth func()
+	die   func()
+}
+
+func startAgeHost(t *testing.T, id string, via func(addr string) string, install func(*Driver)) *ageHost {
+	t.Helper()
+	srv, addr := startBroker(t, "")
+	t.Cleanup(func() { _ = closeBroker(srv) })
+	hostAddr := addr
+	if via != nil {
+		hostAddr = via(addr)
+	}
+	cfg := testConfig(hostAddr, id)
+	cfg.NoRebirthOnStart = true
+	h := &ageHost{clock: &testClock{}, w: watchHost(t, addr, "watch-"+id, id), log: &lockedBuf{}, addr: addr}
+	d, err := New(testManifest(), cfg, WithLogger(slog.New(slog.NewTextHandler(h.log, nil))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.cfg.CommandMaxAge != 10*time.Second {
+		t.Fatalf("CommandMaxAge = %v when it is not set, want 10s", d.cfg.CommandMaxAge)
+	}
+	d.ages.clock = h.clock.now
+	if install != nil {
+		install(d)
+	}
+	h.Driver = d
+	d.Start(context.Background())
+	t.Cleanup(d.Stop)
+	waitConnected(t, d)
+	edge := edgePublisher(t, addr, "edge-"+id)
+	h.birth = func() {
+		h.bd++
+		birthW6AndPLC1(t, d, edge, h.bd)
+	}
+	h.die = func() {
+		publishPayload(t, edge, "spBv1.0/G/NDEATH/W6", ndeath(h.bd))
+		waitForValue(t, d, "W6__Online", func(v any) bool { return v == false })
+	}
+	h.birth()
+	baselineScan(t, d)
+	return h
+}
+
+// wantCommands flushes, and waits for all the driver has sent.
+func (h *ageHost) wantCommands(t *testing.T, why string, want ...float64) {
+	t.Helper()
+	waitQueuedOnW6(t, h.Driver, 0)
+	barrier(t, h.Driver, h.w)
+	got := h.w.commands(t)
+	if len(got) != len(want) {
+		t.Fatalf("commands = %v, want %v: %s", got, want, why)
+	}
+	for i := range want {
+		if got[i] != any(want[i]) {
+			t.Fatalf("commands = %v, want %v: %s", got, want, why)
+		}
+	}
+}
+
+func (h *ageHost) wantExpired(t *testing.T, n uint64) {
+	t.Helper()
+	waitUntil(t, "the expiry to be counted", func() bool {
+		st := h.Status()
+		return st.WriteExpired == n && st.Nodes[0].WriteExpired == n && st.QueuedWrites == 0
+	})
+	if got := strings.Count(h.log.String(), "commands expired"); got != int(n) {
+		t.Fatalf("%d log lines about %d expired commands:\n%s", got, n, h.log.String())
+	}
+}
+
+// The incident: a command given in a 200 s break used to go out at the birth.
+// It expires while the site is still dark, which shows then, and neither the
+// birth nor a program that repeats the value each scan sends it. A changed
+// value does go out. The tag is not Good while the site has another value.
+func TestParkedCommandExpires(t *testing.T) {
+	h := startAgeHost(t, "h-age-park", nil, nil)
+	h.die()
+	writeSpeed(t, h.Driver, 33)
+	waitQueuedOnW6(t, h.Driver, 1)
+	h.clock.advance(200 * time.Second)
+	h.wantExpired(t, 1) // before any birth
+	if l := h.log.String(); !strings.Contains(l, "level=WARN") || !strings.Contains(l, "W6_PLC1_Pump_SpeedSP") ||
+		!strings.Contains(l, "node=W6") || !strings.Contains(l, "command-max-age=10s") {
+		t.Fatalf("the log does not say which command expired:\n%s", l)
+	}
+
+	h.birth()
+	for range 3 {
+		writeSpeed(t, h.Driver, 33)
+	}
+	h.wantCommands(t, "33 expired, and repeating it is no new command")
+	if q := h.Quality()["W6_PLC1_Pump_SpeedSP"]; q == nio.Good {
+		t.Fatal("the tag shows the 33 that was never sent as Good")
+	}
+	writeSpeed(t, h.Driver, 44)
+	h.wantCommands(t, "a changed value is a new command", 44)
+	h.wantExpired(t, 1)
+}
+
+// Within the limit nothing changes: the command goes out once at the birth.
+func TestParkedCommandWithinItsAgeIsSentOnce(t *testing.T) {
+	h := startAgeHost(t, "h-age-within", nil, nil)
+	h.die()
+	writeSpeed(t, h.Driver, 33)
+	waitQueuedOnW6(t, h.Driver, 1)
+	h.clock.advance(8 * time.Second)
+	h.expireCommands()
+	h.birth()
+	h.wantCommands(t, "33 was 8 s old", 33)
+	h.wantExpired(t, 0)
+}
+
+// A newer value has its own age, not that of the one it replaced.
+func TestNewerParkedCommandHasItsOwnAge(t *testing.T) {
+	h := startAgeHost(t, "h-age-newer", nil, nil)
+	h.die()
+	writeSpeed(t, h.Driver, 33)
+	waitQueuedOnW6(t, h.Driver, 1)
+	h.clock.advance(8 * time.Second)
+	writeSpeed(t, h.Driver, 44)
+	h.clock.advance(8 * time.Second)
+	h.expireCommands()
+	h.birth()
+	h.wantCommands(t, "44 was 8 s old", 44)
+	h.wantExpired(t, 0)
+}
+
+// The rule has no side: the value that would stop a pump expires too.
+func TestParkedStopExpires(t *testing.T) {
+	h := startAgeHost(t, "h-age-stop", nil, nil)
+	writeSpeed(t, h.Driver, 50)
+	h.wantCommands(t, "the site is up", 50)
+	h.die()
+	writeSpeed(t, h.Driver, 0)
+	waitQueuedOnW6(t, h.Driver, 1)
+	h.clock.advance(11 * time.Second)
+	h.wantExpired(t, 1)
+	h.birth()
+	h.wantCommands(t, "the 0 expired", 50)
+}
+
+// The age runs from the hand-over, not from the park: a command held for a
+// lost broker parks only once the host is back, and must not start over.
+func TestCommandAgeSpansABrokerBreak(t *testing.T) {
+	var px *linkcut.Proxy
+	h := startAgeHost(t, "h-age-broker", func(addr string) string {
+		px = linkcut.New(t, addr)
+		return px.Addr()
+	}, nil)
+	px.Cut()
+	waitUntil(t, "the host to notice the cut", func() bool { return !h.Status().Connected })
+	writeSpeed(t, h.Driver, 33)
+	h.clock.advance(8 * time.Second)
+	px.Restore()
+	waitConnected(t, h.Driver)
+	h.flushWrites()
+	waitQueuedOnW6(t, h.Driver, 1) // parked at 8 s
+	h.clock.advance(4 * time.Second)
+	h.wantExpired(t, 1)
+	h.birth()
+	h.wantCommands(t, "33 was 12 s old, whatever held it")
+}
+
+// A closed gate (the scans hang) holds commands for an online site; they
+// expire the same way, also when the gate opens before the timer has looked.
+func TestCommandHeldByAClosedGateExpires(t *testing.T) {
+	var open atomic.Bool
+	open.Store(true)
+	h := startAgeHost(t, "h-age-gate", nil, func(d *Driver) { nio.SetPlainGate(d, open.Load) })
+	open.Store(false)
+	writeSpeed(t, h.Driver, 33)
+	h.clock.advance(11 * time.Second)
+	open.Store(true)
+	h.wantCommands(t, "33 was 11 s old when the gate opened")
+	h.wantExpired(t, 1)
+}
+
+// A failed publish puts the command back with the age it had.
+func TestRequeuedCommandKeepsItsAge(t *testing.T) {
+	h := startAgeHost(t, "h-age-requeue", nil, nil)
+	var tries atomic.Int32
+	fail := func() error { tries.Add(1); return errors.New("broker lost") }
+	testHookPublish.Store(&fail)
+	t.Cleanup(func() { testHookPublish.Store(nil) })
+	writeSpeed(t, h.Driver, 33)
+	waitUntil(t, "a failed publish", func() bool { return tries.Load() > 0 })
+	h.clock.advance(8 * time.Second)
+	n := tries.Load()
+	h.flushWrites() // fails again, at 8 s
+	if tries.Load() == n {
+		t.Fatal("the command was not put back")
+	}
+	h.clock.advance(4 * time.Second)
+	testHookPublish.Store(nil)
+	h.wantCommands(t, "33 was 12 s old")
+	h.wantExpired(t, 1)
+}
+
+// An earlier publish of the same flush may block: the age is read again just
+// before each command is published.
+func TestCommandAgeIsCheckedAtThePublish(t *testing.T) {
+	h := startAgeHost(t, "h-age-late", nil, nil)
+	stall := func() { h.clock.advance(11 * time.Second) }
+	testHookAfterSwap.Store(&stall)
+	t.Cleanup(func() { testHookAfterSwap.Store(nil) })
+	writeSpeed(t, h.Driver, 33)
+	h.wantExpired(t, 1)
+	testHookAfterSwap.Store(nil)
+	h.wantCommands(t, "33 was 11 s old when its publish came")
+}
+
+// A command in flight while the program goes to another value and back: what
+// is owed afterwards has an age too, and expires like the rest.
+func TestValueOwedAgainStillAges(t *testing.T) {
+	h := startAgeHost(t, "h-age-owed", nil, nil)
+	writeSpeed(t, h.Driver, 11)
+	h.wantCommands(t, "the site is up", 11)
+	fired := false
+	back := func() {
+		if !fired {
+			fired = true
+			writeSpeed(t, h.Driver, 11) // the site holds 11, so 22 is withdrawn, but it is on its way
+		}
+	}
+	testHookAfterSwap.Store(&back)
+	t.Cleanup(func() { testHookAfterSwap.Store(nil) })
+	var sends atomic.Int32
+	onlyOne := func() error {
+		if sends.Add(1) > 1 {
+			return errors.New("broker lost") // after the 22: the 11 is held
+		}
+		return nil
+	}
+	testHookPublish.Store(&onlyOne)
+	t.Cleanup(func() { testHookPublish.Store(nil) })
+	writeSpeed(t, h.Driver, 22)
+	waitUntil(t, "the 11 to be tried again", func() bool { return sends.Load() > 1 })
+	h.clock.advance(11 * time.Second)
+	h.wantExpired(t, 1)
+	testHookPublish.Store(nil)
+	h.wantCommands(t, "the 11 owed again was held past its age", 11, 22)
+}
+
+// A leader that loses its lease and wins it back is handed every output again
+// (the runtime pushes the whole set). A value it never sent is still the old
+// command; anything else is judged afresh.
+func TestRewonLeaseDoesNotRenewAnUnsentCommand(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		expired bool // before the lease moves
+		push    float64
+		want    []float64
+	}{
+		{"expired before", true, 33, nil},
+		{"expires meanwhile", false, 33, nil},
+		{"changed meanwhile", true, 44, []float64{44}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var term atomic.Uint64
+			term.Store(5)
+			h := startAgeHost(t, "h-age-term", nil, func(d *Driver) {
+				open := func() bool { return true }
+				d.SetWriteGate(open)
+				d.SetSendGate(func() (bool, time.Duration, uint64) { return true, time.Second, term.Load() })
+			})
+			h.flushWrites() // sees term 5
+			h.die()
+			writeSpeed(t, h.Driver, 33)
+			waitQueuedOnW6(t, h.Driver, 1)
+			if tc.expired {
+				h.clock.advance(11 * time.Second)
+				h.wantExpired(t, 1)
+				term.Store(9)
+			} else {
+				term.Store(9)
+				h.flushWrites() // drops what the earlier term parked
+				h.clock.advance(11 * time.Second)
+			}
+			writeSpeed(t, h.Driver, tc.push)
+			h.birth()
+			h.wantCommands(t, "33 was asked for 11 s ago", tc.want...)
+			h.wantExpired(t, 1)
+		})
+	}
+}
+
+// A host's first hand-over is its baseline, sent to nobody: neither a
+// restarted host nor a standby promoted for the first time (the runtime hands
+// a standby's driver nothing) commands a value it did not see change.
+func TestFirstHandOverAfterAStartCommandsNothing(t *testing.T) {
+	srv, addr := startBroker(t, "")
+	t.Cleanup(func() { _ = closeBroker(srv) })
+	w := watchHost(t, addr, "watch-age-first", "h-age-first")
+	d := startHostDriver(t, testManifest(), testConfig(addr, "h-age-first"))
+	waitConnected(t, d)
+	birthW6AndPLC1(t, d, edgePublisher(t, addr, "edge-age-first"), 1)
+	writeSpeed(t, d, 33)
+	writeSpeed(t, d, 33)
+	barrier(t, d, w)
+	if c := w.commands(t); len(c) != 0 {
+		t.Fatalf("commands = %v, want none", c)
+	}
+}
+
+// A passive host sends no commands, so none of its expire.
+func TestPassiveHostExpiresNothing(t *testing.T) {
+	d, _ := newTestDriver(t, testManifest(), Config{})
+	c := &testClock{}
+	d.ages.clock = c.now
+	d.log = quietLogger()
+	d.wkick = make(chan struct{}, 1)
+	writeSpeed(t, d, 33)
+	c.advance(time.Hour)
+	d.expireCommands()
+	if n := d.expiredCounts()["W6"]; n != 0 {
+		t.Fatalf("%d commands expired on a host that sends none", n)
+	}
+}

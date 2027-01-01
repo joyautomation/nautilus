@@ -302,9 +302,14 @@ func hostStatus(st sphost.Status) server.DriverStatus {
 	}
 	if st.QueuedWrites > 0 {
 		// Commands waiting for a dark site to come back — a gauge, so it
-		// clears itself the moment the site births and they go out.
+		// clears itself when the site births and they go out, or they expire.
 		s.Metrics = append(s.Metrics, server.DriverMetric{
 			Label: "queued writes", Value: float64(st.QueuedWrites)})
+	}
+	if st.WriteExpired > 0 {
+		// Commands held past command-max-age and so never sent.
+		s.Metrics = append(s.Metrics, server.DriverMetric{
+			Label: "expired writes", Value: float64(st.WriteExpired)})
 	}
 	for _, n := range st.Nodes {
 		s.Devices = append(s.Devices, server.DriverDevice{
@@ -351,6 +356,7 @@ func nodeRows(nodes []sphost.NodeStatus) []nodeRow {
 			Group: n.Group, EdgeNode: n.EdgeNode,
 			Online: n.Online, Stale: n.Stale, BdSeq: n.BdSeq,
 			BirthMs: n.BirthMs, Metrics: n.Metrics, QueuedWrites: n.QueuedWrites,
+			WriteExpired: n.WriteExpired,
 		}
 		for _, d := range n.Devices {
 			r.Devices = append(r.Devices, deviceRow{
@@ -373,6 +379,7 @@ type nodeRow struct {
 	BirthMs      int64       `json:"birthMs,omitempty"`
 	Metrics      int         `json:"metrics"`
 	QueuedWrites int         `json:"queuedWrites,omitempty"`
+	WriteExpired uint64      `json:"writeExpired,omitempty"`
 	Devices      []deviceRow `json:"devices,omitempty"`
 }
 
