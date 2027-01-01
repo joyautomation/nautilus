@@ -198,6 +198,8 @@ const prompts: { password?: boolean; title?: string }[] = [];
 const terminals: { env?: Record<string, string>; line: string; dispose: () => void }[] = [];
 let serveToken: string | undefined;
 let echo = false;
+let cancelRun: (() => void) | undefined;
+let runSignal: AbortSignal | undefined;
 const runAsked: string[] = [];
 const posted: string[] = [];
 
@@ -220,7 +222,8 @@ const vscode = {
     activeTextEditor: { document: { uri: uri(path.join(dir, "main.st")) } },
     tabGroups: { activeTabGroup: {}, onDidChangeTabs: () => disposable },
     onDidChangeActiveTextEditor: () => disposable,
-    withProgress: async (_: unknown, task: (p: { report(): void }) => unknown) => task({ report() {} }),
+    withProgress: async (o: { cancellable?: boolean }, task: (p: { report(): void }, cancel: unknown) => unknown) =>
+      task({ report() {} }, { onCancellationRequested: (f: () => void) => void (o.cancellable && (cancelRun = f)) }),
     showTextDocument: async () => undefined,
     showInputBox: async (o: { password?: boolean; title?: string }) => (prompts.push(o), GOOD),
     showQuickPick: async (items: string[]) => items[0],
@@ -250,7 +253,7 @@ const fakes: Record<string, unknown> = {
   "./testHooks": { notifyError: notify, notifyInfo: notify, notifyWarning: notify },
   "./projectFiles": { projectDirFor: async () => uri(dir) },
   "./apiFetch": {
-    apiLongFetch: async (url: string) => (runAsked.push(url), { status: 200, statusText: "OK", body: JSON.stringify({ mode: "Run" }) }),
+    apiLongFetch: async (url: string, init: { signal?: AbortSignal }) => (runAsked.push(url), (runSignal = init.signal), { status: 200, statusText: "OK", body: JSON.stringify({ mode: "Run" }) }),
     apiFetch: async (url: string, init?: { body?: unknown }) => {
       // Past 300 s without an answer's headers, fetch() gives up.
       if (url.endsWith("/api/logix/run")) throw new TypeError("fetch failed");
@@ -393,4 +396,8 @@ test("Put Controller in Run does not wait with fetch, which gives up on a slow R
   await deploy.runAfter({ target: "logix", controller: "DemoLine" });
   assert.equal(runAsked.length, 1);
   assert.equal(shown.at(-1), "nautilus: DemoLine is in Run");
+  // The notification's Cancel reaches the request.
+  assert.equal(runSignal?.aborted, false);
+  cancelRun?.();
+  assert.equal(runSignal?.aborted, true);
 });

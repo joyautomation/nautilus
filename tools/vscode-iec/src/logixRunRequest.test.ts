@@ -54,7 +54,7 @@ test("no answer while the serve is still busy: still going", async () => {
     async (url) => {
       const o = await requestRun(url, longRequest, 100);
       assert.equal(o.kind, "going");
-      assert.match(runOutcomeMessage(o, "DemoLine").text, /still being put in Run/);
+      assert.match(runOutcomeMessage(o, "DemoLine").text, /still busy when checked; closing the request may stop it; check with `naut logix mode`/);
     }
   );
 });
@@ -79,6 +79,30 @@ test("nothing listening: failed, naming where", async () => {
   const o = await requestRun(url, longRequest);
   assert.equal(o.kind, "failed");
   assert.match(runOutcomeMessage(o, "DemoLine").text, /nothing answers at http:\/\/127\.0\.0\.1:\d+ \(.*ECONNREFUSED/);
+});
+
+test("Cancel closes the request, then says what the serve says", async () => {
+  for (const [program, said] of [
+    [{ error: "a deploy is in progress" }, /stopped waiting .* was still busy when checked; closing the request may stop it; check with `naut logix mode`/],
+    [{}, /stopped waiting .* was no longer busy when checked/],
+  ] as const) {
+    const stop = new AbortController();
+    let closed!: () => void;
+    const gone = new Promise<void>((r) => (closed = r));
+    await serve(
+      (req, res) => {
+        if (req.url === "/api/program") return answer(res, 200, program);
+        res.on("close", closed);
+        stop.abort();
+      },
+      async (url) => {
+        const o = await requestRun(url, longRequest, 5_000, stop.signal);
+        assert.equal(o.kind, "stopped");
+        assert.match(runOutcomeMessage(o, "DemoLine").text, said);
+        await gone; // the serve saw the request closed
+      }
+    );
+  }
 });
 
 // apiFetch.ts's own: the long wait carries the token like every request.

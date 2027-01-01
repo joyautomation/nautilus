@@ -13,6 +13,8 @@ export type RunOutcome =
   | { kind: "failed"; reason: string; mode?: string }
   /** No answer, and the serve says it is still at it. */
   | { kind: "going"; reason: string }
+  /** The person stopped waiting; serve is what it said when asked then. */
+  | { kind: "stopped"; serve: "busy" | "idle" | "silent" }
   /** No answer, and nothing says how it ended. */
   | { kind: "unknown"; reason: string };
 
@@ -30,22 +32,27 @@ function why(e: unknown): { code?: string; message: string } {
   return { code: err?.code, message: err?.message || err?.code || String(e) };
 }
 
+/** Whether the serve at base is still at a deploy or a Run. */
+async function asked(base: string, send: Send): Promise<"busy" | "idle" | "silent"> {
+  try {
+    const info = json((await send(base + "/api/program", { method: "GET" }, 10_000)).body);
+    return info.error === "a deploy is in progress" ? "busy" : "idle";
+  } catch {
+    return "silent";
+  }
+}
+
 /** Asks the serve at base to put the controller back in Run. */
-export async function requestRun(base: string, send: Send, waitMs = RUN_WAIT_MS): Promise<RunOutcome> {
+export async function requestRun(base: string, send: Send, waitMs = RUN_WAIT_MS, signal?: AbortSignal): Promise<RunOutcome> {
   let answer: Answer;
   try {
-    answer = await send(base + "/api/logix/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }, waitMs);
+    answer = await send(base + "/api/logix/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", signal }, waitMs);
   } catch (e) {
     const { code, message } = why(e);
+    if (signal?.aborted) return { kind: "stopped", serve: await asked(base, send) };
     // Nothing was listening: the request never got there.
     if (code === "ECONNREFUSED" || code === "ENOTFOUND") return { kind: "failed", reason: `nothing answers at ${base} (${message})` };
-    try {
-      const info = json((await send(base + "/api/program", { method: "GET" }, 10_000)).body);
-      if (info.error === "a deploy is in progress") return { kind: "going", reason: message };
-    } catch {
-      /* the serve is gone too: the outcome is unknown */
-    }
-    return { kind: "unknown", reason: message };
+    return (await asked(base, send)) === "busy" ? { kind: "going", reason: message } : { kind: "unknown", reason: message };
   }
   const body = json(answer.body);
   if (answer.status >= 200 && answer.status < 300 && body.mode) return { kind: "run", mode: body.mode };
@@ -61,7 +68,11 @@ export function runOutcomeMessage(o: RunOutcome, name: string): { level: "info" 
     case "failed":
       return { level: "error", text: `nautilus: putting ${name} in Run failed — ${o.reason}${o.mode ? ` (the controller is in ${o.mode})` : ""}` };
     case "going":
-      return { level: "warn", text: `nautilus: ${name} is still being put in Run: \`naut logix serve\` is working on it, but its answer was lost (${o.reason}); ${check}` };
+      return { level: "warn", text: `nautilus: no answer about putting ${name} in Run (${o.reason}). The serve was still busy when checked; closing the request may stop it; ${check}` };
+    case "stopped": {
+      const serve = { busy: "was still busy when checked", idle: "was no longer busy when checked", silent: "did not answer when checked" }[o.serve];
+      return { level: "warn", text: `nautilus: stopped waiting for ${name} to go to Run. The serve ${serve}; closing the request may stop it; ${check}` };
+    }
     case "unknown":
       return { level: "error", text: `nautilus: no answer about putting ${name} in Run (${o.reason}); it may still have happened, so ${check}` };
   }

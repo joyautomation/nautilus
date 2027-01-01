@@ -55,7 +55,7 @@ import {
   SHOW_OUTPUT,
 } from "./logixDeployLogic";
 import { apiFetch, apiLongFetch } from "./apiFetch";
-import { requestRun, runOutcomeMessage } from "./logixRunRequest";
+import { requestRun, runOutcomeMessage, RUN_WAIT_MS } from "./logixRunRequest";
 
 const CONTEXT_KEY = "nautilus.logixTarget";
 /** Where a push without an answer yet is kept (workspaceState). */
@@ -516,8 +516,12 @@ export class LogixDeploy implements vscode.Disposable {
     const url = runtimeUrl();
     const name = info.controller || "the controller";
     const outcome = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: `nautilus: putting ${name} in Run (this can take several minutes)` },
-      () => requestRun(url, apiLongFetch)
+      { location: vscode.ProgressLocation.Notification, title: `nautilus: putting ${name} in Run (this can take several minutes)`, cancellable: true },
+      (_, cancel) => {
+        const stop = new AbortController();
+        cancel.onCancellationRequested(() => stop.abort());
+        return requestRun(url, apiLongFetch, RUN_WAIT_MS, stop.signal);
+      }
     );
     const said = runOutcomeMessage(outcome, name);
     const text = redact(said.text, this.serve?.token);
