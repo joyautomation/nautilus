@@ -540,8 +540,10 @@ claims:
       reported, and `<tag>__ReportedGood`, a BOOL that is TRUE exactly while
       that value is Good. The BOOL is FALSE from the first scan until the
       site reports in this run, and again when the site or device dies, goes
-      quiet, or the broker is lost; the value is kept. A standby delivers
-      the site's value and quality. The names cannot be taken by a binding.
+      quiet, waits for a new birth after a lost message or an unknown alias,
+      or the broker is lost; the value is kept. A standby's driver has the
+      site's value and quality. With simulated drivers each value is reported
+      once it is written, and with them offline none is. The names cannot be taken by a binding.
     source: "#what-the-site-has-__reported-and-__reportedgood"
     tests:
       - go ./sparkplug/host TestProgramSeesWhatTheNodeReports
@@ -551,6 +553,7 @@ claims:
       - go ./sparkplug/host TestReportedCompanionNames
       - go ./sparkplug/host TestWrittenTagAfterASwitchover
       - go ./sparkplug/host/codegen TestTagsRoundTrip
+      - go ./internal/project TestSimReportsWhatIsWritten
   - id: SPH-050
     claim: >-
       `naut check` warns (`sparkplug/member-unread`) of a written tag bound

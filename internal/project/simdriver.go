@@ -3,6 +3,7 @@ package project
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 
@@ -29,6 +30,65 @@ type simulated struct {
 	// running are companions besides __Online that read TRUE: a siemens
 	// driver's <name>__Run (the simulated CPU is in RUN).
 	running []string
+	// reports are the written tags with a __Reported or __ReportedGood
+	// companion (a sparkplug-host driver's): the simulated site has every
+	// value from the moment it is written, and reports it.
+	reports map[string]simReport
+}
+
+// simReport is the declared companions of one written tag; "" for one that
+// is not declared.
+type simReport struct{ value, good string }
+
+// WriteOutputs also reports what is written, as a site that answers does:
+// until the first write __Reported is NotConnected and __ReportedGood FALSE.
+func (s *simulated) WriteOutputs(v nio.Values) error {
+	if len(s.reports) == 0 {
+		return s.Memory.WriteOutputs(v)
+	}
+	out := maps.Clone(v)
+	for name, r := range s.reports {
+		val, written := v[name]
+		if !written {
+			continue
+		}
+		if r.value != "" {
+			out[r.value] = val
+			s.SetQuality(r.value, nio.Good)
+		}
+		if r.good != "" {
+			out[r.good] = true
+		}
+	}
+	return s.Memory.WriteOutputs(out)
+}
+
+// reportWritten finds the companions among the inputs s has claimed.
+func (s *simulated) reportWritten(defs []runtime.TagDef) {
+	claimed := map[string]bool{}
+	for _, name := range s.inputs {
+		claimed[name] = true
+	}
+	s.reports = map[string]simReport{}
+	none := nio.Values{}
+	for _, def := range defs {
+		if def.Role != runtime.RoleOutput {
+			continue
+		}
+		var r simReport
+		if name := def.Name + "__Reported"; claimed[name] {
+			r.value = name
+			s.SetQuality(name, nio.NotConnected)
+		}
+		if name := def.Name + "__ReportedGood"; claimed[name] {
+			r.good = name
+			none[name] = false
+		}
+		if r != (simReport{}) {
+			s.reports[def.Name] = r
+		}
+	}
+	_ = s.Memory.WriteOutputs(none)
 }
 
 func newSimulated(d DriverConfig) *simulated {
@@ -162,4 +222,5 @@ func simulateDrivers(defs []runtime.TagDef, named []nio.NamedDriver, d nio.Drive
 		}
 	}
 	_ = first.WriteOutputs(online)
+	first.reportWritten(defs)
 }

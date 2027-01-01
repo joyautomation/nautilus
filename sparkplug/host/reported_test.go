@@ -126,8 +126,27 @@ func TestReportedGoodFallsWhenTheNodeIsOutOfReach(t *testing.T) {
 		{"the broker connection lost", func(d *Driver) { d.mu.Lock(); d.brokerLostLocked(); d.mu.Unlock() }, false, false},
 		{"the node silent", func(d *Driver) { d.sweepStale(time.Now().Add(2 * time.Minute)) }, false, false},
 		{"the node has no value", null, false, false},
+		{"an alias the birth never gave", func(d *Driver) {
+			d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(2, sparkplug.Metric{Alias: 99, Datatype: spb.DataType_Double, Value: 1.0})))
+		}, false, false},
+		{"a message lost", func(d *Driver) {
+			d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(3, dbl("Well/Level", 1)))) // 2 never comes
+			waiting := func() bool {
+				d.mu.Lock()
+				defer d.mu.Unlock()
+				return d.nodes[nodeKey{"G", "W6"}].seqPrimed
+			}
+			for end := time.Now().Add(5 * time.Second); waiting(); time.Sleep(time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatal("the gap was never given up")
+				}
+			}
+			if d.snapshot()["W6__Online"] != true {
+				t.Error("a lost message took the node offline")
+			}
+		}, false, false},
 	} {
-		d, _ := newTestDriver(t, testManifest(), Config{StaleAfter: time.Minute})
+		d, _ := newTestDriver(t, testManifest(), Config{StaleAfter: time.Minute, ReorderTimeout: 20 * time.Millisecond})
 		dst := nio.Values{}
 		for _, tag := range []string{sp, speed} {
 			if v, good := reportOf(t, d, tag, dst); v != nil || good {

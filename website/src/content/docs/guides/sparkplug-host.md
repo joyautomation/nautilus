@@ -276,12 +276,18 @@ Compare a real with a tolerance (`ABS(W6_SP - W6_SP__Reported) < 0.01`): a
 `<tag>__ReportedGood` is `FALSE`:
 
 - from the host's first scan until the site has reported the tag in this run.
-  `__Reported` reads zero meanwhile, and its quality is `NotConnected`;
+  `__Reported` reads its `init:` or zero meanwhile, and its quality is
+  `NotConnected`;
 - when the site dies (`NDEATH`, or `DDEATH` for a tag on that device), goes
   quiet past `stale-after`, or the host loses the broker. `__Reported` keeps
   the last value, `Stale`, until the site births again;
-- after a birth that leaves the metric or the member out, and while the site
-  sends a null, a value the tag cannot hold, or a bad `Quality` of its own.
+- while the host waits for a new birth because a message from the site was lost
+  or had a metric alias the birth never gave. `__Online` stays `TRUE`, and
+  `__Reported` keeps the last value, `Stale`;
+- after a birth that leaves the metric or the member out. `__Reported` keeps
+  the last value, `NotConnected`;
+- while the site sends a null, a value the tag cannot hold, or a bad `Quality`
+  of its own.
 
 **A tag bound to one member of a template** (`member: SpeedSP`) gets both
 companions like any other, with one condition: the manifest must bind the
@@ -311,15 +317,17 @@ tags:
   - { name: W6_SP__ReportedGood, role: input }
   ```
 
-- one you do not declare is left out, and nothing else changes. Projects made
+- one you do not declare is no tag, and no program changes. Projects made
   before these tags existed load as they did; `naut sparkplug tags` adds them;
 - in a program, `__Reported` has the type of the metric or member in the
   [types table](#types) and `__ReportedGood` is `BOOL`.
 
 On a standby under `redundancy:` the written tags are `Stale`, and the driver
 still has the site's own value and quality for `__Reported`. A standby runs no
-scan, so its programs see it after a takeover. With simulated
-drivers no site reports, so `__ReportedGood` stays `FALSE`. A struct wiring's
+scan, so its programs see it after a takeover. With simulated drivers
+(`naut run --sim-only`) the site reports each value as soon as it is written,
+so `__ReportedGood` is `TRUE` from the second scan; with
+`--sim-drivers=offline` it stays `FALSE`. A struct wiring's
 members have no companions: a [`both:`](/guides/struct-wiring/) member shows
 the site's value itself.
 
@@ -422,7 +430,8 @@ command locks the operator out of trying again.
 A struct wiring's [`both:`](/guides/struct-wiring/) member has the quality of
 what the site delivers, because the runtime puts the site's value back itself. A
 written tag's `__Reported` has the quality a read-only tag on the same metric
-would have. The other companions (`__Online`, `__Outages`, `__LastBirthMs`,
+would have, except that it is `NotConnected` whenever the site's last birth left
+the metric or member out. The other companions (`__Online`, `__Outages`, `__LastBirthMs`,
 `__Rebirth`, `__ReportedGood`) get no verdict: `__Online` already **is** the
 quality signal for the tags around it.
 
