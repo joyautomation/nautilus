@@ -12,6 +12,8 @@
 	import { STATE_META, PRIORITY_META } from '../alarms.svelte.js';
 	import { assetAlarms, assetTitle, hasTag, listedReadings, tagValue, trendTags, writableTags, type AssetDescriptor, scaled, unscaled } from '../asset.js';
 	import type { MimicPanelReading } from '../mimic.js';
+	import { tagQuality } from '../quality.js';
+	import type { Quality } from '../types.js';
 	import { sampleTag, tagHistory } from '../taghistory.svelte.js';
 	import { deniedFor } from '../auth.svelte.js';
 	import { AuditClient, type AuditFilter } from '../audit.js';
@@ -33,6 +35,7 @@
 	let {
 		asset,
 		tags = {},
+		quality,
 		write,
 		alarms = null,
 		auditClient = new AuditClient(),
@@ -42,6 +45,8 @@
 		asset: AssetDescriptor;
 		/** The live tag values, by name (the frame's tags). */
 		tags?: Record<string, unknown>;
+		/** The frame's per-tag quality (`frame.quality`): badges the setpoints and switches that are not Good. */
+		quality?: Record<string, Quality>;
 		write?: (name: string, value: unknown) => Promise<string | null>;
 		/** The alarm client: its instances give the alarms, its journal the history. Null: no alarm sections. */
 		alarms?: AlarmClient | null;
@@ -181,7 +186,7 @@
 		{#if p.loop}
 			<section aria-label="Control loop">
 				<h2>Control loop</h2>
-				{#key p.loop.mode}<LoopFaceplate loop={p.loop} {tags} {write} />{/key}
+				{#key p.loop.mode}<LoopFaceplate loop={p.loop} {tags} {quality} {write} />{/key}
 			</section>
 		{/if}
 
@@ -214,6 +219,7 @@
 								label={t.label}
 								value={value(t.tag) === true}
 								present={hasTag(tags, t.tag)}
+								quality={tagQuality(quality, t.tag ?? '')}
 								invert={t.invert ?? false}
 								readonly={!!denied}
 								readonlyReason={denied}
@@ -223,7 +229,7 @@
 					</div>
 				{/if}
 				{#if setpoints.length}
-					<SetpointGroup title="Setpoints" items={setpoints} {tags} {write} />
+					<SetpointGroup title="Setpoints" items={setpoints} {tags} {quality} {write} />
 				{/if}
 				{#if lockedSetpoints}
 					<p class="none">{lockedSetpoints} setpoint{lockedSetpoints === 1 ? '' : 's'} hidden: your role may not change {lockedSetpoints === 1 ? 'it' : 'them'}.</p>

@@ -205,6 +205,8 @@
 		// a SetpointGroup reads the tags its items name, a Tank those of its
 		// marks, and so does a project's copy of either; a `tags` of the piece's own wins
 		...(eq.props?.items || eq.props?.marks ? { tags } : {}),
+		// a SetpointGroup badges its own fields: no binding names its items
+		...(eq.props?.items ? { quality } : {}),
 		...(eq.props ?? {}),
 		...resolveBindings(eq.bind, tags),
 		write: write ?? readOnly

@@ -9,15 +9,19 @@
 	import { deniedFor } from '../auth.svelte.js';
 	import { hasTag, outsideLimits, tagValue } from '../asset.js';
 	import type { MimicPanelLoop } from '../mimic.js';
+	import { tagQuality } from '../quality.js';
+	import type { Quality } from '../types.js';
 	import WriteNumber from './WriteNumber.svelte';
 
 	let {
 		loop,
 		tags = {},
+		quality,
 		write
 	}: {
 		loop: MimicPanelLoop;
 		tags?: Record<string, unknown>;
+		quality?: Record<string, Quality>;
 		write?: (name: string, value: unknown) => Promise<string | null>;
 	} = $props();
 
@@ -114,6 +118,7 @@
 			units={unit}
 			value={num(loop.sp)}
 			present={hasTag(tags, loop.sp)}
+			quality={tagQuality(quality, loop.sp ?? '')}
 			precision={1}
 			step={1}
 			min={spRange[0]}
@@ -127,6 +132,7 @@
 			units="%"
 			value={num(loop.manual)}
 			present={hasTag(tags, loop.manual)}
+			quality={tagQuality(quality, loop.manual ?? '')}
 			precision={1}
 			step={1}
 			min={outRange[0]}

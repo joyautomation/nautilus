@@ -11,6 +11,8 @@
 	//       { "tag": "BW_RunHoursSP", "label": "Run time", "unit": "h", "decimals": 0 } ] } }
 	// In an app, pass `tags` (the frame's tag values) and `write` yourself.
 	import type { MimicLook } from '../mimic.js';
+	import { tagQuality } from '../quality.js';
+	import type { Quality } from '../types.js';
 	import { hasTag, outsideLimits, scaled, tagValue, unscaled } from '../asset.js';
 	import WriteNumber from './WriteNumber.svelte';
 
@@ -20,6 +22,7 @@
 		items = [],
 		columns = 1,
 		tags = {},
+		quality,
 		write,
 		width,
 		label,
@@ -31,6 +34,8 @@
 		columns?: number;
 		/** The live tag values, by name. */
 		tags?: Record<string, unknown>;
+		/** The frame's per-tag quality (`frame.quality`); a field not Good is badged. */
+		quality?: Record<string, Quality>;
 		write?: (name: string, value: unknown) => Promise<string | null>;
 		width?: number;
 		/** The equipment's label, used as the title when `title` is empty. */
@@ -71,6 +76,7 @@
 				units={it.unit ?? ''}
 				value={value(it.tag, it.scale)}
 				present={hasTag(tags, it.tag ?? '')}
+				quality={tagQuality(quality, it.tag ?? '')}
 				precision={places(it)}
 				step={it.step ?? 10 ** -(it.decimals ?? 1)}
 				min={it.min}
