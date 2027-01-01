@@ -454,3 +454,25 @@ func TestWrittenTagAfterASwitchover(t *testing.T) {
 		t.Errorf("a standby that has led: driver says %v, want both Stale", q)
 	}
 }
+
+// A node that leaves the datatype out of its data (borntype.go) confirms a
+// written tag as one that states it does; a report that cannot be read as the
+// metric was born confirms nothing.
+func TestWrittenTagConfirmedByDataWithoutDatatype(t *testing.T) {
+	d, _ := newTestDriver(t, readbackManifest(), Config{})
+	d.handleMessage("spBv1.0/G/NBIRTH/N1", enc(t, nbirth(1, dbl("SP", 45), boolean("Run", false))))
+	expect := func(step string, wantSP, wantRun nio.Quality) {
+		t.Helper()
+		handOver(t, d, map[string]any{"N1_SP": 33.0, "N1_Run": true})
+		if q := d.Quality(); q["N1_SP"] != wantSP || q["N1_Run"] != wantRun {
+			t.Errorf("%s: SP %v, Run %v; want %v, %v", step, q["N1_SP"], q["N1_Run"], wantSP, wantRun)
+		}
+	}
+	expect("written, not reported yet", nio.Stale, nio.Stale)
+	untyped(t, d, "NDATA/N1", 1, uDbl("SP", 33))
+	expect("SP reported", nio.Good, nio.Stale)
+	untyped(t, d, "NDATA/N1", 2, uInt("Run", 1)) // not what a Boolean is sent as
+	expect("Run reported unreadably", nio.Good, nio.Bad)
+	untyped(t, d, "NDATA/N1", 3, uBool("Run", true))
+	expect("both reported", nio.Good, nio.Good)
+}
