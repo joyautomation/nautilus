@@ -57,8 +57,9 @@ func pageAllowable(id string) bool {
 // route id): what each switches off, by route, and warns of a pragma with no
 // reason (which still takes effect) or an ID it can't switch off. It returns
 // how many warnings it gave.
-func pageAllows(sources map[string]string, pages []hmicheck.Page) (allowed map[string]map[string]bool, warns int) {
-	allowed = map[string]map[string]bool{}
+// allowed holds, by route and rule, the reason each is switched off with.
+func pageAllows(sources map[string]string, pages []hmicheck.Page) (allowed map[string]map[string]string, warns int) {
+	allowed = map[string]map[string]string{}
 	for _, p := range pages {
 		file := sources[p.ID]
 		if file == "" {
@@ -68,7 +69,7 @@ func pageAllows(sources map[string]string, pages []hmicheck.Page) (allowed map[s
 		if err != nil {
 			continue
 		}
-		allowed[p.ID] = map[string]bool{}
+		allowed[p.ID] = map[string]string{}
 		var given []pageAllow
 		if strings.HasSuffix(file, ".mimic.json") {
 			var n int
@@ -77,7 +78,7 @@ func pageAllows(sources map[string]string, pages []hmicheck.Page) (allowed map[s
 		} else {
 			for _, a := range lint.TargetAllows(string(raw)) {
 				for _, t := range a.IDs {
-					given = append(given, pageAllow{t.ID, t.Line, t.Col})
+					given = append(given, pageAllow{t.ID, t.Line, t.Col, a.Why})
 				}
 			}
 			for _, f := range lint.ReasonFindings(string(raw)) {
@@ -87,7 +88,9 @@ func pageAllows(sources map[string]string, pages []hmicheck.Page) (allowed map[s
 		}
 		for _, g := range given {
 			if pageAllowable(g.id) {
-				allowed[p.ID][g.id] = true
+				if allowed[p.ID][g.id] == "" {
+					allowed[p.ID][g.id] = g.why
+				}
 				continue
 			}
 			warns++
@@ -102,6 +105,7 @@ func pageAllows(sources map[string]string, pages []hmicheck.Page) (allowed map[s
 type pageAllow struct {
 	id        string
 	line, col int
+	why       string
 }
 
 // mimicAllows reads a mimic's "allow": ["render/sideways: why"], JSON having
@@ -134,7 +138,7 @@ func mimicAllows(file string, raw []byte) (out []pageAllow, warns int) {
 		n := len(out)
 		for _, a := range lint.TargetAllows("(* @allow " + e + " *)") {
 			for _, t := range a.IDs {
-				out = append(out, pageAllow{t.ID, line, col})
+				out = append(out, pageAllow{t.ID, line, col, a.Why})
 			}
 			if !a.Reason {
 				warn(e, lint.NoReasonRule, fmt.Sprintf(`"allow" entry %q gives no reason: write why, as "render/sideways: why"`, e))
@@ -150,14 +154,18 @@ func mimicAllows(file string, raw []byte) (out []pageAllow, warns int) {
 // renderWarning says one finding about a screen's look, unless check:
 // disable: or the screen's @allow switches its rule off. It returns how many
 // warnings it gave.
-func renderWarning(file string, f hmicheck.Finding, allowed map[string]map[string]bool) int {
+func renderWarning(file string, f hmicheck.Finding, allowed map[string]map[string]string) int {
+	d := hmiDiag(file, f.Rule, sevWarning, f.String())
+	d.ShowID, d.Page = true, f.Page
 	a := allowed[f.Page]
-	if chk.off[f.Rule] || chk.off[renderWarningRule] || a[f.Rule] || a[renderWarningRule] {
-		chk.silence(f.Rule, f.Page)
+	why, quiet := a[f.Rule]
+	if all, ok := a[renderWarningRule]; ok && !quiet {
+		why, quiet = all, true
+	}
+	if quiet || chk.off[f.Rule] || chk.off[renderWarningRule] {
+		off(d, why)
 		return 0
 	}
-	d := hmiDiag(file, f.Rule, sevWarning, f.String())
-	d.ShowID = true
 	emit(d)
 	return 1
 }

@@ -22,6 +22,9 @@ type Env struct {
 	Broken []BrokenSuite
 	// Disabled are the warnings check.disable switches off.
 	Disabled map[string]bool
+	// Silenced, when set, is given each warning allow: or check.disable
+	// kept from Check's findings, with the reason as written.
+	Silenced func(p Problem, reason string)
 }
 
 // TestRef is one acceptance test, as coverage sees it.
@@ -59,6 +62,16 @@ type checker struct {
 
 func (c *checker) add(file string, line int, id, format string, a ...any) {
 	c.probs = append(c.probs, Problem{File: file, Line: line, ID: id, Msg: fmt.Sprintf(format, a...)})
+}
+
+// warn is add for a warning a row's allow: (reason) or check.disable can
+// switch off.
+func (c *checker) warn(reason string, disabled bool, file string, line int, id, format string, a ...any) {
+	if reason == "" && !disabled {
+		c.add(file, line, id, format, a...)
+	} else if c.env.Silenced != nil {
+		c.env.Silenced(Problem{File: file, Line: line, ID: id, Msg: fmt.Sprintf(format, a...)}, reason)
+	}
 }
 
 // own is the file's own rules beyond its shape: IDs, parents, text,
@@ -179,8 +192,8 @@ func (c *checker) refs() {
 				c.add(f.Name, at("alarms"), "REQ003", "requirement %s: alarm %s is not an alarm the project defines (alarms: defs, alarm files and rules)%s", r.ID, a, nearest(a, env.Alarms))
 			}
 		}
-		if r.Unverified && r.Allow["REQ006"] == "" && !env.Disabled["REQ006"] {
-			c.add(f.Name, at("unverified"), "REQ006", "requirement %s is marked unverified: check it against its source, then remove unverified:", r.ID)
+		if r.Unverified {
+			c.warn(r.Allow["REQ006"], env.Disabled["REQ006"], f.Name, at("unverified"), "REQ006", "requirement %s is marked unverified: check it against its source, then remove unverified:", r.ID)
 		}
 	}
 }
@@ -231,7 +244,7 @@ func (c *checker) coverage(cites map[string][]TestRef) {
 	}
 	f := c.f
 	for _, r := range f.Reqs {
-		if r.ID == "" || !Valid(r.ID) || f.Find(r.ID) != r || !f.Leaf(r) || r.Method() != Test || r.Allow["REQ005"] != "" {
+		if r.ID == "" || !Valid(r.ID) || f.Find(r.ID) != r || !f.Leaf(r) || r.Method() != Test {
 			continue
 		}
 		covered := false
@@ -246,9 +259,9 @@ func (c *checker) coverage(cites map[string][]TestRef) {
 		switch {
 		case covered:
 		case len(skipped) > 0:
-			c.add(f.Name, r.Line, "REQ005", "requirement %s%s is not covered: only skipped tests cite it (%s)", r.ID, titled(r), strings.Join(skipped, ", "))
+			c.warn(r.Allow["REQ005"], false, f.Name, r.Line, "REQ005", "requirement %s%s is not covered: only skipped tests cite it (%s)", r.ID, titled(r), strings.Join(skipped, ", "))
 		default:
-			c.add(f.Name, r.Line, "REQ005", "requirement %s%s is not covered: no test's name starts with %s", r.ID, titled(r), r.ID)
+			c.warn(r.Allow["REQ005"], false, f.Name, r.Line, "REQ005", "requirement %s%s is not covered: no test's name starts with %s", r.ID, titled(r), r.ID)
 		}
 	}
 }

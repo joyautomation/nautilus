@@ -1286,7 +1286,8 @@ func siemensDeploy(ctx context.Context, o siemensDeployOptions) int {
 	for _, msg := range bad {
 		d.say("%s: error: %s", d.manifestFile, msg)
 	}
-	for _, l := range siemensWarningLines(withoutQuiet(out.Warnings, quiet), d.where, d.o.verbose) {
+	given, _ := withoutQuiet(out.Warnings, quiet)
+	for _, l := range siemensWarningLines(given, d.where, d.o.verbose) {
 		d.say("%s", l)
 	}
 	if len(problems)+len(diags)+len(bad) > 0 {

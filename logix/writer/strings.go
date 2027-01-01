@@ -269,17 +269,19 @@ func (w *stWriter) stringCompare(v *st.BinaryExpr) string {
 
 // stringWarnOn warns logix/string-unmeasured once per write for key.
 func (w *stWriter) stringWarnOn(key, unmeasured string) {
-	if w.lw.opts.Quiet[StringUnmeasuredRule] || allowed(w.lw.allows, StringUnmeasuredRule, w.line) {
-		return
-	}
+	_, off := switchedOff(w.lw.opts, w.lw.allows, StringUnmeasuredRule, w.line)
 	lw := w.lw.top()
 	if lw.strWarned == nil {
-		lw.strWarned = map[string]bool{}
+		lw.strWarned, lw.strOff = map[string]bool{}, map[string]bool{}
 	}
-	if lw.strWarned[key] {
+	if lw.strWarned[key] || off && lw.strOff[key] {
 		return
 	}
-	lw.strWarned[key] = true
+	if off {
+		lw.strOff[key] = true
+	} else {
+		lw.strWarned[key] = true
+	}
 	msg := fmt.Sprintf("%s: on %s; %s", key, unmeasured, stmap.NotMeasured)
 	line := w.line
 	if w.lw != lw {
@@ -288,10 +290,7 @@ func (w *stWriter) stringWarnOn(key, unmeasured string) {
 		msg = fmt.Sprintf("block %s, line %d of its source: %s", w.lw.opts.Program, w.line, msg)
 		line = 0
 	}
-	lw.warns = append(lw.warns, Diag{Rule: StringUnmeasuredRule, Line: line, Message: msg})
-	if lw.opts.Warn != nil {
-		lw.opts.Warn(tagged(StringUnmeasuredRule, msg))
-	}
+	addWarning(&lw.warns, lw.opts, w.lw.allows, w.line, Diag{Rule: StringUnmeasuredRule, Line: line, Message: msg})
 }
 
 // top is the program's lowering: lw, or the one a block body's is a child
@@ -392,7 +391,7 @@ func clipText(text string) string {
 // tree, without its comments (stcheck.go).
 func (lw *lowered) warnSTSource(name string, line int, hadComments bool, src string) {
 	bad := unwritableLine(src)
-	if !hadComments || lw.opts.Quiet[STSourceRule] || allowed(lw.allows, STSourceRule, line) {
+	if !hadComments {
 		return
 	}
 	if lw.opts.Program != "" && lw.opts.Routine != "" && !lw.inAOI {
@@ -406,15 +405,12 @@ func (lw *lowered) warnSTSource(name string, line int, hadComments bool, src str
 	if bad > 0 {
 		msg = fmt.Sprintf("routine %s: line %d holds a character an L5X file cannot hold (a control character or invalid UTF-8), so the routine is written from the tree, without its comments and layout; take the character out or switch the warning off", name, bad)
 	}
-	top := lw.top()
+	top, at := lw.top(), line
 	if lw != top {
 		// A block's body: its line is in the block's own source, not the
 		// program's the warning is reported on.
 		msg = fmt.Sprintf("block %s, line %d of its source: %s", lw.opts.Program, line, msg)
 		line = 0
 	}
-	top.warns = append(top.warns, Diag{Rule: STSourceRule, Line: line, Message: msg})
-	if top.opts.Warn != nil {
-		top.opts.Warn(tagged(STSourceRule, msg))
-	}
+	addWarning(&top.warns, top.opts, lw.allows, at, Diag{Rule: STSourceRule, Line: line, Message: msg})
 }

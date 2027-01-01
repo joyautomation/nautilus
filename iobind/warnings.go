@@ -156,6 +156,12 @@ var Disableable = iolist.Disableable
 // IDs (upper case). A row's allow: silences a warning with its reason;
 // errors are never silenced.
 func (s *Set) Checks(referenced func(tag string) bool, disabled map[string]bool) (errs, warns []iolist.Problem) {
+	return s.ChecksAll(referenced, disabled, nil)
+}
+
+// ChecksAll is Checks that also gives silenced, when set, each warning a
+// row's allow: or disabled switched off, with the row's reason.
+func (s *Set) ChecksAll(referenced func(tag string) bool, disabled map[string]bool, silenced func(p iolist.Problem, reason string)) (errs, warns []iolist.Problem) {
 	f := s.File
 	for i := range f.Signals {
 		sig := &f.Signals[i]
@@ -164,13 +170,15 @@ func (s *Set) Checks(referenced func(tag string) bool, disabled map[string]bool)
 			continue
 		}
 		warn := func(id, format string, a ...any) {
-			if disabled[id] && contains(Disableable, id) {
+			p := iolist.Problem{File: f.Name, Line: sig.Line, ID: id, Msg: fmt.Sprintf(format, a...)}
+			reason, ok := sig.Allow[id]
+			if ok || disabled[id] && contains(Disableable, id) {
+				if silenced != nil {
+					silenced(p, reason)
+				}
 				return
 			}
-			if _, ok := sig.Allow[id]; ok {
-				return
-			}
-			warns = append(warns, iolist.Problem{File: f.Name, Line: sig.Line, ID: id, Msg: fmt.Sprintf(format, a...)})
+			warns = append(warns, p)
 		}
 		kind := s.kind[i]
 

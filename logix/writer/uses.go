@@ -245,14 +245,11 @@ func (lw *lowered) declareUnnamed() {
 		}
 		lw.vars[k] = v
 	}
-	if len(left) == 0 || lw.opts.Quiet[TagNotWrittenRule] {
+	if len(left) == 0 {
 		return
 	}
 	msg := fmt.Sprintf("%d of the tag file's tags, named by no program, cannot be written, so a download leaves them out of the controller: %s", len(left), strings.Join(left, "; "))
-	lw.warns = append(lw.warns, Diag{Rule: TagNotWrittenRule, Message: msg})
-	if lw.opts.Warn != nil {
-		lw.opts.Warn(tagged(TagNotWrittenRule, msg))
-	}
+	addWarning(&lw.warns, lw.opts, nil, 0, Diag{Rule: TagNotWrittenRule, Message: msg})
 }
 
 // checkControllerScoped refuses an Options.ControllerScoped name this

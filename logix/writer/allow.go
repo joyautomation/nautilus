@@ -79,17 +79,25 @@ func logixAllows(src string) (allows []lint.TargetAllow, notes []Diag) {
 	return allows, notes
 }
 
-// allowed says whether a pragma switches the warning rule off on line.
-func allowed(allows []lint.TargetAllow, rule string, line int) bool {
-	if !warningRules[rule] {
-		return false
+// switchedOff says whether the project (Options.Quiet) or a pragma over
+// line switches the warning rule off, and the pragma's reason.
+func switchedOff(opts Options, allows []lint.TargetAllow, rule string, line int) (why string, off bool) {
+	if warningRules[rule] {
+		why, off = lint.AllowedBy(allows, rule, line)
 	}
-	for _, a := range allows {
-		if a.Covers(rule, line) {
-			return true
-		}
+	return why, off || opts.Quiet[rule]
+}
+
+// addWarning is the one way a warning of the target is recorded: given, or
+// marked switched off (so naut check can list it) and not handed to
+// Options.Warn. line is where a pragma would cover it, which is not d.Line
+// for a warning about a library block.
+func addWarning(warns *[]Diag, opts Options, allows []lint.TargetAllow, line int, d Diag) {
+	d.Why, d.Off = switchedOff(opts, allows, d.Rule, line)
+	*warns = append(*warns, d)
+	if !d.Off && opts.Warn != nil {
+		opts.Warn(tagged(d.Rule, d.Message))
 	}
-	return false
 }
 
 func isRule(id string) bool {
@@ -126,9 +134,6 @@ func (lw *lowered) blockAllows(name, src string) {
 			continue
 		}
 		top.noted[msg] = true
-		top.warns = append(top.warns, Diag{Rule: n.Rule, Message: msg})
-		if top.opts.Warn != nil {
-			top.opts.Warn(tagged(n.Rule, msg))
-		}
+		addWarning(&top.warns, top.opts, nil, 0, Diag{Rule: n.Rule, Message: msg})
 	}
 }

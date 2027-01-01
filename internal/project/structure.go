@@ -15,13 +15,20 @@ import (
 // anything else has none. `naut check` and the language server both call
 // this, so the terminal and the editor say the same thing.
 func Structure(path, src string, cfg lint.Config) []lint.Finding {
+	kept, _ := StructureAll(path, src, cfg)
+	return kept
+}
+
+// StructureAll is Structure that also hands back what check: disable: or an
+// @allow pragma switched off.
+func StructureAll(path, src string, cfg lint.Config) ([]lint.Finding, []lint.Silenced) {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".ld":
-		return ld.Lint(src, cfg)
+		return ld.LintAll(src, cfg)
 	case ".fbd":
-		return fbd.Lint(src, cfg)
+		return fbd.LintAll(src, cfg)
 	case ".sfc":
-		return sfc.Lint(src, cfg)
+		return sfc.LintAll(src, cfg)
 	}
-	return nil
+	return nil, nil
 }

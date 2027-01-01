@@ -69,13 +69,15 @@ func checkRetainInstances(proj *project.Project, rt *runtime.Runtime, dir, manif
 				kw := toks[i-1]
 				names := lost[block]
 				delete(lost, block) // once, at the block's first
-				if slices.ContainsFunc(allows, func(a lint.TargetAllow) bool { return a.Covers("retain/global-instance-unkept", kw.Line) }) {
+				d := Diag{File: filepath.Join(dir, filepath.FromSlash(f)), Line: kw.Line, Col: kw.Col, Sev: sevWarning, ID: "retain/global-instance-unkept", ShowID: true,
+					Msg: "VAR RETAIN is kept by nothing for " + plural(len(names), "global instance") + " (" + strings.Join(names, ", ") + ")" +
+						", which the project does not retain, so these variables start over on every restart; add `retain: true` to the tag (or declare it under VAR_GLOBAL RETAIN), which keeps its variables (timers and PIDs still start over, and an array of blocks keeps only its blocks' VAR RETAIN)"}
+				if why, ok := lint.AllowedBy(allows, d.ID, kw.Line); ok {
+					off(d, why)
 					continue
 				}
 				warns++
-				emit(Diag{File: filepath.Join(dir, filepath.FromSlash(f)), Line: kw.Line, Col: kw.Col, Sev: sevWarning, ID: "retain/global-instance-unkept", ShowID: true,
-					Msg: "VAR RETAIN is kept by nothing for " + plural(len(names), "global instance") + " (" + strings.Join(names, ", ") + ")" +
-						", which the project does not retain, so these variables start over on every restart; add `retain: true` to the tag (or declare it under VAR_GLOBAL RETAIN), which keeps its variables (timers and PIDs still start over, and an array of blocks keeps only its blocks' VAR RETAIN)"})
+				emit(d)
 			}
 		}
 	}

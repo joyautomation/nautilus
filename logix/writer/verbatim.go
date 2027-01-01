@@ -94,9 +94,6 @@ func nameList(names []string) string {
 // verbatimWarn says once per rung that it goes out as kept: written, never
 // run or simulated by nautilus.
 func (lw *lowered) verbatimWarn(r ld.Rung) {
-	if lw.opts.Quiet[ruleVerbatimRung] || allowed(lw.allows, ruleVerbatimRung, r.Line) {
-		return
-	}
 	top := lw.top()
 	msg := fmt.Sprintf("rung %s is kept as Logix text (@logix verbatim: %s): it is written back unchanged, and nautilus does not run or simulate it", r.Name, r.Verbatim.Reason)
 	line := r.Line
@@ -104,8 +101,5 @@ func (lw *lowered) verbatimWarn(r ld.Rung) {
 		msg = fmt.Sprintf("block %s, line %d of its source: %s", lw.opts.Program, r.Line, msg)
 		line = 0
 	}
-	top.warns = append(top.warns, Diag{Rule: ruleVerbatimRung, Line: line, Rung: r.Name, Message: msg})
-	if top.opts.Warn != nil {
-		top.opts.Warn(tagged(ruleVerbatimRung, msg))
-	}
+	addWarning(&top.warns, top.opts, lw.allows, r.Line, Diag{Rule: ruleVerbatimRung, Line: line, Rung: r.Name, Message: msg})
 }

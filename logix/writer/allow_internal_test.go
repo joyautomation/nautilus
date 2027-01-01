@@ -1,6 +1,10 @@
 package writer
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/joyautomation/nautilus/lang/lint"
+)
 
 // A Logix target warning the FBD writer raises is switched off everywhere
 // it is reported (naut check and the editor through CheckProgramWarnings,
@@ -18,7 +22,7 @@ func TestFBDWarningIsSwitchedOff(t *testing.T) {
 		}
 		w.warn(PairStateRule, 3, "a warning")
 		for _, d := range w.warns {
-			if d.Rule == PairStateRule {
+			if d.Rule == PairStateRule && !d.Off {
 				warns = append(warns, d)
 			}
 		}
@@ -44,6 +48,30 @@ func TestFBDWarningIsSwitchedOff(t *testing.T) {
 	for quiet, want := range map[string]int{PairStateRule: 0, "logix/fbd": 1, "": 1} {
 		if _, written := warn("", map[string]bool{quiet: true}); len(written) != want {
 			t.Errorf("Quiet %q: warnings %q, want %d", quiet, written, want)
+		}
+	}
+}
+
+// Every warning rule, by each way it is switched off, is kept, marked and
+// not handed to Options.Warn, so naut check can list it.
+func TestEveryLogixWarningIsMarkedWhenOff(t *testing.T) {
+	for _, rule := range WarningRules() {
+		pragmas, _ := logixAllows("(* @allow " + rule + ": why *)\n")
+		for _, c := range []struct {
+			name, why string
+			opts      Options
+			allows    []lint.TargetAllow
+		}{
+			{"@allow", "why", Options{}, pragmas},
+			{"check.disable", "", Options{Quiet: map[string]bool{rule: true}}, nil},
+		} {
+			var warns []Diag
+			said := 0
+			c.opts.Warn = func(string) { said++ }
+			addWarning(&warns, c.opts, c.allows, 1, Diag{Rule: rule})
+			if len(warns) != 1 || !warns[0].Off || warns[0].Why != c.why || said != 0 {
+				t.Errorf("%s %s: %+v, said %d", rule, c.name, warns, said)
+			}
 		}
 	}
 }

@@ -118,9 +118,9 @@ type allowance struct {
 	rules    map[string]bool
 	targets  []TargetID
 	from, to int
-	// reason is false when nothing follows the ID list; line and col place
+	// why is what follows the ID list, "" for nothing; line and col place
 	// the pragma (1-based).
-	reason    bool
+	why       string
 	line, col int
 }
 
@@ -139,7 +139,8 @@ type TargetID struct {
 type TargetAllow struct {
 	IDs      []TargetID
 	From, To int
-	Reason   bool // the pragma says why (see ReasonFindings)
+	Reason   bool   // the pragma says why (see ReasonFindings)
+	Why      string // the reason as written, "" when there is none
 }
 
 // TargetAllows lists the target rule IDs every @allow pragma in src names,
@@ -149,28 +150,24 @@ func TargetAllows(src string) []TargetAllow {
 	var out []TargetAllow
 	for _, a := range allows {
 		if len(a.targets) > 0 {
-			out = append(out, TargetAllow{IDs: a.targets, From: a.from, To: a.to, Reason: a.reason})
+			out = append(out, TargetAllow{IDs: a.targets, From: a.from, To: a.to, Reason: a.why != "", Why: a.why})
 		}
 	}
 	return out
 }
 
-// AllowsWithReason says whether src has an @allow pragma that names the
-// target rule id and gives a reason: the one definition of "has a reason"
-// (ReasonFindings warns of the ones that do not). A project-level rule,
-// which has no line to be covered on, is silenced by it anywhere.
-func AllowsWithReason(src, id string) bool {
-	for _, a := range TargetAllows(src) {
-		if !a.Reason {
-			continue
-		}
-		for _, t := range a.IDs {
-			if t.ID == strings.ToLower(id) {
-				return true
+// AllowedBy is the reason of the pragma in allows that switches id off on
+// line (the first that gives one), and whether any does.
+func AllowedBy(allows []TargetAllow, id string, line int) (why string, ok bool) {
+	for _, a := range allows {
+		if a.Covers(id, line) {
+			if a.Why != "" {
+				return a.Why, true
 			}
+			ok = true
 		}
 	}
-	return false
+	return "", ok
 }
 
 // Covers says whether the pragma switches id off on line.
@@ -198,7 +195,7 @@ func ReasonFindings(src string) []Finding {
 	allows, _ := pragmas(src)
 	var out []Finding
 	for _, a := range allows {
-		if !a.reason {
+		if a.why == "" {
 			out = append(out, Finding{Rule: NoReasonRule, Line: a.line, Col: a.col,
 				Message: "this @allow pragma gives no reason: write why after the IDs, as (* @allow LD003: the vendor's rungs, kept as imported *)"})
 		}
@@ -223,31 +220,50 @@ func ReasonFindings(src string) []Finding {
 // A target's rule (logix/fb-pin) is listed the same way; Filter
 // leaves it to the target's writer (TargetAllows).
 func Filter(src string, cfg Config, fs []Finding) []Finding {
-	allows, bad := pragmas(src)
-	out := fs[:0:0]
-	for _, f := range fs {
-		if !cfg.On(f.Rule) || allowed(allows, f) {
-			continue
-		}
-		out = append(out, f)
-	}
-	out = append(out, bad...)
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].Line != out[j].Line {
-			return out[i].Line < out[j].Line
-		}
-		return out[i].Col < out[j].Col
-	})
-	return out
+	kept, _ := Split(src, cfg, fs)
+	return kept
 }
 
-func allowed(allows []allowance, f Finding) bool {
+// Silenced is a finding that was switched off, and the reason its pragma
+// gives: "" for check: disable: and for a pragma with none.
+type Silenced struct {
+	Finding
+	Reason string
+}
+
+// Split is Filter that also hands back what it dropped. It is the one place
+// a structure rule is switched off, so `naut check` can list every one.
+func Split(src string, cfg Config, fs []Finding) (kept []Finding, silenced []Silenced) {
+	allows, bad := pragmas(src)
+	kept = fs[:0:0]
+	for _, f := range fs {
+		why, ok := allowed(allows, f)
+		if ok || !cfg.On(f.Rule) {
+			silenced = append(silenced, Silenced{f, why})
+			continue
+		}
+		kept = append(kept, f)
+	}
+	kept = append(kept, bad...)
+	sort.SliceStable(kept, func(i, j int) bool {
+		if kept[i].Line != kept[j].Line {
+			return kept[i].Line < kept[j].Line
+		}
+		return kept[i].Col < kept[j].Col
+	})
+	return kept, silenced
+}
+
+func allowed(allows []allowance, f Finding) (why string, ok bool) {
 	for _, a := range allows {
 		if a.rules[f.Rule] && f.Line >= a.from && f.Line <= a.to {
-			return true
+			if a.why != "" {
+				return a.why, true
+			}
+			ok = true
 		}
 	}
-	return false
+	return "", ok
 }
 
 // IsPragma reports whether a comment's text (without its `(*` and `*)`) is
@@ -333,7 +349,7 @@ func pragmas(src string) ([]allowance, []Finding) {
 			}
 			rest, off = rest[n:], off+n
 		}
-		a.reason = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(rest), ":")) != ""
+		a.why = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(rest), ":"))
 		for _, p := range pous {
 			if line >= p.from && line <= p.to {
 				a.from, a.to = p.from, p.to

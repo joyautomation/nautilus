@@ -32,14 +32,18 @@ const PairStateWarning = "TAKEOVER_SCAN/HOT_TAKEOVER/PEER_READY/TAKEOVERS/TAKEOV
 // constant, unless the project (Options.Quiet) or an @allow pragma over
 // line switches logix/pair-state off.
 func (lw *lowered) pairStateUsed(line int) {
-	if lw.pairWarned || lw.opts.Quiet[PairStateRule] || allowed(lw.allows, PairStateRule, line) {
+	// once given, and once switched off: a use no pragma covers still
+	// warns after one a pragma does
+	_, off := switchedOff(lw.opts, lw.allows, PairStateRule, line)
+	if lw.pairWarned || off && lw.pairOff {
 		return
 	}
-	lw.pairWarned = true
-	lw.warns = append(lw.warns, Diag{Rule: PairStateRule, Line: line, Message: PairStateWarning})
-	if lw.opts.Warn != nil {
-		lw.opts.Warn(tagged(PairStateRule, PairStateWarning))
+	if off {
+		lw.pairOff = true
+	} else {
+		lw.pairWarned = true
 	}
+	addWarning(&lw.warns, lw.opts, lw.allows, line, Diag{Rule: PairStateRule, Line: line, Message: PairStateWarning})
 }
 
 // LOCAL_TIME is the calendar now, as GSV(WallClockTime,,LocalDateTime,…)

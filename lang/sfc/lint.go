@@ -13,9 +13,16 @@ import (
 // `(* @allow … *)` pragma switches off. A source that does not parse has
 // no findings: its parse error is the diagnostic.
 func Lint(src string, cfg lint.Config) []lint.Finding {
+	kept, _ := LintAll(src, cfg)
+	return kept
+}
+
+// LintAll is Lint that also hands back what check: disable: or an @allow
+// pragma switched off.
+func LintAll(src string, cfg lint.Config) ([]lint.Finding, []lint.Silenced) {
 	prog, err := Parse(src)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	var fs []lint.Finding
 
@@ -72,7 +79,7 @@ func Lint(src string, cfg lint.Config) []lint.Finding {
 					"Fill, Heat, Drain), which is what the chart shows", s.Name)})
 		}
 	}
-	return lint.Filter(src, cfg, fs)
+	return lint.Split(src, cfg, fs)
 }
 
 var (

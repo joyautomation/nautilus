@@ -97,13 +97,14 @@ func siemensQuiet(c *project.CheckConfig) (quiet map[string]bool, bad []string) 
 	return quiet, bad
 }
 
-// withoutQuiet drops the warnings check: disable: switches off.
-func withoutQuiet(ws []swriter.Diag, quiet map[string]bool) []swriter.Diag {
-	var out []swriter.Diag
+// withoutQuiet splits off the warnings check: disable: switches off.
+func withoutQuiet(ws []swriter.Diag, quiet map[string]bool) (kept, off []swriter.Diag) {
 	for _, w := range ws {
-		if !quiet[w.Rule] {
-			out = append(out, w)
+		if quiet[w.Rule] {
+			off = append(off, w)
+		} else {
+			kept = append(kept, w)
 		}
 	}
-	return out
+	return kept, off
 }

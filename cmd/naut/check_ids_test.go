@@ -100,7 +100,7 @@ func TestCheckIDsAreRegistered(t *testing.T) {
 	// A screen's warnings bring their rule along (hmicheck), and
 	// hmi/render-warning is what switches them all off.
 	used[renderWarningRule] = true
-	used[allowUnusedRule], used[lint.NoReasonRule] = true, true
+	used[allowUnusedRule], used[lint.NoReasonRule], used[substituteAckRule] = true, true, true
 	for _, r := range hmicheck.WarningRules {
 		used[r] = true
 	}

@@ -13,10 +13,18 @@ import (
 // disables and what an `(* @allow … *)` pragma switches off. A source
 // that does not parse has no findings: its parse error is the diagnostic.
 func Lint(src string, cfg lint.Config) []lint.Finding {
+	kept, _ := LintAll(src, cfg)
+	return kept
+}
+
+// LintAll is Lint that also hands back what check: disable: or an @allow
+// pragma switched off.
+func LintAll(src string, cfg lint.Config) ([]lint.Finding, []lint.Silenced) {
 	m, err := Graph(src)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
+	var off []lint.Silenced
 	var fs []lint.Finding
 	lines := strings.Split(src, "\n")
 	add := func(rule string, line int, format string, args ...any) {
@@ -183,18 +191,22 @@ func Lint(src string, cfg lint.Config) []lint.Finding {
 		coil := writers[k][0]
 		name := coilRef(coil.rung, ref)
 		for _, v := range verbatimOps[pou+"\x00"+ir.NameKey(baseName(name))] {
-			if VerbatimAllowed(verbatimAllows, v.Line) {
-				continue
-			}
+			why, quiet := lint.AllowedBy(verbatimAllows, VerbatimRule, v.Line)
+			before := len(fs)
 			add("LD001", max(coil.rung.Line, v.Line), "%s has a coil, %s on rung %s (line %d), and rung %s (line %d) "+
 				"names %s too: that rung is kept as Logix text (@logix verbatim), which nautilus takes as "+
 				"reading and writing each tag it names. Check the two do not both drive %s, or say why "+
 				"they do not with (* @allow logix/verbatim-rung: … *) on the POU, which switches off only "+
 				"this finding: the rung itself stays refused wherever it is refused",
 				name, coilText(coil.mode, name), coil.rung.Name, coil.rung.Line, v.Name, v.Line, baseName(name), name)
+			if quiet {
+				off = append(off, lint.Silenced{Finding: fs[before], Reason: why})
+				fs = fs[:before]
+			}
 		}
 	}
-	return lint.Filter(src, cfg, fs)
+	kept, dropped := lint.Split(src, cfg, fs)
+	return kept, append(off, dropped...)
 }
 
 // baseName is the variable a reference starts with: M of M.Run, Arr[2]
@@ -209,18 +221,6 @@ func baseName(ref string) string {
 // VerbatimRule is the Logix target's rule for a rung kept as Logix text.
 // Its @allow also switches off the LD001 findings the rung causes.
 const VerbatimRule = "logix/verbatim-rung"
-
-// VerbatimAllowed says whether an @allow logix/verbatim-rung
-// covers the verbatim rung on line (one without a reason still does, and
-// is warned of, as every @allow is).
-func VerbatimAllowed(allows []lint.TargetAllow, line int) bool {
-	for _, a := range allows {
-		if a.Covers(VerbatimRule, line) {
-			return true
-		}
-	}
-	return false
-}
 
 // plainCoil: a coil that writes its tag every scan (( X ), ( P X ), ( N X )).
 func plainCoil(mode string) bool { return mode != "S" && mode != "R" }
