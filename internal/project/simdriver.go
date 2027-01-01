@@ -192,12 +192,14 @@ func ownedBy(drivers []nio.NamedDriver) (in, out map[string]bool) {
 // inputs it claims and makes its devices read as online.
 func simulateDrivers(defs []runtime.TagDef, named []nio.NamedDriver, d nio.Driver) {
 	var first *simulated
+	host := false // only a sparkplug-host driver has __Reported companions
 	running := map[string]bool{}
 	for _, n := range named {
 		if s, ok := n.Driver.(*simulated); ok {
 			if first == nil {
 				first = s
 			}
+			host = host || s.typ == "sparkplug-host"
 			for _, r := range s.running {
 				running[r] = true
 			}
@@ -222,5 +224,7 @@ func simulateDrivers(defs []runtime.TagDef, named []nio.NamedDriver, d nio.Drive
 		}
 	}
 	_ = first.WriteOutputs(online)
-	first.reportWritten(defs)
+	if host {
+		first.reportWritten(defs)
+	}
 }

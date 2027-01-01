@@ -376,3 +376,30 @@ END_PROGRAM
 		}
 	}
 }
+
+// Only a Sparkplug host has the companions: under another driver an input with
+// such a name is an input like any, and holds its init.
+func TestSimReportsOnlyForASparkplugHost(t *testing.T) {
+	for typ, want := range map[string]any{"modbus": 42.0, "sparkplug-host": 6.0} {
+		proj, err := simLoad(t, map[string]string{
+			"p.st": "PROGRAM P\nVAR_EXTERNAL SP, SP__Reported : REAL; END_VAR\nSP := 6.0;\nEND_PROGRAM\n",
+			"nautilus.yaml": "tasks: [{program: p.st}]\ndrivers:\n  - {type: eip, name: plc}\n  - {type: " + typ + ", name: fleet}\n" +
+				"tags:\n  - {name: SP, role: output, init: 0.0}\n  - {name: SP__Reported, role: input, init: 42.0}\n",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rt, err := runtime.New(proj.Runtime)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rt.Scan()
+		rt.Scan()
+		if got, _ := rt.Tags().ReadPath("SP__Reported"); got != want {
+			t.Errorf("%s: SP__Reported = %v, want %v", typ, got, want)
+		}
+		if q := rt.Quality()["SP__Reported"]; q != nio.Good {
+			t.Errorf("%s: SP__Reported is %v, want Good", typ, q)
+		}
+	}
+}
