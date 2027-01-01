@@ -100,6 +100,17 @@ func TestDataWithoutDatatypeIsStillChecked(t *testing.T) {
 	wantTag(t, d, "Level", int64(3), nio.Good)
 }
 
+// An Int64 is sent in long_value. An int_value with its top bit set is a
+// negative number or one past 2^31, so it is not read as either.
+func TestInt64IntValueWithTopBitSetIsNotGood(t *testing.T) {
+	d, _ := oneNode(t, nil, tagOf("Wide", "Int64"))
+	birth(t, d, typedMetric("Wide", spb.DataType_Int64, int64(7)))
+	untyped(t, d, "NDATA/W6", 1, uInt("Wide", 8))
+	wantTag(t, d, "Wide", int64(8), nio.Good)
+	untyped(t, d, "NDATA/W6", 2, uInt("Wide", 3_000_000_000))
+	wantTag(t, d, "Wide", int64(8), nio.Bad)
+}
+
 // A birth replaces the types of its own scope: a node's forgets every
 // device's, and aliases find them.
 func TestBornTypesFollowTheBirths(t *testing.T) {
