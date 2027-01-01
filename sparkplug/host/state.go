@@ -231,6 +231,7 @@ func (d *Driver) applyNBirthLocked(ns *nodeState, p sparkplug.Payload) {
 	d.harvestTemplatesLocked(ns, p.Metrics)
 	d.registerAliasesLocked(ns, "", p.Metrics)
 	ns.recordBornLocked("", p.Metrics)
+	d.forgetDeliveredLocked(ns.edge, "", p.Metrics)
 	ns.metrics = d.applyMetricsLocked(ns, "", p.Metrics)
 	d.checkBirthLocked(ns, "", p.Metrics)
 	d.syncTagsLocked(ns)
@@ -250,6 +251,7 @@ func (d *Driver) applyDBirthLocked(ns *nodeState, device string, p sparkplug.Pay
 	dev.birthMs = birthTimestamp(p)
 	d.registerAliasesLocked(ns, device, p.Metrics)
 	ns.recordBornLocked(device, p.Metrics)
+	d.forgetDeliveredLocked(ns.edge, device, p.Metrics)
 	dev.metrics = d.applyMetricsLocked(ns, device, p.Metrics)
 	d.checkBirthLocked(ns, device, p.Metrics)
 	d.syncTagsLocked(ns)
@@ -687,6 +689,8 @@ func (d *Driver) applyBindingLocked(ns *nodeState, b Binding, m sparkplug.Metric
 		// so members this message omits keep theirs.
 		if cur, ok := d.values[b.Name].(ir.Value); ok && cur.Kind == ir.TypeStruct && cur.Struct == t.Struct {
 			prev = cur
+		} else {
+			delete(d.delivered, b.Name) // starts again from zeros
 		}
 	}
 	// An array binding's prev is ir.Zero of ARRAY [0..arraylen-1], so a
@@ -731,6 +735,7 @@ func (d *Driver) applyBindingLocked(ns *nodeState, b Binding, m sparkplug.Metric
 			}
 		}
 		d.markMemberSaidLocked(b.Name, "", t, skip)
+		d.markDeliveredLocked(b.Name, "", t)
 	} else {
 		d.markSaidLocked(b.Name, "", ownQuality(m, false))
 	}
@@ -803,6 +808,44 @@ func (d *Driver) markMemberSaidLocked(name, prefix string, t *sparkplug.Template
 			continue
 		}
 		d.markSaidLocked(name, path, ownQuality(mm, mm.IsNull))
+	}
+}
+
+// forgetDeliveredLocked starts the delivered members of every template a birth
+// carries again: one this birth leaves out is the earlier session's. Caller
+// holds d.mu.
+func (d *Driver) forgetDeliveredLocked(edge, device string, ms []sparkplug.Metric) {
+	if mut("delivered_survives_birth") {
+		return
+	}
+	for _, m := range ms {
+		if t, ok := m.Value.(*sparkplug.Template); !ok || t == nil || t.IsDefinition || m.IsNull {
+			continue
+		}
+		if b, ok := d.byMetric[metricKey{EdgeNode: edge, Device: device, Metric: m.Name}]; ok {
+			delete(d.delivered, b.Name)
+		}
+	}
+}
+
+// markDeliveredLocked records which members of a template instance that was
+// applied carried a value. Caller holds d.mu.
+func (d *Driver) markDeliveredLocked(name, prefix string, t *sparkplug.Template) {
+	for _, mm := range t.Metrics {
+		if mm.Name == "" || mm.IsNull {
+			continue
+		}
+		if nested, ok := mm.Value.(*sparkplug.Template); ok && nested != nil {
+			d.markDeliveredLocked(name, prefix+mm.Name+MemberSep, nested)
+			continue
+		}
+		if d.delivered == nil {
+			d.delivered = map[string]map[string]bool{}
+		}
+		if d.delivered[name] == nil {
+			d.delivered[name] = map[string]bool{}
+		}
+		d.delivered[name][prefix+mm.Name] = true
 	}
 }
 

@@ -39,7 +39,9 @@ import (
 // Stale (#924). A driver's non-Good verdict still stands, being more
 // specific; its Good does not, because what it vouches for has not
 // reached the tag store. A setpoint the logic only reads is the
-// operator's value, not a reading, and keeps its quality. The first scan
+// operator's value, not a reading, and keeps its quality, unless the
+// driver gives its written tags a verdict of their own: a Sparkplug host's
+// are Stale on a standby, which sends nothing. The first scan
 // after a takeover restores the sources above. A driver's Substituted is
 // not such a verdict: it vouches for a value the standby is not serving,
 // so it reads Stale too. A driver's Bad on a substituted input does stand

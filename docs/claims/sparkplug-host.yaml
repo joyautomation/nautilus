@@ -174,12 +174,26 @@ claims:
       - go ./sparkplug/host TestWaitingForABirthReadsStale
   - id: SPH-019
     claim: >-
-      Writable bindings and the companions are host-authored and get no
-      quality verdict.
+      A written tag is NotConnected until the site has reported a value for
+      it, Stale while the site's value is not the one it shows (a restarted
+      host's own value included), and otherwise reads what a read-only tag
+      on that metric would. A template member the site has not sent
+      since its last birth is NotConnected, and an array in a written struct is compared. On a
+      standby a written tag is not Good, one that has led before included. A REAL may come back rounded to 32
+      bits. The companions get no quality verdict.
     source: "#per-tag-quality"
     tests:
       - go ./sparkplug/host TestQualityPreBirthNotConnected
-      - go ./sparkplug/host TestQualityStaleSweepMarksStale
+      - go ./sparkplug/host TestRestartedHostDoesNotShowItsOwnWish
+      - go ./sparkplug/host TestWrittenTagIsGoodOnlyWhileTheNodeHasIt
+      - go ./sparkplug/host TestWrittenRealIsConfirmedAtTheNodesWidth
+      - go ./sparkplug/host TestWrittenMemberFollowsItsTemplate
+      - go ./sparkplug/host TestWrittenMemberTheNodeNeverSent
+      - go ./sparkplug/host TestWrittenMemberWithoutAStructTag
+      - go ./sparkplug/host TestWrittenNestedMemberTakesItsParentsWord
+      - go ./sparkplug/host TestWrittenStructIsComparedMemberByMember
+      - go ./sparkplug/host TestWrittenValueIsComparedAcrossIntAndReal
+      - go ./sparkplug/host TestWrittenTagAfterASwitchover
   - id: SPH-020
     claim: >-
       Silence longer than `stale-after` marks a node stale without
