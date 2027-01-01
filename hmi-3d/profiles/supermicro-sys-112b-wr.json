@@ -7,11 +7,11 @@
 	"frame": "Origin at the bottom centre of the front face. +x to the right looking at the front, +y up, +z out of the front: the chassis runs from z = 0 back to z = -depth. Positions are part centres; sizes are [x, y, z] extents.",
 	"sources": {
 		"spec": "supermicro.com SYS-112B-WR: 1U, 437 x 43 x 597 mm, 10 front 2.5in bays (option A: 4 NVMe + 6 SAS/SATA), 8 DIMM / 8 channels, 2 x16 FHFL + 1 x8 LP, 2 x 860 W",
-		"inventory": "BMC capture 2026-09-27 (node1, Redfish)",
-		"measured": "2026-09-28 from a top-down photo with the lid off: fan wall, board, CPU, DIMM banks, riser (M.2 RAID card AOC-SLG4-2H8M2 + NICs), PSUs, power distribution cage, fixed front cover.",
-		"photos": "2026-10-28, a second unit on the bench: square-on 5x photos of the front and rear rectified to 6 px/mm (randd/scan-to-3d/items/sys-112b-wr). Bay columns, rows, rear port, PSU and card positions and the front cover depth are measured from them (about +-1 mm). Inside, from a straight-down lid-off shot rectified at the rim and corrected for each part's height (about +-3 mm): fan wall, CPU, DIMM banks, slot 1 card, PSU length, power distribution cage and the backplane (so the drive carriers end at z = -122). Slot 2 is hidden under slot 1 and the board edge under the PSUs; both unchanged.",
+		"inventory": "BMC capture (Redfish)",
+		"measured": "From a top-down photo with the lid off: fan wall, board, CPU, DIMM banks, riser (M.2 RAID card AOC-SLG4-2H8M2 + NICs), PSUs, power distribution cage, fixed front cover.",
+		"photos": "Square-on 5x photos of the front and rear rectified to 6 px/mm. Bay columns, rows, rear port, PSU and card positions and the front cover depth are measured from them (about +-1 mm). Inside, from a straight-down lid-off shot rectified at the rim and corrected for each part's height (about +-3 mm): fan wall, CPU, DIMM banks, slot 1 card, PSU length, power distribution cage and the backplane (so the drive carriers end at z = -122). Slot 2 is hidden under slot 1 and the board edge under the PSUs; both unchanged.",
 		"manuals": "MNL-2688 (SYS-112B-WR): front bays 2 x 5 numbered up the columns, rear slots and PSU order. MNL-2675 (X14SBW-F): DIMM and fan-header layout.",
-		"unverified": "FAN numbering (inferred from the board headers); NIC port 1 = the lower MAC of each card (convention, not checked at the cage). Bays 0-3 as the NVMe bays is confirmed from the Redfish inventory (2026-09-29)."
+		"unverified": "FAN numbering (inferred from the board headers); NIC port 1 = the lower MAC of each card (convention, not checked at the cage). Bays 0-3 as the NVMe bays is confirmed from the Redfish inventory."
 	},
 	"size": [437, 43.0, 597],
 	"shell": {"wall": 1, "lid": 1, "floor": 1, "bezel": 20, "frontCover": 123},
@@ -58,7 +58,7 @@
 		"port": {"type": "NetPort", "members": ["Name", "LinkUp", "SpeedGbps", "MAC"]}
 	},
 	"limits": {"drive:nvme": [70, 75], "drive:sata": [60, 70], "dimm": [80, 85], "cpu": [95, 100], "pcie-card": [90, 100]},
-	"limitsNote": "DIMM, CPU and NVMe from the BMC's own setpoints (NODE1_Temp_* HighSP / HighHighSP); SATA SSD and NIC are conservative defaults until the drivers report theirs.",
+	"limitsNote": "DIMM, CPU and NVMe from the BMC's own setpoints ({node}_Temp_* HighSP / HighHighSP); SATA SSD and NIC are conservative defaults until the drivers report theirs.",
 	"sensors": [
 		{"id": "inlet", "name": "Inlet", "tag": "{node}_Temp_Inlet", "pos": [200, 30, -25]},
 		{"id": "system", "name": "System", "tag": "{node}_Temp_System", "pos": [60, 8, -300]},

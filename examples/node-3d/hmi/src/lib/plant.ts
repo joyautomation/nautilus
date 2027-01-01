@@ -1,4 +1,4 @@
-// The office cluster as one plant: its topology (three servers, three
+// The three-node cluster as one plant: its topology (three servers, three
 // switches, every cable between exact ports) and each device's chassis
 // profile. Every part's tags come from the controller.
 import { linkOnPort, readPortVlans, type ChassisProfile, type Plant, type ServerPart, type Topology } from '@joyautomation/nautilus-hmi-3d/hardware';

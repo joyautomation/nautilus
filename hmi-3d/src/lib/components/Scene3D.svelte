@@ -114,8 +114,7 @@
 	// Lit with no HDRI: a model's PBR materials have nothing to reflect
 	// under two lights alone, and a metal pump reads as black. three's
 	// RoomEnvironment — a lit room, generated, no asset — stands in as the
-	// environment until a document names one (James, 2026-10-22: "is there
-	// a reason lit is so dark?").
+	// environment until a document names one.
 	$effect(() => {
 		if (!lit || env) return;
 		restored; // made again on a restored GL

@@ -1,6 +1,5 @@
 {
 	"site": "hq",
-	"generated": "2026-09-29T05:13:09Z",
 	"devices": [
 		{
 			"id": "node1",
@@ -45,7 +44,7 @@
 			"a": "node1/nicSlot2p2",
 			"b": "sw1/te0/25",
 			"rateGbps": 10,
-			"evidence": "the switch's MAC table, 2026-09-25",
+			"evidence": "the switch's MAC table",
 			"vlans": {
 				"tagged": [20, 21, 22],
 				"evidence": "the design said 20,21; 22 was added later, for a monitoring VM's out-of-band NIC"
@@ -56,7 +55,7 @@
 			"a": "node3/nicSlot2p2",
 			"b": "sw1/te0/26",
 			"rateGbps": 10,
-			"evidence": "the switch's MAC table, 2026-09-25",
+			"evidence": "the switch's MAC table",
 			"vlans": {
 				"tagged": [20, 21, 22],
 				"evidence": "the design said 20,21; 22 was added later, for a monitoring VM's out-of-band NIC"
@@ -77,7 +76,7 @@
 			"a": "node2/nicSlot2p2",
 			"b": "sw2/te0/25",
 			"rateGbps": 10,
-			"evidence": "the switch's MAC table, 2026-09-25",
+			"evidence": "the switch's MAC table",
 			"vlans": {
 				"tagged": [20, 21, 22],
 				"evidence": "the design said 20,21; 22 was added later, for a monitoring VM's out-of-band NIC"
@@ -88,7 +87,7 @@
 			"a": "node1/nicSlot3p2",
 			"b": "sw2/te0/26",
 			"rateGbps": 10,
-			"evidence": "the switch's MAC table, 2026-09-25",
+			"evidence": "the switch's MAC table",
 			"vlans": {
 				"tagged": [20, 21, 22],
 				"evidence": "the design said 20,21; 22 was added later, for a monitoring VM's out-of-band NIC"
@@ -109,7 +108,7 @@
 			"a": "node3/nicSlot3p2",
 			"b": "sw3/te0/25",
 			"rateGbps": 10,
-			"evidence": "the switch's MAC table, 2026-09-25",
+			"evidence": "the switch's MAC table",
 			"vlans": {
 				"tagged": [20, 21, 22],
 				"evidence": "the design said 20,21; 22 was added later, for a monitoring VM's out-of-band NIC"
@@ -120,7 +119,7 @@
 			"a": "node2/nicSlot3p2",
 			"b": "sw3/te0/26",
 			"rateGbps": 10,
-			"evidence": "the switch's MAC table, 2026-09-25",
+			"evidence": "the switch's MAC table",
 			"vlans": {
 				"tagged": [20, 21, 22],
 				"evidence": "the design said 20,21; 22 was added later, for a monitoring VM's out-of-band NIC"
@@ -168,7 +167,7 @@
 			"a": "sw1/te0/27",
 			"b": "sw2/te0/28",
 			"rateGbps": 10,
-			"evidence": "LLDP, both ends (2026-09-28)",
+			"evidence": "LLDP, both ends",
 			"rpl": false,
 			"vlans": {
 				"tagged": [20, 21, 22, 251]
@@ -179,7 +178,7 @@
 			"a": "sw2/te0/27",
 			"b": "sw3/te0/28",
 			"rateGbps": 10,
-			"evidence": "LLDP, both ends (2026-09-28)",
+			"evidence": "LLDP, both ends",
 			"rpl": false,
 			"vlans": {
 				"tagged": [20, 21, 22, 251]
@@ -190,7 +189,7 @@
 			"a": "sw3/te0/27",
 			"b": "sw1/te0/28",
 			"rateGbps": 10,
-			"evidence": "LLDP, both ends (2026-09-28)",
+			"evidence": "LLDP, both ends",
 			"rpl": true,
 			"vlans": {
 				"tagged": [20, 21, 22, 251]
@@ -207,7 +206,7 @@
 			}
 		}
 	],
-	"note": "A three-node cluster as recorded from its own switches and design, with MACs, hostnames and subnets removed. The bench trunk used during bring-up is left out. VLANs per link: tagged, and the native where the design says.",
+	"note": "A three-node cluster as recorded from its own switches and design, with MACs, hostnames and subnets removed. A temporary bring-up trunk is left out. VLANs per link: tagged, and the native where the design says.",
 	"vlans": [
 		{
 			"id": 20,
