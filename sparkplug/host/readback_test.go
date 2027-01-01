@@ -5,10 +5,13 @@
 package host
 
 import (
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	nio "github.com/joyautomation/nautilus/io"
+	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/runtime"
 	"github.com/joyautomation/nautilus/sparkplug"
 	"github.com/joyautomation/nautilus/sparkplug/spb"
@@ -190,4 +193,255 @@ func TestWrittenMemberFollowsItsTemplate(t *testing.T) {
 	if q := d.Quality(); q["W6_Pump1_Speed"] != nio.Bad {
 		t.Errorf("the node has no value for the member: %v, want Bad", q["W6_Pump1_Speed"])
 	}
+}
+
+// A member the node never sent is not the zero this host holds for it: the
+// birth's template may carry only some members.
+func TestWrittenMemberTheNodeNeverSent(t *testing.T) {
+	d, _ := newTestDriver(t, testManifest(), Config{})
+	expect := func(step string, want nio.Quality) {
+		t.Helper()
+		handOver(t, d, map[string]any{"W6_Pump1_Speed": 0.0})
+		if q := d.Quality()["W6_Pump1_Speed"]; q != want {
+			t.Errorf("%s: %v, want %v", step, q, want)
+		}
+	}
+	d.handleMessage("spBv1.0/G/NBIRTH/W6", enc(t, nbirth(1, motorInstance("Pump1", boolean("Run", true)))))
+	expect("the birth lacks the member", nio.NotConnected)
+	d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(1, motorInstance("Pump1", nullDbl("Speed")))))
+	expect("the node has no value for it", nio.NotConnected)
+	d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(2, motorInstance("Pump1", dbl("Speed", 0)))))
+	expect("the node reports it", nio.Good)
+	d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(3, motorInstance("Pump1", boolean("Run", false)))))
+	expect("a partial update without it", nio.Good)
+}
+
+// A member output whose metric no struct tag reads has nothing to compare.
+func TestWrittenMemberWithoutAStructTag(t *testing.T) {
+	m := testManifest()
+	var tags []Binding
+	for _, b := range m.Tags {
+		if b.Name != "W6_Pump1" {
+			tags = append(tags, b)
+		}
+	}
+	m.Tags = tags
+	d, _ := newTestDriver(t, m, Config{})
+	d.handleMessage("spBv1.0/G/NBIRTH/W6", enc(t, nbirth(1, pumpTemplate(45))))
+	handOver(t, d, map[string]any{"W6_Pump1_Speed": 45.0})
+	if q := d.Quality()["W6_Pump1_Speed"]; q != nio.NotConnected {
+		t.Errorf("%v, want NotConnected", q)
+	}
+}
+
+// A nested member takes the node's word on itself and on every template it
+// is inside, and not its siblings'.
+func TestWrittenNestedMemberTakesItsParentsWord(t *testing.T) {
+	m := testManifest()
+	skid := func(ms ...sparkplug.Metric) sparkplug.Metric {
+		return sparkplug.Metric{Name: "Skid1", Datatype: spb.DataType_Template, Value: &sparkplug.Template{TemplateRef: "Skid", Metrics: ms}}
+	}
+	nullTemplate := func(name string) sparkplug.Metric {
+		return sparkplug.Metric{Name: name, Datatype: spb.DataType_Template, IsNull: true}
+	}
+	hours := typedMetric("Hours", spb.DataType_Int64, int64(7))
+	for _, c := range []struct {
+		step string
+		then sparkplug.Metric
+		want nio.Quality
+	}{
+		{"a sibling null", skid(motorInstance("Drive", nullDbl("Label"))), nio.Good},
+		{"itself null", skid(motorInstance("Drive", nullDbl("Speed"))), nio.Bad},
+		{"its template null", skid(nullTemplate("Drive")), nio.Bad},
+		{"the whole metric null", nullTemplate("Skid1"), nio.Bad},
+		{"itself a misfit", skid(motorInstance("Drive", str("Speed", "x"))), nio.Bad},
+		{"its template a misfit", skid(dbl("Drive", 1)), nio.Bad},
+	} {
+		d, _ := newTestDriver(t, m, Config{})
+		d.handleMessage("spBv1.0/G/NBIRTH/W6", enc(t, nbirth(1, skid(hours, motorInstance("Drive", dbl("Speed", 45))))))
+		handOver(t, d, map[string]any{"W6_Skid1_Drive_Speed": 45.0})
+		if q := d.Quality()["W6_Skid1_Drive_Speed"]; q != nio.Good {
+			t.Fatalf("the node has 45: %v, want Good", q)
+		}
+		d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(1, c.then)))
+		if q := d.Quality()["W6_Skid1_Drive_Speed"]; q != c.want {
+			t.Errorf("%s: %v, want %v", c.step, q, c.want)
+		}
+	}
+	d, _ := newTestDriver(t, m, Config{})
+	d.handleMessage("spBv1.0/G/NBIRTH/W6", enc(t, nbirth(1, skid(motorInstance("Drive", dbl("Speed", 45))))))
+	handOver(t, d, map[string]any{"W6_Skid1_Drive_Speed": 45.0})
+	d.handleMessage("spBv1.0/G/NBIRTH/W6", enc(t, nbirth(2, hours)))
+	if q := d.Quality()["W6_Skid1_Drive_Speed"]; q != nio.Bad {
+		t.Errorf("the metric gone from the birth: %v, want Bad", q)
+	}
+}
+
+// A whole struct is Good only when the node has sent every member of it and
+// each one agrees, arrays included: a host never sends those.
+func TestWrittenStructIsComparedMemberByMember(t *testing.T) {
+	m := Manifest{Group: "G", Nodes: []Node{{EdgeNode: "N1", Prefix: "N1"}},
+		Types: []TypeDef{
+			{Name: "In", Fields: []FieldDef{{Name: "SP", Type: "Double"}}},
+			{Name: "M", Fields: []FieldDef{{Name: "Run", Type: "Boolean"}, {Name: "H", Type: "Int32", ArrayLen: 2}, {Name: "In", Type: "In"}}},
+		},
+		Tags: []Binding{{Name: "M1", Node: "N1", Metric: "M", Type: "M", Writable: true}}}
+	if err := m.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := newTestDriver(t, m, Config{})
+	tmpl := func(name string, ms ...sparkplug.Metric) sparkplug.Metric {
+		return sparkplug.Metric{Name: name, Datatype: spb.DataType_Template, Value: &sparkplug.Template{TemplateRef: name, Metrics: ms}}
+	}
+	value := func(run bool, h1 int64, sp float64) ir.Value {
+		v := ir.Zero(&ir.Type{Kind: ir.TypeStruct, Struct: d.defs["M"]})
+		v.Fld[0] = ir.BoolVal(run)
+		v.Fld[1].Arr = []ir.Value{ir.IntVal(1), ir.IntVal(h1)}
+		v.Fld[2].Fld = []ir.Value{ir.RealVal(sp)}
+		return v
+	}
+	expect := func(step string, v ir.Value, want nio.Quality) {
+		t.Helper()
+		handOver(t, d, map[string]any{"M1": v})
+		if q := d.Quality()["M1"]; q != want {
+			t.Errorf("%s: %v, want %v", step, q, want)
+		}
+	}
+	h := sparkplug.Metric{Name: "H", Datatype: spb.DataType_Int32Array, Value: []int64{1, 2}}
+	d.handleMessage("spBv1.0/G/NBIRTH/N1", enc(t, nbirth(1, tmpl("M", boolean("Run", true), h))))
+	expect("the nested member never sent", value(true, 2, 0), nio.NotConnected)
+	d.handleMessage("spBv1.0/G/NDATA/N1", enc(t, data(1, tmpl("M", tmpl("In", dbl("SP", 4))))))
+	expect("every member agrees", value(true, 2, 4), nio.Good)
+	expect("a BOOL differs", value(false, 2, 4), nio.Stale)
+	expect("an array element differs", value(true, 9, 4), nio.Stale)
+	expect("a nested member differs", value(true, 2, 5), nio.Stale)
+}
+
+// The program's kind and the metric's may differ: 5 and 5.0 are one value.
+func TestWrittenValueIsComparedAcrossIntAndReal(t *testing.T) {
+	for _, c := range []struct {
+		typ           string
+		dt            spb.DataType
+		node          any
+		same, another any
+	}{
+		{"Int32", spb.DataType_Int32, int64(5), 5.0, 5.5},
+		{"Double", spb.DataType_Double, 5.0, int64(5), int64(6)},
+	} {
+		d, _ := newTestDriver(t, Manifest{Group: "G", Nodes: []Node{{EdgeNode: "N1", Prefix: "N1"}},
+			Tags: []Binding{{Name: "T", Node: "N1", Metric: "M", Type: c.typ, Writable: true}}}, Config{})
+		d.handleMessage("spBv1.0/G/NBIRTH/N1", enc(t, nbirth(1, typedMetric("M", c.dt, c.node))))
+		handOver(t, d, map[string]any{"T": c.same})
+		if q := d.Quality()["T"]; q != nio.Good {
+			t.Errorf("%s: %v against the node's %v: %v, want Good", c.typ, c.same, c.node, q)
+		}
+		handOver(t, d, map[string]any{"T": c.another})
+		if q := d.Quality()["T"]; q != nio.Stale {
+			t.Errorf("%s: %v against the node's %v: %v, want Stale", c.typ, c.another, c.node, q)
+		}
+	}
+}
+
+// gate is a runtime.Coordinator a test flips.
+type gate struct{ atomic.Bool }
+
+func (g *gate) IsLeader() bool { return g.Load() }
+
+// A standby sends nothing, so its written tags are not Good, even where the
+// node has the same value. After a switchover the new leader's write goes
+// out, and the tag turns Good when the node reports it, not before.
+func TestWrittenTagAfterASwitchover(t *testing.T) {
+	srv, addr := startBroker(t, "")
+	t.Cleanup(func() { _ = closeBroker(srv) })
+	w := watchHost(t, addr, "watch-readback", "h-readback")
+	lead := &gate{}
+	cfg := testConfig(addr, "h-readback")
+	cfg.NoRebirthOnStart = true
+	d, err := New(readbackManifest(), cfg, WithLogger(quietLogger()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.SetWriteGate(lead.IsLeader)
+	rt, err := runtime.New(runtime.Options{
+		Program: copyProgramST, Driver: d, Scan: 50 * time.Millisecond, Coordinator: lead,
+		Tags: []runtime.TagDef{
+			runtime.State("Want_SP", 45.0),
+			runtime.State("Want_Run", false),
+			runtime.Output("N1_SP", runtime.Init(45.0)),
+			runtime.Output("N1_Run", runtime.Init(false)),
+			runtime.Input("N1__Online"),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Start(t.Context())
+	t.Cleanup(d.Stop)
+	waitConnected(t, d)
+	edge := edgePublisher(t, addr, "edge-readback")
+	birth := func(bd int64, sp float64) {
+		t.Helper()
+		publishPayload(t, edge, "spBv1.0/G/NBIRTH/N1", nbirth(bd, dbl("SP", sp), boolean("Run", false)))
+		waitForValue(t, d, "N1__Online", func(v any) bool { return v == true })
+	}
+	// sent are the SP values commanded so far.
+	sent := func() (out []any) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		for _, m := range w.msgs {
+			if !strings.HasPrefix(m.topic, "spBv1.0/G/NCMD/") {
+				continue
+			}
+			p, err := sparkplug.DecodePayload(m.payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, mm := range p.Metrics {
+				if mm.Name == "SP" {
+					out = append(out, mm.Value)
+				}
+			}
+		}
+		return out
+	}
+
+	birth(1, 45)
+	rt.Scan() // a standby: nothing runs
+	if q := d.Quality(); q["N1_SP"] != nio.Stale || q["N1_Run"] != nio.Stale {
+		t.Errorf("a standby: driver says %v, want both Stale", q)
+	}
+	if q := rt.Quality()["N1_SP"]; q != nio.Stale {
+		t.Errorf("a standby: runtime says %v, want Stale", q)
+	}
+
+	lead.Store(true)
+	waitUntil(t, "STATE online as the leader", func() bool {
+		s := w.states(t)
+		return len(s) > 0 && s[len(s)-1].Online
+	})
+	waitConnected(t, d)
+	birth(2, 45)
+	waitUntil(t, "the new leader to agree with the node", func() bool {
+		rt.Scan()
+		_, said := rt.Quality()["N1_SP"]
+		return !said
+	})
+	if got := sent(); len(got) != 0 {
+		t.Fatalf("the takeover itself commanded %v", got)
+	}
+
+	rt.Tags().Set("Want_SP", 50.0)
+	waitUntil(t, "the new leader's command", func() bool { rt.Scan(); return len(sent()) > 0 })
+	if got := sent(); len(got) != 1 || got[0] != 50.0 {
+		t.Fatalf("commanded %v, want 50 once", got)
+	}
+	if q := rt.Quality()["N1_SP"]; q != nio.Stale {
+		t.Errorf("sent, not reported yet: %v, want Stale", q)
+	}
+	publishPayload(t, edge, "spBv1.0/G/NDATA/N1", data(1, dbl("SP", 50)))
+	waitUntil(t, "Good once the node reports 50", func() bool {
+		rt.Scan()
+		_, said := rt.Quality()["N1_SP"]
+		return !said
+	})
 }

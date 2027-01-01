@@ -27,7 +27,8 @@ func (d *Driver) wants() map[string]any {
 
 // reportedLocked is the value the node last reported for writable binding b
 // and the data binding it came from: b itself, or a member's struct tag. ok
-// is false when the node has reported none. Caller holds d.mu.
+// is false when the node has reported none, or only part of a struct: the
+// rest of the value held is this host's own zeros. Caller holds d.mu.
 func (d *Driver) reportedLocked(b Binding) (v ir.Value, from Binding, ok bool) {
 	from = b
 	if b.Member != "" {
@@ -39,14 +40,40 @@ func (d *Driver) reportedLocked(b Binding) (v ir.Value, from Binding, ok bool) {
 	if !ok {
 		return ir.Value{}, from, false
 	}
-	if v, ok = irValueOf(held); !ok || b.Member == "" {
-		return v, from, ok
+	if v, ok = irValueOf(held); !ok {
+		return v, from, false
+	}
+	got := d.delivered[from.Name]
+	if b.Member == "" {
+		return v, from, allDelivered(v, "", got) || mut("undelivered_member_counts")
 	}
 	mo := d.members[b.Name]
+	if !got[strings.Join(mo.path, MemberSep)] && !mut("undelivered_member_counts") {
+		return ir.Value{}, from, false
+	}
 	if v, ok = memberValue(v, mo.path); ok {
 		v = ir.CoerceValue(v, mo.leaf)
 	}
 	return v, from, ok
+}
+
+// allDelivered says the node has sent every member of v (nested ones too);
+// a value that is no struct has none to miss.
+func allDelivered(v ir.Value, prefix string, got map[string]bool) bool {
+	if v.Kind != ir.TypeStruct || v.Struct == nil {
+		return true
+	}
+	for i, f := range v.Struct.Fields {
+		path := prefix + f.Name
+		if i < len(v.Fld) && v.Fld[i].Kind == ir.TypeStruct {
+			if !allDelivered(v.Fld[i], path+MemberSep, got) {
+				return false
+			}
+		} else if !got[path] {
+			return false
+		}
+	}
+	return true
 }
 
 // outputQualityLocked is a writable binding's verdict: NotConnected until
@@ -101,8 +128,7 @@ func (d *Driver) memberSaidLocked(from Binding, path string) nio.Quality {
 // for. They are compared as values, not as messages: a node that already has
 // the value need not send it again (report by exception). A REAL counts as
 // equal when the report is the nearest float32 to what was asked, which is
-// all a Float metric, or a node that keeps its reals in 32 bits, can hold. An
-// array is never sent (encodeCommands), so it is not compared.
+// all a Float metric, or a node that keeps its reals in 32 bits, can hold.
 func confirms(reported, want ir.Value) bool {
 	switch {
 	case reported.Kind == ir.TypeStruct && want.Kind == ir.TypeStruct:
@@ -116,6 +142,14 @@ func confirms(reported, want ir.Value) bool {
 		}
 		return true
 	case reported.Kind == ir.TypeArray && want.Kind == ir.TypeArray:
+		if len(reported.Arr) != len(want.Arr) {
+			return false
+		}
+		for i := range reported.Arr {
+			if !confirms(reported.Arr[i], want.Arr[i]) && !mut("array_not_compared") {
+				return false
+			}
+		}
 		return true
 	case reported.Kind == ir.TypeReal && want.Kind == ir.TypeInt:
 		want = ir.RealVal(float64(want.I))

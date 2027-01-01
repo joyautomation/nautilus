@@ -687,6 +687,8 @@ func (d *Driver) applyBindingLocked(ns *nodeState, b Binding, m sparkplug.Metric
 		// so members this message omits keep theirs.
 		if cur, ok := d.values[b.Name].(ir.Value); ok && cur.Kind == ir.TypeStruct && cur.Struct == t.Struct {
 			prev = cur
+		} else {
+			delete(d.delivered, b.Name) // starts again from zeros
 		}
 	}
 	// An array binding's prev is ir.Zero of ARRAY [0..arraylen-1], so a
@@ -731,6 +733,7 @@ func (d *Driver) applyBindingLocked(ns *nodeState, b Binding, m sparkplug.Metric
 			}
 		}
 		d.markMemberSaidLocked(b.Name, "", t, skip)
+		d.markDeliveredLocked(b.Name, "", t)
 	} else {
 		d.markSaidLocked(b.Name, "", ownQuality(m, false))
 	}
@@ -803,6 +806,27 @@ func (d *Driver) markMemberSaidLocked(name, prefix string, t *sparkplug.Template
 			continue
 		}
 		d.markSaidLocked(name, path, ownQuality(mm, mm.IsNull))
+	}
+}
+
+// markDeliveredLocked records which members of a template instance that was
+// applied carried a value. Caller holds d.mu.
+func (d *Driver) markDeliveredLocked(name, prefix string, t *sparkplug.Template) {
+	for _, mm := range t.Metrics {
+		if mm.Name == "" || mm.IsNull {
+			continue
+		}
+		if nested, ok := mm.Value.(*sparkplug.Template); ok && nested != nil {
+			d.markDeliveredLocked(name, prefix+mm.Name+MemberSep, nested)
+			continue
+		}
+		if d.delivered == nil {
+			d.delivered = map[string]map[string]bool{}
+		}
+		if d.delivered[name] == nil {
+			d.delivered[name] = map[string]bool{}
+		}
+		d.delivered[name][prefix+mm.Name] = true
 	}
 }
 

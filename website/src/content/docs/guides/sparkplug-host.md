@@ -296,18 +296,38 @@ A **written** tag, plain or [member](#writing-template-members), shows what
 your program or operator asked for, so its quality says whether the site
 agrees:
 
-- `NotConnected` until the site has reported a value for it;
+- `NotConnected` until the site has reported a value for it. A birth may
+  carry only some of a template's members: one the site never sent stays
+  `NotConnected`, and so does a whole struct tag until every member has come;
 - `Stale` while the value the site last reported is not the one the tag
   shows. That covers a command on its way, one that was lost or refused, a
   value the site clamped, a pulse the site has reset, and a host that
-  restarted and still holds its own value;
+  restarted and still holds its own value, which stays `Stale` until the
+  tag is written again or the site comes to the same value. An array inside
+  a struct is compared too, and a host never sends arrays;
 - what a read-only tag on the same metric would say otherwise (`Stale` when
   the site is offline, `Bad` for a null or a value the tag cannot hold);
 - `Good` when the site reports the value the tag shows. Writing a value the
   site already has is `Good` at once. A `REAL` may come back rounded to 32
   bits.
 
-So a tag that is written normally reads `Stale` for one round trip. A member
+So a tag that is written normally reads `Stale` for one round trip. Some
+written tags read `Stale` for longer, with nothing wrong:
+
+- One whose program assigns a moving value every scan is almost always a
+  step ahead of the site.
+- A site that reports with a deadband does not report a small move of a
+  setpoint. The tag is `Stale` until the site's maximum report interval, a
+  bigger move or a rebirth. The same goes for a site that rounds to fewer
+  digits than a 32-bit real.
+- An output with no `init:` that nothing has written yet is not handed to
+  the driver, so there is no value of yours to compare.
+- On a standby under `redundancy:` every written tag whose site has reported
+  is `Stale` (or worse), even when the site has the same value: a standby
+  sends nothing, so it can't vouch for one. After a takeover the new leader
+  compares again, and a value it writes is `Good` once the site reports it.
+
+An instance expression that reads a written tag takes that tag's quality. A member
 output needs its Template metric bound to a struct tag too (the import does
 that); without one the host has nothing to compare and it stays
 `NotConnected`.

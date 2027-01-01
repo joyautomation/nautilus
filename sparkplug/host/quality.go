@@ -80,7 +80,7 @@ func (d *Driver) Quality() map[string]nio.Quality {
 	var out map[string]nio.Quality
 	set := func(name string, q nio.Quality) {
 		if out == nil {
-			out = make(map[string]nio.Quality, len(d.inputs))
+			out = make(map[string]nio.Quality)
 		}
 		out[name] = q
 	}
