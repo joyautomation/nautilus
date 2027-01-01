@@ -3244,6 +3244,7 @@ func normalize(v any) any {
 // construction path serves both; two or more wrap in nio.Multi, which is
 // where duplicate tag ownership across drivers is refused (a load-time
 // error naming both drivers — the same no-last-wins rule tag files keep).
+// A memory entry among them takes what the others do not bind (memrest.go).
 // It also returns every configured driver with its name — a lone one
 // included, since a Sparkplug device is named after its driver — and
 // none for the implicit memory loopback.

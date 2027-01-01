@@ -61,6 +61,7 @@ func TestMemoryBesideLeavesBoundTags(t *testing.T) {
 	tags := []TagConfig{
 		{Name: "Sensor", Role: "input"}, {Name: "Level", Role: "input"}, {Name: "Pump", Role: "output"},
 		{Name: "Flow", Role: "input"}, {Name: "Spare", Role: "input"}, {Name: "Lamp", Role: "output"},
+		{Name: "P1__Online", Role: "input", Type: "BOOL"},
 		{Name: "Mode", Role: "state", Type: "BOOL"}, {Name: "Sp", Role: "setpoint", Type: "REAL"},
 	}
 	named := []nio.NamedDriver{

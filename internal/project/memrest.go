@@ -73,6 +73,9 @@ func memoryBeside(named []nio.NamedDriver, configs []DriverConfig, tags []TagCon
 	for _, d := range defs {
 		switch {
 		case bound[ir.NameKey(d.Name)]:
+		// A companion is naut's own (an IEC name has no "__"): one no driver
+		// binds, an instance's combined __Online, the runtime writes.
+		case strings.Contains(d.Name, "__"):
 		case d.Role == runtime.RoleInput:
 			rest.in = append(rest.in, d.Name)
 		case d.Role == runtime.RoleOutput:
