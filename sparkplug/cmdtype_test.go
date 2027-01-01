@@ -16,6 +16,7 @@ import (
 
 const untypedTypesST = `
 TYPE
+	Mode : (Idle, Run);
 	Inner : STRUCT
 		Count : DINT;
 	END_STRUCT;
@@ -23,6 +24,7 @@ TYPE
 		Rate : REAL;
 		Steps : DINT;
 		Sub : Inner;
+		St : Mode;
 	END_STRUCT;
 END_TYPE
 `
@@ -30,13 +32,14 @@ END_TYPE
 func untypedNode(t *testing.T, buf *bytes.Buffer, opts ...Option) *Node {
 	t.Helper()
 	rt, err := runtime.New(runtime.Options{
-		Program:   "PROGRAM Main\nVAR_EXTERNAL\n\tD : DINT;\n\tU : UDINT;\n\tR : REAL;\n\tB : BOOL;\n\tS : STRING;\n\tM : Unit;\nEND_VAR\nEND_PROGRAM\n",
+		Program:   "PROGRAM Main\nVAR_EXTERNAL\n\tD : DINT;\n\tU : UDINT;\n\tR : REAL;\n\tB : BOOL;\n\tS : STRING;\n\tM : Unit;\n\tE : Mode;\n\tT : TIME;\nEND_VAR\nEND_PROGRAM\n",
 		Libraries: []string{untypedTypesST},
 		Driver:    nio.NewMemory(),
 		Scan:      50 * time.Millisecond,
 		Tags: []runtime.TagDef{
 			runtime.State("D", int64(7)), runtime.State("U", int64(7)), runtime.State("R", 1.5),
 			runtime.State("B", false), runtime.State("S", "a"), runtime.Typed("M", runtime.RoleState, "Unit"),
+			runtime.Typed("E", runtime.RoleState, "Mode"), runtime.Typed("T", runtime.RoleState, "TIME"),
 		},
 	})
 	if err != nil {
@@ -147,4 +150,24 @@ func TestUntypedFlattenedMemberCommand(t *testing.T) {
 	wantRead(t, n, "M.Sub.Count", int64(8))
 	command(t, n, cmdInt("M/Sub/Count", 3_000_000_000))
 	wantRead(t, n, "M.Sub.Count", int64(8))
+}
+
+func cmdStr(name, v string) *spb.Payload_Metric {
+	return &spb.Payload_Metric{Name: proto.String(name), Value: &spb.Payload_Metric_StringValue{StringValue: v}}
+}
+
+// An enumeration takes its member's name, as a stated String does; nothing
+// else born an integer takes one. A float_value is a REAL's.
+func TestUntypedEnumTimeAndFloatCommand(t *testing.T) {
+	buf := &bytes.Buffer{}
+	n := untypedNode(t, buf)
+	command(t, n, cmdStr("E", "Run"), cmdTemplate("M", cmdStr("St", "Run")), cmdLong("T", 500),
+		&spb.Payload_Metric{Name: proto.String("R"), Value: &spb.Payload_Metric_FloatValue{FloatValue: 0.5}})
+	wantRead(t, n, "E", "Run")
+	wantRead(t, n, "M.St", "Run")
+	wantRead(t, n, "T", int64(500))
+	wantRead(t, n, "R", 0.5)
+	command(t, n, cmdStr("D", "9"), cmdStr("T", "T#1s"), cmdInt("T", 3_000_000_000))
+	wantRead(t, n, "D", int64(7))
+	wantRead(t, n, "T", int64(500))
 }

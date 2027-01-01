@@ -6,7 +6,6 @@
 package sparkplug
 
 import (
-	"math"
 	"slices"
 	"strings"
 
@@ -66,15 +65,14 @@ func memberOfBorn(born Metric, name string) Metric {
 
 func typedAsBorn(m, born Metric) Metric {
 	if m.Datatype == spb.DataType_Unknown {
-		// Every integer is born Int64, which is sent in long_value. An
-		// int_value with its top bit set is then either a negative number
-		// or one past 2^31, and reading it as the wrong one writes a wrong
-		// value: 3000000000 would land as -1294967296.
-		if v, ok := m.wire.GetValue().(*spb.Payload_Metric_IntValue); ok &&
-			born.Datatype == spb.DataType_Int64 && v.IntValue > math.MaxInt32 {
-			return m
+		// An enumeration is born Int64 and may be commanded by its
+		// member's name: read it as the String it is, and the write
+		// judges it as it does a stated one.
+		dt := born.Datatype
+		if _, isString := m.wire.GetValue().(*spb.Payload_Metric_StringValue); isString && dt == spb.DataType_Int64 {
+			dt = spb.DataType_String
 		}
-		typed, ok := m.TypedAs(born.Datatype)
+		typed, ok := m.TypedAs(dt)
 		if !ok {
 			return m
 		}

@@ -9,6 +9,7 @@ package sparkplug
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/sparkplug/spb"
@@ -62,6 +63,13 @@ func (m Metric) TypedAs(dt spb.DataType) (Metric, bool) {
 	decodeValue(&out, m.wire)
 	if out.IsNull {
 		return out, true
+	}
+	// An Int64 is sent in long_value. An int_value with its top bit set is
+	// then a negative number or one past 2^31, and reading it as the wrong
+	// one gives a wrong value: 3000000000 would read -1294967296.
+	if v, ok := m.wire.GetValue().(*spb.Payload_Metric_IntValue); ok &&
+		dt == spb.DataType_Int64 && v.IntValue > math.MaxInt32 {
+		return m, false
 	}
 	ok := false
 	switch dt {
