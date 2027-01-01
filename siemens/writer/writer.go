@@ -162,6 +162,9 @@ type Output struct {
 	// and carries on). They come with the files, and with the
 	// diagnostics when Write refuses.
 	Warnings []Diag
+	// Silenced are the warnings an @allow pragma switched off, each with
+	// the pragma's reason.
+	Silenced []Diag
 	// names are the readable names under each root, lower-cased: the
 	// manifest tags under "", a program's statics under its name, each
 	// with what it holds below it (nil: a scalar).
@@ -317,6 +320,9 @@ type Diag struct {
 	Path    string
 	Line    int
 	Message string
+	// Reason is an @allow pragma's, on a warning it switched off
+	// (Output.Silenced).
+	Reason string
 }
 
 func (d Diag) String() string {
@@ -581,11 +587,12 @@ func Write(in Input) (Output, []Diag, error) {
 		typeOrder = append([]string{name}, typeOrder...)
 	}
 
-	w.warnings = allowWarnings(in.Programs, w.warnings)
+	var silenced []Diag
+	w.warnings, silenced = allowWarnings(in.Programs, w.warnings)
 	if len(w.diags) > 0 {
-		return Output{Warnings: w.warnings}, w.diags, nil
+		return Output{Warnings: w.warnings, Silenced: silenced}, w.diags, nil
 	}
-	out.Warnings = w.warnings
+	out.Warnings, out.Silenced = w.warnings, silenced
 	// tiad generates the sources in the order given, and TIA generates a
 	// block only once what it calls exists: the data types first (each
 	// after the types it holds), then the guarded division FCs, then the

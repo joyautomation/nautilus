@@ -155,20 +155,18 @@ func (lw *lowered) checkResetBound() {
 	top := lw.top()
 	for _, name := range slices.Sorted(maps.Keys(lw.resetRES)) {
 		line := lw.resetRES[name]
-		if line < 0 || lw.opts.Quiet[ruleResetUnused] || allowed(lw.allows, ruleResetUnused, line) {
+		if line < 0 {
 			continue
 		}
 		msg := fmt.Sprintf("%s: @logix reset: RES, but no rung binds its R: the pragma has nothing to write; remove it", name)
 		if lw.resetAfter[name] {
 			msg = fmt.Sprintf("%s: @logix reset: after, but no rung binds its Reset: the pragma has nothing to write; remove it", name)
 		}
+		at := line
 		if lw != top {
 			msg, line = fmt.Sprintf("block %s, line %d of its source: %s", lw.opts.Program, line, msg), 0
 		}
-		top.warns = append(top.warns, Diag{Rule: ruleResetUnused, Line: line, Message: msg})
-		if top.opts.Warn != nil {
-			top.opts.Warn(tagged(ruleResetUnused, msg))
-		}
+		addWarning(&top.warns, top.opts, lw.allows, at, Diag{Rule: ruleResetUnused, Line: line, Message: msg})
 	}
 }
 

@@ -17,20 +17,27 @@ import (
 // compiler's intermediate form, and the ladder rules (ld.Lint) judge the
 // text its author wrote.
 func Lint(src string, cfg lint.Config) []lint.Finding {
+	kept, _ := LintAll(src, cfg)
+	return kept
+}
+
+// LintAll is Lint that also hands back what check: disable: or an @allow
+// pragma switched off.
+func LintAll(src string, cfg lint.Config) ([]lint.Finding, []lint.Silenced) {
 	blocks, err := splitBlocks(src)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	lines := strings.Split(src, "\n")
 	var fs []lint.Finding
 	for _, blk := range blocks {
 		nl, err := parseNetlist(strings.Join(lines[blk.start+1:blk.end], "\n"), blk.start+1, false)
 		if err != nil {
-			return nil
+			return nil, nil
 		}
 		fs = append(fs, nl.lint(cfg)...)
 	}
-	return lint.Filter(src, cfg, fs)
+	return lint.Split(src, cfg, fs)
 }
 
 // stmt is one netlist statement, for the structure rules: its id in the

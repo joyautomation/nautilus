@@ -110,13 +110,7 @@ func (lw *lowered) checkHardware() {
 			lw.diag(p.Rule, line, "", "%s", p.Msg)
 			continue
 		}
-		if lw.opts.Quiet[p.Rule] || allowed(lw.allows, p.Rule, line) {
-			continue
-		}
-		lw.warns = append(lw.warns, Diag{Rule: p.Rule, Line: line, Message: p.Msg})
-		if lw.opts.Warn != nil {
-			lw.opts.Warn(tagged(p.Rule, p.Msg))
-		}
+		addWarning(&lw.warns, lw.opts, lw.allows, line, Diag{Rule: p.Rule, Line: line, Message: p.Msg})
 	}
 }
 
@@ -125,13 +119,10 @@ func (lw *lowered) checkHardware() {
 // It is the project's, at no line of a POU, so no @allow covers it.
 func (lw *lowered) checkEmbedded(h *Hardware) {
 	msg := EmbeddedModuleWarning(h, lw.opts.ProcessorType)
-	if msg == "" || lw.opts.Quiet[LocalModuleRule] {
+	if msg == "" {
 		return
 	}
-	lw.warns = append(lw.warns, Diag{Rule: LocalModuleRule, Message: msg})
-	if lw.opts.Warn != nil {
-		lw.opts.Warn(tagged(LocalModuleRule, msg))
-	}
+	addWarning(&lw.warns, lw.opts, nil, 0, Diag{Rule: LocalModuleRule, Message: msg})
 }
 
 // HasEmbeddedIO reports whether the processor is one whose controller

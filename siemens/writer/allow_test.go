@@ -91,3 +91,15 @@ END_PROGRAM
 		t.Errorf("rung scope: warnings on %v, want [6]", got)
 	}
 }
+
+// Every warning rule an @allow switches off is handed back with its reason
+// (Output.Silenced), for naut check to list.
+func TestEverySiemensWarningSilencedIsHandedBack(t *testing.T) {
+	for _, rule := range WarningRules() {
+		programs := []Program{{Path: "p.st", Source: "(* @allow " + rule + ": why *)\n"}}
+		kept, silenced := allowWarnings(programs, []Diag{{Rule: rule, Path: "p.st", Line: 1}})
+		if len(kept) != 0 || len(silenced) != 1 || silenced[0].Reason != "why" {
+			t.Errorf("%s: kept %v, silenced %+v", rule, kept, silenced)
+		}
+	}
+}

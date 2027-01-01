@@ -1,7 +1,6 @@
 package writer
 
 import (
-	"slices"
 	"sort"
 	"strings"
 
@@ -41,7 +40,7 @@ func WarningRules() []string {
 // allowWarnings drops the warnings an @allow pragma in their program's
 // source switches off, and adds one on each pragma that names a siemens/
 // ID it cannot switch off (an error rule, or no rule at all).
-func allowWarnings(programs []Program, ws []Diag) []Diag {
+func allowWarnings(programs []Program, ws []Diag) (kept, silenced []Diag) {
 	allows := map[string][]lint.TargetAllow{}
 	var notes []Diag
 	for _, p := range programs {
@@ -55,11 +54,13 @@ func allowWarnings(programs []Program, ws []Diag) []Diag {
 			}
 		}
 	}
-	var out []Diag
 	for _, w := range ws {
-		if !warningRules[w.Rule] || !slices.ContainsFunc(allows[w.Path], func(a lint.TargetAllow) bool { return a.Covers(w.Rule, w.Line) }) {
-			out = append(out, w)
+		if why, ok := lint.AllowedBy(allows[w.Path], w.Rule, w.Line); ok && warningRules[w.Rule] {
+			w.Reason = why
+			silenced = append(silenced, w)
+			continue
 		}
+		kept = append(kept, w)
 	}
-	return append(out, notes...)
+	return append(kept, notes...), silenced
 }

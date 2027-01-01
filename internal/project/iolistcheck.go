@@ -60,6 +60,12 @@ var identToken = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
 // program binds it, an alarm's tag is it, a mimic or scene names it, or an
 // asset type's template expands to it.
 func (p *Project) CheckIOList(fsys fs.FS, rt *runtime.Runtime, defs []alarm.Def) (errs, warns []iolist.Problem) {
+	return p.CheckIOListAll(fsys, rt, defs, nil)
+}
+
+// CheckIOListAll is CheckIOList that also gives silenced the warnings
+// switched off (iobind.Set.ChecksAll).
+func (p *Project) CheckIOListAll(fsys fs.FS, rt *runtime.Runtime, defs []alarm.Def, silenced func(iolist.Problem, string)) (errs, warns []iolist.Problem) {
 	set := p.ioList
 	if set == nil {
 		return nil, nil
@@ -108,7 +114,7 @@ func (p *Project) CheckIOList(fsys fs.FS, rt *runtime.Runtime, defs []alarm.Def)
 			}
 		}
 	}
-	return set.Checks(func(tag string) bool { return refs[ir.NameKey(tag)] }, p.ioDisabled)
+	return set.ChecksAll(func(tag string) bool { return refs[ir.NameKey(tag)] }, p.ioDisabled, silenced)
 }
 
 // DeclaredByIOList says whether the I/O list declares a tag (by

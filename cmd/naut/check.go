@@ -21,6 +21,7 @@ import (
 	"github.com/joyautomation/nautilus/devbind"
 	"github.com/joyautomation/nautilus/internal/docs"
 	"github.com/joyautomation/nautilus/internal/hmibuild"
+	"github.com/joyautomation/nautilus/internal/iolist"
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/internal/stproject"
 	"github.com/joyautomation/nautilus/internal/writable"
@@ -450,12 +451,13 @@ func runCheckBody(args []string) int {
 		// library by the composition, which reports it.)
 		if strings.EqualFold(filepath.Ext(f), ".sfc") && strings.TrimSpace(source) == "" {
 			// Said before checkManifest reads check: disable:.
+			d := Diag{File: f, Line: 1, Col: 1, Sev: sevWarning, ID: "diagram/empty-chart", Msg: "empty chart — no PROGRAM yet; open it as a diagram and click \"initialize\" (or delete it)"}
 			if fileDisables(f, *manifest, "diagram/empty-chart") {
-				chk.silence("diagram/empty-chart", filepath.ToSlash(f))
+				off(d, "")
 				continue
 			}
 			blankWarns++
-			emit(Diag{File: f, Line: 1, Col: 1, Sev: sevWarning, ID: "diagram/empty-chart", Msg: "empty chart — no PROGRAM yet; open it as a diagram and click \"initialize\" (or delete it)"})
+			emit(d)
 			continue
 		}
 		original := source
@@ -554,12 +556,14 @@ func runCheckBody(args []string) int {
 						dposf(f, kept.Line, 1, sevError, "ld/verbatim-rung", "%s", kept.Error())
 						continue
 					}
-					if logixQuietFor(f)[ld.VerbatimRule] || ld.VerbatimAllowed(allows, kept.Line) {
+					d := Diag{File: f, Line: kept.Line, Col: 1, Sev: sevWarning, Prefix: "logix target: ", ID: ld.VerbatimRule, ShowID: true,
+						Msg: fmt.Sprintf("rung %s is kept as Logix text (@logix verbatim: %s): the Logix writer sends it back unchanged, and nautilus does not run or simulate it", kept.Rung, kept.Reason)}
+					if why, ok := lint.AllowedBy(allows, ld.VerbatimRule, kept.Line); ok || logixQuietFor(f)[ld.VerbatimRule] {
+						off(d, why)
 						continue
 					}
 					blankWarns++
-					emit(Diag{File: f, Line: kept.Line, Col: 1, Sev: sevWarning, Prefix: "logix target: ", ID: ld.VerbatimRule, ShowID: true,
-						Msg: fmt.Sprintf("rung %s is kept as Logix text (@logix verbatim: %s): the Logix writer sends it back unchanged, and nautilus does not run or simulate it", kept.Rung, kept.Reason)})
+					emit(d)
 				}
 				analysis, _ := ld.AnalysisSource(source)
 				fbdSrc, lm, terr = ld.TranspileWithLines(analysis, libSources...)
@@ -689,18 +693,27 @@ func runCheckBody(args []string) int {
 		// Diagram structure (#561): a ladder, FBD or SFC file that compiles
 		// can still draw as a knot. The rules, their IDs and thresholds:
 		// lang/lint and docs/structure-warnings.md.
-		for _, sf := range project.Structure(f, original, structureFor(f)) {
+		structure := func(sf lint.Finding) Diag {
+			return Diag{File: f, Line: sf.Line, Col: sf.Col, Sev: sevWarning, ID: sf.Rule, Msg: sf.Message, ShowID: true}
+		}
+		kept, silenced := project.StructureAll(f, original, structureFor(f))
+		for _, sf := range kept {
 			blankWarns++
-			emit(Diag{File: f, Line: sf.Line, Col: sf.Col, Sev: sevWarning, ID: sf.Rule, Msg: sf.Message, ShowID: true})
+			emit(structure(sf))
+		}
+		for _, sf := range silenced {
+			off(structure(sf.Finding), sf.Reason)
 		}
 		// An @allow pragma says why (lint.NoReasonRule); one that does not
 		// still takes effect.
 		for _, rf := range lint.ReasonFindings(original) {
+			d := Diag{File: f, Line: rf.Line, Col: rf.Col, Sev: sevWarning, ID: rf.Rule, Msg: rf.Message, ShowID: true}
 			if fileDisables(f, *manifest, lint.NoReasonRule) {
-				break
+				off(d, "")
+				continue
 			}
 			blankWarns++
-			emit(Diag{File: f, Line: rf.Line, Col: rf.Col, Sev: sevWarning, ID: rf.Rule, Msg: rf.Message, ShowID: true})
+			emit(d)
 		}
 		// A (* @logix ... *) pragma with a bad key, value or binding is an
 		// error on every check, not only with --target logix: a typo must
@@ -878,7 +891,7 @@ func checkLogixTarget(f, source string, libs []string, quiet map[string]bool, ta
 		emit(Diag{File: f, Sev: sevError, Implicit: true, Prefix: "logix target: ", ID: "logix/language-unsupported", Msg: "only ladder (.ld), structured text (.st) and FBD (.fbd) programs are in the Logix subset; SFC comes later"})
 		return true
 	}
-	diags, warnings, err := writer.CheckProgramWarnings(f, source, tags, libs...)
+	diags, warnings, allowed, err := writer.CheckProgramAll(f, source, tags, libs...)
 	if err != nil {
 		emit(Diag{File: f, Sev: sevError, Implicit: true, Prefix: "logix target: ", ID: "logix/check-failed", Msg: err.Error()})
 		return true
@@ -898,14 +911,16 @@ func checkLogixTarget(f, source string, libs []string, quiet map[string]bool, ta
 		}
 		emit(Diag{File: file, Line: line, Col: 1, Sev: sevError, Implicit: true, Prefix: "logix target: ", ID: d.Rule, Msg: msg, ShowID: true})
 	}
-	for _, d := range warnings {
-		if quiet[d.Rule] {
-			continue // check: disable: in nautilus.yaml
-		}
+	for _, d := range append(warnings, allowed...) {
 		if d.Rule == ld.VerbatimRule {
 			continue // said on every kept rung, at its own line, by the ladder hop
 		}
-		emit(Diag{File: f, Line: d.Line, Col: 1, Sev: sevWarning, Prefix: "logix target: ", ID: d.Rule, Msg: d.Message, ShowID: true})
+		w := Diag{File: f, Line: d.Line, Col: 1, Sev: sevWarning, Prefix: "logix target: ", ID: d.Rule, Msg: d.Message, ShowID: true}
+		if d.Off || quiet[d.Rule] { // an @allow, or check: disable: in nautilus.yaml
+			off(w, d.Why)
+			continue
+		}
+		emit(w)
 	}
 	return len(diags) > 0
 }
@@ -976,11 +991,21 @@ func checkSiemensTarget(dir, manifestName, manifestFile string) int {
 	if err != nil {
 		return fail(Diag{File: manifestFile, Sev: sevError, Implicit: true, Prefix: "siemens target: ", ID: "siemens/write", Msg: err.Error()})
 	}
-	report := func(d swriter.Diag) {
-		where := d.Path
-		if where == "" || where == project.ManifestName {
-			where = manifestFile
+	at := func(p string) string {
+		if p == "" || p == project.ManifestName {
+			return manifestFile
 		}
+		return p
+	}
+	silence := func(d swriter.Diag) {
+		w := Diag{File: at(d.Path), Sev: sevWarning, ID: d.Rule, Msg: d.Message}
+		if d.Line > 0 {
+			w.Line, w.Col = d.Line, 1
+		}
+		off(w, d.Reason)
+	}
+	report := func(d swriter.Diag) {
+		where := at(d.Path)
 		dd := Diag{File: where, Sev: sevError, Implicit: true, Prefix: "siemens target: ", ID: d.Rule, Msg: d.Message, ShowID: true}
 		if d.Line > 0 {
 			dd.Line, dd.Col = d.Line, 1
@@ -1000,14 +1025,16 @@ func checkSiemensTarget(dir, manifestName, manifestFile string) int {
 		for _, msg := range bad {
 			emit(Diag{File: manifestFile, Sev: sevError, ID: "siemens/check-disable-unknown", Msg: msg, ShowID: true})
 		}
-		ws = withoutQuiet(ws, quiet)
-	}
-	for _, l := range siemensWarningLines(ws, func(p string) string {
-		if p == "" || p == project.ManifestName {
-			return manifestFile
+		var quieted []swriter.Diag
+		ws, quieted = withoutQuiet(ws, quiet)
+		for _, d := range quieted {
+			silence(d)
 		}
-		return p
-	}, checkVerbose) {
+	}
+	for _, d := range out.Silenced {
+		silence(d)
+	}
+	for _, l := range siemensWarningLines(ws, at, checkVerbose) {
 		emit(Diag{Raw: l, Sev: sevWarning, ID: "siemens/output-warning", Msg: l})
 	}
 	return len(diags) + nbad
@@ -1152,11 +1179,13 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 					de(loc.file, "logix/downloads", err.Error())
 				} else if ok {
 					for _, w := range logixDownloadPinWarnings(m.Target.Logix) {
+						d := Diag{File: loc.file, Sev: sevWarning, ID: w.rule, Msg: w.msg, ShowID: true}
 						if quiet[w.rule] {
+							off(d, "")
 							continue
 						}
 						warns++
-						emit(Diag{File: loc.file, Sev: sevWarning, ID: w.rule, Msg: w.msg, ShowID: true})
+						emit(d)
 					}
 				}
 			}
@@ -1184,7 +1213,8 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 			for _, d := range append(logixAliasDiags(dir, loc, m), logixDefinitionDiags(dir, loc, m)...) {
 				if d.Sev == sevWarning {
 					if quiet[d.ID] {
-						continue // check: disable: in nautilus.yaml
+						off(d, "") // check: disable: in nautilus.yaml
+						continue
 					}
 					warns++
 				} else {
@@ -1196,11 +1226,14 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		// A memory-only instance is written as a controller tag (Q15), and
 		// a Logix tag keeps its value across a power cycle: the members
 		// nautilus starts over on a restart do not (Q1 of slice 17).
-		if !quiet[writer.RestartRule] {
-			for _, w := range logixRestartWarnings(proj.Wired(), proj.Retain != nil) {
-				warns++
-				emit(Diag{File: loc.file, Sev: sevWarning, ID: writer.RestartRule, Msg: w, ShowID: true})
+		for _, w := range logixRestartWarnings(proj.Wired(), proj.Retain != nil) {
+			d := Diag{File: loc.file, Sev: sevWarning, ID: writer.RestartRule, Msg: w, ShowID: true}
+			if quiet[writer.RestartRule] {
+				off(d, "")
+				continue
 			}
+			warns++
+			emit(d)
 		}
 	}
 
@@ -1544,18 +1577,24 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 			warns++
 			emit(Diag{File: loc.tag(d.Name), Sev: sevWarning, ID: n.Rule, Msg: n.Message, ShowID: true})
 		}
-		if !allows[bareTimeRule] {
-			_, ranged := rt.Tags().Range(d.Name)
-			for _, msg := range bareTimes(d.Name, rt.Tags().TypeOf(d.Name), d.Init, ranged) {
+		_, ranged := rt.Tags().Range(d.Name)
+		for _, msg := range bareTimes(d.Name, rt.Tags().TypeOf(d.Name), d.Init, ranged) {
+			if why, ok := allows[bareTimeRule]; ok {
+				off(Diag{File: loc.tag(d.Name), ID: bareTimeRule, Msg: msg}, why)
+				continue
+			}
+			warns++
+			dwf(loc.tag(d.Name), "tags/time-bare-number", "%s", msg)
+		}
+		if msg := unread[ir.NameKey(d.Name)]; msg != "" {
+			if why, ok := allows[unreadMemberRule]; ok {
+				off(Diag{File: loc.tag(d.Name), ID: unreadMemberRule, Msg: msg}, why)
+			} else {
 				warns++
-				dwf(loc.tag(d.Name), "tags/time-bare-number", "%s", msg)
+				dwf(loc.tag(d.Name), "sparkplug/member-unread", "%s", msg)
 			}
 		}
-		if msg := unread[ir.NameKey(d.Name)]; msg != "" && !allows[unreadMemberRule] {
-			warns++
-			dwf(loc.tag(d.Name), "sparkplug/member-unread", "%s", msg)
-		}
-		if allows[unboundRule] || bound[ir.NameKey(d.Name)] {
+		if bound[ir.NameKey(d.Name)] {
 			continue
 		}
 		// An INPUT no program binds is not a defect: the driver fills it and
@@ -1590,6 +1629,10 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 			continue
 		}
 		if t := rt.Tags().TypeOf(d.Name); writerOpens(opcuaOpen, d.Name, t, true) || writerOpens(sparkplugOpen, d.Name, t, false) {
+			continue
+		}
+		if why, ok := allows[unboundRule]; ok {
+			off(Diag{File: loc.tag(d.Name), ID: unboundRule, Msg: d.Name + " is not bound by any program"}, why)
 			continue
 		}
 		warns++
@@ -1669,8 +1712,11 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		de(loc.file, "substitutes/error", m)
 	}
 	for _, w := range substituteAckWarnings(dir, proj.Substitutes()) {
-		warns++
-		dw(loc.file, "substitutes/ack-unread", w)
+		w.File = loc.file
+		if !w.Off {
+			warns++
+		}
+		emit(w)
 	}
 	if n := len(proj.Substitutes()); n > 0 {
 		say("%s: %d substitutable inputs\n", loc.file, n)
@@ -1776,7 +1822,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		// a pragma with no reason is warned of once, whichever rule it names
 		noted := map[string]bool{}
 		assetWarn := func(typ string, d Diag) {
-			file, allowed, notes := assetTypeAllow(dir, manifestName, typ, d.ID)
+			file, why, allowed, notes := assetTypeAllow(dir, manifestName, typ, d.ID)
 			if !noted[file] {
 				noted[file] = true
 				for _, n := range notes {
@@ -1784,11 +1830,13 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 					emit(Diag{File: file, Line: n.Line, Col: n.Col, Sev: sevWarning, ID: n.Rule, Msg: n.Message, ShowID: true})
 				}
 			}
-			if !allowed {
-				warns++
-				d.File = file
-				emit(d)
+			d.File = file
+			if allowed {
+				off(d, why)
+				return
 			}
+			warns++
+			emit(d)
 		}
 		for _, key := range slices.Sorted(maps.Keys(proj.Plant.Types)) {
 			t := proj.Plant.Types[key]
@@ -1811,7 +1859,9 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// a project that got here passed them. The rules that need the programs,
 	// the alarms and the screens run here (IO010, IO012, IO020, IO021).
 	if set := proj.IOList(); set != nil {
-		ierrs, iwarns := proj.CheckIOList(project.DirFS(dir), rt, defs)
+		ierrs, iwarns := proj.CheckIOListAll(project.DirFS(dir), rt, defs, func(p iolist.Problem, why string) {
+			off(ioDiagOf(loc, sevWarning, p), why)
+		})
 		for _, p := range ierrs {
 			errs++
 			emit(ioDiagOf(loc, sevError, p))
@@ -2704,7 +2754,7 @@ func noteNestedScreen(dir, manifestName string) {
 // not http, https or mailto). Each file is read once however many documents
 // use it. It returns how many warnings it gave.
 func checkDocsIntro(loc manifestLoc, dir string, proj *project.Project) int {
-	if proj.Docs == nil || proj.DocsIntroDisabled {
+	if proj.Docs == nil {
 		return 0
 	}
 	fsys := project.DirFS(dir)
@@ -2717,8 +2767,13 @@ func checkDocsIntro(loc manifestLoc, dir string, proj *project.Project) int {
 		}
 		seen[d.IntroFile] = true
 		for _, is := range docs.IntroIssues(d.Intro) {
+			w := Diag{File: filepath.Join(dir, filepath.FromSlash(d.IntroFile)), Line: is.Line, Col: 1, Sev: sevWarning, ID: "docs/intro-not-rendered", ShowID: true, Msg: is.Msg}
+			if proj.DocsIntroDisabled {
+				off(w, "")
+				continue
+			}
 			n++
-			emit(Diag{File: filepath.Join(dir, filepath.FromSlash(d.IntroFile)), Line: is.Line, Col: 1, Sev: sevWarning, ID: "docs/intro-not-rendered", ShowID: true, Msg: is.Msg})
+			emit(w)
 		}
 	}
 	return n

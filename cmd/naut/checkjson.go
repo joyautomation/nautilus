@@ -48,8 +48,8 @@ type checkReport struct {
 	// RenderSkipped lists the screens that were not looked at while render is
 	// "incomplete" (or "failed"): page and a stable reason word.
 	RenderSkipped []checkSkip `json:"render_skipped"`
-	// Silenced names the rules check: disable: switched off that would have
-	// fired on a screen: a silenced page is not a clean one.
+	// Silenced is every warning check: disable: or an @allow (or a row's
+	// allow:) switched off that would otherwise have been a diagnostic.
 	Silenced []checkSilenced `json:"silenced"`
 	// SimOnly is there only with --sim-only.
 	SimOnly     *checkSimOnly `json:"sim_only,omitempty"`
@@ -88,6 +88,12 @@ type Diag struct {
 	// tool's "path:3:13: ..."): the text keeps the message as it is.
 	JFile       string
 	JLine, JCol int
+	// Off marks a warning an @allow or a row's allow: switched off, with
+	// Why as written: emit lists it under "silenced" and says nothing.
+	Off bool
+	Why string
+	// Page is a screen warning's route, for "silenced"; else File serves.
+	Page string
 }
 
 const (
@@ -127,11 +133,14 @@ func (d Diag) Text() string {
 	return b.String()
 }
 
-// checkSilenced is a finding check: disable: kept out of the diagnostics:
-// the rule's id and the screen it would have been said of.
+// checkSilenced is a warning switched off: the rule's id, the screen or
+// file it would have been said of, its place, and why.
 type checkSilenced struct {
-	ID   string `json:"id"`
-	Page string `json:"page"`
+	ID     string `json:"id"`
+	Page   string `json:"page"`
+	File   string `json:"file,omitempty"`
+	Line   int    `json:"line,omitempty"`
+	Reason string `json:"reason,omitempty"` // "" for check: disable:
 }
 
 // checkSink is where runCheck's diagnostics go. In text mode each is
@@ -209,19 +218,34 @@ func (s *checkSink) skip(page, reason string) {
 	s.setRender(renderIncomplete)
 }
 
-// silence records, once, that a disabled rule would have fired on a screen.
-func (s *checkSink) silence(id, page string) {
-	v := checkSilenced{id, page}
+// silence records, once, a warning that was switched off. Only emit calls it.
+func (s *checkSink) silence(d Diag) {
+	file, line := d.File, d.Line
+	if d.JFile != "" {
+		file, line = d.JFile, d.JLine
+	} else if m := reFileAt.FindStringSubmatch(file); m != nil && line == 0 {
+		// a tag's place is written into File (manifestLoc.tag)
+		file, d.File = m[1], m[1]
+		line, _ = strconv.Atoi(m[2])
+	}
+	v := checkSilenced{ID: d.ID, Page: filepath.ToSlash(d.Page), File: filepath.ToSlash(file), Line: line, Reason: d.Why}
+	if v.Page == "" {
+		v.Page = filepath.ToSlash(d.File)
+	}
 	if !slices.Contains(s.silenced, v) {
 		s.silenced = append(s.silenced, v)
 	}
 }
 
-// emit reports d. It returns d's severity so a caller can count.
+// emit reports d. Every warning naut check gives or switches off comes
+// through here: check: disable: (chk.off, for warnings about the project;
+// elsewhere the site marks d.Off) and @allow alike, so each is listed.
 func emit(d Diag) {
-	if d.Sev == sevWarning && chk.off[d.ID] {
-		chk.silence(d.ID, filepath.ToSlash(d.File))
-		chk.dropped++
+	if d.Sev == sevWarning && (d.Off || chk.off[d.ID]) {
+		chk.silence(d)
+		if !d.Off {
+			chk.dropped++ // the caller counted it
+		}
 		return
 	}
 	if d.Fix == "" {
@@ -262,6 +286,8 @@ func dbarepos(file string, line, col int, id, format string, a ...any) {
 	emit(Diag{File: file, Line: line, Col: col, Sev: sevError, Implicit: true, ID: id, Msg: fmt.Sprintf(format, a...)})
 }
 
+var reFileAt = regexp.MustCompile(`^(.+):(\d+):\d+$`)
+
 // hmiPos reads the position a build tool's message starts with
 // ("hmi/src/app.css:3:13: Unexpected ..."): the one place a message's text
 // is read for a position, because the message is another tool's.
@@ -275,6 +301,13 @@ func hmiDiag(file, id, sev, msg string) Diag {
 		d.JCol, _ = strconv.Atoi(m[3])
 	}
 	return d
+}
+
+// off is a warning an @allow, a row's allow: or a check: disable: the site
+// read itself switched off. The caller does not count it.
+func off(d Diag, reason string) {
+	d.Sev, d.Off, d.Why = sevWarning, true, reason
+	emit(d)
 }
 
 func dw(file, id, msg string) { emit(Diag{File: file, Sev: sevWarning, ID: id, Msg: msg}) }

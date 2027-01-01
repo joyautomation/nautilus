@@ -572,11 +572,13 @@ func renderHMI(file string, proj *project.Project, res *hmibuild.Result, pages [
 	rr, err := hmicheck.Render(ctx, path, "http://"+ln.Addr().String(), pages, renderExternalOrigins)
 	for _, f := range rr.Findings {
 		if f.Blocked {
-			if quietBlocked || allowed[f.Page]["hmi/render-blocked"] {
-				chk.silence("hmi/render-blocked", f.Page)
+			d := hmiDiag(file, "hmi/render-blocked", sevWarning, f.String())
+			d.Page = f.Page
+			if why, ok := allowed[f.Page]["hmi/render-blocked"]; ok || quietBlocked {
+				off(d, why)
 			} else {
 				warns++
-				emit(hmiDiag(file, "hmi/render-blocked", sevWarning, f.String()))
+				emit(d)
 			}
 			continue
 		}

@@ -49,16 +49,19 @@ func writerOpens(ps writable.Patterns, path string, t *ir.Type, elements bool) b
 // which of the rules a tag's entry can switch off are switched off, and what
 // is wrong with them (as for a pragma in a program: no reason still takes
 // effect).
-func entryAllows(comment string) (allowed map[string]bool, notes []lint.Finding) {
+// allowed holds each switched-off rule's reason.
+func entryAllows(comment string) (allowed map[string]string, notes []lint.Finding) {
 	if !strings.Contains(comment, "@allow") {
 		return nil, nil
 	}
-	allowed = map[string]bool{}
+	allowed = map[string]string{}
 	notes = lint.ReasonFindings(comment)
 	for _, a := range lint.TargetAllows(comment) {
 		for _, t := range a.IDs {
 			if t.ID == unboundRule || t.ID == bareTimeRule || t.ID == unreadMemberRule {
-				allowed[t.ID] = true
+				if allowed[t.ID] == "" {
+					allowed[t.ID] = a.Why
+				}
 				continue
 			}
 			notes = append(notes, lint.Finding{Rule: lint.PragmaRule, Message: fmt.Sprintf(

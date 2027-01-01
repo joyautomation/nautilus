@@ -97,7 +97,7 @@ func TestRenderWarningsAreSilenceable(t *testing.T) {
 		if (n == 0) != c.quiet {
 			t.Errorf("%s %s: counted %d, want quiet=%v", c.page, c.rule, n, c.quiet)
 		}
-		if got := slices.Contains(chk.silenced, checkSilenced{c.rule, c.page}); got != c.quiet {
+		if got := slices.ContainsFunc(chk.silenced, func(s checkSilenced) bool { return s.ID == c.rule && s.Page == c.page }); got != c.quiet {
 			t.Errorf("%s %s: recorded as silenced=%v", c.page, c.rule, got)
 		}
 	}

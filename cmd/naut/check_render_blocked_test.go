@@ -68,8 +68,8 @@ func TestCheckRenderBlockedWarningAndHowToQuietIt(t *testing.T) {
 		t.Errorf("want one warning naming %s and not the URL's path, got %+v", host, got)
 	}
 	got, silenced = run(true)
-	if want := (checkSilenced{"hmi/render-blocked", "/"}); len(silenced) != 1 || silenced[0] != want {
-		t.Errorf("silenced = %+v, want [%+v]", silenced, want)
+	if len(silenced) != 1 || silenced[0].ID != "hmi/render-blocked" || silenced[0].Page != "/" || silenced[0].Reason != "" {
+		t.Errorf("silenced = %+v, want hmi/render-blocked on /", silenced)
 	}
 	if len(got) != 0 {
 		t.Errorf("check: disable: [hmi/render-blocked] should silence it: %+v", got)

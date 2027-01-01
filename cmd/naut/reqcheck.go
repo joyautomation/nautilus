@@ -34,13 +34,8 @@ func checkRequirements(loc manifestLoc, dir string, proj *project.Project, rt *r
 			} else {
 				errs++
 			}
-			d := Diag{File: loc.file, Sev: sev, ID: p.ID, Msg: p.Msg, ShowID: true, Fix: reqs.FixOf(p.ID)}
-			if p.File != "" {
-				d.File = filepath.Join(dir, filepath.FromSlash(p.File))
-				if p.Line > 0 {
-					d.Line, d.Col = p.Line, 1
-				}
-			}
+			d := reqDiag(loc, dir, p)
+			d.Sev = sev
 			emit(d)
 		}
 	}
@@ -58,7 +53,9 @@ func checkRequirements(loc manifestLoc, dir string, proj *project.Project, rt *r
 		report(shape)
 		return errs, warns
 	}
-	report(reqs.Check(f, shape, requirementsEnv(fsys, proj, rt, defs, today)))
+	env := requirementsEnv(fsys, proj, rt, defs, today)
+	env.Silenced = func(p reqs.Problem, why string) { off(reqDiag(loc, dir, p), why) }
+	report(reqs.Check(f, shape, env))
 	leaves, live := 0, 0
 	for _, r := range f.Reqs {
 		if r.Live() {
@@ -70,6 +67,18 @@ func checkRequirements(loc manifestLoc, dir string, proj *project.Project, rt *r
 	}
 	say("%s: requirements: %s, %s\n", loc.file, plural(live, "requirement"), plural(leaves, "leaf"))
 	return errs, warns
+}
+
+// reqDiag is a requirements problem as a diagnostic, less its severity.
+func reqDiag(loc manifestLoc, dir string, p reqs.Problem) Diag {
+	d := Diag{File: loc.file, ID: p.ID, Msg: p.Msg, ShowID: true, Fix: reqs.FixOf(p.ID)}
+	if p.File != "" {
+		d.File = filepath.Join(dir, filepath.FromSlash(p.File))
+		if p.Line > 0 {
+			d.Line, d.Col = p.Line, 1
+		}
+	}
+	return d
 }
 
 // requirementsEnv resolves what the requirements file names: the plant's

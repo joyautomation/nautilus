@@ -444,6 +444,10 @@ type Diag struct {
 	// declarations; "" when Line is a line of the source that was checked. File
 	// is that library's name, when the caller gave one (Options.LibNames).
 	Block, Lib, File string
+	// Off: switched off by Options.Quiet or an @allow pragma, whose reason
+	// Why is; CheckProgramAll hands these back apart from the warnings.
+	Off bool
+	Why string
 }
 
 func (d Diag) String() string {
@@ -548,6 +552,9 @@ type lowered struct {
 	warns []Diag
 	// pairWarned: the pair-state warning went out (PairStateWarning).
 	pairWarned bool
+	// pairOff, strOff: the same, for one that was switched off.
+	pairOff bool
+	strOff  map[string]bool
 
 	vars     map[string]ld.VarDecl // by lower-cased name
 	ctrlTags []tagDef
@@ -1542,6 +1549,26 @@ func WriteProgram(path, src string, opts Options) ([]byte, []Diag, error) {
 // (Options.Warn), each on its line: what the writer writes on purpose but
 // not as nautilus would. A warning refuses nothing.
 func CheckProgramWarnings(path, src string, tags map[string]ProgramTag, libs ...string) (diags, warnings []Diag, err error) {
+	diags, warnings, _, err = CheckProgramAll(path, src, tags, libs...)
+	return diags, warnings, err
+}
+
+// CheckProgramAll is CheckProgramWarnings that also hands back the warnings
+// an @allow pragma switched off.
+func CheckProgramAll(path, src string, tags map[string]ProgramTag, libs ...string) (diags, warnings, off []Diag, err error) {
+	var all []Diag
+	diags, all, err = checkProgramWarnings(path, src, tags, libs...)
+	for _, d := range all {
+		if d.Off {
+			off = append(off, d)
+		} else {
+			warnings = append(warnings, d)
+		}
+	}
+	return diags, warnings, off, err
+}
+
+func checkProgramWarnings(path, src string, tags map[string]ProgramTag, libs ...string) (diags, warnings []Diag, err error) {
 	if Language(path) == "fbd" {
 		w, err := lowerFBD(src, Options{Libs: libs})
 		if err != nil {

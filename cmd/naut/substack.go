@@ -20,7 +20,7 @@ const substituteAckRule = "substitutes/ack-unread"
 // (through defaults: too) and no program of the project reads that tag, the
 // rule looks like an interlock and is not one. The read is a substring
 // match, so a mention of the tag in a comment counts as one.
-func substituteAckWarnings(dir string, specs []project.SubstituteSpec) []string {
+func substituteAckWarnings(dir string, specs []project.SubstituteSpec) []Diag {
 	var addrs []string
 	for _, s := range specs {
 		if s.AckOnStart {
@@ -34,6 +34,7 @@ func substituteAckWarnings(dir string, specs []project.SubstituteSpec) []string 
 	if err != nil {
 		return nil
 	}
+	var allowed *Diag
 	for _, f := range files {
 		switch strings.ToLower(filepath.Ext(f.path)) {
 		case ".st", ".ld", ".fbd", ".sfc":
@@ -48,10 +49,19 @@ func substituteAckWarnings(dir string, specs []project.SubstituteSpec) []string 
 		if strings.Contains(strings.ToLower(src), "__substitutesunacked") {
 			return nil
 		}
-		if lint.AllowsWithReason(src, substituteAckRule) {
-			return nil
+		for _, a := range lint.TargetAllows(src) {
+			for _, t := range a.IDs {
+				if allowed == nil && a.Reason && t.ID == substituteAckRule {
+					allowed = &Diag{Off: true, Why: a.Why}
+				}
+			}
 		}
 	}
-	return []string{fmt.Sprintf("%s: ack-on-start is set for %s, but no program reads __SubstitutesUnacked, so nothing waits for the acknowledgement; gate the start on it (Permit := NOT __SubstitutesUnacked;), or silence this with (* @allow %s: reason *) in a program (an @allow with no reason does not count)",
+	d := Diag{Msg: fmt.Sprintf("%s: ack-on-start is set for %s, but no program reads __SubstitutesUnacked, so nothing waits for the acknowledgement; gate the start on it (Permit := NOT __SubstitutesUnacked;), or silence this with (* @allow %s: reason *) in a program (an @allow with no reason does not count)",
 		substituteAckRule, strings.Join(addrs, ", "), substituteAckRule)}
+	if allowed != nil {
+		d.Off, d.Why = true, allowed.Why
+	}
+	d.Sev, d.ID = sevWarning, substituteAckRule
+	return []Diag{d}
 }
