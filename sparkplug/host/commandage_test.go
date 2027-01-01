@@ -490,3 +490,37 @@ func TestRewonLeaseDoesNotSendTheBaseline(t *testing.T) {
 	writeSpeed(t, h.Driver, 44)
 	h.wantCommands(t, "a change is a command", 44)
 }
+
+// A standby promoted for the first time: its gate opens under its first term,
+// and the first push it is handed is its baseline, sent to nobody.
+func TestFirstPromotionCommandsNothing(t *testing.T) {
+	srv, addr := startBroker(t, "")
+	t.Cleanup(func() { _ = closeBroker(srv) })
+	w := watchHost(t, addr, "watch-age-promo", "h-age-promo")
+	var leader atomic.Bool
+	d, err := New(testManifest(), testConfig(addr, "h-age-promo"), WithLogger(quietLogger()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.SetWriteGate(leader.Load)
+	d.SetSendGate(func() (bool, time.Duration, uint64) {
+		if !leader.Load() {
+			return false, time.Second, 0
+		}
+		return true, time.Second, 3
+	})
+	d.Start(context.Background())
+	t.Cleanup(d.Stop)
+	waitConnected(t, d)
+	birthW6AndPLC1(t, d, edgePublisher(t, addr, "edge-age-promo"), 1)
+	d.flushWrites() // a standby: no term yet
+	leader.Store(true)
+	writeSpeed(t, d, 33) // the first push, after the promotion
+	writeSpeed(t, d, 33)
+	barrier(t, d, w)
+	if c := w.commands(t); len(c) != 0 {
+		t.Fatalf("commands = %v after a first promotion, want none", c)
+	}
+	writeSpeed(t, d, 44)
+	waitUntil(t, "the change to go out", func() bool { barrier(t, d, w); return len(w.commands(t)) == 1 })
+}

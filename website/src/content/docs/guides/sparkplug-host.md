@@ -777,6 +777,8 @@ its LWT across every site in the fleet on every failover.
 - **A leader that loses its lease and wins it back** does not send a
   command it held before as a new one, nor one that had
   [expired](#commands-expire-command-max-age): the value keeps its age.
+  Nor does it send a value it has held since it started and never sent,
+  such as a retained Run `TRUE` at a start: that is still no command.
 
 Both controllers share the `host-id` (the STATE topic) but not an MQTT
 client ID. Under `redundancy:` each controller appends its identity

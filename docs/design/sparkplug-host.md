@@ -267,9 +267,12 @@ command: no broker session, a closed write gate, the dark-site queue, a failed p
 The timestamp is taken in `WriteOutputs` and travels with the value: park, release, requeue and
 re-owe never restart it (`sparkplug/host/commandage.go`). A ticker expires held commands as they
 pass the limit, so the expiry shows while the site is still dark, and the writer checks the age
-again just before each publish. An expired value stays in `lastOut`, so the same value handed
-over again is no command; a term move keeps the timestamp of a value never sent, so a leader
-that wins its lease back does not send it as new. Signs: one Warn per node and sweep,
+again just before each publish. A changed value withdraws whatever is still held for the tag,
+pending or parked, so a replaced value never goes out, and a held value of a plain tag with no
+matching age record is dropped and counted rather than sent (fail closed). An expired value
+stays in `lastOut`, so the same value handed over again is no command; a term move keeps the
+timestamp of a value never sent, and keeps `lastOut` for values never commanded (the baseline),
+so a leader that wins its lease back sends neither as new. Signs: one Warn per node and sweep,
 `Status.WriteExpired` (total and per node), an `expired writes` metric. The driver cannot tell an
 operator's write from a program's, so a STOP expires like any value. `both:` commands keep their
 stricter `CommandGiveUp`. Not covered: a command published just before the host sees the node

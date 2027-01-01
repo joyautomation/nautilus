@@ -70,6 +70,12 @@ import "os"
 //     unsent value again takes it for a new command.
 //   - expiry_only_at_birth: nothing expires until the site births (no timer).
 //   - expiry_uncounted: an expiry is not counted (Status.WriteExpired).
+//   - superseded_kept: a value the program replaces stays parked (or
+//     pending) beside its replacement.
+//   - orphan_sent: a held value of a plain tag with no age on record is
+//     sent, as if it had no age to keep.
+//   - term_forgets_baseline: a term move forgets values never commanded (the
+//     baseline), so the push answering it sends them.
 //
 // And of a member write's encoding (every member binding):
 //
