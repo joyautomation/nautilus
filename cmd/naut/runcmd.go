@@ -837,7 +837,10 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	}
 	journalInsecureChannels(proj, srv)
 	go srv.Run(ctx)
-	sayOIDC(ctx, oidcClient, srv, tlsSrc != nil, apiLn.Addr().String(), os.Stderr)
+	// Without a tag API there is nothing to sign in to (and no listener).
+	if apiUp {
+		sayOIDC(ctx, oidcClient, srv, tlsSrc != nil, apiLn.Addr().String(), os.Stderr)
+	}
 	// naut run alone renews a self-signed certificate, daily while it runs.
 	go keepSelfSignedFresh(ctx, tlsRun, dir, runEnv, time.Now, tlsRun.say)
 
