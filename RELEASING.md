@@ -177,51 +177,6 @@ runs the same build without the push (the `image` job in `ci.yml`) only when
 `packaging/image/`, `release.yml`, `.goreleaser.yaml` or `ci.yml` change.
 A failed image job after a good Release: re-run it; it is idempotent.
 
-#1709: the first release where a PID that is in AUTO on its first call
-starts from CV_MAN, where its anti-windup steps onto the rail, and where
-manual mode leaves no windup. The release notes' "Upgrading" section says
-all three, separately:
-
-- **A PID already in AUTO on its first call after a start now starts at
-  `CV_MAN`** (#1709), as in a switch from manual to automatic. Before, it
-  started at the proportional term alone. This changes what a loop in
-  automatic does after a restart, a redeploy or a cold takeover. **Bind
-  `CV_MAN` to a safe starting output in every PID that can start in AUTO.**
-  Unbound it is 0, so such a loop now starts at 0 (or at `CV_MIN` when that
-  is higher) and at a steady error takes up to about `1/KI` seconds to
-  reach what the proportional term gave it at once before. A `CV_MAN`
-  outside `CV_MIN`..`CV_MAX` starts the loop on the nearer limit. With
-  `KI = 0` nothing changes: the loop still starts at the proportional term.
-- **A PID now reaches `CV_MIN` and `CV_MAX` while the error asks for them**
-  (#1709). Before, it dropped an integration step that would have crossed
-  the limit, so `CV` could stop up to one step (`KP x KI x error x dt`)
-  short of it and stay there. It now stops on the limit, and `SAT_HI` or
-  `SAT_LO` is TRUE there. Loops with a slow scan and high gains see the
-  difference most; an alarm on `SAT_HI` or `SAT_LO` can come on where it
-  did not before. With `DT` unbound, one call after a long gap is one large
-  step, which now goes to the limit where it was dropped before.
-- **A loop switched from manual to automatic with `CV_MAN` outside
-  `CV_MIN`..`CV_MAX` now leaves the limit as soon as the error asks for
-  it** (#1709). Before, it first had to work off the difference between
-  `CV_MAN` and the limit, with `CV` held on the limit all that time. This
-  includes a loop that starts in manual with `CV_MAN` unbound (0) and
-  `CV_MIN` above 0. While in manual, `CV` is the same as before; `I_TERM`
-  now stops at the value that puts `CV` on the limit.
-
-All three hold on a Siemens CPU once the project is deployed again. Remove this
-paragraph after that release.
-
-The first release where a rendered screen's warnings have their own IDs. The
-release notes' "Upgrading" section says:
-
-- **`naut check` no longer reports `hmi/render-warning`.** Each warning about
-  how a screen looks now has a `render/...` ID (`render/sideways`,
-  `render/contrast`, ...), in the text output and in `--json`. `check:
-  disable: [hmi/render-warning]` still switches all of them off. Something
-  that filters `--json` on the old ID should take the `render/` prefix.
-
-Remove this paragraph after that release.
-
 Patch releases (v0.23.1, 2026-11-30): cut from the minor's tag, not from
 main. Push the tag's commit as `release/v0.23.x`, cherry-pick (`-x`) only
 the named fixes on a branch off it, and open a draft PR into
@@ -230,58 +185,6 @@ default branch only, and CI runs on pull requests and main). Tag the
 branch head on the lead's OK of that exact sha, close the PR unmerged, keep
 the branch. v0.23.1 left the vote protocol's wire version at 9, so a pair
 of v0.23.0 and v0.23.1 controllers upgrades one at a time.
-
-#2229: the first release that keeps a function block's own `VAR
-RETAIN` in an instance declared without it. The release notes' "Upgrading"
-section says:
-
-- **A function block's `VAR RETAIN` variables now survive a restart,
-  redeploy or failover in every instance a program declares**, not only one
-  declared `VAR RETAIN`. Before, they started from their initial values. A
-  retain file written by an earlier naut loads as it is, and these variables
-  start from their initial values once. A block that counted on starting
-  over should declare the variable `VAR`. `VAR_GLOBAL` instances are unchanged
-  by this.
-- **A `STRUCT` that holds a function block is now retained.** Before, nothing
-  of it was: declared `VAR RETAIN` it now keeps every member, and otherwise
-  what its blocks declare `VAR RETAIN`. A retained global instance keeps such a
-  member too.
-  Going back to an older naut: a retain file written by this one has an array
-  of blocks that is under `VAR RETAIN` (or inside a retained instance) saved
-  by subscript, which the older one refuses and reports (`retainErrors` and a
-  refused row per array). Those arrays start from their initial values there,
-  as they did before this release. A `VAR RETAIN` `STRUCT` holding a block is
-  refused and reported the same way; what a plain one keeps is ignored there.
-  Nothing else in the file is affected.
-
-Remove this paragraph after that release.
-
-#2218: the first release where tiad refuses a pinned CPU certificate it
-compared with nothing. The release notes' "Upgrading" section says:
-
-- **`naut siemens deploy` and `naut siemens show --online` refuse a
-  `--trust-certificate` that was compared with nothing** (#2218). Before,
-  when TIA Portal asked no certificate question, any value went through and
-  the output listed it as trusted. Now the agent compares it with the
-  certificate the TIA project holds for the CPU. A script that always
-  passes the CPU's own certificate keeps working. One that passes an old
-  value is refused at TIA's first check, before the load, with the
-  project's certificate in the message: check that it is the CPU's and pass
-  it, or leave the flag out. (If TIA asks no check at all, the load runs
-  and the deploy ends as outcome unknown.) A hardware load can give the CPU
-  a new certificate. If the agent trusted the old one since it started,
-  restart the agent before pinning the new one; the message says so.
-- **`naut siemens deploy --adopt upload` with `--trust-certificate` pins
-  the upload too, and then makes no device pin**, so later calls need no
-  `--attest-order` and `--attest-firmware`. A device pin that exists stays
-  and is still checked. `--trust-certificate` together with
-  `--trust-unverified-certificate` is refused.
-- **Reinstall tiad with this release's `naut`.** `naut` refuses to send
-  `--trust-certificate` to an older agent, which would not check it. An
-  older `naut` with a new tiad reports such a refusal as an unknown
-  outcome.
-
-Remove this paragraph after that release.
 
 ## Guard rails
 
