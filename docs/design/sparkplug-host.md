@@ -260,6 +260,21 @@ change-pushed outputs — `WriteOutputs` is called when an output MOVED, not eve
 old drop-and-re-raise had no next scan to be re-raised by. See `runtime/tags.go`, "Write
 generations".)
 
+**Now or never (`command-max-age`).** A command goes out within `Config.CommandMaxAge`
+(manifest `command-max-age`, default 10 s, 1 s to 1 h, 0 refused at load) of the moment the
+runtime handed its changed value over, or never. One clock covers every place the host holds a
+command: no broker session, a closed write gate, the dark-site queue, a failed publish put back.
+The timestamp is taken in `WriteOutputs` and travels with the value: park, release, requeue and
+re-owe never restart it (`sparkplug/host/commandage.go`). A ticker expires held commands as they
+pass the limit, so the expiry shows while the site is still dark, and the writer checks the age
+again just before each publish. An expired value stays in `lastOut`, so the same value handed
+over again is no command; a term move keeps the timestamp of a value never sent, so a leader
+that wins its lease back does not send it as new. Signs: one Warn per node and sweep,
+`Status.WriteExpired` (total and per node), an `expired writes` metric. The driver cannot tell an
+operator's write from a program's, so a STOP expires like any value. `both:` commands keep their
+stricter `CommandGiveUp`. Not covered: a command published just before the host sees the node
+die can sit in a TCP buffer and land late; closing that needs synchronised clocks.
+
 Writable bindings generate as `role: output` with an `init:` (the manifest's, else the type
 zero) so the tag exists from scan one; an untyped `RoleOutput` with no init is unseeded
 (`runtime/tagdef.go`, expandTags), and an unwritten output — that, or a typed one still at the
@@ -379,13 +394,13 @@ driver's own decoder, so the generator cannot drift from the runtime.
 `Detail: "<broker> · <group>"`. State: `error` (broker down) → `connecting` (connected, no
 births) → `degraded` (any node offline, or unknown metrics in strict mode) → `connected`.
 Metrics: `sites online` (`52 / 60`), `sites stale`, `rebirths`, `seq gaps`, `unknown metrics`,
-plus `write drops` / `queued writes` when either is non-zero. **`Devices []DriverDevice` is the
+plus `write drops` / `queued writes` / `expired writes` when non-zero. **`Devices []DriverDevice` is the
 per-site row** — one entry per edge node (`{ID: "W6", Online: true, Detail: "12 tags"}`, or
 `"12 tags · stale"` / `"offline"`), device sub-rows flattened as `W6/PLC1`. That satisfies the
 HMI comms-status requirement with **zero HMI changes**: `DriverStatusPanel.svelte` /
 `DriverStatusCard.svelte` already render `Devices`.
 `Extra: {"nodes": [...]}` — a projection of the node table (`edgeNode`, `online`, `stale`,
-`bdSeq`, `birthMs`, `metrics`, `queuedWrites`, `devices`) for a future richer page.
+`bdSeq`, `birthMs`, `metrics`, `queuedWrites`, `writeExpired`, `devices`) for a future richer page.
 
 **Nothing in this status may free-run.** A delta stream sends the driver block only when it
 CHANGES (the server hashes it), and for 55 sites the block is ~13 kB — so one value that moves on

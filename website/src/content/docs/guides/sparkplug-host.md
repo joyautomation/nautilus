@@ -24,6 +24,7 @@ driver:
   stale-after: 2m                    # silence this long -> node marked stale
   on-unknown: log                    # metrics the manifest never bound: log | ignore | strict
   rebirth-requests: true             # send NCMD Rebirth requests (default)
+  command-max-age: 10s               # a command not sent this long after the change never is (default; 1s to 1h)
 tag-files: [tags/sparkplug.yaml]
 ```
 
@@ -443,12 +444,18 @@ metrics) or `spBv1.0/<group>/DCMD/<edge>/<device>` (device metrics), QoS
 
 ### Writes to a site that is down
 
-**A command to a dark site is delivered when it comes back, once.**
+**A command to a dark site is delivered once, when it comes back within
+`command-max-age` (10 s) of the write, or never.**
+
+:::note[Not in a release yet]
+Until this ships, a command held for a dark site had no age limit: it went
+out at the site's next birth however long the break was.
+:::
 
 An operator who dials a setpoint on a site showing `__Online: false` has
-still asked for something, and the ask outlives the outage: the write is
-held per site (the latest value per tag, up to 256 tags) and delivered on
-that site's next birth. Write twice while the site is down and the second
+still asked for something, and for a short break the ask outlives the
+outage: the write is held per site (the latest value per tag, up to 256
+tags) and delivered on that site's next birth. Write twice while the site is down and the second
 value is what lands, because that is what the operator asked for last;
 the first, superseded one never goes out. Writing the setpoint back to
 its value from before the outage is a write like any other: for a plain
@@ -475,6 +482,65 @@ parked, `QueuedWrites` how many are waiting *right now* (per site in
 never be sent at all — a node no topic addresses, or a site whose queue
 is full.
 
+### Commands expire: `command-max-age`
+
+**The host sends a command within `command-max-age` of the moment your
+program's value changed, or never.** A setpoint or a Run that was right
+when it was written can start a pump long after anyone wanted it, so a
+command held longer is dropped, whatever held it: a dark site or device,
+no broker session, a closed [write gate](#redundancy), a failed publish
+put back to try again. Holding a command never restarts its clock; a newer
+value for the tag has its own.
+
+```yaml
+driver:
+  type: sparkplug-host
+  command-max-age: 30s   # default 10s; 1s to 1h
+```
+
+- **The default is 10 s**, from 1 s to 1 h. `naut check` refuses anything
+  else, `0` included: there is no "never expire". The setting is per
+  driver, so raising it for setpoints raises it for Run commands too.
+- **A STOP expires too.** The host sees only values and can't tell a stop
+  from a start: Run `FALSE` written during a break longer than the limit
+  is not sent, and the pump keeps running when the site comes back.
+- **Repeating the value sends nothing.** An expired value stays the
+  program's last one, so a program that assigns it on every scan does not
+  command it again, and neither does an operator who writes it again. A
+  different value goes out as usual.
+- **An expiry shows at once**, not at the next birth: one warning in the
+  log per site (the tags, their age and the limit), `Status.WriteExpired`
+  (in total and per site in `Status.Nodes[].WriteExpired`), and an
+  "expired writes" metric on `/api/drivers`. The command leaves
+  "queued writes" when it expires.
+- **`both:` commands** of a [struct wiring](/guides/struct-wiring/) keep
+  their own, stricter limit of about a second.
+
+**Seeing a command that did not arrive.** The written tag stays not `Good`
+while the site reports another value, and the
+[`__Reported` companions](#what-the-site-has-__reported-and-__reportedgood)
+say what the site has. Alarm or hold on the two disagreeing for a few
+seconds while the report is valid:
+
+```iecst
+NotDeliveredTimer(IN := Run__ReportedGood AND Run <> Run__Reported, PT := T#5s);
+RunNotDelivered := NotDeliveredTimer.Q;
+```
+
+The delay covers a command that is on its way: the site reports the new
+value a moment after the host sends it.
+
+**Commanding it again.** Today an operator must write a different value
+first, then the wanted one. Don't make a program do this by handing over
+the site's own value (`Run := Run__Reported`) for a scan: for a tag that
+is not a template member, that value goes out on the wire as a command.
+A fix that lets an operator send the same value again follows.
+
+**A limit no clock on the host can close:** a command the host sends just
+before it learns that the site has died can sit in the network and land
+when the site comes back, later than `command-max-age`. Stopping that
+needs synchronised clocks on the host and the site.
+
 ### After a site restarts
 
 **After an edge node or device restarts, the host adopts the value it
@@ -496,7 +562,8 @@ it didn't, the site's birth after the reconnect reports the old value,
 the host adopts it, and the program's command isn't sent again until it
 changes. The written tag reads [`Stale`](#per-tag-quality) for as long as the
 site holds another value; a command the host couldn't send at all (no session) is still
-delivered once it reconnects.
+delivered once it reconnects, if that is within
+[`command-max-age`](#commands-expire-command-max-age).
 
 ## Writing template members
 
@@ -586,7 +653,8 @@ So the driver reads its output set as follows.
   connection intact. Commands genuinely raised while the broker was away
   are still queued. Losing the broker took every site offline, so they go
   out as each site births again after the reconnect, like any command to
-  a dark site.
+  a dark site, if that is within
+  [`command-max-age`](#commands-expire-command-max-age) of the write.
 - **`__Rebirth` follows the same rule.** Only a rising edge is a command,
   and a `__Rebirth` that is already TRUE on the first scan is baseline,
   not an edge: a value held TRUE (or retained) across a restart does not
@@ -648,7 +716,9 @@ offline, or unknown metrics under `on-unknown: strict`) → `connected`.
 Detail: "12 tags · born 3m"}` — device sub-rows flattened as `W6/plc1`.
 That's the same shape `DriverStatusPanel`/`DriverStatusCard` already
 render for an `eip` driver, so a host project's per-site comms status
-needs zero HMI changes.
+needs zero HMI changes. `Metrics` carries "queued writes" while commands
+wait for a dark site, and "expired writes", the count of
+[commands that expired](#commands-expire-command-max-age), once there is one.
 
 ## Passive hosts and rebirth requests
 
@@ -690,6 +760,9 @@ its LWT across every site in the fleet on every failover.
   already seen the new leader's birth ignores it. If it lands on the broker
   after that birth anyway, the new leader publishes its birth again, so an
   edge node that connects later still reads STATE online.
+- **A leader that loses its lease and wins it back** does not send a
+  command it held before as a new one, nor one that had
+  [expired](#commands-expire-command-max-age): the value keeps its age.
 
 Both controllers share the `host-id` (the STATE topic) but not an MQTT
 client ID. Under `redundancy:` each controller appends its identity
