@@ -204,17 +204,6 @@ func TestDriversDuplicateTagNamesBothDrivers(t *testing.T) {
 	}
 }
 
-func TestDriversMemoryCannotShareAScan(t *testing.T) {
-	files := fsys(multiBase() + "drivers:\n" +
-		"  - type: memory\n" +
-		hostDriverYAML("  ", "h", "G", "a.yaml"))
-	files["a.yaml"] = &fstest.MapFile{Data: []byte(hostManifestYAML("G", "W1", "W1_Level"))}
-	_, err := Load(files, "")
-	if err == nil || !strings.Contains(err.Error(), "InputNames") {
-		t.Fatalf("err = %v, want the unroutable-driver teaching error", err)
-	}
-}
-
 func TestDriversExplicitNameCollisionIsAnError(t *testing.T) {
 	files := fsys(multiBase() + "drivers:\n" +
 		hostDriverYAML("  ", "ha", "GA", "a.yaml") + "    name: field\n" +

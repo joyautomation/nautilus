@@ -1094,6 +1094,11 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		warns++
 		dw(loc.file, "driver/warning", w)
 	}
+	if name, in, out := project.MemoryOwned(proj.Runtime.Driver); len(in)+len(out) > 0 {
+		tags := slices.Concat(in, out)
+		slices.Sort(tags)
+		emit(Diag{File: loc.file, Sev: sevInfo, ID: "driver/memory-tags", Msg: fmt.Sprintf("memory driver %q owns the tags no other driver binds (no device reads or writes them): %s", name, strings.Join(tags, ", "))})
+	}
 	for _, w := range sharedHostWarnings(proj.Runtime.Driver) {
 		warns++
 		dw(loc.file, "driver/shared-host", w)
@@ -2700,6 +2705,11 @@ func undeliveredAliasInputs(tags []runtime.TagDef, aliases map[string]string, d 
 		}
 	} else if _, mem := d.(*nio.Memory); !mem && d != nil {
 		return nil
+	}
+	// A memory entry beside other drivers delivers no input, as alone.
+	_, memIn, _ := project.MemoryOwned(d)
+	for _, name := range memIn {
+		delete(delivered, ir.NameKey(name))
 	}
 	readKey := map[string]bool{}
 	for name, r := range read {

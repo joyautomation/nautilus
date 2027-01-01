@@ -258,3 +258,9 @@ func TestComposeOPCUAKeys(t *testing.T) {
 		t.Errorf("opcua: on a Modbus device: %v", err)
 	}
 }
+
+type memoryBesideStub struct{ *nio.Memory }
+
+func (memoryBesideStub) MemoryRest()           {}
+func (memoryBesideStub) InputNames() []string  { return []string{"Spare"} }
+func (memoryBesideStub) OutputNames() []string { return nil }

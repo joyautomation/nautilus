@@ -73,6 +73,9 @@ func checkTakeoverHold(h *TakeoverHoldConfig, tags []TagConfig, drivers []nio.Na
 	}
 	owner := map[string]nio.NamedDriver{}
 	for _, d := range drivers {
+		if _, mem := d.Driver.(*memoryRest); mem {
+			continue // writes no device
+		}
 		o, ok := d.Driver.(interface {
 			InputNames() []string
 			OutputNames() []string

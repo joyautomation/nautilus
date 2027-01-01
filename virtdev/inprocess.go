@@ -126,6 +126,8 @@ func NewInProcess(s *Set, clock runtime.Clock, drivers []nio.NamedDriver) (*InPr
 	ip := &InProcess{set: s, plant: plant, prt: prt, sched: sched, clock: clock, seen: map[string]bool{}}
 	for _, nd := range drivers {
 		switch d := nd.Driver.(type) {
+		case interface{ MemoryRest() }:
+			continue // the loopback beside them: no device, and `given` may set its tags
 		case *modbus.Driver:
 			f, err := ip.bindModbus(d)
 			if err != nil {
