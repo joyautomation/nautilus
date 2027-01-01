@@ -16,6 +16,8 @@
 	import { cubicOut } from 'svelte/easing';
 	import { expandUnits, panelFor, resolveBindings, type MimicDoc, type MimicPanelReading } from '../mimic.js';
 	import { hasTag, listedReadings, scaled, unscaled } from '../asset.js';
+	import { tagQuality } from '../quality.js';
+	import type { Quality } from '../types.js';
 	import { sampleTag, tagHistory } from '../taghistory.svelte.js';
 	import Sparkline from './Sparkline.svelte';
 	import StatusPill from './StatusPill.svelte';
@@ -27,12 +29,15 @@
 	let {
 		doc: source,
 		tags = {},
+		quality,
 		write,
 		selected = $bindable(null)
 	}: {
 		doc: MimicDoc;
 		/** The live tag values, by name (the frame's tags). */
 		tags?: Record<string, unknown>;
+		/** The frame's per-tag quality (`frame.quality`): badges the setpoints and switches that are not Good. */
+		quality?: Record<string, Quality>;
 		write?: (name: string, value: unknown) => Promise<string | null>;
 		/** The id of the equipment clicked; null closes the panel. */
 		selected?: string | null;
@@ -79,7 +84,7 @@
 		</header>
 		<div class="body">
 			{#if p.text}<p class="text">{p.text}</p>{/if}
-			{#if p.loop}{#key p.loop.mode}<LoopFaceplate loop={p.loop} {tags} {write} />{/key}{/if}
+			{#if p.loop}{#key p.loop.mode}<LoopFaceplate loop={p.loop} {tags} {quality} {write} />{/key}{/if}
 			{#if listedReadings(p).length}
 				<dl class="readings">
 					{#each listedReadings(p) as r, i (i)}
@@ -125,6 +130,7 @@
 							label={t.label}
 							value={value(t.tag) === true}
 							present={hasTag(tags, t.tag ?? '')}
+							quality={tagQuality(quality, t.tag ?? '')}
 							invert={t.invert ?? false}
 							write={write ?? noWrite}
 						/>
@@ -132,7 +138,7 @@
 				</div>
 			{/if}
 			{#if p.setpoints?.length}
-				<SetpointGroup title="Setpoints" items={p.setpoints} {tags} {write} />
+				<SetpointGroup title="Setpoints" items={p.setpoints} {tags} {quality} {write} />
 			{/if}
 			{#if p.links?.length}
 				<div class="links">

@@ -102,6 +102,7 @@ export type { CardValue, CardChip } from './components/EquipmentCard.svelte';
 export { default as ValueText } from './components/ValueText.svelte';
 export { default as StateChip } from './components/StateChip.svelte';
 export type { ChipKind } from './components/StateChip.svelte';
+export { default as QualityBadge } from './components/QualityBadge.svelte';
 export {
 	STATUS_META,
 	valueStatus,

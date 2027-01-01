@@ -210,7 +210,7 @@ windows (soonest to end first) and takes equipment out of service (a reason, a w
 asks for the password) or returns it. Suppressed rows in `<AlarmTable/>` show `<OutOfServiceBadge/>`. The
 client calls are `alarms.takeOutOfService(equipment, seconds, reason, by)` and `alarms.returnToService(equipment, by)`.
 
-Asset page (#714): `<AssetPage {asset} {tags} {write} alarms={alarms}/>` draws one piece of equipment from an
+Asset page (#714): `<AssetPage {asset} {tags} {quality} {write} alarms={alarms}/>` draws one piece of equipment from an
 `AssetDescriptor` (its `MimicPanel` plus `trend`, `equipment`, `camera`, `notes`): live values with a trend, role-gated
 settings and commands, its alarms and their history, notes, the audit of writes to it. `naut hmi build` writes one
 page per mimic equipment with a `panel` and per `devices:` row, under `/assets/<id>`; a screen named `assets` of your
@@ -342,6 +342,9 @@ reason. Three controls take exactly that function, so they work against any tran
 <WriteToggle tag="Enable" label="Enable" value={frame.tags.Enable} write={rt.writeTag} />
 <CommandButton tag="Start" label="Start" kind="start" pulseMs={400} write={rt.writeTag} />
 ```
+
+`WriteNumber` and `WriteToggle` take `quality={rt.quality(tag)}` (and `SetpointGroup` the frame's
+`quality` map): a tag that is not Good is badged, and the control stays usable.
 
 Each renders the refusal on the control rather than swallowing it, and each takes `readonly` +
 `readonlyReason` (or `disabled` + `disabledReason`) for a point the runtime will not accept — a

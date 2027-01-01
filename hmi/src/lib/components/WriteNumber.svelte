@@ -13,11 +13,15 @@
 	// the field is marked `pending` so the operator can see their number has
 	// not been confirmed by the controller yet.
 	import { deniedFor } from '../auth.svelte.js';
+	import { STATUS_META, valueStatus } from '../quality.js';
+	import type { Quality } from '../types.js';
+	import QualityBadge from './QualityBadge.svelte';
 	let {
 		tag,
 		label,
 		value,
 		present = true,
+		quality = 'good',
 		units = '',
 		precision = 1,
 		step = 1,
@@ -34,6 +38,8 @@
 		value?: number;
 		/** False when the runtime does not publish this tag at all. */
 		present?: boolean;
+		/** The tag's quality; not Good is badged. The field stays editable. */
+		quality?: Quality;
 		units?: string;
 		precision?: number;
 		step?: number;
@@ -52,6 +58,7 @@
 	// (#708). A convenience: the controller decides.
 	const denied = $derived(deniedFor('write', tag));
 	const canWrite = $derived(!readonly && !denied);
+	const meta = $derived(STATUS_META[valueStatus({ quality })]);
 
 	let editing = $state(false);
 	let text = $state('');
@@ -75,8 +82,11 @@
 	}
 </script>
 
-<label class="f" class:pending class:ro={!canWrite}>
-	<span class="lab">{label}{units ? ` (${units})` : ''}</span>
+<label class="f" class:pending class:ro={!canWrite} class:degraded={meta.degraded} style:--q={meta.token}>
+	<span class="head">
+		<span class="lab">{label}{units ? ` (${units})` : ''}</span>
+		<QualityBadge {quality} />
+	</span>
 	<input
 		type="number"
 		{step}
@@ -105,7 +115,15 @@
 		min-width: 0;
 	}
 
+	.head {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+		min-width: 0;
+	}
+
 	.lab {
+		min-width: 0;
 		font-size: var(--font-2xs);
 		color: var(--muted);
 		white-space: nowrap;
@@ -128,6 +146,11 @@
 		background: var(--surface-2);
 		color: var(--ink-2);
 		cursor: not-allowed;
+	}
+
+	/* the number takes the quality colour, as a readout's does */
+	.degraded input {
+		color: var(--q);
 	}
 
 	.pending input {

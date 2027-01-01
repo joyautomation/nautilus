@@ -699,7 +699,7 @@ const defaultPage = `<script>
 	{/if}
 	<Mimic {doc} {tags} {quality} registry={{ %s }} {write} fit="contain" trends onequipmentclick={(eq) => (selected = eq.id)} clickable={hasPanel} {selected} />
 </div>
-<EquipmentPanel {doc} {tags} {write} bind:selected />
+<EquipmentPanel {doc} {tags} {quality} {write} bind:selected />
 
 <style>
 	/* the drawing as large as the page allows, moving over for the panel */
@@ -1052,7 +1052,7 @@ const defaultAsset = `<script>
 
 {#if asset}
 	{#key asset.id}
-	<AssetPage {asset} tags={rt.frame?.tags ?? {}} write={(name, value) => rt.writeTag(name, value)} alarms={alarms.supported ? alarms : null} />
+	<AssetPage {asset} tags={rt.frame?.tags ?? {}} quality={rt.frame?.quality} write={(name, value) => rt.writeTag(name, value)} alarms={alarms.supported ? alarms : null} />
 	{/key}
 {:else}
 	<p>No asset by that name. <a href={resolve('/assets') + page.url.search}>All assets</a></p>

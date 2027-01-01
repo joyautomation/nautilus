@@ -7,11 +7,14 @@
 	// with no switch affordance at all. An alarm lamp that can be clicked is a
 	// hazard, so the two modes are one prop rather than a convention.
 	import { deniedFor } from '../auth.svelte.js';
+	import type { Quality } from '../types.js';
+	import QualityBadge from './QualityBadge.svelte';
 	let {
 		tag,
 		label,
 		value = false,
 		present = true,
+		quality = 'good',
 		onColor = 'var(--good)',
 		offColor = 'var(--muted)',
 		alarm = false,
@@ -27,6 +30,8 @@
 		value?: boolean;
 		/** False when the runtime does not publish this tag at all. */
 		present?: boolean;
+		/** The tag's quality; not Good is badged. The switch stays usable. */
+		quality?: Quality;
 		onColor?: string;
 		offColor?: string;
 		/** Indication only: red + flashing when set, never clickable. */
@@ -69,6 +74,7 @@
 >
 	<span class="lamp" class:blinking={alarm && on} aria-hidden="true"></span>
 	<span class="lab">{label}</span>
+	<QualityBadge {quality} />
 	{#if !present}<span class="q">—</span>{/if}
 	{#if error}<span class="err" title={error}>!</span>{/if}
 </svelte:element>

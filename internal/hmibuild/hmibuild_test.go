@@ -702,6 +702,26 @@ func TestShellSeparatesTheControllerLinkFromTheField(t *testing.T) {
 	}
 }
 
+// The panel and the asset page hold the write controls, so they get the
+// frame's quality too: a setpoint that is not Good says so.
+func TestWriteControlsGetQuality(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "p.mimic.json", `{"name":"P","equipment":[{"id":"P1","component":"Pump","panel":{"setpoints":[{"tag":"P1.SpeedSP"}]}}]}`)
+	a, err := defaultApp(dir, "t", nil, nil, false, everywhere)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all strings.Builder
+	for _, v := range a.virtual {
+		all.WriteString(v.text)
+	}
+	for _, want := range []string{"<EquipmentPanel {doc} {tags} {quality} {write}", "quality={rt.frame?.quality} write="} {
+		if !strings.Contains(all.String(), want) {
+			t.Errorf("the generated pages lack %q", want)
+		}
+	}
+}
+
 // Areas with no equipment that makes a page do not make an HMI with no pages.
 func TestAreasAloneAreNothingToBuild(t *testing.T) {
 	if _, err := Build(Options{Project: t.TempDir(), Title: "t", Areas: []json.RawMessage{json.RawMessage(`{"id":"A","label":"A","assets":[]}`)}}); err == nil {
