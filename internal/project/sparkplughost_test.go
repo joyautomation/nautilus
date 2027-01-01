@@ -14,6 +14,7 @@ import (
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
+	"gopkg.in/yaml.v3"
 
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/runtime"
@@ -324,6 +325,98 @@ func TestSparkplugHostQueuedWritesAreReportedOnAPIDrivers(t *testing.T) {
 	waitFor(t, "the write to be queued", func() bool { return drv.Status().QueuedWrites == 1 })
 	if v, shown := queuedMetric(); !shown || v != 1 {
 		t.Fatalf("queued writes metric = %v (shown %v), want 1", v, shown)
+	}
+}
+
+// SPH-022: a write held past command-max-age expires: it leaves "queued
+// writes" and shows as "expired writes" on /api/drivers, as a total and on its
+// node's row. The key reaches the driver: 1s expires it, the 10s default
+// would not within this test.
+func TestSparkplugHostExpiredWritesAreReportedOnAPIDrivers(t *testing.T) {
+	url := testBroker(t, nil)
+	files := hostFilesWith(url, "  rebirth-on-start: false\n  command-max-age: 1s\n",
+		`    - { name: Edge1_ZONE1_SP_001, node: Edge1, device: "", metric: Zone1/SP_001, type: Double, arraylen: 0, writable: true, init: 0.0 }
+`)
+	p, err := Load(files, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	drv := p.Runtime.Driver.(*sphost.Driver)
+	drv.Start(context.Background())
+	t.Cleanup(drv.Stop)
+	waitFor(t, "the host to connect", func() bool { return drv.Status().Connected })
+
+	metric := func(label string) (float64, bool) {
+		for _, m := range p.DriverStatus(nil, nil)()[0].Metrics {
+			if m.Label == label {
+				return m.Value, true
+			}
+		}
+		return 0, false
+	}
+	if _, shown := metric("expired writes"); shown {
+		t.Fatal("an 'expired writes' metric is shown with nothing expired")
+	}
+	if err := drv.WriteOutputs(nio.Values{"Edge1_ZONE1_SP_001": 0.0, "Edge1__Rebirth": false}); err != nil {
+		t.Fatal(err)
+	}
+	if err := drv.WriteOutputs(nio.Values{"Edge1_ZONE1_SP_001": 7.5, "Edge1__Rebirth": false}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the write to expire", func() bool { return drv.Status().WriteExpired == 1 })
+	if v, shown := metric("expired writes"); !shown || v != 1 {
+		t.Fatalf("expired writes metric = %v (shown %v), want 1", v, shown)
+	}
+	if _, shown := metric("queued writes"); shown {
+		t.Fatal("the expired write is still shown as queued")
+	}
+	// A node has a row once it has birthed; its count goes on it.
+	rows := nodeRows([]sphost.NodeStatus{{EdgeNode: "Edge1", WriteExpired: 1}})
+	if len(rows) != 1 || rows[0].WriteExpired != 1 {
+		t.Fatalf("node rows = %+v, want Edge1 with writeExpired 1", rows)
+	}
+}
+
+// command-max-age: absent is the host's 10s default, 1s to 1h pass through,
+// anything else (0, which would read as the default, included) is refused by
+// the load that naut check runs.
+func TestSparkplugHostCommandMaxAge(t *testing.T) {
+	for _, tc := range []struct {
+		key  string
+		want time.Duration // passed to the host; 0 = its default
+		bad  bool
+	}{
+		{"", 0, false},
+		{"  command-max-age: 1s\n", time.Second, false},
+		{"  command-max-age: 30s\n", 30 * time.Second, false},
+		{"  command-max-age: 1h\n", time.Hour, false},
+		{"  command-max-age: 0s\n", 0, true},
+		{"  command-max-age: -5s\n", 0, true},
+		{"  command-max-age: 999ms\n", 0, true},
+		{"  command-max-age: 1h0m1s\n", 0, true},
+	} {
+		t.Run(strings.TrimSpace(tc.key), func(t *testing.T) {
+			p, err := Load(hostDriverFiles("tcp://192.0.2.1:1883", tc.key), "")
+			if tc.bad {
+				if err == nil || !strings.Contains(err.Error(), "command-max-age") || !strings.Contains(err.Error(), "1s to 1h") {
+					t.Fatalf("Load = %v, want command-max-age refused with its range", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := p.Runtime.Driver.(*sphost.Driver); !ok {
+				t.Fatalf("driver = %T", p.Runtime.Driver)
+			}
+			var d DriverConfig
+			if err := yaml.Unmarshal([]byte(strings.TrimSpace(tc.key)), &d); err != nil {
+				t.Fatal(err)
+			}
+			if got := hostConfig(d).CommandMaxAge; got != tc.want {
+				t.Fatalf("CommandMaxAge = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

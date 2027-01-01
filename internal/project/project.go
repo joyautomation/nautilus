@@ -1642,7 +1642,12 @@ type DriverConfig struct {
 	ReorderTimeout Duration `yaml:"reorder-timeout"`
 	// StaleAfter marks a silent node stale (0 = off).
 	StaleAfter Duration `yaml:"stale-after"`
-	Keepalive  Duration `yaml:"keepalive"` // MQTT keepalive (default 30s)
+	// CommandMaxAge is how long after the program's value changed its
+	// NCMD/DCMD may still go out (default 10s, 1s to 1h). One the host held
+	// longer, for any reason, is never sent. A pointer, so an absent key is
+	// the default and an explicit 0 is refused: there is no "never expire".
+	CommandMaxAge *Duration `yaml:"command-max-age"`
+	Keepalive     Duration  `yaml:"keepalive"` // MQTT keepalive (default 30s)
 	// OnUnknown is the policy for metrics on the wire that the manifest does
 	// not bind: "log" (default), "ignore", or "strict".
 	OnUnknown string `yaml:"on-unknown"`

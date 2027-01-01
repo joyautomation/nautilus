@@ -55,6 +55,22 @@ import "os"
 //     whatever its quality.
 //   - reported_unjudged: __Reported is always Good.
 //
+// And of a command's age (commandage.go), which goes out within
+// CommandMaxAge of the hand-over or never:
+//
+//   - never_expires: a held command of any age is still sent.
+//   - clock_from_park: the age starts when a command is parked for a dark
+//     site, not when it was handed over, so a broker break before the park
+//     does not count.
+//   - requeue_restamps: a command put back after a failed publish starts
+//     its age again.
+//   - expiry_rearms: an expiry forgets the value handed over, so the same
+//     value handed over again (every scan) is a new command.
+//   - term_restamps: a leader that wins its lease back and is handed its
+//     unsent value again takes it for a new command.
+//   - expiry_only_at_birth: nothing expires until the site births (no timer).
+//   - expiry_uncounted: an expiry is not counted (Status.WriteExpired).
+//
 // And of a member write's encoding (every member binding):
 //
 //   - member_widest_datatype: it goes out as Int64/Double, not the

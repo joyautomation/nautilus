@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	mqtt "github.com/eclipse/paho.mqtt.golang"
+
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/sparkplug/internal/linkcut"
 )
@@ -58,6 +60,7 @@ type ageHost struct {
 	log   *lockedBuf
 	addr  string
 	bd    int64
+	edge  mqtt.Client
 	birth func()
 	die   func()
 }
@@ -89,6 +92,7 @@ func startAgeHost(t *testing.T, id string, via func(addr string) string, install
 	t.Cleanup(d.Stop)
 	waitConnected(t, d)
 	edge := edgePublisher(t, addr, "edge-"+id)
+	h.edge = edge
 	h.birth = func() {
 		h.bd++
 		birthW6AndPLC1(t, d, edge, h.bd)
