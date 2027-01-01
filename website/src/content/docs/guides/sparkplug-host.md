@@ -510,6 +510,10 @@ driver:
 - **A STOP expires too.** The host sees only values and can't tell a stop
   from a start: Run `FALSE` written during a break longer than the limit
   is not sent, and the pump keeps running when the site comes back.
+- **Time the machine spends suspended counts.** The age is the larger of
+  what the wall clock and the host's own running clock say, so a paused VM
+  does not wake with old commands, and a wall clock set forward only makes
+  one expire early.
 - **Repeating the value sends nothing.** An expired value stays the
   program's last one, so a program that assigns it on every scan does not
   command it again, and neither does an operator who writes it again. A

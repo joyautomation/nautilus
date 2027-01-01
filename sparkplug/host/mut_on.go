@@ -76,6 +76,8 @@ import "os"
 //     sent, as if it had no age to keep.
 //   - term_forgets_baseline: a term move forgets values never commanded (the
 //     baseline), so the push answering it sends them.
+//   - wall_ignored: only the monotonic clock ages a command, so time the
+//     machine spent suspended does not count.
 //
 // And of a member write's encoding (every member binding):
 //

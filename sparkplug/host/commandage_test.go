@@ -165,6 +165,39 @@ func TestParkedCommandExpires(t *testing.T) {
 	h.wantExpired(t, 1)
 }
 
+// Either clock ages a command. The monotonic one stops while the machine is
+// suspended, so a VM paused for ten minutes wakes with its wall clock ahead
+// and its held commands seconds old by the other: they expire. A wall clock
+// stepped back does not make one younger.
+func TestCommandAgesByEitherClock(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		mono, wall time.Duration
+	}{
+		{"suspended: the wall clock moves alone", 0, 11 * time.Second},
+		{"the wall clock stepped back", 11 * time.Second, -time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wall := &testClock{}
+			h := startAgeHost(t, "h-age-wall", nil, func(d *Driver) {
+				wall.start = d.ages.clock()
+				d.ages.wall = wall.now
+			})
+			h.die()
+			writeSpeed(t, h.Driver, 33)
+			waitQueuedOnW6(t, h.Driver, 1)
+			h.clock.advance(tc.mono)
+			wall.advance(tc.wall)
+			h.wantExpired(t, 1)
+			if l := h.log.String(); !strings.Contains(l, "age=11s") {
+				t.Fatalf("the log does not give the 11 s age:\n%s", l)
+			}
+			h.birth()
+			h.wantCommands(t, "33 is 11 s old by one of the clocks")
+		})
+	}
+}
+
 // Within the limit nothing changes: the command goes out once at the birth.
 func TestParkedCommandWithinItsAgeIsSentOnce(t *testing.T) {
 	h := startAgeHost(t, "h-age-within", nil, nil)

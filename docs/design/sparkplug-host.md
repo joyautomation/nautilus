@@ -265,7 +265,9 @@ generations".)
 runtime handed its changed value over, or never. One clock covers every place the host holds a
 command: no broker session, a closed write gate, the dark-site queue, a failed publish put back.
 The timestamp is taken in `WriteOutputs` and travels with the value: park, release, requeue and
-re-owe never restart it (`sparkplug/host/commandage.go`). A ticker expires held commands as they
+re-owe never restart it (`sparkplug/host/commandage.go`). The age is the larger of the
+monotonic and the wall-clock difference: the monotonic clock stops while the machine is
+suspended, and a wall clock stepped forward only expires a command early. A ticker expires held commands as they
 pass the limit, so the expiry shows while the site is still dark, and the writer checks the age
 again just before each publish. A changed value withdraws whatever is still held for the tag,
 pending or parked, so a replaced value never goes out, and a held value of a plain tag with no

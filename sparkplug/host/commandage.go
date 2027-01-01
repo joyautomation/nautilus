@@ -2,7 +2,8 @@
 // the runtime handed its value over, or never. The host holds commands in
 // several places (no broker session, a closed write gate, a dark site, a
 // failed publish), and a value that was right then may start a pump long
-// after anyone wanted it, so one clock covers them all.
+// after anyone wanted it, so one age covers them all: the larger of what the
+// monotonic and the wall clock say has passed.
 
 package host
 
@@ -34,6 +35,12 @@ type commandAges struct {
 	expired map[string]uint64
 	// clock is time.Now, unless a test set it before Start.
 	clock func() time.Time
+	// wall is the wall clock now. nil reads it from clock's reading (a
+	// time.Now carries both). A test sets it before Start to step the wall
+	// clock alone. With that fake a hand-over's own wall reading comes
+	// from clock, so a command handed over after a step looks as old as
+	// the step too.
+	wall func() time.Time
 }
 
 // expiredCommand is one command given up on, for the log. unknown marks
@@ -58,9 +65,26 @@ func (d *Driver) commandMaxAge() time.Duration {
 	return d.cfg.CommandMaxAge
 }
 
+// commandAge is how old a command handed over at at is at now: the larger of
+// the monotonic and the wall-clock difference. The monotonic clock stops
+// while the machine is suspended, so a VM paused for ten minutes would wake
+// taking its held commands for seconds old; a wall clock stepped forward only
+// expires a command early, which is the safe side.
+func (d *Driver) commandAge(at, now time.Time) time.Duration {
+	age := now.Sub(at)
+	wall := now
+	if d.ages.wall != nil {
+		wall = d.ages.wall()
+	}
+	if w := wall.Round(0).Sub(at.Round(0)); w > age && !mut("wall_ignored") {
+		age = w
+	}
+	return age
+}
+
 // tooOld says whether a command handed over at at may no longer be sent.
 func (d *Driver) tooOld(at, now time.Time) bool {
-	return now.Sub(at) > d.commandMaxAge() && !mut("never_expires")
+	return d.commandAge(at, now) > d.commandMaxAge() && !mut("never_expires")
 }
 
 // askLocked records a changed value as asked for now, and returns when it was
@@ -142,7 +166,7 @@ func (d *Driver) expireLocked(name string, at, now time.Time, gone map[string][]
 		delete(d.lastOut, name)
 		delete(d.ages.asked, name)
 	}
-	d.countExpiredLocked(name, expiredCommand{tag: name, age: now.Sub(at)}, gone)
+	d.countExpiredLocked(name, expiredCommand{tag: name, age: d.commandAge(at, now)}, gone)
 }
 
 // countExpiredLocked counts c for its node and adds it to gone. Caller
