@@ -783,6 +783,9 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 			}
 			hm.Tags = append(hm.Tags, add...)
 		}
+		if err := checkCommandMaxAge(d.CommandMaxAge); err != nil {
+			return nil, fmt.Errorf("driver sparkplug-host: %w", err)
+		}
 		cfg := hostConfig(d)
 		opts := []sphost.Option{sphost.WithLogger(slog.Default().With("driver", "sparkplug-host"))}
 		if d.OnUnknown != "" {
@@ -1274,7 +1277,38 @@ func hostConfig(d DriverConfig) sphost.Config {
 		NoRebirthOnStart:  d.RebirthOnStart != nil && !*d.RebirthOnStart,
 		NoRebirthRequests: d.RebirthRequests != nil && !*d.RebirthRequests,
 		CommandInterval:   d.commandInterval,
+		CommandMaxAge:     commandMaxAge(d.CommandMaxAge),
 	}
+}
+
+// The bounds of a sparkplug-host entry's command-max-age. Under a second a
+// command coalesced and published in the normal way could miss it; past an
+// hour "now" has stopped meaning anything.
+const (
+	minCommandMaxAge = time.Second
+	maxCommandMaxAge = time.Hour
+)
+
+// commandMaxAge is command-max-age for sphost.Config: zero, the host's own
+// 10 s default, when the key is absent.
+func commandMaxAge(v *Duration) time.Duration {
+	if v == nil {
+		return 0
+	}
+	return time.Duration(*v)
+}
+
+// checkCommandMaxAge refuses a command-max-age out of range. An explicit 0
+// is refused too: the host would read it as the default, and the one who
+// wrote it more likely meant "never expire", which there is not.
+func checkCommandMaxAge(v *Duration) error {
+	if v == nil {
+		return nil
+	}
+	if a := time.Duration(*v); a < minCommandMaxAge || a > maxCommandMaxAge {
+		return fmt.Errorf("command-max-age: %v is out of range: a command is sent within 1s to 1h of the change, or never (default 10s; there is no 0 for never expire)", a)
+	}
+	return nil
 }
 
 // SiemensPassword is siemensPassword for `naut siemens import`, which

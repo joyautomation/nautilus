@@ -131,6 +131,9 @@ func New(m Manifest, cfg Config, opts ...Option) (*Driver, error) {
 	if cfg.CommandInterval <= 0 {
 		cfg.CommandInterval = defaultCommandInterval
 	}
+	if cfg.CommandMaxAge <= 0 {
+		cfg.CommandMaxAge = defaultCommandMaxAge
+	}
 	if cfg.StateForm == "" {
 		cfg.StateForm = defaultStateForm
 	}
@@ -340,9 +343,13 @@ func (d *Driver) termMoved() bool {
 }
 
 // dropEarlierTerm forgets every command held or parked under the earlier
-// term, and what the program last handed over, so the push answering the
-// takeover (the runtime hands every output over) is judged afresh against
-// what the edge reports. Logged once. Takes wmu.
+// term, and what the program last handed over as a command, so the push
+// answering the takeover (the runtime hands every output over) is judged
+// afresh against what the edge reports. What was never sent keeps its age
+// (commandage.go): handed over again, it is the old command. A value never
+// commanded at all (the baseline, or a both: leaf's) stays as it was, so
+// handing it over again is no change: a Run TRUE a start rightly did not
+// send is not sent after a lease blip either. Logged once. Takes wmu.
 func (d *Driver) dropEarlierTerm() {
 	d.wmu.Lock()
 	d.termGen.Add(1)
@@ -353,7 +360,11 @@ func (d *Driver) dropEarlierTerm() {
 	clear(d.pending)
 	clear(d.cmdAt)
 	clear(d.queued)
-	clear(d.lastOut)
+	for name := range d.lastOut {
+		if _, asked := d.ages.asked[name]; asked || mut("term_forgets_baseline") {
+			delete(d.lastOut, name)
+		}
+	}
 	d.wmu.Unlock()
 	if n > 0 {
 		d.log.Warn("host: commands from an earlier leadership dropped: this host lost the lease and won it again, and nothing computed under the earlier one is published", "count", n)
@@ -479,6 +490,9 @@ func (d *Driver) ReadInputsInto(dst nio.Values) error {
 //     node births (flushWrites → queueOffline → releaseQueued). It is
 //     delivered once, when the site comes back, unless the site's own birth
 //     already reports that value.
+//  5. NOW OR NEVER. A command not sent within Config.CommandMaxAge of being
+//     handed over, whatever held it, expires (commandage.go). Its value
+//     stays in lastOut, so only a change commands again.
 //
 // Two kinds of name land here: writable manifest bindings (→ NCMD/DCMD) and
 // the synthesized <site>__Rebirth outputs (rising edge → NCMD Rebirth).
@@ -493,7 +507,9 @@ func (d *Driver) WriteOutputs(vals nio.Values) error {
 	if d.termMoved() {
 		d.dropEarlierTerm()
 	}
+	gone := map[string][]expiredCommand{}
 	d.wmu.Lock()
+	now := d.commandNow()
 	d.initWriteMapsLocked()
 	baseline := d.baseline
 	d.baseline = false
@@ -527,18 +543,34 @@ func (d *Driver) WriteOutputs(vals nio.Values) error {
 			}
 			continue
 		}
-		if prev, ok := d.lastOut[name]; ok && sameValue(prev, cv) {
+		prev, had := d.lastOut[name]
+		if had && sameValue(prev, cv) {
 			continue // unchanged since the last scan we accounted for
 		}
 		// The tag moved. Account for it whatever we do next, so the change is
 		// detected once rather than every scan from here on.
 		d.lastOut[name] = cv
+		at := now
+		if writable {
+			at = d.askLocked(name, cv, had, now)
+			if !mut("superseded_kept") {
+				// Whatever is still held for the tag, pending or parked for
+				// a dark site, is an older value the program has replaced:
+				// it must not go out, whatever becomes of this one.
+				d.withdrawLocked(name)
+			}
+		}
 		if prev, ok := d.remote[name]; ok && sameValue(prev, cv) {
 			// The node already holds it, so nothing is owed: a command
 			// still queued for this tag (held by a closed gate or a lost
 			// session, or parked for a dark site) is superseded and must
 			// not go out later (#940).
 			d.withdrawLocked(name)
+			d.settleLocked(name, cv)
+			continue
+		}
+		if d.tooOld(at, now) {
+			d.expireLocked(name, at, now, gone) // asked for in an earlier leadership
 			continue
 		}
 		if prev, ok := d.pending[name]; ok && sameValue(prev, cv) {
@@ -548,6 +580,7 @@ func (d *Driver) WriteOutputs(vals nio.Values) error {
 		changed = true
 	}
 	d.wmu.Unlock()
+	d.logExpired(gone)
 	if changed {
 		d.kickWriter()
 	}
@@ -584,6 +617,9 @@ func (d *Driver) requeueLocked(names []string, work map[string]any, gen uint64) 
 		}
 		if lo, ok := d.lastOut[n]; ok && !sameValue(lo, work[n]) {
 			continue
+		}
+		if mut("requeue_restamps") {
+			d.restampLocked(n)
 		}
 		d.pending[n] = work[n]
 	}
@@ -625,6 +661,7 @@ func (d *Driver) ForgetOutput(name string) {
 	}
 	delete(d.lastOut, name)
 	delete(d.remote, name)
+	delete(d.ages.asked, name)
 }
 
 var _ nio.OutputForgetter = (*Driver)(nil)

@@ -15,15 +15,21 @@ import "github.com/joyautomation/nautilus/sparkplug"
 // straight onto server.DriverDevice.
 func (d *Driver) Status() Status {
 	// Both take a lock of their own, so gather them before taking d.mu —
-	// queuedDepths takes wmu, and wmu and d.mu are never nested.
+	// queuedDepths and expiredCounts take wmu, and wmu and d.mu are never nested.
 	depths := d.queuedDepths()
+	expired := d.expiredCounts()
 	nodes := d.nodeStatuses()
 	queued := 0
 	for _, n := range depths {
 		queued += n
 	}
+	gone := uint64(0)
+	for _, n := range expired {
+		gone += n
+	}
 	for i := range nodes {
 		nodes[i].QueuedWrites = depths[nodes[i].EdgeNode]
+		nodes[i].WriteExpired = expired[nodes[i].EdgeNode]
 	}
 
 	d.mu.Lock()
@@ -43,6 +49,7 @@ func (d *Driver) Status() Status {
 		LinkLosses:    d.stats.LinkLosses,
 		LastLinkLoss:  d.lastLoss,
 		QueuedWrites:  queued,
+		WriteExpired:  gone,
 		Unknown:       len(d.unknown),
 		Degraded:      d.degraded,
 		Nodes:         nodes,

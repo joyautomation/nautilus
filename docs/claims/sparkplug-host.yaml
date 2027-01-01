@@ -216,10 +216,12 @@ claims:
     claim: >-
       A command to a dark site is held (the latest value per tag) and
       delivered once on the site's next NBIRTH, after the birth has settled
-      what the site holds. A command for a dark device (after its DDEATH,
+      what the site holds, if that is within command-max-age of the write;
+      older, it is never sent. A command for a dark device (after its DDEATH,
       its node's death, or a node rebirth before its DBIRTH) is held the
       same way even while its node is online, and delivered on the
-      device's next DBIRTH; a newer command for it replaces the held one.
+      device's next DBIRTH; a newer command for it replaces the held one
+      and has its own age.
     source: "#writes-to-a-site-that-is-down"
     tests:
       - go ./sparkplug/host TestParkedDeviceCommandWaitsForItsDBIRTH
@@ -230,11 +232,15 @@ claims:
       - go ./sparkplug/host TestEdgeToHostQueuedWriteReachesAWokenSite
       - go ./sparkplug/host TestMqttChangePushCadence
       - go ./sparkplug/host TestQueueOfflineIsBoundedPerNode
+      - go ./sparkplug/host TestParkedCommandWithinItsAgeIsSentOnce
+      - go ./sparkplug/host TestParkedCommandExpires
+      - go ./sparkplug/host TestNewerParkedCommandHasItsOwnAge
+      - go ./sparkplug/host TestSupersededParkedValueIsNotSent
   - id: SPH-023
     claim: >-
       If the site comes back already holding the commanded value, nothing
-      goes on the wire; otherwise one command goes out, only for the
-      members the operator touched.
+      goes on the wire; otherwise, within command-max-age, one command goes
+      out, only for the members the operator touched.
     source: "#writes-to-a-site-that-is-down"
     tests:
       - go ./sparkplug/host TestMqttQueuedWriteTheSiteAlreadyHoldsIsNotSent
@@ -331,11 +337,13 @@ claims:
     claim: >-
       A reconnect replays nothing: change detection survives a dropped
       connection, while commands raised during the outage are queued and go
-      out when the site births again after the reconnect.
+      out when the site births again after the reconnect, if that is within
+      command-max-age of the write: the broker break counts toward the age.
     source: "#outputs-are-commands-the-baseline-rule"
     tests:
       - go ./sparkplug/host TestMqttReconnectDoesNotReplayOutputs
       - go ./sparkplug/host TestMqttCommandRaisedDuringAnOutageGoesOutOnReconnect
+      - go ./sparkplug/host TestCommandAgeSpansABrokerBreak
   - id: SPH-034
     claim: >-
       `__Rebirth` follows the baseline rule: only a rising edge is a command,
@@ -562,3 +570,64 @@ claims:
     source: "#what-the-site-has-__reported-and-__reportedgood"
     tests:
       - go ./cmd/naut TestCheckWarnsOfAnUnreadMember
+  - id: SPH-051
+    claim: >-
+      The host sends a command within command-max-age of the moment the
+      program's value changed, or never, whatever held it: a dark site, no
+      broker session, a closed write gate, a failed publish put back. Holding
+      it never restarts its clock, and the age is checked again just before
+      the publish. A STOP expires like any other value.
+    source: "#commands-expire-command-max-age"
+    tests:
+      - go ./sparkplug/host TestParkedCommandExpires
+      - go ./sparkplug/host TestParkedStopExpires
+      - go ./sparkplug/host TestCommandAgeSpansABrokerBreak
+      - go ./sparkplug/host TestCommandHeldByAClosedGateExpires
+      - go ./sparkplug/host TestRequeuedCommandKeepsItsAge
+      - go ./sparkplug/host TestCommandAgeIsCheckedAtThePublish
+      - go ./sparkplug/host TestValueOwedAgainStillAges
+      - go ./sparkplug/host TestSupersededParkedValueIsNotSent
+      - go ./sparkplug/host TestHeldValueWithNoAgeIsDropped
+  - id: SPH-052
+    claim: >-
+      An expired value stays the program's last one: handing it over again
+      sends nothing, and only a changed value commands again. A leader that
+      loses its lease and wins it back does not send a value it never sent
+      as a new command, a value held since its baseline included. A standby
+      promoted for the first time takes its first push as its baseline. A
+      passive host expires nothing.
+    source: "#commands-expire-command-max-age"
+    tests:
+      - go ./sparkplug/host TestParkedCommandExpires
+      - go ./sparkplug/host TestRewonLeaseDoesNotRenewAnUnsentCommand
+      - go ./sparkplug/host TestRewonLeaseDoesNotSendTheBaseline
+      - go ./sparkplug/host TestFirstHandOverAfterAStartCommandsNothing
+      - go ./sparkplug/host TestFirstPromotionCommandsNothing
+      - go ./sparkplug/host TestPassiveHostExpiresNothing
+  - id: SPH-053
+    claim: >-
+      command-max-age defaults to 10s; 1s to 1h passes, and anything else,
+      0 included, fails `naut check` (at load).
+    source: "#commands-expire-command-max-age"
+    tests:
+      - go ./internal/project TestSparkplugHostCommandMaxAge
+      - go ./sparkplug/host TestParkedCommandExpires
+  - id: SPH-054
+    claim: >-
+      An expiry shows when it happens, before any birth: one warning in the
+      log per site, `Status.WriteExpired` in total and per site, and an
+      "expired writes" metric on `/api/drivers`; the command leaves "queued
+      writes".
+    source: "#commands-expire-command-max-age"
+    tests:
+      - go ./sparkplug/host TestParkedCommandExpires
+      - go ./internal/project TestSparkplugHostExpiredWritesAreReportedOnAPIDrivers
+  - id: SPH-055
+    claim: >-
+      After an expired STOP the site comes back with its old value, which a
+      program sees as `__ReportedGood` TRUE with `__Reported` other than the
+      written tag, and the written tag is not Good. Handing over the site's
+      own value of a plain (non-member) tag goes out on the wire as a command.
+    source: "#commands-expire-command-max-age"
+    tests:
+      - go ./sparkplug/host TestExpiredStopIsSeenAsNotDelivered

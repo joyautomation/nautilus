@@ -235,6 +235,8 @@ func (d *Driver) run(ctx context.Context) {
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() { defer wg.Done(); d.writeLoop(ctx) }()
+	wg.Add(1)
+	go func() { defer wg.Done(); d.expireLoop(ctx) }()
 	if d.cfg.StaleAfter > 0 {
 		wg.Add(1)
 		go func() { defer wg.Done(); d.staleLoop(ctx) }()
@@ -840,6 +842,9 @@ func (d *Driver) staleLoop(ctx context.Context) {
 // site actually holds. Only a command nothing can ever address — a node with
 // no group, or a node whose queue is full — is dropped and counted.
 //
+// A command past Config.CommandMaxAge is not sent, wherever it was held: it
+// is checked here when the flush takes it and again just before its publish.
+//
 // A struct wiring both: command (Binding.Command) has this one flush: it
 // goes out now, within CommandGiveUp of being handed, or is dropped. A dark
 // node, no session, a closed gate or a failed publish drop it; the runtime's
@@ -881,6 +886,8 @@ func (d *Driver) flushWrites() {
 		d.wmu.Unlock()
 		return
 	}
+	gone := map[string][]expiredCommand{}
+	defer func() { d.logExpired(gone) }()
 	work := d.pending
 	d.pending = map[string]any{}
 	handed := map[string]time.Time{}
@@ -888,6 +895,16 @@ func (d *Driver) flushWrites() {
 		if at, ok := d.cmdAt[name]; ok {
 			handed[name] = at
 			delete(d.cmdAt, name)
+		}
+	}
+	now := d.commandNow()
+	d.expireFromLocked(work, now, gone)
+	// since is when each command was handed over, as the flush took it: the
+	// program may move the tag, and its age with it, while this one is sent.
+	since := map[string]time.Time{}
+	for name, v := range work {
+		if at, ok := d.askedAtLocked(name, v); ok {
+			since[name] = at
 		}
 	}
 	gen := d.termGen.Load() // the term generation this work is from
@@ -992,6 +1009,12 @@ func (d *Driver) flushWrites() {
 		for _, n := range names[topic] {
 			if late(n) {
 				dropCmd(n, "not sent within its give-up of being handed")
+				continue
+			}
+			if at, ok := since[n]; ok && d.tooOld(at, d.commandNow()) {
+				d.wmu.Lock()
+				d.expireLocked(n, at, d.commandNow(), gone)
+				d.wmu.Unlock()
 				continue
 			}
 			keep = append(keep, n)
@@ -1174,6 +1197,7 @@ func (d *Driver) markWritten(name string, v any) {
 	d.wmu.Lock()
 	d.initWriteMapsLocked()
 	d.remote[name] = v
+	d.settleLocked(name, v)
 	kick := false
 	if d.byName[name].Command && !mut("command_owed") {
 		// A both: command went out, once. A newer one the runtime handed
@@ -1295,6 +1319,9 @@ func (d *Driver) queueOffline(hold map[string]map[string]any, gen uint64) uint64
 				full = append(full, name)
 				continue
 			}
+			if mut("clock_from_park") {
+				d.restampLocked(name)
+			}
 			q[name] = v
 			parked++
 		}
@@ -1354,6 +1381,7 @@ func (d *Driver) releaseQueued(edge string) {
 		}
 		if prev, ok := d.remote[name]; ok && sameValue(prev, v) {
 			settled++ // the site came back already holding it
+			d.settleLocked(name, v)
 			continue
 		}
 		d.pending[name] = v
