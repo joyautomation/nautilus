@@ -288,7 +288,14 @@ func TestRequeuedCommandKeepsItsAge(t *testing.T) {
 	testHookPublish.Store(&fail)
 	t.Cleanup(func() { testHookPublish.Store(nil) })
 	writeSpeed(t, h.Driver, 33)
-	waitUntil(t, "a failed publish", func() bool { return tries.Load() > 0 })
+	// The hook counts the try before the flush puts the command back: wait
+	// for it to be held again, or the flush below may find nothing to send.
+	waitUntil(t, "a failed publish put back", func() bool {
+		h.wmu.Lock()
+		defer h.wmu.Unlock()
+		_, held := h.pending["W6_PLC1_Pump_SpeedSP"]
+		return tries.Load() > 0 && held
+	})
 	h.clock.advance(8 * time.Second)
 	n := tries.Load()
 	h.flushWrites() // fails again, at 8 s
