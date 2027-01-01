@@ -388,3 +388,105 @@ func TestPassiveHostExpiresNothing(t *testing.T) {
 		t.Fatalf("%d commands expired on a host that sends none", n)
 	}
 }
+
+// A value parked for a dark site that the program has since replaced never
+// goes out: the replacement withdraws it, wherever the replacement is held,
+// and however that one ends. Here the STOP is held for a lost broker and
+// expires; the START parked before it must not go out at the birth.
+func TestSupersededParkedValueIsNotSent(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cut  func(h *ageHost, px *linkcut.Proxy)
+		back func(t *testing.T, h *ageHost, px *linkcut.Proxy)
+		gate bool
+	}{
+		{"broker break", func(h *ageHost, px *linkcut.Proxy) {
+			px.Cut()
+			waitUntil(t, "the host to notice the cut", func() bool { return !h.Status().Connected && h.publisher() == nil })
+		}, func(t *testing.T, h *ageHost, px *linkcut.Proxy) {
+			px.Restore()
+			waitConnected(t, h.Driver)
+		}, false},
+		{"closed gate", nil, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var px *linkcut.Proxy
+			var open atomic.Bool
+			open.Store(true)
+			h := startAgeHost(t, "h-age-super", func(addr string) string {
+				px = linkcut.New(t, addr)
+				return px.Addr()
+			}, func(d *Driver) {
+				if tc.gate {
+					nio.SetPlainGate(d, open.Load)
+				}
+			})
+			h.die()
+			writeSpeed(t, h.Driver, 33) // a START, parked for the dark site
+			waitQueuedOnW6(t, h.Driver, 1)
+			h.clock.advance(2 * time.Second)
+			if tc.gate {
+				open.Store(false)
+			} else {
+				tc.cut(h, px)
+			}
+			writeSpeed(t, h.Driver, 0) // a STOP, held: no session, or a closed gate
+			if n := h.Status().QueuedWrites; n != 0 {
+				t.Fatalf("%d commands still parked after the program replaced the START", n)
+			}
+			h.flushWrites()
+			h.clock.advance(300 * time.Second)
+			h.wantExpired(t, 1) // the STOP, and nothing else
+			if tc.gate {
+				open.Store(true)
+			} else {
+				tc.back(t, h, px)
+			}
+			h.birth()
+			h.wantCommands(t, "the START was replaced, and the STOP expired")
+			h.wantExpired(t, 1)
+		})
+	}
+}
+
+// A held value of a plain tag with no age on record is no value the program
+// asked for last: it is dropped and counted, never sent.
+func TestHeldValueWithNoAgeIsDropped(t *testing.T) {
+	d, _ := newTestDriver(t, testManifest(), Config{Primary: true})
+	c := newTestClock()
+	d.ages.clock = c.now
+	d.log = quietLogger()
+	d.wkick = make(chan struct{}, 1)
+	writeSpeed(t, d, 0) // the baseline
+	writeSpeed(t, d, 44)
+	d.wmu.Lock()
+	d.queued = map[string]map[string]any{"W6": {"W6_PLC1_Pump_SpeedSP": 33.0}}
+	d.pending = map[string]any{}
+	d.wmu.Unlock()
+	d.expireCommands()
+	if n := d.queuedDepths()["W6"]; n != 0 {
+		t.Fatalf("the 33 with no age is still parked (%d)", n)
+	}
+	if n := d.expiredCounts()["W6"]; n != 1 {
+		t.Fatalf("%d expired, want the 33 counted", n)
+	}
+}
+
+// A lease lost and won back: a value the host has held since its baseline was
+// never a command, and the push answering the takeover does not make it one.
+func TestRewonLeaseDoesNotSendTheBaseline(t *testing.T) {
+	var term atomic.Uint64
+	term.Store(5)
+	h := startAgeHost(t, "h-age-term-base", nil, func(d *Driver) {
+		d.SetWriteGate(func() bool { return true })
+		d.SetSendGate(func() (bool, time.Duration, uint64) { return true, time.Second, term.Load() })
+	})
+	h.flushWrites() // sees term 5
+	h.clock.advance(time.Hour)
+	term.Store(9)
+	baselineScan(t, h.Driver) // the runtime hands every output over again
+	h.wantCommands(t, "nothing of the baseline was ever commanded")
+	h.wantExpired(t, 0)
+	writeSpeed(t, h.Driver, 44)
+	h.wantCommands(t, "a change is a command", 44)
+}

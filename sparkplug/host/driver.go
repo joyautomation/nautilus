@@ -343,10 +343,13 @@ func (d *Driver) termMoved() bool {
 }
 
 // dropEarlierTerm forgets every command held or parked under the earlier
-// term, and what the program last handed over, so the push answering the
-// takeover (the runtime hands every output over) is judged afresh against
-// what the edge reports. What was never sent keeps its age (commandage.go):
-// handed over again, it is the old command. Logged once. Takes wmu.
+// term, and what the program last handed over as a command, so the push
+// answering the takeover (the runtime hands every output over) is judged
+// afresh against what the edge reports. What was never sent keeps its age
+// (commandage.go): handed over again, it is the old command. A value never
+// commanded at all (the baseline, or a both: leaf's) stays as it was, so
+// handing it over again is no change: a Run TRUE a start rightly did not
+// send is not sent after a lease blip either. Logged once. Takes wmu.
 func (d *Driver) dropEarlierTerm() {
 	d.wmu.Lock()
 	d.termGen.Add(1)
@@ -357,7 +360,11 @@ func (d *Driver) dropEarlierTerm() {
 	clear(d.pending)
 	clear(d.cmdAt)
 	clear(d.queued)
-	clear(d.lastOut)
+	for name := range d.lastOut {
+		if _, asked := d.ages.asked[name]; asked || mut("term_forgets_baseline") {
+			delete(d.lastOut, name)
+		}
+	}
 	d.wmu.Unlock()
 	if n > 0 {
 		d.log.Warn("host: commands from an earlier leadership dropped: this host lost the lease and won it again, and nothing computed under the earlier one is published", "count", n)
@@ -546,6 +553,12 @@ func (d *Driver) WriteOutputs(vals nio.Values) error {
 		at := now
 		if writable {
 			at = d.askLocked(name, cv, had, now)
+			if !mut("superseded_kept") {
+				// Whatever is still held for the tag, pending or parked for
+				// a dark site, is an older value the program has replaced:
+				// it must not go out, whatever becomes of this one.
+				d.withdrawLocked(name)
+			}
 		}
 		if prev, ok := d.remote[name]; ok && sameValue(prev, cv) {
 			// The node already holds it, so nothing is owed: a command

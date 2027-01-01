@@ -81,8 +81,8 @@ END_PROGRAM
 	for range 3 {
 		expect("back, still at 50", 50, true, true)
 	}
-	if q := h.Quality()["W6_PLC1_Pump_SpeedSP"]; q == nio.Good {
-		t.Fatal("the STOP that was never sent reads Good")
+	if q := h.Quality()["W6_PLC1_Pump_SpeedSP"]; q != nio.Stale {
+		t.Fatalf("the STOP that was never sent reads %v, want Stale: the site has another value", q)
 	}
 	h.wantCommands(t, "the STOP expired, and repeating it is no command", 50)
 	h.wantExpired(t, 1)

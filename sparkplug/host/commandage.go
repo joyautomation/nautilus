@@ -36,10 +36,12 @@ type commandAges struct {
 	clock func() time.Time
 }
 
-// expiredCommand is one command given up on, for the log.
+// expiredCommand is one command given up on, for the log. unknown marks
+// one held with no age on record (heldAgeLocked), whose age is not known.
 type expiredCommand struct {
-	tag string
-	age time.Duration
+	tag     string
+	age     time.Duration
+	unknown bool
 }
 
 func (d *Driver) commandNow() time.Time {
@@ -86,6 +88,19 @@ func (d *Driver) askedAtLocked(name string, v any) (at time.Time, ok bool) {
 	return o.at, true
 }
 
+// heldAgeLocked is when a held value v for name was handed over. aged is
+// false for a value with no age: a __Rebirth, a both: command. orphan is a
+// value of a plain writable tag with no age on record, which is not the
+// program's latest (WriteOutputs withdraws what it replaces, so this is a
+// fault): it must be dropped, never sent. Caller holds wmu.
+func (d *Driver) heldAgeLocked(name string, v any) (at time.Time, aged, orphan bool) {
+	if at, ok := d.askedAtLocked(name, v); ok {
+		return at, true, false
+	}
+	b, writable := d.byName[name]
+	return time.Time{}, false, writable && !b.Command && !mut("orphan_sent")
+}
+
 // settleLocked says nothing is owed for name if v is what was last asked. The
 // time stays: v may yet be owed again (markWritten). Caller holds wmu.
 func (d *Driver) settleLocked(name string, v any) {
@@ -110,6 +125,12 @@ func (d *Driver) restampLocked(name string) {
 // assigns it on every scan does not command it again. Caller holds wmu and
 // has taken the command out of pending or queued.
 func (d *Driver) expireLocked(name string, at, now time.Time, gone map[string][]expiredCommand) {
+	if at.IsZero() {
+		// An orphan (heldAgeLocked): counted and logged, its record left
+		// alone, as it is the program's latest value's and not this one's.
+		d.countExpiredLocked(name, expiredCommand{tag: name, unknown: true}, gone)
+		return
+	}
 	if o, ok := d.ages.asked[name]; ok && o.at.Equal(at) {
 		if o.expired {
 			return
@@ -121,6 +142,12 @@ func (d *Driver) expireLocked(name string, at, now time.Time, gone map[string][]
 		delete(d.lastOut, name)
 		delete(d.ages.asked, name)
 	}
+	d.countExpiredLocked(name, expiredCommand{tag: name, age: now.Sub(at)}, gone)
+}
+
+// countExpiredLocked counts c for its node and adds it to gone. Caller
+// holds wmu.
+func (d *Driver) countExpiredLocked(name string, c expiredCommand, gone map[string][]expiredCommand) {
 	node := d.byName[name].Node
 	if !mut("expiry_uncounted") {
 		if d.ages.expired == nil {
@@ -128,7 +155,7 @@ func (d *Driver) expireLocked(name string, at, now time.Time, gone map[string][]
 		}
 		d.ages.expired[node]++
 	}
-	gone[node] = append(gone[node], expiredCommand{tag: name, age: now.Sub(at)})
+	gone[node] = append(gone[node], c)
 }
 
 // expireCommands gives up on every held command past its age: pending ones
@@ -156,7 +183,8 @@ func (d *Driver) expireCommands() {
 // holds wmu.
 func (d *Driver) expireFromLocked(held map[string]any, now time.Time, gone map[string][]expiredCommand) {
 	for name, v := range held {
-		if at, ok := d.askedAtLocked(name, v); ok && d.tooOld(at, now) {
+		at, aged, orphan := d.heldAgeLocked(name, v)
+		if orphan || aged && d.tooOld(at, now) {
 			delete(held, name)
 			d.expireLocked(name, at, now, gone)
 		}
@@ -174,7 +202,9 @@ func (d *Driver) logExpired(gone map[string][]expiredCommand) {
 		var oldest time.Duration
 		var tags []string
 		for _, c := range cmds {
-			oldest = max(oldest, c.age)
+			if !c.unknown {
+				oldest = max(oldest, c.age)
+			}
 			if len(tags) < maxExpiredShown {
 				tags = append(tags, c.tag)
 			}
