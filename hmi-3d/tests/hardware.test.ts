@@ -20,10 +20,21 @@ import {
 	type ChassisProfile
 } from '../src/lib/hardware/profile.js';
 import s3900 from '../profiles/fs-s3900-24t4s-r.json';
+import fwt from '../profiles/supermicro-sys-112b-fwt.json';
 import { heatPaint, sensorLimits, limitsFor, heatOverlay, interfacesOverlay, freeOverlay, nextDimms, placeLabels, HEAT_RAMP } from '../src/lib/hardware/overlay.js';
 
 const profile = sys112b as unknown as ChassisProfile;
 const clone = (): ChassisProfile => JSON.parse(JSON.stringify(profile));
+
+describe('the profile library', () => {
+	// Profiles are published and bundled by others: a note states what was
+	// measured or decided about the part, not when, by whom or on which machine.
+	it('carries no dates, numbered host names or private paths', () => {
+		for (const p of [sys112b, fwt, s3900]) {
+			expect(JSON.stringify(p).match(/\d{4}-\d{2}-\d{2}|node\d|randd\//i)).toBe(null);
+		}
+	});
+});
 
 describe('the SYS-112B-WR profile', () => {
 	it('validates', () => {
