@@ -123,3 +123,15 @@ func TestSparkplugHostKeepalive(t *testing.T) {
 		}
 	}
 }
+
+// Sim-only builds no host driver, and still refuses the key.
+func TestSparkplugHostKeepaliveRefusedInSimOnly(t *testing.T) {
+	files := map[string]string{}
+	for name, f := range hostDriverFiles("tcp://192.0.2.1:1883", "  keepalive: 500ms\n") {
+		files[name] = string(f.Data)
+	}
+	_, err := simLoad(t, files)
+	if err == nil || !strings.Contains(err.Error(), "sparkplug-host: keepalive") {
+		t.Errorf("Load = %v, want the keepalive refused", err)
+	}
+}

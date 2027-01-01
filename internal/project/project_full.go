@@ -674,6 +674,12 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 	default:
 		return nil, fmt.Errorf("driver %s: validate: %q is not live or static", d.Type, d.Validate)
 	}
+	// Before sim-only, which builds no host: check refuses it there too.
+	if strings.ToLower(d.Type) == "sparkplug-host" {
+		if err := checkKeepalive(d.Keepalive); err != nil {
+			return nil, fmt.Errorf("driver sparkplug-host: %w", err)
+		}
+	}
 	if drv, handled, err := simBuildDriver(d); handled {
 		return drv, err
 	}
@@ -785,9 +791,6 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 			hm.Tags = append(hm.Tags, add...)
 		}
 		if err := checkCommandMaxAge(d.CommandMaxAge); err != nil {
-			return nil, fmt.Errorf("driver sparkplug-host: %w", err)
-		}
-		if err := checkKeepalive(d.Keepalive); err != nil {
 			return nil, fmt.Errorf("driver sparkplug-host: %w", err)
 		}
 		cfg := hostConfig(d)
