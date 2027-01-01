@@ -1537,6 +1537,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		opcuaOpen = proj.OPCUA.Writable
 	}
 	sparkplugOpen := writable.Patterns(proj.SparkplugWritable())
+	unread := unreadMembers(proj.Runtime.Driver)
 	for _, d := range proj.Runtime.Tags {
 		allows, notes := entryAllows(loc.comments[ir.NameKey(d.Name)])
 		for _, n := range notes {
@@ -1549,6 +1550,10 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 				warns++
 				dwf(loc.tag(d.Name), "tags/time-bare-number", "%s", msg)
 			}
+		}
+		if msg := unread[ir.NameKey(d.Name)]; msg != "" && !allows[unreadMemberRule] {
+			warns++
+			dwf(loc.tag(d.Name), "sparkplug/member-unread", "%s", msg)
 		}
 		if allows[unboundRule] || bound[ir.NameKey(d.Name)] {
 			continue

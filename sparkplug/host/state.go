@@ -1164,10 +1164,11 @@ func (d *Driver) syncTagsLocked(ns *nodeState) {
 func (d *Driver) snapshot() nio.Values {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	out := make(nio.Values, len(d.values))
+	out := make(nio.Values, len(d.values)+2*len(d.reported))
 	for k, v := range d.values {
 		out[k] = v
 	}
+	d.addReportedLocked(out)
 	return out
 }
 
@@ -1179,19 +1180,20 @@ func (d *Driver) snapshot() nio.Values {
 func (d *Driver) snapshotInto(dst nio.Values) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	// The driver never drops a name from d.values (values survive death by
+	// design), but a written tag's report can go (a birth that leaves the
+	// member out), so a longer dst holds a name from an earlier scan: start
+	// it over.
 	for k, v := range d.values {
 		dst[k] = v
 	}
-	// d.values ⊆ dst now, so equal lengths already prove the key sets match;
-	// only a name the driver dropped can make them differ, and the driver
-	// never drops one (values survive death by design), so this is the cold
-	// path it looks like.
-	if len(dst) != len(d.values) {
-		for k := range dst {
-			if _, ok := d.values[k]; !ok {
-				delete(dst, k)
-			}
+	want := len(d.values) + d.addReportedLocked(dst)
+	if len(dst) != want {
+		clear(dst)
+		for k, v := range d.values {
+			dst[k] = v
 		}
+		d.addReportedLocked(dst)
 	}
 }
 

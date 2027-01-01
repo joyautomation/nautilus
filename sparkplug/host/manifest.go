@@ -455,6 +455,16 @@ func (m Manifest) validateBindings(types map[string]bool, nodes map[string]Node,
 
 	// The synthesized companion tags are real tags in the same namespace.
 	owner := map[string]string{}
+	for _, b := range m.Bindings() {
+		if !b.HasReported() {
+			continue
+		}
+		for _, name := range [...]string{b.ReportedTagName(), b.ReportedGoodTagName()} {
+			if err := claimCompanion(owner, byName, name, fmt.Sprintf("the companion of written tag %q", b.Name)); err != nil {
+				return err
+			}
+		}
+	}
 	for _, n := range m.Nodes {
 		for _, t := range []struct{ name, what string }{
 			{n.OnlineTagName(), "onlinetag"},

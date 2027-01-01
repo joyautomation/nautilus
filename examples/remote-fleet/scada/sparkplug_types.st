@@ -17,7 +17,8 @@ END_TYPE
    __Outages, __LastBirthMs and __Rebirth tags are synthesized by the driver:
    interlock on __Online before trusting a site's values, and pulse
    __Rebirth to force a resync. __Outages counts the times __Online went
-   false.
+   false. Beside each tag you write, __Reported is the value the site last
+   reported and __ReportedGood says whether to trust it.
 
 VAR_EXTERNAL
   Booster1_DischargePress : LREAL;
@@ -26,8 +27,12 @@ VAR_EXTERNAL
   Booster1_FM1__Outages : DINT;
   Booster1_Pump1 : Pump;
   Booster1_Pump1_SpeedSP : LREAL;
+  Booster1_Pump1_SpeedSP__Reported : LREAL;
+  Booster1_Pump1_SpeedSP__ReportedGood : BOOL;
   Booster1_Pump2 : Pump;
   Booster1_Pump2_SpeedSP : LREAL;
+  Booster1_Pump2_SpeedSP__Reported : LREAL;
+  Booster1_Pump2_SpeedSP__ReportedGood : BOOL;
   Booster1_SuctionPress : LREAL;
   Booster1_TankLevel : LREAL;
   Booster1__LastBirthMs : LINT;
@@ -36,6 +41,8 @@ VAR_EXTERNAL
   Booster1__Rebirth : BOOL;
   Well1_Pump1 : Pump;
   Well1_Pump1_SpeedSP : LREAL;
+  Well1_Pump1_SpeedSP__Reported : LREAL;
+  Well1_Pump1_SpeedSP__ReportedGood : BOOL;
   Well1_WellLevel : LREAL;
   Well1__LastBirthMs : LINT;
   Well1__Online : BOOL;
@@ -43,6 +50,8 @@ VAR_EXTERNAL
   Well1__Rebirth : BOOL;
   Well2_Pump1 : Pump;
   Well2_Pump1_SpeedSP : LREAL;
+  Well2_Pump1_SpeedSP__Reported : LREAL;
+  Well2_Pump1_SpeedSP__ReportedGood : BOOL;
   Well2_WellLevel : LREAL;
   Well2__LastBirthMs : LINT;
   Well2__Online : BOOL;

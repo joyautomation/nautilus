@@ -180,6 +180,7 @@ sim/replaced
 sim/screen-not-judged
 sim/undecided-driver
 sim/undecided-key
+sparkplug/member-unread
 sparkplug/writable
 sparkplug/write-grant-missing
 st/compile

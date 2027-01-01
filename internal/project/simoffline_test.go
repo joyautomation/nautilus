@@ -294,3 +294,112 @@ drivers:
 		})
 	}
 }
+
+// A simulated Sparkplug host's site reports what is written to it, and the
+// flag is TRUE exactly while the report is Good, as with a real one; with the
+// drivers offline nothing is reported.
+func TestSimReportsWhatIsWritten(t *testing.T) {
+	for name, more := range map[string]string{
+		"alone":                "",
+		"beside one that runs": "  - {type: runtime, name: health, tags: [{name: Faulting, task: main, status: faulting}]}\n",
+	} {
+		files := map[string]string{
+			"p.st": `TYPE Motor : STRUCT Speed : REAL; Mode : INT; END_STRUCT; END_TYPE
+PROGRAM P
+VAR_EXTERNAL SP, SP__Reported : REAL; M, M__Reported : Motor; SP__ReportedGood, M__ReportedGood, Confirmed : BOOL; END_VAR
+SP := SP + 1.0;
+M.Mode := M.Mode + 1;
+Confirmed := SP__ReportedGood AND M__ReportedGood;
+END_PROGRAM
+`,
+			"nautilus.yaml": "tasks: [{program: p.st}]\ndrivers:\n  - {type: sparkplug-host, name: fleet}\n" + more + `tags:
+  - {name: SP, role: output, init: 5.0}
+  - {name: SP__Reported, role: input}
+  - {name: SP__ReportedGood, role: input}
+  - {name: M, role: output, type: Motor}
+  - {name: M__Reported, role: input, type: Motor}
+  - {name: M__ReportedGood, role: input}
+  - {name: Confirmed, role: state, type: BOOL, init: false}
+`,
+		}
+		if more != "" {
+			files["nautilus.yaml"] += "  - {name: Faulting, role: input, type: BOOL}\n"
+		}
+		for _, offline := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, offline %v", name, offline), func(t *testing.T) {
+				proj, err := simLoad(t, files)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if offline {
+					if err := proj.SimDriversOffline(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				rt, err := runtime.New(proj.Runtime)
+				if err != nil {
+					t.Fatal(err)
+				}
+				before := proj.Runtime.Driver.(nio.QualityReporter).Quality()
+				if before["SP__Reported"] != nio.NotConnected || before["M__Reported"] != nio.NotConnected {
+					t.Errorf("before the first write: %v, want both reports not connected", before)
+				}
+				for scan := 1; scan <= 3; scan++ {
+					rt.Scan()
+					reported := scan > 1 && !offline
+					sp, mode := 0.0, int64(0)
+					if reported { // what the scan before wrote
+						sp, mode = 5+float64(scan-1), int64(scan-1)
+					}
+					for tag, want := range map[string]any{
+						"SP__Reported": sp, "M__Reported.Mode": mode,
+						"SP__ReportedGood": reported, "M__ReportedGood": reported, "Confirmed": reported,
+					} {
+						if got, _ := rt.Tags().ReadPath(tag); got != want {
+							t.Errorf("scan %d: %s = %v, want %v", scan, tag, got, want)
+						}
+					}
+				}
+				for _, tag := range []string{"SP", "M"} {
+					want := nio.Good
+					if offline {
+						want = nio.NotConnected
+					}
+					if q := rt.Quality()[tag+"__Reported"]; q != want {
+						t.Errorf("%s__Reported is %v, want %v", tag, q, want)
+					}
+					if q := rt.Quality()[tag+"__ReportedGood"]; q != nio.Good {
+						t.Errorf("%s__ReportedGood is %v, want no verdict", tag, q)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Only a Sparkplug host has the companions: under another driver an input with
+// such a name is an input like any, and holds its init.
+func TestSimReportsOnlyForASparkplugHost(t *testing.T) {
+	for typ, want := range map[string]any{"modbus": 42.0, "sparkplug-host": 6.0} {
+		proj, err := simLoad(t, map[string]string{
+			"p.st": "PROGRAM P\nVAR_EXTERNAL SP, SP__Reported : REAL; END_VAR\nSP := 6.0;\nEND_PROGRAM\n",
+			"nautilus.yaml": "tasks: [{program: p.st}]\ndrivers:\n  - {type: eip, name: plc}\n  - {type: " + typ + ", name: fleet}\n" +
+				"tags:\n  - {name: SP, role: output, init: 0.0}\n  - {name: SP__Reported, role: input, init: 42.0}\n",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rt, err := runtime.New(proj.Runtime)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rt.Scan()
+		rt.Scan()
+		if got, _ := rt.Tags().ReadPath("SP__Reported"); got != want {
+			t.Errorf("%s: SP__Reported = %v, want %v", typ, got, want)
+		}
+		if q := rt.Quality()["SP__Reported"]; q != nio.Good {
+			t.Errorf("%s: SP__Reported is %v, want Good", typ, q)
+		}
+	}
+}

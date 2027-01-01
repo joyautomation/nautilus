@@ -1123,7 +1123,8 @@ func TypesST(m host.Manifest) ([]byte, error) {
 	sb.WriteString("   __Outages, __LastBirthMs and __Rebirth tags are synthesized by the driver:\n")
 	sb.WriteString("   interlock on __Online before trusting a site's values, and pulse\n")
 	sb.WriteString("   __Rebirth to force a resync. __Outages counts the times __Online went\n")
-	sb.WriteString("   false.\n\n")
+	sb.WriteString("   false. Beside each tag you write, __Reported is the value the site last\n")
+	sb.WriteString("   reported and __ReportedGood says whether to trust it.\n\n")
 	sb.WriteString(stgen.VarBlock("VAR_EXTERNAL", varFields(m)...))
 	sb.WriteString("*)\n")
 	return []byte(sb.String()), nil
@@ -1170,6 +1171,10 @@ func varFields(m host.Manifest) []stgen.FieldDef {
 			}
 		}
 		all = append(all, entry{b.Name, stType(typ, b.ArrayLen)})
+		if b.HasReported() {
+			all = append(all, entry{b.ReportedTagName(), stType(typ, b.ArrayLen)},
+				entry{b.ReportedGoodTagName(), stgen.BOOL})
+		}
 	}
 	sort.SliceStable(all, func(i, j int) bool { return all[i].name < all[j].name })
 	out := make([]stgen.FieldDef, 0, len(all))

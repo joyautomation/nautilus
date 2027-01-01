@@ -312,6 +312,10 @@ type Driver struct {
 	// DeviceOnlineTagName / DeviceOutagesTagName per device — sorted. They are not bindings (no metric backs them), so they
 	// live beside inputs rather than in it. (added by B1)
 	synthInputs []string
+	// reported are the writable bindings with a __Reported and a
+	// __ReportedGood companion (Binding.HasReported); both names are in
+	// synthInputs too.
+	reported []Binding
 	// synthOutputs are the synthesized companion OUTPUT tag names:
 	// Node.RebirthTagName, one per node, sorted. (added by B1)
 	synthOutputs []string

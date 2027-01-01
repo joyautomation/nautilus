@@ -31,6 +31,7 @@ func readQuality(d *Driver) map[string]nio.Quality {
 	q := d.Quality()
 	for name := range d.byName {
 		delete(q, name)
+		delete(q, name+suffixReported)
 	}
 	return q
 }
@@ -66,6 +67,9 @@ func TestQualityPreBirthNotConnected(t *testing.T) {
 
 	q := d.Quality()
 	names := append(dataBindingNames(), writableNames()...)
+	for _, name := range writableNames() {
+		names = append(names, name+suffixReported)
+	}
 	if len(q) != len(names) {
 		t.Fatalf("Quality() = %v, want NotConnected for exactly %v", q, names)
 	}
@@ -133,8 +137,9 @@ func TestQualityDeviceDeathStaleJustThatDevice(t *testing.T) {
 	d.handleMessage("spBv1.0/G/DDEATH/W6/PLC1", enc(t, data(2)))
 
 	q := d.Quality()
-	if len(q) != 2 || q["W6_PLC1_Pump_Run"] != nio.Stale || q["W6_PLC1_Pump_SpeedSP"] != nio.Stale {
-		t.Fatalf("Quality() after PLC1's DDEATH = %v, want PLC1's two bindings Stale", q)
+	if len(q) != 3 || q["W6_PLC1_Pump_Run"] != nio.Stale || q["W6_PLC1_Pump_SpeedSP"] != nio.Stale ||
+		q["W6_PLC1_Pump_SpeedSP__Reported"] != nio.Stale {
+		t.Fatalf("Quality() after PLC1's DDEATH = %v, want PLC1's two bindings and the written one's report Stale", q)
 	}
 }
 

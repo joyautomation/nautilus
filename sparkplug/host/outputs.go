@@ -81,6 +81,59 @@ func allDelivered(v ir.Value, prefix string, got map[string]bool) bool {
 	return true
 }
 
+// reportLocked is what the node last reported for writable binding b and
+// how far it is to be believed: what a read-only tag on the metric would
+// say, whatever this host asked for. ok is false (and q NotConnected) when
+// there is no such value. Caller holds d.mu.
+func (d *Driver) reportLocked(b Binding) (v ir.Value, q nio.Quality, ok bool) {
+	v, from, ok := d.reportedLocked(b)
+	if !ok {
+		return v, nio.NotConnected, false
+	}
+	if q, bad := d.bindingQualityLocked(from); bad {
+		return v, q, true
+	}
+	if b.Member == "" {
+		return v, d.saidQualityLocked(from), true
+	}
+	return v, d.memberSaidLocked(from, strings.Join(d.members[b.Name].path, MemberSep)), true
+}
+
+// UnreadMembers is every written tag bound to a member of a template metric
+// that no struct tag binds, with that metric's address: the host sends the
+// command and has nowhere to read the member back, so the tag and its
+// __Reported companion are NotConnected for good. `naut check` warns of it.
+func (d *Driver) UnreadMembers() map[string]string {
+	out := map[string]string{}
+	for _, b := range d.reported {
+		k := metricKey{EdgeNode: b.Node, Device: b.Device, Metric: b.Metric}
+		if _, read := d.byMetric[k]; b.Member != "" && !read {
+			out[b.Name] = metricPath(k)
+		}
+	}
+	return out
+}
+
+// addReportedLocked puts the companions of every written tag into a
+// snapshot: what the node reported, and whether that is Good. They are
+// worked out at the read, not kept in d.values, because the verdict also
+// changes with no message for the metric (a death, a lost broker, a sequence
+// gap, a silent node). A tag with no report is left out, so the runtime holds
+// what it had, and its flag is FALSE. added is the number of names put in.
+// Caller holds d.mu.
+func (d *Driver) addReportedLocked(dst nio.Values) (added int) {
+	for _, b := range d.reported {
+		v, q, ok := d.reportLocked(b)
+		if ok {
+			dst[b.ReportedTagName()] = plainOrIR(v)
+			added++
+		}
+		dst[b.ReportedGoodTagName()] = q == nio.Good || (ok && mut("reported_good_while_away"))
+		added++
+	}
+	return added
+}
+
 // outputQualityLocked is a writable binding's verdict: NotConnected until
 // the node has reported a value, what a read-only tag on that metric would
 // say (Stale offline, Bad for a value it cannot hold), and Stale while the
@@ -92,20 +145,8 @@ func allDelivered(v ir.Value, prefix string, got map[string]bool) bool {
 // program that assigns the same value every scan changes nothing. Caller
 // holds d.mu.
 func (d *Driver) outputQualityLocked(name string, b Binding, wants map[string]any) nio.Quality {
-	v, from, ok := d.reportedLocked(b)
-	if !ok {
-		return nio.NotConnected
-	}
-	if q, bad := d.bindingQualityLocked(from); bad {
-		return q
-	}
-	q := nio.Good
-	if b.Member == "" {
-		q = d.saidQualityLocked(from)
-	} else {
-		q = d.memberSaidLocked(from, strings.Join(d.members[name].path, MemberSep))
-	}
-	if q != nio.Good {
+	v, q, ok := d.reportLocked(b)
+	if !ok || q != nio.Good {
 		return q
 	}
 	want, handed := irValueOf(wants[name])

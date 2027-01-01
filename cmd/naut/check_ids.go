@@ -106,6 +106,7 @@ var checkIDs = []struct{ ID, Fix string }{
 	{"render/unrouted-pipe", "leave a lane for each pipe, or say why it stays in the screen's file: <!-- (* @allow render/unrouted-pipe: why *) --> in a +page.svelte, or \"allow\": [\"render/unrouted-pipe: why\"] in the mimic of a project with no hmi/ app"},
 	{"retain/global-instance-unkept", ""},
 	{"retain/unkept", ""},
+	{"sparkplug/member-unread", "bind the template metric to a struct tag in the Sparkplug manifest; to keep the tag as it is, comment its entry # (* @allow sparkplug/member-unread: why *)"},
 	{"sparkplug/writable", ""},
 	{"sparkplug/write-grant-missing", "set `sparkplug: operator` under auth:"},
 	{"logix/pragma", "fix the key or value, or put the pragma on the declaration's line or the line directly above it"},

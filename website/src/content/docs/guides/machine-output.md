@@ -307,7 +307,9 @@ What a controller that stays up adds:
     the line and what is wrong, not what is written there. Without the flag there is no
     `simOnly.retained`.
 - **You say whether the devices answer.** By default each simulated driver does: its
-  inputs hold their `init:` values with good quality, and its `__Online` tags read TRUE. With
+  inputs hold their `init:` values with good quality, and its `__Online` tags read TRUE. A Sparkplug
+  host's `<tag>__Reported` has the written tag's value from its first write on, and is
+  `notConnected` before it. With
   `--sim-drivers=offline` it was never reached, as in a plain run with no network, so you see
   what the program does then: `__Online` (and a `siemens` driver's `__Run`) reads FALSE, the
   driver's other inputs and its outputs have the quality `notConnected`, what the program
@@ -320,7 +322,7 @@ What a controller that stays up adds:
   fault for one that a `plcnext` or `optommp` driver has not delivered. A connection tag that the
   manifest gives a name not ending in `__Online` reads its `init:` too, and any input whose name
   ends in `__Outages`, `__WatchdogTrips`, `__LastPollMs` or `__LastBirthMs` counts as the driver's
-  own counter and reads 0. `memory`, `runtime` and
+  own counter and reads 0. One that ends in `__ReportedGood` reads FALSE. `memory`, `runtime` and
   `replay` drivers run as they are.
 - **What is read outside `DIR` is yours or naut's own**: the state directory, the
   certificate and key of `NAUTILUS_TLS_CERT` and `NAUTILUS_TLS_KEY`, and the HMI

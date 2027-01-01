@@ -162,6 +162,28 @@ and the HMI can bind:
 - `<site>__LastBirthMs` — INT (epoch ms)
 - `<site>__Rebirth` — BOOL **output**; rising edge → NCMD Rebirth (operator-forced)
 
+- `<tag>__Reported` — beside each written tag, the same type: the value the node last
+  reported, never what this host asked for. Its quality is what a read-only tag on that
+  metric would have
+- `<tag>__ReportedGood` — BOOL, TRUE exactly while `<tag>__Reported` is Good
+
+**Why a BOOL beside it.** A written tag shows the wish, and its quality says whether the
+node agrees, but ST has no way to read a quality. The two alternatives are a quality function
+in the language, which is a change to `lang/` and the runtime for every driver, or a struct with
+a status member, which would give the companion another type than the tag it is compared with.
+A driver-made BOOL is what a program already knows from `__Online`. It is taken under the same lock
+as the value, so one scan never sees the flag of one report beside the value of another.
+
+**The BOOL means "the report is valid", not "the node has my value".** A flag for the second
+would be one scan old: in the scan that assigns a new value it would still be TRUE for the old
+one. The program compares instead, and is right in that same scan:
+`Confirmed := SP__ReportedGood AND SP = SP__Reported`.
+
+Both are always there and their names cannot be changed in the manifest, so a tool that writes
+the import files derives them from the written tag's name alone. A project that does not
+declare them is unchanged. A struct wiring's members get none: a `both:` member already shows
+the node's value.
+
 Double underscore is the reserved marker: the sanitizer (§3) collapses `_` runs, so no real
 metric name can produce it.
 
