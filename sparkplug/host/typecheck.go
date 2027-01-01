@@ -96,6 +96,8 @@ type misfit struct {
 	path, want, born string
 	// value is set when the datatype fits and this value is out of range.
 	value any
+	// untyped is set when there is no datatype to judge by.
+	untyped bool
 }
 
 // typeCheck is the result of holding one metric against its declaration.
@@ -107,11 +109,16 @@ type typeCheck struct {
 
 // fit holds m against the declared type (a datatype name or a types: name)
 // and returns m without the members that do not fit; ok is false when the
-// metric as a whole does not. A null carries no value, and a metric with no
-// datatype is left to the decoder, so neither is judged.
+// metric as a whole does not. A null carries no value and is not judged. A
+// metric still without a datatype after typedByBirth does not fit: its value
+// cannot be read.
 func (d *Driver) fit(m sparkplug.Metric, typ string, arrayLen int, iec, path string, c *typeCheck) (sparkplug.Metric, bool) {
-	if m.IsNull || m.Datatype == spb.DataType_Unknown {
+	if m.IsNull {
 		return m, true
+	}
+	if m.Datatype == spb.DataType_Unknown {
+		c.bad = append(c.bad, misfit{path: path, untyped: true})
+		return m, false
 	}
 	want := typ
 	if _, narrower := intRanges[iec]; narrower {
@@ -207,6 +214,12 @@ func (d *Driver) judgeLocked(b Binding, c typeCheck) {
 		tag, metric := b.Name, b.Metric
 		if f.path != "" {
 			tag, metric = tag+"."+f.path, metric+"."+f.path
+		}
+		if f.untyped {
+			d.warnRareLocked("untyped:"+tag,
+				"sparkplug host: metric has no datatype and the birth gives none that reads its value; the tag is not updated",
+				"tag", tag, "node", b.Node, "metric", metric)
+			continue
 		}
 		if f.value != nil {
 			d.warnRareLocked("range:"+tag,
