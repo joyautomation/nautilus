@@ -81,7 +81,7 @@ test("nothing listening: failed, naming where", async () => {
   assert.match(runOutcomeMessage(o, "DemoLine").text, /nothing answers at http:\/\/127\.0\.0\.1:\d+ \(.*ECONNREFUSED/);
 });
 
-test("Cancel closes the request, then says what the serve says", async () => {
+test("Cancel closes the request, then says what the serve says", { timeout: 5_000 }, async () => {
   for (const [program, said] of [
     [{ error: "a deploy is in progress" }, /stopped waiting .* was still busy when checked; closing the request may stop it; check with `naut logix mode`/],
     [{}, /stopped waiting .* was no longer busy when checked/],
@@ -96,7 +96,7 @@ test("Cancel closes the request, then says what the serve says", async () => {
         stop.abort();
       },
       async (url) => {
-        const o = await requestRun(url, longRequest, 5_000, stop.signal);
+        const o = await requestRun(url, longRequest, 60_000, stop.signal);
         assert.equal(o.kind, "stopped");
         assert.match(runOutcomeMessage(o, "DemoLine").text, said);
         await gone; // the serve saw the request closed
