@@ -32,12 +32,12 @@ END_TYPE
 func untypedNode(t *testing.T, buf *bytes.Buffer, opts ...Option) *Node {
 	t.Helper()
 	rt, err := runtime.New(runtime.Options{
-		Program:   "PROGRAM Main\nVAR_EXTERNAL\n\tD : DINT;\n\tU : UDINT;\n\tR : REAL;\n\tB : BOOL;\n\tS : STRING;\n\tM : Unit;\n\tE : Mode;\n\tT : TIME;\nEND_VAR\nEND_PROGRAM\n",
+		Program:   "PROGRAM Main\nVAR_EXTERNAL\n\tD : DINT;\n\tI : INT;\n\tL : LINT;\n\tU : UDINT;\n\tR : REAL;\n\tB : BOOL;\n\tS : STRING;\n\tM : Unit;\n\tE : Mode;\n\tT : TIME;\nEND_VAR\nEND_PROGRAM\n",
 		Libraries: []string{untypedTypesST},
 		Driver:    nio.NewMemory(),
 		Scan:      50 * time.Millisecond,
 		Tags: []runtime.TagDef{
-			runtime.State("D", int64(7)), runtime.State("U", int64(7)), runtime.State("R", 1.5),
+			runtime.State("D", int64(7)), runtime.State("I", int64(7)), runtime.State("L", int64(7)), runtime.State("U", int64(7)), runtime.State("R", 1.5),
 			runtime.State("B", false), runtime.State("S", "a"), runtime.Typed("M", runtime.RoleState, "Unit"),
 			runtime.Typed("E", runtime.RoleState, "Mode"), runtime.Typed("T", runtime.RoleState, "TIME"),
 		},
@@ -104,16 +104,46 @@ func TestUntypedCommandIsReadAsBorn(t *testing.T) {
 	wantRead(t, n, "D", int64(-1))
 }
 
+// neg5 is -5 as int_value carries it for an Int32 and narrower.
+const neg5 = uint32(0xFFFFFFFB)
+
+// int_value is read by the declared type: an int32 for a signed type of 32
+// bits or fewer, else the unsigned number.
+func TestUntypedIntValueIsReadByTheDeclaredType(t *testing.T) {
+	buf := &bytes.Buffer{}
+	n := untypedNode(t, buf)
+	command(t, n, cmdInt("D", neg5), cmdInt("I", neg5), cmdInt("U", 3_000_000_000), cmdInt("L", 3_000_000_000))
+	wantRead(t, n, "D", int64(-5))
+	wantRead(t, n, "I", int64(-5))
+	wantRead(t, n, "U", int64(3_000_000_000))
+	wantRead(t, n, "L", int64(3_000_000_000))
+	command(t, n, cmdLong("L", ^uint64(0)))
+	wantRead(t, n, "L", int64(-1))
+}
+
+// An integer fills a REAL that holds it exactly.
+func TestUntypedIntegerCommandToAReal(t *testing.T) {
+	n := untypedNode(t, &bytes.Buffer{})
+	command(t, n, cmdInt("R", 4))
+	wantRead(t, n, "R", 4.0)
+	command(t, n, cmdLong("R", ^uint64(4))) // -5
+	wantRead(t, n, "R", -5.0)
+	command(t, n, cmdLong("R", 1<<53+1))
+	command(t, n, cmdInt("R", neg5)) // -5 or 4294967291
+	wantRead(t, n, "R", -5.0)
+}
+
 func TestUntypedCommandOutsideTheTypeIsRefused(t *testing.T) {
 	buf := &bytes.Buffer{}
 	n := untypedNode(t, buf)
 	for range 2 {
-		command(t, n, cmdInt("D", 3_000_000_000))
+		command(t, n, cmdDbl("D", 9))
 	}
-	command(t, n, cmdLong("U", ^uint64(0)), cmdDbl("D", 9), cmdInt("R", 4))
+	command(t, n, cmdInt("I", 70_000), cmdLong("U", ^uint64(0)), cmdLong("L", 0), cmdDbl("L", 1))
 	wantRead(t, n, "D", int64(7))
+	wantRead(t, n, "I", int64(7))
 	wantRead(t, n, "U", int64(7))
-	wantRead(t, n, "R", 1.5)
+	wantRead(t, n, "L", int64(0))
 	line := "command write refused — " + untypedRefusal + `" tag=D`
 	if got := strings.Count(buf.String(), line); got != 1 {
 		t.Errorf("%d lines %q, want 1:\n%s", got, line, buf)
@@ -130,26 +160,24 @@ func TestUntypedCommandOutsideTheTypeIsRefused(t *testing.T) {
 func TestUntypedTemplateCommand(t *testing.T) {
 	buf := &bytes.Buffer{}
 	n := untypedNode(t, buf)
-	command(t, n, cmdTemplate("M", cmdDbl("Rate", 3), cmdInt("Steps", 3_000_000_000),
-		cmdTemplate("Sub", cmdLong("Count", 4))))
+	command(t, n, cmdTemplate("M", cmdDbl("Rate", 3), cmdDbl("Steps", 9),
+		cmdTemplate("Sub", cmdInt("Count", neg5))))
 	wantRead(t, n, "M.Rate", 3.0)
 	wantRead(t, n, "M.Steps", int64(0))
-	wantRead(t, n, "M.Sub.Count", int64(4))
+	wantRead(t, n, "M.Sub.Count", int64(-5))
 	if !strings.Contains(buf.String(), "tag=M.Steps") {
 		t.Errorf("M.Steps not refused by name:\n%s", buf)
 	}
-	command(t, n, cmdInt("M.Sub.Count", 8))
+	command(t, n, cmdInt("m.sub.count", 8))
 	wantRead(t, n, "M.Sub.Count", int64(8))
-	command(t, n, cmdInt("M.Sub.Count", 3_000_000_000))
-	wantRead(t, n, "M.Sub.Count", int64(8))
+	command(t, n, cmdInt("M.Sub.Count", neg5))
+	wantRead(t, n, "M.Sub.Count", int64(-5))
 }
 
 func TestUntypedFlattenedMemberCommand(t *testing.T) {
 	n := untypedNode(t, &bytes.Buffer{}, WithFlattenUDTs())
-	command(t, n, cmdInt("M/Sub/Count", 8))
-	wantRead(t, n, "M.Sub.Count", int64(8))
-	command(t, n, cmdInt("M/Sub/Count", 3_000_000_000))
-	wantRead(t, n, "M.Sub.Count", int64(8))
+	command(t, n, cmdInt("M/Sub/Count", neg5))
+	wantRead(t, n, "M.Sub.Count", int64(-5))
 }
 
 func cmdStr(name, v string) *spb.Payload_Metric {
@@ -167,7 +195,9 @@ func TestUntypedEnumTimeAndFloatCommand(t *testing.T) {
 	wantRead(t, n, "M.St", "Run")
 	wantRead(t, n, "T", int64(500))
 	wantRead(t, n, "R", 0.5)
-	command(t, n, cmdStr("D", "9"), cmdStr("T", "T#1s"), cmdInt("T", 3_000_000_000))
+	command(t, n, cmdStr("D", "9"), cmdStr("T", "T#1s"))
 	wantRead(t, n, "D", int64(7))
 	wantRead(t, n, "T", int64(500))
+	command(t, n, cmdInt("T", 3_000_000_000)) // a TIME is 64 bits
+	wantRead(t, n, "T", int64(3_000_000_000))
 }

@@ -307,11 +307,21 @@ removed. Every refusal is logged once per tag and counted as
 
 A command SHOULD NOT state a datatype (Sparkplug 3.0,
 `tck-id-payloads-metric-datatype-not-req`). The node reads such a value as
-the datatype it births that metric as, template members included, and
-refuses one it cannot: a float for an integer tag, an integer for a `REAL`
-born as a Double. An enumeration still takes its member's name. Integers are born `Int64`, which is sent in `long_value`;
-an `int_value` with its top bit set is refused, since it could be a negative
-number or one past 2147483647.
+the datatype it births that metric as, template members included. Integers
+are born `Int64`, but many hosts pack a narrower one into `int_value`, so the
+tag's declared type says how those 32 bits read:
+
+| Declared type | `int_value` is read as |
+|---|---|
+| `SINT`, `INT`, `DINT`, an enumeration | a signed 32 bit number (`0xFFFFFFFB` is -5) |
+| `USINT`, `UINT`, `UDINT`, `BYTE`, `WORD`, `DWORD` | an unsigned 32 bit number |
+| a 64 bit type, `TIME`, or none | an unsigned 32 bit number; a negative one comes in `long_value` |
+
+The type's range is then checked as for any write. An integer also fills a
+`REAL` that holds it exactly (but not an `int_value` with its top bit set,
+which may or may not be a sign). An enumeration still takes its member's
+name. A float for an integer tag, and any other value the node cannot read,
+is refused.
 
 ### Under `auth:`
 
