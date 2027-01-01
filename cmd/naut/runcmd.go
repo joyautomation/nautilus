@@ -837,7 +837,10 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	}
 	journalInsecureChannels(proj, srv)
 	go srv.Run(ctx)
-	sayOIDC(ctx, oidcClient, srv, tlsSrc != nil, apiLn.Addr().String(), os.Stderr)
+	// Without a tag API there is nothing to sign in to (and no listener).
+	if apiUp {
+		sayOIDC(ctx, oidcClient, srv, tlsSrc != nil, apiLn.Addr().String(), os.Stderr)
+	}
 	// naut run alone renews a self-signed certificate, daily while it runs.
 	go keepSelfSignedFresh(ctx, tlsRun, dir, runEnv, time.Now, tlsRun.say)
 
@@ -1010,8 +1013,10 @@ func awaitStop(ctx context.Context, restart <-chan struct{}, stop func(), stderr
 //
 // A built controller (dir "") must hold a fixed address, since that is its
 // only exclusion: port 0 (a new port each start) and any bind failure
-// refuse the start too. naut run, a bench tool, keeps running without its
-// tag API on another failure, as before.
+// refuse the start too. So does a redundant pair's member on any bind
+// failure: it must not lead with no tag API to see it or forward writes to,
+// and a refused start is one its supervisor retries. Only a single
+// controller run by naut run keeps running without its tag API.
 func bindAPI(addr, dir string, redundant bool) (net.Listener, string, error) {
 	const why = "a built controller needs its tag API on a fixed address: holding it is what keeps a second instance off the same I/O"
 	if _, port, err := net.SplitHostPort(addr); dir == "" && err == nil && port == "0" {
@@ -1029,6 +1034,9 @@ func bindAPI(addr, dir string, redundant bool) (net.Listener, string, error) {
 	}
 	if err != nil && dir == "" {
 		return nil, addr, fmt.Errorf("tag api: %v: %s", err, why)
+	}
+	if err != nil && redundant {
+		return nil, addr, fmt.Errorf("tag api: %v: a redundant controller does not start without its tag API, so that none can lead unseen", err)
 	}
 	if err != nil {
 		fprintf(os.Stderr, "tag api: %v (continuing without it)\n", err)
