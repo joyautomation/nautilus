@@ -76,7 +76,7 @@ ever its own tag. Pin a `vX.Y.Z` in production.
 To bake a project into your own image, start `FROM` it:
 
 ```dockerfile
-FROM ghcr.io/joyautomation/naut:v0.24.0
+FROM ghcr.io/joyautomation/naut:v0.25.0
 COPY . /project
 ```
 

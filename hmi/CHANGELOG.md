@@ -1,5 +1,39 @@
 # Changelog — @joyautomation/nautilus-hmi
 
+## 0.12.0 — 2026-12-31 (minor: additive; a loop faceplate and a setpoint with no `scale` now refuse values outside their limits)
+
+### Fixed
+
+- **A project's copy of `<SetpointGroup>` or of a `<Tank>` with `marks` reads the tags** (`naut hmi copy`): `<Mimic>` hands the live tags to any piece with `items` or `marks`, not only to the two kit names.
+- **The equipment panel shows struct members** (`P101.Auto`, `P101.SpeedSP`): the `<Mimic>` click panel and `<SetpointGroup>` looked them up as flat tag names, so a pump's Auto toggle was drawn faded with a dash (hard to read in the light theme, which `naut check` reported) and a member setpoint showed no value.
+- **`<ScanDiagnostics>` fits a phone**: a project with many tasks no longer widens the page past the screen; the task table scrolls in its own box.
+- **A loop faceplate wrote a setpoint or output outside its limits**: a typed number past them is now refused and nothing is written. The guard is on only when the panel names the limits and their tags read: `lo` and `hi` for the setpoint, `outLo` and `outHi` for the manual output. A new Loop asset type names all four; in an existing project, naming them in `asset-types/Loop.asset.yaml` turns the guard on.
+- **A setpoint without `scale` wrote a value outside its `min` and `max`**: `<SetpointGroup>`, an asset page and the equipment panel now refuse it and write nothing, as they do for a scaled one.
+
+### Added
+
+- **`<Valve>` takes `fault` and `options`** (`open-as`, `body`, `outline-width`, `show-position`): a fault colours the body, and it draws as before without either. `naut equipment add Valve` is the template that uses them.
+- **`<Motor>`**, an electric motor on a drive (`running`, `speedPct`, `fault`; style options `running-as`, `body`, `outline-width`, `show-speed`), for `<Mimic>` too. `naut equipment add Motor` is the template that uses it.
+- **Style options**: `setStyle()`, `resolveOptions()` and `globalCss()` read a project's `style.yaml`. `<Pump>` takes an `options` prop (`running-as`, `body`, `outline-width`, `spin`) and draws as before without one; `<Mimic>` hands each piece the values for its `plant:`. The spacing tokens are now multiples of `--space-unit`, with the same values.
+- **A camera that the controller lists as off says so**: with `off` in `GET /api/cameras` (`naut run --sim-only`) the camera panel shows the controller's `reason` in place of a picture and asks for none. `Camera` has `off` and `reason`.
+- **`TagMeta.instance`** (#1458): the `GET /api/meta` entry of an instance (a tag of a wired type) says what each member entry is (`kind`, `readback`, `event`), so a screen can put a command beside its read-back. Types only (`InstanceMeta`, `InstanceMemberMeta`); nothing in the kit reads it yet.
+- **`NautilusFrame.stuck`** (#2098): the controller's tasks that are not scanning now (`task`, `sinceMs`, `late`, `localsMs`), so a screen can show their values as old. 
+- **A hung task no longer looks live** (#2098): `<StuckBanner frame={rt.frame} />` says which task is not completing its scan and since when, and goes when the frame stops listing it. Put it at the top of your page; the screens `naut` builds for a project without its own already have it. For a task's locals, `rt.localStatus(task)` gives `ValueText` the `STALE` badge and the values' age (also `localStatus`, `stuckLines`, `clockTime`). The frame does not say which task a local or tag belongs to, so you name the task, and tags are not greyed.
+- **`<Loop>`** and **`<LoopFaceplate>`**: a control loop's instrument bubble (`pv`, `sp`, `outPct`, `mode`, `fault`; style options `body`, `outline-width`, `show-setpoint`) and its faceplate, value, setpoint and output with the manual/auto/cascade switch. An equipment panel with `loop` (and `naut equipment add Loop`) draws the faceplate in the click panel and on the asset page.
+- **`<Conveyor>`**, a belt conveyor (`running`, `fault`, `dir`; style options `running-as`, `body`, `outline-width`, `show-direction`; ports `in` and `out`), for `<Mimic>` too. `naut equipment add Conveyor` is the template that uses it.
+- **A contactor-started motor, `naut equipment add Motor --kind dol`**: `<Motor>` draws no speed when `speedPct` is not bound, and style values follow a kind to its base (`bases` in `StyleData`): `types: Motor` reaches a `DOLMotor` too, under `types: DOLMotor`. `optionSources()` says `base` for a value from there.
+- A `PeristalticPump` symbol: a roller head on the `Pump` symbol's box, nozzles and options.
+- **Readings and setpoints take `scale`**, the tag's value per shown unit: an asset page, the equipment panel and `<SetpointGroup>` show the value divided by it and write what is typed times it (`scale: 1000` shows a TIME in seconds). A scaled setpoint refuses a value outside its `min` and `max`. `naut equipment add Valve` and `Motor` use it to show and change `TravelTime` and `StartTime`, from 0.5 s to 600 s. The kit also exports `scaled` and `unscaled`.
+- **`naut equipment add Pump --kind peristaltic`, `vfd` and `pd` show and change `StartTime`** on their screens, in seconds, from 0.5 s to 600 s, as `Valve` and `Motor` do. `StartTime` also times a loss of run feedback while running, so raising it delays that trip too.
+- **`Conveyor`'s screen shows `StartTime`** in seconds. It is read-only there: it is also the belt-stall trip delay.
+- **`<Tank>` takes `highHigh`, `high`, `low`, `lowLow`** (alarm levels in %, each an alarm mark; a `marks` list replaces them) **and `options`** (`body`, `outline-width`, `show-scale`). It draws as before without them. `naut equipment add Tank` is the template that uses them.
+
+### Upgrading
+
+- **A project that already has a Valve or Motor keeps its `asset-types/` files**, so its screens don't change: add the `TravelTime` or `StartTime` rows by hand to get them.
+- **An app must be on this kit version to use `scale`.** An older one ignores it: it shows a TIME in milliseconds and writes what is typed as milliseconds (10 typed means 10 ms).
+- **A project that already has one of these keeps its `asset-types/` file**, so its screens don't change: add the `StartTime` rows by hand to get them.
+
 ## 0.11.0 — 2026-11-27 (minor: additive, one type widening: `Quality` gains `'substituted'`; state colours change a little for contrast; sign-in needs one line in your root layout, below)
 
 ### Fixed

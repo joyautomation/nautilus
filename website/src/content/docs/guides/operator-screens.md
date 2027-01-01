@@ -104,7 +104,7 @@ The same document renders in a SvelteKit HMI through the
 
 ## Equipment from a template
 
-*New after v0.24: v0.24 and earlier releases have no `naut equipment add`.*
+*New in v0.25: v0.24 and earlier releases have no `naut equipment add`.*
 
 ```
 naut equipment add Pump

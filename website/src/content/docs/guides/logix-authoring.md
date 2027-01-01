@@ -2393,8 +2393,8 @@ one of several before the plan and before the push.
   uploaded about half a minute before the controller stops. There is no
   warm download: it still stops the controller. An online edit keeps every
   value and does not stop anything, but cannot add tags.
-- **Serve notices changes by the controller's change counters.** (New after
-  v0.24: v0.24 and earlier releases do none of what follows.) It reads
+- **Serve notices changes by the controller's change counters.** (New in
+  v0.25: v0.24 and earlier releases do none of what follows.) It reads
   them every five seconds. After any download or online edit, from the
   editor, a terminal or Logix Designer, it reads the controller's tags
   again and shows the new ones by itself, and VS Code

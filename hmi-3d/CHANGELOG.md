@@ -1,6 +1,8 @@
 # Changelog — @joyautomation/nautilus-hmi-3d
 
-## Unreleased
+## 0.4.2 — 2026-12-31
+
+**Changed.** The range on `@joyautomation/nautilus-hmi` admits `^0.12.0`.
 
 **Fixed.** With no 3D view to show (no WebGL, or a scene with errors), the
 `hud` content follows the message instead of being drawn over it, and the list

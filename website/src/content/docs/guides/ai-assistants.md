@@ -133,7 +133,7 @@ markers. Anything above or below them is yours and is kept, so that is
 where your site's own conventions go: tag naming, which programs own which
 equipment, what a rung comment must say.
 
-*New after v0.24:* `naut check` also warns when the project gains a kind of
+*New in v0.25:* `naut check` also warns when the project gains a kind of
 file the copy has no section for (a first screen, a device profile), and
 `naut hmi scheme`, `naut equipment add` and `naut devices add` update an
 unedited copy themselves.
