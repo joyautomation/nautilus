@@ -177,7 +177,8 @@ RestartSec=2
   same I/O. That address is its only exclusion, so a built controller
   also refuses to start on port 0 (a new port each start) or on an
   address it cannot bind. (`naut run`, a bench tool, still moves to the
-  next free port, or runs without its tag API.)
+  next free port, or runs without its tag API. A redundant controller
+  does neither: it refuses to start.)
 
 ## To a box over SSH
 

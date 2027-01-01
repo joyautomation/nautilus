@@ -1,10 +1,13 @@
 // run_noapi_test.go: a tag API that cannot listen, for a reason other than
 // another process holding the address, does not stop naut run from a
-// project: it says so and goes on without it.
+// project: it says so and goes on without it. A redundant controller
+// refuses to start instead.
 
 package main
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +19,43 @@ import (
 	"testing"
 	"time"
 )
+
+// A documentation address (RFC 5737): no box holds it, so the bind fails
+// with something other than "in use".
+const unheldAddr = "NAUTILUS_ADDR=192.0.2.1:18080"
+
+func TestNautRunRedundantRefusesWithoutATagAPI(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds naut")
+	}
+	bin := buildNautCLI(t, t.TempDir(), nil)
+	dir := t.TempDir()
+	for file, body := range map[string]string{
+		"nautilus.yaml": "name: noapi\ntasks:\n  - program: main.st\n    scan: 20ms\nredundancy: {}\n",
+		"main.st":       "PROGRAM Main\nEND_PROGRAM\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "run")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), unheldAddr)
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("naut run: %v, want exit 1\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "does not start without its tag API") {
+		t.Errorf("the refusal does not say why:\n%s", out)
+	}
+	// Refused before it joined: no banner, and no election to report.
+	if said := string(out); strings.Contains(said, "Ctrl+C to stop") || strings.Contains(said, "leader") {
+		t.Errorf("it went past the bind:\n%s", said)
+	}
+}
 
 func TestNautRunGoesOnWithoutATagAPI(t *testing.T) {
 	if testing.Short() {
@@ -41,9 +81,7 @@ func TestNautRunGoesOnWithoutATagAPI(t *testing.T) {
 			}
 			cmd := exec.Command(bin, args...)
 			cmd.Dir = dir
-			// A documentation address (RFC 5737): no box holds it, so the
-			// bind fails with something other than "in use".
-			cmd.Env = append(os.Environ(), "NAUTILUS_ADDR=192.0.2.1:18080", "STATE_DIRECTORY="+state, "XDG_STATE_HOME="+state)
+			cmd.Env = append(os.Environ(), unheldAddr, "STATE_DIRECTORY="+state, "XDG_STATE_HOME="+state)
 			var stdout, stderr lockedBuffer
 			cmd.Stdout, cmd.Stderr = &stdout, &stderr
 			if err := cmd.Start(); err != nil {
