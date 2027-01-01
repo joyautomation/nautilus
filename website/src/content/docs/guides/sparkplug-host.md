@@ -250,7 +250,7 @@ acknowledges](/guides/groov-epic/#holding-outputs-until-an-operator-acknowledges
 ## Per-tag quality
 
 Beyond `__Online`, the driver implements `io.QualityReporter`: `Quality()`
-returns a `map[string]io.Quality` naming, per **data** binding, how much
+returns a `map[string]io.Quality` naming, per binding, how much
 its value is worth believing right now — non-Good entries only, so a
 fully-birthed fleet reports an empty map. A tag never named in it is Good.
 
@@ -292,12 +292,37 @@ fully-birthed fleet reports an empty map. A tag never named in it is Good.
     never read, beside members that were, as `Bad`). A site that is not
     online reads `Stale` whatever its metrics last said.
 
-Only data (read-only) bindings get a verdict. Writable bindings — plain
-outputs, member outputs, and the
-`__Online`/`__Outages`/`__LastBirthMs`/`__Rebirth` companions — are
-host-authored, not field readings, and are always Good; `__Online` (etc.)
-already **is** the quality signal for the tags around it, so `Quality()`
-never puts a verdict on top of a verdict.
+A **written** tag, plain or [member](#writing-template-members), shows what
+your program or operator asked for, so its quality says whether the site
+agrees:
+
+- `NotConnected` until the site has reported a value for it;
+- `Stale` while the value the site last reported is not the one the tag
+  shows. That covers a command on its way, one that was lost or refused, a
+  value the site clamped, a pulse the site has reset, and a host that
+  restarted and still holds its own value;
+- what a read-only tag on the same metric would say otherwise (`Stale` when
+  the site is offline, `Bad` for a null or a value the tag cannot hold);
+- `Good` when the site reports the value the tag shows. Writing a value the
+  site already has is `Good` at once. A `REAL` may come back rounded to 32
+  bits.
+
+So a tag that is written normally reads `Stale` for one round trip. A member
+output needs its Template metric bound to a struct tag too (the import does
+that); without one the host has nothing to compare and it stays
+`NotConnected`.
+
+A program can't read a tag's quality. Screens get it with every frame: a
+mimic label and a symbol's `bind:` show it, and so does `ValueText` when you
+pass it. The setpoint fields (`WriteNumber`, `WriteToggle`, `SetpointGroup`)
+don't, so put a label on the same tag beside one. If you disable a control on
+quality, don't use the quality of the tag it writes, or an unconfirmed
+command locks the operator out of trying again.
+
+A struct wiring's [`both:`](/guides/struct-wiring/) member has the quality of
+what the site delivers, because the runtime puts the site's value back itself. The
+companions (`__Online`, `__Outages`, `__LastBirthMs`, `__Rebirth`) get no
+verdict: `__Online` already **is** the quality signal for the tags around it.
 
 ## Writes: DCMD/NCMD
 
@@ -319,9 +344,8 @@ its value from before the outage is a write like any other: for a plain
 output, that value goes out at the birth (below).
 
 - **A plain output:** the parked command always goes out at the birth.
-  A site that died or reborn may hold anything, and the host does not
-  read a plain output's value from the birth, so it does not assume the
-  command has already happened.
+  The host compares the site's value with the tag's only for the tag's
+  [quality](#per-tag-quality), not to decide whether to send.
 - **A template member output:** the command settles against the value
   the birth reports. If the site comes back already at the commanded
   value nothing goes on the wire; if it comes back at anything else, one
@@ -359,8 +383,8 @@ Commands go out at QoS 0, as Sparkplug specifies, so the host can't tell
 whether one sent just as the broker closed its session ever arrived. If
 it didn't, the site's birth after the reconnect reports the old value,
 the host adopts it, and the program's command isn't sent again until it
-changes. To be sure a command took, read the value back from the site's
-data; a command the host couldn't send at all (no session) is still
+changes. The written tag reads [`Stale`](#per-tag-quality) for as long as the
+site holds another value; a command the host couldn't send at all (no session) is still
 delivered once it reconnects.
 
 ## Writing template members

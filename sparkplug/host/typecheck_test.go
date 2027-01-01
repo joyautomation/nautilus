@@ -139,7 +139,7 @@ func TestTemplateMemberOfAnotherTypeIsNotGood(t *testing.T) {
 		if perMember {
 			want = map[string]nio.Quality{"M1.Run": nio.Bad}
 		}
-		if q := d.Quality(); len(q) != len(want) || q["M1"] != want["M1"] || q["M1.Run"] != want["M1.Run"] {
+		if q := readQuality(d); len(q) != len(want) || q["M1"] != want["M1"] || q["M1.Run"] != want["M1.Run"] {
 			t.Errorf("perMember=%v: %v, want %v", perMember, q, want)
 		}
 		// Its value is in neither the tag nor the output's baseline.
@@ -153,11 +153,11 @@ func TestTemplateMemberOfAnotherTypeIsNotGood(t *testing.T) {
 			t.Errorf("log:\n%s", log)
 		}
 		d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(1, motorInstance("M", i64("Starts", 40000)))))
-		if !strings.Contains(log.String(), "tag=M1.Starts ") || d.Quality()["M1"] == nio.Good && !perMember {
-			t.Errorf("a member out of its IEC range: %v\n%s", d.Quality(), log)
+		if !strings.Contains(log.String(), "tag=M1.Starts ") || readQuality(d)["M1"] == nio.Good && !perMember {
+			t.Errorf("a member out of its IEC range: %v\n%s", readQuality(d), log)
 		}
 		d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(2, motorInstance("M", boolean("Run", true), i64("Starts", 4)))))
-		if q := d.Quality(); len(q) != 0 {
+		if q := readQuality(d); len(q) != 0 {
 			t.Errorf("perMember=%v healed: %v", perMember, q)
 		}
 	}

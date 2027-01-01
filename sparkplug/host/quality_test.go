@@ -15,13 +15,29 @@ import (
 )
 
 // dataBindingNames is every tag testManifest() binds as a DATA (read-only)
-// metric — the only bindings Quality() ever has an opinion about.
+// metric.
 func dataBindingNames() []string {
 	return []string{"W6_Well_Level", "W6_Site", "W6_Pump1", "W6_Skid1", "W6_PLC1_Pump_Run"}
 }
 
+// writableNames is every tag testManifest() binds writable.
+func writableNames() []string {
+	return []string{"W6_PLC1_Pump_SpeedSP", "W6_Pump1_Speed", "W6_Skid1_Drive_Run", "W6_Skid1_Drive_Speed"}
+}
+
+// readQuality is Quality() for the read-only bindings: what the node says of
+// its own metrics, without the written tags' verdicts (readback_test.go).
+func readQuality(d *Driver) map[string]nio.Quality {
+	q := d.Quality()
+	for name := range d.byName {
+		delete(q, name)
+	}
+	return q
+}
+
 // fullBirth births W6 and PLC1 with every manifest metric present, so a
-// fresh driver reaches "every data binding delivered and online".
+// fresh driver reaches "every binding delivered and online", and hands the
+// driver outputs that hold what the node reports.
 func fullBirth(t *testing.T, d *Driver) {
 	t.Helper()
 	d.handleMessage("spBv1.0/G/NBIRTH/W6", enc(t, nbirth(1,
@@ -34,31 +50,35 @@ func fullBirth(t *testing.T, d *Driver) {
 				motorInstance("Drive", boolean("Run", true), dbl("Speed", 1), str("Label", "D1")),
 			}}},
 	)))
-	d.handleMessage("spBv1.0/G/DBIRTH/W6/PLC1", enc(t, data(1, boolean("Pump/Run", true))))
+	d.handleMessage("spBv1.0/G/DBIRTH/W6/PLC1", enc(t, data(1, boolean("Pump/Run", true), dbl("Pump/SpeedSP", 30))))
+	if err := d.WriteOutputs(outputSnapshot(d, map[string]any{
+		"W6_PLC1_Pump_SpeedSP": 30.0, "W6_Pump1_Speed": 58.25, "W6_Skid1_Drive_Run": true, "W6_Skid1_Drive_Speed": 1.0,
+	})); err != nil {
+		t.Fatal(err)
+	}
 }
 
-// TestQualityPreBirthNotConnected — before any traffic, every data binding
-// has never delivered a value: NotConnected. Writable bindings (plain and
-// member) and the synthesized companions never appear at all — they are not
-// in d.inputs, so Quality() has nothing to say about them either way.
+// TestQualityPreBirthNotConnected — before any traffic, no binding has a
+// value from its node, writable ones (plain and member) included:
+// NotConnected. The synthesized companions never appear at all.
 func TestQualityPreBirthNotConnected(t *testing.T) {
 	d, _ := newTestDriver(t, testManifest(), Config{})
 
 	q := d.Quality()
-	if len(q) != len(dataBindingNames()) {
-		t.Fatalf("Quality() = %v, want NotConnected for exactly %v", q, dataBindingNames())
+	names := append(dataBindingNames(), writableNames()...)
+	if len(q) != len(names) {
+		t.Fatalf("Quality() = %v, want NotConnected for exactly %v", q, names)
 	}
-	for _, name := range dataBindingNames() {
+	for _, name := range names {
 		if q[name] != nio.NotConnected {
 			t.Errorf("%s = %v, want NotConnected", name, q[name])
 		}
 	}
 	for _, name := range []string{
-		"W6_PLC1_Pump_SpeedSP", "W6_Pump1_Speed", "W6_Skid1_Drive_Run", "W6_Skid1_Drive_Speed",
 		"W6__Online", "W6__LastBirthMs", "W6_PLC1__Online", "W6__Rebirth",
 	} {
 		if _, ok := q[name]; ok {
-			t.Errorf("%s must never appear in Quality(): outputs and companions are always Good", name)
+			t.Errorf("%s must never appear in Quality(): companions are always Good", name)
 		}
 	}
 }
@@ -113,8 +133,8 @@ func TestQualityDeviceDeathStaleJustThatDevice(t *testing.T) {
 	d.handleMessage("spBv1.0/G/DDEATH/W6/PLC1", enc(t, data(2)))
 
 	q := d.Quality()
-	if len(q) != 1 || q["W6_PLC1_Pump_Run"] != nio.Stale {
-		t.Fatalf("Quality() after PLC1's DDEATH = %v, want {W6_PLC1_Pump_Run: Stale}", q)
+	if len(q) != 2 || q["W6_PLC1_Pump_Run"] != nio.Stale || q["W6_PLC1_Pump_SpeedSP"] != nio.Stale {
+		t.Fatalf("Quality() after PLC1's DDEATH = %v, want PLC1's two bindings Stale", q)
 	}
 }
 
@@ -126,12 +146,12 @@ func TestQualityStaleSweepMarksStale(t *testing.T) {
 	fullBirth(t, d)
 
 	d.sweepStale(time.Now())
-	if q := d.Quality(); len(q) != 0 {
+	if q := readQuality(d); len(q) != 0 {
 		t.Fatalf("Quality() right after birth = %v, want empty (not stale yet)", q)
 	}
 
 	d.sweepStale(time.Now().Add(2 * time.Minute))
-	q := d.Quality()
+	q := readQuality(d)
 	if len(q) != len(dataBindingNames()) {
 		t.Fatalf("Quality() after a stale sweep = %v, want Stale for every data binding", q)
 	}
@@ -147,7 +167,7 @@ func TestQualityStaleSweepMarksStale(t *testing.T) {
 	// Any traffic from the node clears staleness for the whole node (staleness
 	// is a per-node flag, not per-metric — see state.go's handleMessage).
 	d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(1, dbl("Well/Level", 8))))
-	if q := d.Quality(); len(q) != 0 {
+	if q := readQuality(d); len(q) != 0 {
 		t.Fatalf("Quality() after traffic clears staleness = %v, want empty", q)
 	}
 }
@@ -172,7 +192,7 @@ func TestQualityMissingMetricFromBirth(t *testing.T) {
 	)))
 	d.handleMessage("spBv1.0/G/DBIRTH/W6/PLC1", enc(t, data(1, boolean("Pump/Run", true))))
 
-	q := d.Quality()
+	q := readQuality(d)
 	if len(q) != 1 || q["W6_Site"] != nio.NotConnected {
 		t.Fatalf("Quality() with Site missing from the birth = %v, want {W6_Site: NotConnected}", q)
 	}
@@ -251,17 +271,17 @@ func TestQualityNullTemplateMemberIsBad(t *testing.T) {
 
 	nullSpeed := sparkplug.Metric{Name: "Speed", Datatype: spb.DataType_Double, IsNull: true}
 	d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(2, motorInstance("Pump1", boolean("Run", true), nullSpeed))))
-	if q := d.Quality(); len(q) != 1 || q["W6_Pump1"] != nio.Bad {
+	if q := readQuality(d); len(q) != 1 || q["W6_Pump1"] != nio.Bad {
 		t.Fatalf("Quality() after Pump1.Speed arrived null = %v, want {W6_Pump1: Bad}", q)
 	}
 
 	d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(3, motorInstance("Pump1", boolean("Run", false)))))
-	if q := d.Quality(); q["W6_Pump1"] != nio.Bad {
+	if q := readQuality(d); q["W6_Pump1"] != nio.Bad {
 		t.Fatalf("W6_Pump1 quality after an update without Speed = %v, want still Bad", q["W6_Pump1"])
 	}
 
 	d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(4, motorInstance("Pump1", dbl("Speed", 60)))))
-	if q := d.Quality(); len(q) != 0 {
+	if q := readQuality(d); len(q) != 0 {
 		t.Fatalf("Quality() after a real Pump1.Speed = %v, want all Good", q)
 	}
 }

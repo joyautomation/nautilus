@@ -38,6 +38,10 @@ import "os"
 //     timeout on its publishes.
 //   - link_loss_uncounted: a connection lost is neither counted nor logged.
 //
+// And of a written tag's quality (outputs.go):
+//
+//   - wish_reads_good: a written tag whose node reports another value is Good.
+//
 // And of a member write's encoding (every member binding):
 //
 //   - member_widest_datatype: it goes out as Int64/Double, not the

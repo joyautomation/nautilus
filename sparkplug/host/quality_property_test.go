@@ -65,20 +65,20 @@ func TestQualityPropertyOnTemplateMembersRollsUp(t *testing.T) {
 	fullBirth(t, d)
 
 	d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(2, motorInstance("Pump1", withQ(dbl("Speed", 1), qSubstituted)))))
-	if q := d.Quality(); len(q) != 1 || q["W6_Pump1"] != nio.Substituted {
+	if q := readQuality(d); len(q) != 1 || q["W6_Pump1"] != nio.Substituted {
 		t.Fatalf("Speed Substituted: Quality() = %v, want {W6_Pump1: Substituted}", q)
 	}
 	d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(3, motorInstance("Pump1", boolean("Run", false)))))
-	if q := d.Quality(); q["W6_Pump1"] != nio.Substituted {
+	if q := readQuality(d); q["W6_Pump1"] != nio.Substituted {
 		t.Fatalf("an update without Speed: W6_Pump1 = %v, want still Substituted", q["W6_Pump1"])
 	}
 	d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(4, motorInstance("Pump1",
 		withQ(dbl("Speed", 1), qStale), withQ(sparkplug.Metric{Name: "Label", Datatype: spb.DataType_String, IsNull: true}, qNotConnected)))))
-	if q := d.Quality(); q["W6_Pump1"] != nio.Bad {
+	if q := readQuality(d); q["W6_Pump1"] != nio.Bad {
 		t.Fatalf("Speed Stale and Label never read: W6_Pump1 = %v, want Bad", q["W6_Pump1"])
 	}
 	d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(5, motorInstance("Pump1", dbl("Speed", 2), str("Label", "M1")))))
-	if q := d.Quality(); len(q) != 0 {
+	if q := readQuality(d); len(q) != 0 {
 		t.Fatalf("both back without the property: Quality() = %v, want all Good", q)
 	}
 
@@ -89,7 +89,7 @@ func TestQualityPropertyOnTemplateMembersRollsUp(t *testing.T) {
 			withQ(motorInstance("Drive", dbl("Speed", 4)), qBad),
 		}}}
 	d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(6, inst, withQ(nested, qBad))))
-	if q := d.Quality(); len(q) != 0 {
+	if q := readQuality(d); len(q) != 0 {
 		t.Fatalf("a property on instance metrics only: Quality() = %v, want all Good", q)
 	}
 }
@@ -125,7 +125,7 @@ func TestQualityPropertyPerMemberForAFill(t *testing.T) {
 			motorInstance("Drive", withQ(dbl("Speed", 4), qBad), boolean("Run", true)),
 		}}})))
 	want := map[string]nio.Quality{"W6_Skid1.Hours": nio.NotConnected, "W6_Skid1.Drive.Speed": nio.Bad}
-	q := d.Quality()
+	q := readQuality(d)
 	if len(q) != len(want) {
 		t.Fatalf("Quality() = %v, want %v (and W6_Skid1 itself Good)", q, want)
 	}
@@ -136,7 +136,7 @@ func TestQualityPropertyPerMemberForAFill(t *testing.T) {
 	}
 
 	d.handleMessage("spBv1.0/G/NDEATH/W6", enc(t, ndeath(1)))
-	q = d.Quality()
+	q = readQuality(d)
 	if q["W6_Skid1"] != nio.Stale || q["W6_Skid1.Drive.Speed"] != nio.Bad {
 		t.Fatalf("after NDEATH: Quality() = %v, want W6_Skid1 Stale beside the members' own words", q)
 	}
@@ -161,12 +161,12 @@ func TestQualityPropertyOverANull(t *testing.T) {
 		{withQ(sparkplug.Metric{Name: "Pump1", Datatype: spb.DataType_Template, IsNull: true}, qStale), "W6_Pump1", nio.Bad},
 	} {
 		d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(uint64(2*i+2), tc.m)))
-		if q := d.Quality(); q[tc.tag] != tc.want {
+		if q := readQuality(d); q[tc.tag] != tc.want {
 			t.Errorf("case %d: %s = %v, want %v", i, tc.tag, q[tc.tag], tc.want)
 		}
 		d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(uint64(2*i+3),
 			dbl("Well/Level", 1), motorInstance("Pump1", boolean("Run", true), dbl("Speed", 1), str("Label", "M1")))))
-		if q := d.Quality(); len(q) != 0 {
+		if q := readQuality(d); len(q) != 0 {
 			t.Fatalf("case %d: after real values Quality() = %v, want all Good", i, q)
 		}
 	}
@@ -179,7 +179,7 @@ func TestQualityPropertyOnAnUnknownMemberIsIgnored(t *testing.T) {
 	fullBirth(t, d)
 	d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(2, motorInstance("Pump1",
 		dbl("Speed", 2), withQ(dbl("Extra", 1), qBad)))))
-	if q := d.Quality(); len(q) != 0 {
+	if q := readQuality(d); len(q) != 0 {
 		t.Fatalf("an unknown member said Bad: Quality() = %v, want all Good", q)
 	}
 }

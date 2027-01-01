@@ -4,15 +4,14 @@
 // server puts the non-Good entries on every frame — see io/quality.go for
 // the four-value enum and the wire contract.
 //
-// Only DATA bindings (d.inputs: the read-only bindings backed by a
-// Sparkplug metric) carry a quality verdict. Everything else the driver
-// hands the runtime is host-authored, not a field reading, and stays Good
-// (never appears in the map):
+// Data bindings (d.inputs) and writable ones carry a verdict. A written tag
+// shows what this host asked for, so it is Good only while the node reports
+// that same value (outputs.go). Everything else the driver hands the runtime
+// stays Good (never appears in the map):
 //
-//   - member output tags — an operator control resolved from a Template
-//     leaf. They live in d.byName, not d.inputs, so Quality never sees them.
-//   - any other writable binding (a plain operator-command metric) — same
-//     reason, same exclusion.
+//   - a struct wiring both: leaf (Binding.Command): the runtime holds its
+//     command in flight and then shows the node's value, so its member's
+//     quality is the delivery's.
 //   - the synthesized companions (__Online, __Outages, __LastBirthMs,
 //     __Rebirth) — they ARE the driver's own liveness signal in tag form
 //     (__Online IS what Stale would otherwise be telling you), so putting a
@@ -27,7 +26,7 @@ package host
 
 import nio "github.com/joyautomation/nautilus/io"
 
-// Quality reports, for every DATA binding whose value is not currently
+// Quality reports, for every binding whose value is not currently
 // trustworthy, why. Bindings that are Good are omitted — the "non-Good
 // only" contract io.QualityReporter documents — so a fleet where every edge
 // node is birthed and current answers with an empty (nil) map.
@@ -74,6 +73,7 @@ import nio "github.com/joyautomation/nautilus/io"
 // broadcast tick, GET /api/state), so it takes d.mu itself rather than
 // assuming the caller already holds it.
 func (d *Driver) Quality() map[string]nio.Quality {
+	wants := d.wants() // takes wmu, which never nests with d.mu
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
@@ -104,37 +104,52 @@ func (d *Driver) Quality() map[string]nio.Quality {
 			}
 		}
 		if q == nio.Good {
-			// The edge's own word (#941, #1458 slice 14), over a live
-			// link only: a dead source is Stale whatever its metrics last
-			// said, and one never delivered NotConnected.
-			q = own[""]
-			for path, mq := range own {
-				switch {
-				case path == "", b.MemberQuality && !mut("members_rolled_up"):
-				case mq == nio.NotConnected:
-					// One member never read, in a value that has the
-					// rest: the value is not all a reading.
-					q = worst(q, nio.Bad)
-				default:
-					q = worst(q, mq)
-				}
-			}
-			// What the manifest says against what the node sends: a
-			// value the tag cannot hold, or a birth without the metric.
-			for path := range d.misfits[b.Name] {
-				if path == "" || !b.MemberQuality || mut("members_rolled_up") {
-					q = worst(q, nio.Bad)
-				}
-			}
-			if d.absent[b.Name] {
-				q = worst(q, nio.Bad)
-			}
+			q = d.saidQualityLocked(b)
 		}
 		if q != nio.Good {
 			set(b.Name, q)
 		}
 	}
+	for name, b := range d.byName {
+		if b.Command {
+			continue // a both: leaf: its runtime member carries the verdict
+		}
+		if q := d.outputQualityLocked(name, b, wants); q != nio.Good {
+			set(name, q)
+		}
+	}
 	return out
+}
+
+// saidQualityLocked is a delivered binding's verdict over a live link: the
+// edge's own word (#941, #1458 slice 14) and what the manifest says against
+// what the node sends. A dead source is Stale whatever its metrics last
+// said, and one never delivered NotConnected, so neither gets here. Caller
+// holds d.mu.
+func (d *Driver) saidQualityLocked(b Binding) nio.Quality {
+	own := d.said[b.Name]
+	q := own[""]
+	for path, mq := range own {
+		switch {
+		case path == "", b.MemberQuality && !mut("members_rolled_up"):
+		case mq == nio.NotConnected:
+			// One member never read, in a value that has the rest: the
+			// value is not all a reading.
+			q = worst(q, nio.Bad)
+		default:
+			q = worst(q, mq)
+		}
+	}
+	// A value the tag cannot hold, or a birth without the metric.
+	for path := range d.misfits[b.Name] {
+		if path == "" || !b.MemberQuality || mut("members_rolled_up") {
+			q = worst(q, nio.Bad)
+		}
+	}
+	if d.absent[b.Name] {
+		q = worst(q, nio.Bad)
+	}
+	return q
 }
 
 // worst is the less trustworthy of two qualities, in the runtime's order:
