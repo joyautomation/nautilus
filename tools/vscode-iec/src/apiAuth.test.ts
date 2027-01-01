@@ -157,6 +157,8 @@ test("no extension source reaches the controller or reads the token around the r
   const live = fs.readFileSync(path.join(src, "liveValues.ts"), "utf8");
   assert.match(live, /mod\.get\(url, \{ headers: apiStreamHeaders\(url\.toString\(\)\) \}/, "the /api/stream subscription sends the token");
   assert.match(live, /return apiToken\(this\.runtimeUrl\(\)\);/, "controllerWrite gets the token for the controller's origin");
+  const long = sources(src).filter((f) => /import \{[^}]*\blongRequest\b/.test(fs.readFileSync(f, "utf8")));
+  assert.deepEqual(long.map((f) => path.relative(src, f)), ["apiFetch.ts"], "use apiLongFetch: longRequest sends no token of its own");
   const fetchSrc = fs.readFileSync(path.join(src, "apiFetch.ts"), "utf8");
   assert.match(fetchSrc, /planFromConfig\(view, approved\(\), target, vscode\.env\.remoteName !== undefined\)/, "a remote window is passed as remote (devcontainer.json settings land in user scope)");
 });

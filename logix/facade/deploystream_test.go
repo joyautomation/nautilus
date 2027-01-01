@@ -833,3 +833,39 @@ func TestOnlineEditDeployKnowsItsRequester(t *testing.T) {
 }
 
 func hasKey(m map[string]any, k string) bool { _, has := m[k]; return has }
+
+// While Run is under way GET /api/program says so, in the words the VS Code
+// extension reads when it has lost the answer to POST /api/logix/run.
+func TestProgramSaysBusyWhileRunIsUnderWay(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	url := startPlaneWith(t, &ProgramPlane{Source: ladderA,
+		Deploy: func(context.Context, string, func(string)) (*deploy.Report, error) { return nil, nil },
+		Plan:   testPlan,
+		Download: func(context.Context, string, DownloadOptions, func(string)) (*deploy.Report, error) {
+			return &deploy.Report{Applied: deploy.Download, Verified: true, ModeBefore: "Run", ModeAfter: "Program"}, nil
+		},
+		RunAfter: func(context.Context, Requester) (string, error) {
+			close(entered)
+			<-release
+			return "Run", nil
+		},
+	})
+	postDeploy(t, url, map[string]any{"mode": "download", "source": ladderB, "confirm": "DemoLine", "plan": "0123456789abcdef", "programMode": true})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		res, err := http.Post(url+"/api/logix/run", "application/json", strings.NewReader("{}"))
+		if err == nil {
+			res.Body.Close()
+		}
+	}()
+	select {
+	case <-entered:
+	case <-done:
+		t.Fatal("POST /api/logix/run did not reach RunAfter")
+	}
+	defer func() { close(release); <-done }()
+	if info := getProgram(t, url); info["error"] != "a deploy is in progress" {
+		t.Errorf("error = %v", info["error"])
+	}
+}
