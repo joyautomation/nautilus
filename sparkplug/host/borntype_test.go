@@ -91,7 +91,11 @@ func TestDataWithoutDatatypeIsStillChecked(t *testing.T) {
 			t.Errorf("no log line %q:\n%s", line, log)
 		}
 	}
-	untyped(t, d, "NDATA/W6", 2, uInt("Count", 8), uInt("Level", 3))
+	birth(t, d, dbl("Ghost", 1))
+	untyped(t, d, "NDATA/W6", 1, uInt("Ghost", 7)) // an integer for a metric born a Double
+	wantTag(t, d, "Ghost", 1.0, nio.Bad)
+	birth(t, d, typedMetric("Count", spb.DataType_Int16, int64(7)), typedMetric("Level", spb.DataType_Int32, int64(2)))
+	untyped(t, d, "NDATA/W6", 1, uInt("Count", 8), uInt("Level", 3))
 	wantTag(t, d, "Count", int64(8), nio.Good)
 	wantTag(t, d, "Level", int64(3), nio.Good)
 }
@@ -112,6 +116,11 @@ func TestBornTypesFollowTheBirths(t *testing.T) {
 	untyped(t, d, "NDATA/W6", 3, uInt("N", 2))
 	wantTag(t, d, "P", 2.0, nio.Good)
 	wantTag(t, d, "N", int64(2), nio.Good)
+
+	// A DBIRTH that drops the metric forgets its type.
+	d.handleMessage("spBv1.0/G/DBIRTH/W6/PLC1", enc(t, data(4, dbl("Other", 0))))
+	untyped(t, d, "DDATA/W6/PLC1", 5, uDbl("P", 9))
+	wantTag(t, d, "P", 2.0, nio.Bad)
 
 	// Born again as a Double: the type the manifest does not take.
 	birth(t, d, dbl("N", 3))
