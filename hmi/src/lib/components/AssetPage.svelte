@@ -6,13 +6,13 @@
 	// is the kit's own part, composed from an `AssetDescriptor`; the page
 	// draws nothing the descriptor did not ask for.
 	//
-	//   <AssetPage {asset} {tags} {write} alarms={alarms} />
+	//   <AssetPage {asset} {tags} {quality} {write} alarms={alarms} />
 	import { untrack } from 'svelte';
 	import type { AlarmClient, AlarmEvent } from '../alarms.svelte.js';
 	import { STATE_META, PRIORITY_META } from '../alarms.svelte.js';
 	import { assetAlarms, assetTitle, hasTag, listedReadings, tagValue, trendTags, writableTags, type AssetDescriptor, scaled, unscaled } from '../asset.js';
 	import type { MimicPanelReading } from '../mimic.js';
-	import { tagQuality } from '../quality.js';
+	import { commandQuality, tagQuality } from '../quality.js';
 	import type { Quality } from '../types.js';
 	import { sampleTag, tagHistory } from '../taghistory.svelte.js';
 	import { deniedFor } from '../auth.svelte.js';
@@ -24,6 +24,7 @@
 	import TrendChart from './Trend.svelte';
 	import SetpointGroup from './SetpointGroup.svelte';
 	import CommandButton from './CommandButton.svelte';
+	import QualityBadge from './QualityBadge.svelte';
 	import LoopFaceplate from './LoopFaceplate.svelte';
 	import WriteToggle from './WriteToggle.svelte';
 	import AlarmJournal from './AlarmJournal.svelte';
@@ -45,7 +46,7 @@
 		asset: AssetDescriptor;
 		/** The live tag values, by name (the frame's tags). */
 		tags?: Record<string, unknown>;
-		/** The frame's per-tag quality (`frame.quality`): badges the setpoints and switches that are not Good. */
+		/** The frame's per-tag quality (`frame.quality`): badges the readings, setpoints, switches and commands that are not Good. */
 		quality?: Record<string, Quality>;
 		write?: (name: string, value: unknown) => Promise<string | null>;
 		/** The alarm client: its instances give the alarms, its journal the history. Null: no alarm sections. */
@@ -172,6 +173,7 @@
 									</span>
 								{/if}
 							{/if}
+							<QualityBadge quality={tagQuality(quality, r.tag ?? '')} />
 						</dd>
 					{/each}
 				</dl>
@@ -203,6 +205,7 @@
 								kind={c.kind ?? 'neutral'}
 								pulseMs={c.pulseMs ?? 400}
 								held={c.held ? value(c.held) === true : false}
+								quality={commandQuality(quality, c)}
 								disabled={!!denied}
 								disabledReason={denied}
 								write={write ?? noWrite}

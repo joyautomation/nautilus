@@ -343,8 +343,8 @@ reason. Three controls take exactly that function, so they work against any tran
 <CommandButton tag="Start" label="Start" kind="start" pulseMs={400} write={rt.writeTag} />
 ```
 
-`WriteNumber` and `WriteToggle` take `quality={rt.quality(tag)}` (and `SetpointGroup` the frame's
-`quality` map): a tag that is not Good is badged, and the control stays usable.
+`WriteNumber`, `WriteToggle` and `CommandButton` take `quality={rt.quality(tag)}` (and `SetpointGroup`
+the frame's `quality` map): a tag that is not Good is badged, and the control stays usable.
 
 Each renders the refusal on the control rather than swallowing it, and each takes `readonly` +
 `readonlyReason` (or `disabled` + `disabledReason`) for a point the runtime will not accept — a

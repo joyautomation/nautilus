@@ -12,6 +12,7 @@
 	import { tagQuality } from '../quality.js';
 	import type { Quality } from '../types.js';
 	import WriteNumber from './WriteNumber.svelte';
+	import QualityBadge from './QualityBadge.svelte';
 
 	let {
 		loop,
@@ -42,9 +43,9 @@
 	const pct = (v: number, a: number, b: number) =>
 		Number.isFinite(v) && b !== a ? Math.max(0, Math.min(100, ((v - a) / (b - a)) * 100)) : 0;
 	const bars = $derived([
-		{ id: 'pv', name: 'PV', v: num(loop.pv), a: lo, b: hi, unit },
-		{ id: 'sp', name: 'SP', v: num(loop.sp), a: lo, b: hi, unit },
-		{ id: 'cv', name: 'CV', v: num(loop.out), a: 0, b: 100, unit: '%' }
+		{ id: 'pv', name: 'PV', tag: loop.pv, v: num(loop.pv), a: lo, b: hi, unit },
+		{ id: 'sp', name: 'SP', tag: loop.sp, v: num(loop.sp), a: lo, b: hi, unit },
+		{ id: 'cv', name: 'CV', tag: loop.out, v: num(loop.out), a: 0, b: 100, unit: '%' }
 	]);
 	const modes = [
 		{ n: 0, name: 'Manual' },
@@ -94,10 +95,12 @@
 				<span class="track" aria-hidden="true"><span class="fill {b.id}" style:width="{pct(b.v, b.a, b.b)}%"></span></span>
 				<span class="num">{Number.isFinite(b.v) ? b.v.toFixed(1) : '—'}</span>
 				<span class="unit">{b.unit}</span>
+				<QualityBadge quality={tagQuality(quality, b.tag ?? '')} />
 			</dd>
 		{/each}
 	</dl>
 
+	<QualityBadge quality={tagQuality(quality, loop.mode ?? '')} />
 	<div class="modes" role="group" aria-label="Mode">
 		{#each modes as m (m.n)}
 			<button
@@ -191,6 +194,14 @@
 	}
 	.unit {
 		color: var(--muted, #8b949e);
+	}
+	/* a bar's badge under its number, the mode's above its buttons */
+	dd :global(.qb) {
+		grid-column: 1 / -1;
+		justify-self: end;
+	}
+	.lp > :global(.qb) {
+		justify-self: end;
 	}
 	.modes {
 		display: grid;

@@ -110,6 +110,7 @@ export {
 	formatValue,
 	formatAge,
 	tagQuality,
+	commandQuality,
 	worstStatus,
 	driversDown
 } from './quality.js';

@@ -211,6 +211,15 @@ export function tagQuality(map: Record<string, Quality> | undefined, ref: string
 }
 
 /**
+ * A momentary button's quality: its command bit's, or when that is good the
+ * readback's it shows as pressed (`held`).
+ */
+export function commandQuality(map: Record<string, Quality> | undefined, c: { tag?: string; held?: string }): Quality {
+	const q = tagQuality(map, c.tag ?? '');
+	return q === 'good' && c.held ? tagQuality(map, c.held) : q;
+}
+
+/**
  * What to draw for something that reads SEVERAL tags (a chip, a vessel, a
  * row): the worst status among them, by the order `bad > substituted >
  * stale > good`. A name no tag answers for is `good`, so a screen bound to

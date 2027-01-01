@@ -10,12 +10,15 @@
 	// `write(name, value)` resolves to `null` on success or a refusal reason,
 	// which is rendered beside the button rather than swallowed.
 	import { deniedFor } from '../auth.svelte.js';
+	import type { Quality } from '../types.js';
+	import QualityBadge from './QualityBadge.svelte';
 	let {
 		tag,
 		label,
 		kind = 'neutral',
 		pulseMs = 400,
 		held = false,
+		quality = 'good',
 		disabled = false,
 		disabledReason = '',
 		write
@@ -30,6 +33,8 @@
 		pulseMs?: number;
 		/** The live readback of the command bit, for the pressed look. */
 		held?: boolean;
+		/** The command's quality; not Good is badged. The button stays usable. */
+		quality?: Quality;
 		disabled?: boolean;
 		/** Why it is disabled, shown as the button's title. */
 		disabledReason?: string;
@@ -73,6 +78,7 @@
 	title={off ? disabledReason || denied : `Pulse ${tag}`}
 >
 	{label}
+	<QualityBadge {quality} />
 </button>
 {#if error}<span class="err">{error}</span>{/if}
 
@@ -105,6 +111,10 @@
 
 	.cmd.held {
 		background: color-mix(in srgb, var(--accent) 20%, var(--surface));
+	}
+
+	.cmd :global(.qb) {
+		margin-left: var(--space-1);
 	}
 
 	.cmd:disabled {
