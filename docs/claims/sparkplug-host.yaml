@@ -177,9 +177,9 @@ claims:
       A written tag is NotConnected until the site has reported a value for
       it, Stale while the site's value is not the one it shows (a restarted
       host's own value included), and otherwise reads what a read-only tag
-      on that metric would. A template member the site never sent is
-      NotConnected, and an array in a written struct is compared. On a
-      standby a written tag is not Good. A REAL may come back rounded to 32
+      on that metric would. A template member the site has not sent
+      since its last birth is NotConnected, and an array in a written struct is compared. On a
+      standby a written tag is not Good, one that has led before included. A REAL may come back rounded to 32
       bits. The companions get no quality verdict.
     source: "#per-tag-quality"
     tests:

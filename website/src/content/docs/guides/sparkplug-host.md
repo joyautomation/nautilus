@@ -297,8 +297,8 @@ your program or operator asked for, so its quality says whether the site
 agrees:
 
 - `NotConnected` until the site has reported a value for it. A birth may
-  carry only some of a template's members: one the site never sent stays
-  `NotConnected`, and so does a whole struct tag until every member has come;
+  carry only some of a template's members: one the site has not sent since its
+  last birth is `NotConnected`, and so does a whole struct tag until every member has come;
 - `Stale` while the value the site last reported is not the one the tag
   shows. That covers a command on its way, one that was lost or refused, a
   value the site clamped, a pulse the site has reset, and a host that
@@ -323,11 +323,14 @@ written tags read `Stale` for longer, with nothing wrong:
 - An output with no `init:` that nothing has written yet is not handed to
   the driver, so there is no value of yours to compare.
 - On a standby under `redundancy:` every written tag whose site has reported
-  is `Stale` (or worse), even when the site has the same value: a standby
+  is `Stale` (or worse), even when the site has the same value, and also on
+  a replica that has led before: a standby
   sends nothing, so it can't vouch for one. After a takeover the new leader
   compares again, and a value it writes is `Good` once the site reports it.
 
-An instance expression that reads a written tag takes that tag's quality. A member
+An instance expression that reads a written tag takes that tag's quality,
+and so does an instance member wired to one when this controller is also a
+Sparkplug edge: it goes north as not good until the site agrees. A member
 output needs its Template metric bound to a struct tag too (the import does
 that); without one the host has nothing to compare and it stays
 `NotConnected`.

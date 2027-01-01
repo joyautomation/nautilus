@@ -12,8 +12,13 @@ import (
 )
 
 // wants is the value this host's program last handed over for each writable
-// tag. Takes wmu alone, which never nests with d.mu.
+// tag. A standby has none: it sends nothing, so it vouches for no value, one
+// from a leadership it has lost included. Takes wmu alone, which never nests
+// with d.mu.
 func (d *Driver) wants() map[string]any {
+	if !d.isLeader() && !mut("standby_vouches") {
+		return nil
+	}
 	d.wmu.Lock()
 	defer d.wmu.Unlock()
 	out := make(map[string]any, len(d.byName))
@@ -82,7 +87,8 @@ func allDelivered(v ir.Value, prefix string, got map[string]bool) bool {
 // value the node reports is not the one the runtime last handed over (wants),
 // which is what the tag shows: a command still on its way, lost, refused or
 // clamped by the node, a pulse the node has reset, or a restarted host's own
-// value, which the baseline rule never sends. Only values are compared, so a
+// value, which the baseline rule never sends. A standby's are all Stale
+// (wants). Only values are compared, so a
 // program that assigns the same value every scan changes nothing. Caller
 // holds d.mu.
 func (d *Driver) outputQualityLocked(name string, b Binding, wants map[string]any) nio.Quality {

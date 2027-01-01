@@ -214,6 +214,8 @@ func TestWrittenMemberTheNodeNeverSent(t *testing.T) {
 	expect("the node reports it", nio.Good)
 	d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(3, motorInstance("Pump1", boolean("Run", false)))))
 	expect("a partial update without it", nio.Good)
+	d.handleMessage("spBv1.0/G/NBIRTH/W6", enc(t, nbirth(2, motorInstance("Pump1", boolean("Run", true)))))
+	expect("a new birth lacks the member", nio.NotConnected)
 }
 
 // A member output whose metric no struct tag reads has nothing to compare.
@@ -444,4 +446,11 @@ func TestWrittenTagAfterASwitchover(t *testing.T) {
 		_, said := rt.Quality()["N1_SP"]
 		return !said
 	})
+
+	// The leader that is a standby again: tag and node still agree, and it
+	// holds what it last handed over, but it no longer sends anything.
+	lead.Store(false)
+	if q := d.Quality(); q["N1_SP"] != nio.Stale || q["N1_Run"] != nio.Stale {
+		t.Errorf("a standby that has led: driver says %v, want both Stale", q)
+	}
 }

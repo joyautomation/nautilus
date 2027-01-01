@@ -337,7 +337,8 @@ type Driver struct {
 	// arrives Good is dropped; one a message omits keeps its word.
 	said map[string]map[string]nio.Quality
 	// delivered are the template members (dotted paths) the edge has sent a
-	// value for, per data binding: values holds a zero for the others.
+	// value for since its last birth, per data binding: values holds a zero,
+	// or the earlier session's value, for the others.
 	delivered map[string]map[string]bool
 	// misfits are the paths ("" the whole metric) of a binding whose last
 	// value did not fit its declaration, and absent the bindings whose

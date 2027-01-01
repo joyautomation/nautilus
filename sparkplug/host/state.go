@@ -231,6 +231,7 @@ func (d *Driver) applyNBirthLocked(ns *nodeState, p sparkplug.Payload) {
 	d.harvestTemplatesLocked(ns, p.Metrics)
 	d.registerAliasesLocked(ns, "", p.Metrics)
 	ns.recordBornLocked("", p.Metrics)
+	d.forgetDeliveredLocked(ns.edge, "", p.Metrics)
 	ns.metrics = d.applyMetricsLocked(ns, "", p.Metrics)
 	d.checkBirthLocked(ns, "", p.Metrics)
 	d.syncTagsLocked(ns)
@@ -250,6 +251,7 @@ func (d *Driver) applyDBirthLocked(ns *nodeState, device string, p sparkplug.Pay
 	dev.birthMs = birthTimestamp(p)
 	d.registerAliasesLocked(ns, device, p.Metrics)
 	ns.recordBornLocked(device, p.Metrics)
+	d.forgetDeliveredLocked(ns.edge, device, p.Metrics)
 	dev.metrics = d.applyMetricsLocked(ns, device, p.Metrics)
 	d.checkBirthLocked(ns, device, p.Metrics)
 	d.syncTagsLocked(ns)
@@ -806,6 +808,23 @@ func (d *Driver) markMemberSaidLocked(name, prefix string, t *sparkplug.Template
 			continue
 		}
 		d.markSaidLocked(name, path, ownQuality(mm, mm.IsNull))
+	}
+}
+
+// forgetDeliveredLocked starts the delivered members of every template a birth
+// carries again: one this birth leaves out is the earlier session's. Caller
+// holds d.mu.
+func (d *Driver) forgetDeliveredLocked(edge, device string, ms []sparkplug.Metric) {
+	if mut("delivered_survives_birth") {
+		return
+	}
+	for _, m := range ms {
+		if t, ok := m.Value.(*sparkplug.Template); !ok || t == nil || t.IsDefinition || m.IsNull {
+			continue
+		}
+		if b, ok := d.byMetric[metricKey{EdgeNode: edge, Device: device, Metric: m.Name}]; ok {
+			delete(d.delivered, b.Name)
+		}
 	}
 }
 

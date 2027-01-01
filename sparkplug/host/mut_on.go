@@ -43,6 +43,10 @@ import "os"
 //   - wish_reads_good: a written tag whose node reports another value is Good.
 //   - undelivered_member_counts: a template member the node never sent counts
 //     as reported, at this host's zero.
+//   - delivered_survives_birth: a member a new birth leaves out still counts
+//     as reported, at the earlier session's value.
+//   - standby_vouches: a replica that has led compares its old values as a
+//     standby too.
 //   - array_not_compared: an array in a written struct always agrees.
 //
 // And of a member write's encoding (every member binding):
