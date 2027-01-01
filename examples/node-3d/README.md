@@ -1,4 +1,4 @@
-# node-3d — the office cluster, racked
+# node-3d — a three-node cluster, racked
 
 Three Supermicro SYS-112B-WR nodes and three FS S3900 switches, each drawn
 from its chassis profile (`hmi-3d/profiles/`) crossed with its tags (design
@@ -30,7 +30,7 @@ cable drawn between its exact ports and coloured by its live check.
   (`examples/it-cluster`: 68 h of recorded history as the baseline, faults
   as tags) on `:8087`; stand-ins that answer from it
   (`naut snmp serve --from`, `naut redfish serve --from`); the monitoring
-  controller polling them on `:8085` (`randd/node-3d-sim/sim`). Serve with
+  controller polling them on `:8085`. Serve with
   `CONTROLLER_URL=http://localhost:8085 PLANT_URL=http://localhost:8087`:
   the replay clock (bottom right) steers the plant's `Replay_*` tags, the
   scenario panel runs its named scenarios and lists the faults that are

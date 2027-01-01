@@ -105,9 +105,8 @@ export function paletteFromTheme(el: Element): Palette {
  * priority colours, the selection and the hover come through untouched,
  * so an alarm reads exactly as it does in the lit scene. Steel, shell and
  * fluid land on quiet near-whites: the drawing carries the form, and flow
- * is shown by the chevrons moving. `running` keeps its colour (James,
- * 2026-10-22: "tint should still apply to paper") — a tint drive naming
- * it, or a built-in pump that is running, reads as a state on the page
+ * is shown by the chevrons moving. `running` keeps its colour, since a
+ * tint still applies on paper: a tint drive naming it, or a built-in pump that is running, reads as a state on the page
  * the way an alarm does.
  */
 export function paperPalette(base: Palette = DEFAULT_PALETTE, dark = base.dark ?? false): Palette {

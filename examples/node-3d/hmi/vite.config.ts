@@ -2,8 +2,8 @@ import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig, loadEnv } from 'vite';
 import path from 'node:path';
 
-// The controller with NODE1's tags. The phone-AR bench (the recorded X14
-// replayed by `naut redfish serve`) is on :8080; the live rack on :8081.
+// The controller with NODE1's tags. The phone-AR replay (a recorded
+// X14 board, `naut redfish serve`) is on :8080; the live rack on :8081.
 //   CONTROLLER_URL=http://localhost:8081 npm run dev
 // A simulated cluster adds its plant (examples/it-cluster in nautilus), whose
 // replay clock and fault inputs the page writes under /plant/api:
@@ -33,7 +33,7 @@ export default defineConfig(({ mode }) => {
 			fs: { allow: [path.resolve(import.meta.dirname, '../../../hmi-3d')] },
 			proxy
 		},
-		// Served on the tailnet by `tailscale serve` (mira1…ts.net).
+		// Allows `tailscale serve` to publish the preview on a tailnet.
 		preview: { proxy, allowedHosts: ['.ts.net'] }
 	};
 });

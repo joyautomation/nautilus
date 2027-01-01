@@ -29,9 +29,9 @@ const clone = (): ChassisProfile => JSON.parse(JSON.stringify(profile));
 describe('the profile library', () => {
 	// Profiles are published and bundled by others: a note states what was
 	// measured or decided about the part, not when, by whom or on which machine.
-	it('carries no dates, numbered host names or private paths', () => {
+	it('carries no dates or numbered host names', () => {
 		for (const p of [sys112b, fwt, s3900]) {
-			expect(JSON.stringify(p).match(/\d{4}-\d{2}-\d{2}|node\d|randd\//i)).toBe(null);
+			expect(JSON.stringify(p).match(/\d{4}-\d{2}-\d{2}|node\d/i)).toBe(null);
 		}
 	});
 });

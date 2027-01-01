@@ -1,5 +1,5 @@
 <script lang="ts">
-	// The office cluster as it is racked: three SYS-112B-WR nodes and three
+	// The three-node cluster as it is racked: three SYS-112B-WR nodes and three
 	// S3900 switches, each drawn from its profile, placed by the rack layout
 	// ($lib/hq.rack.json), with every declared cable from the topology drawn
 	// between its exact ports and coloured by its live check (topology.ts).
