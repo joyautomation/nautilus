@@ -4,6 +4,8 @@
 // every request. The token is read only through planFromConfig.
 import * as vscode from "vscode";
 import { planFromConfig, tokenHeaders, withToken } from "./apiAuth";
+import { Answer, LongInit, longRequest } from "./longRequest";
+import { IS_WEB } from "./platform";
 
 const APPROVED_KEY = "nautilus.tokenOrigins";
 let state: vscode.Memento | undefined;
@@ -51,6 +53,15 @@ async function askOnce(origin: string): Promise<void> {
 
 export function apiFetch(url: string, init?: RequestInit): Promise<Response> {
   return fetch(url, withToken(init, apiToken(url)));
+}
+
+/** apiFetch for an answer that may take longer than fetch() waits for one.
+ * The web build's http only does GET, and its fetch has no such limit to
+ * work around. */
+export function apiLongFetch(url: string, init: LongInit, waitMs: number): Promise<Answer> {
+  const sent = withToken(init, apiToken(url)) as LongInit;
+  if (!IS_WEB) return longRequest(url, sent, waitMs);
+  return fetch(url, sent).then(async (r) => ({ status: r.status, statusText: r.statusText, body: await r.text() }));
 }
 
 export function apiStreamHeaders(url: string): Record<string, string> {

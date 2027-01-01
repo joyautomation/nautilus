@@ -54,7 +54,8 @@ import {
   serveCliArgs,
   SHOW_OUTPUT,
 } from "./logixDeployLogic";
-import { apiFetch } from "./apiFetch";
+import { apiFetch, apiLongFetch } from "./apiFetch";
+import { requestRun, runOutcomeMessage, RUN_WAIT_MS } from "./logixRunRequest";
 
 const CONTEXT_KEY = "nautilus.logixTarget";
 /** Where a push without an answer yet is kept (workspaceState). */
@@ -512,20 +513,20 @@ export class LogixDeploy implements vscode.Disposable {
   private async runAfter(info: LogixInfo): Promise<void> {
     const pick = await notifyWarning(runAfterMessage(info), { modal: true }, PUT_IN_RUN);
     if (pick !== PUT_IN_RUN) return;
-    try {
-      const res = await apiFetch(runtimeUrl() + "/api/logix/run", { method: "POST", headers: writeHeaders(), body: "{}" });
-      const body = (await res.json().catch(() => ({}))) as { mode?: string; error?: string };
-      if (body.error) body.error = redact(body.error, this.serve?.token);
-      if (!res.ok) {
-        this.out.appendLine("  Run refused: " + (body.error ?? res.statusText));
-        void notifyError(`nautilus: putting the controller in Run failed — ${body.error ?? res.statusText}`);
-        return;
+    const url = runtimeUrl();
+    const name = info.controller || "the controller";
+    const outcome = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `nautilus: putting ${name} in Run (this can take several minutes)`, cancellable: true },
+      (_, cancel) => {
+        const stop = new AbortController();
+        cancel.onCancellationRequested(() => stop.abort());
+        return requestRun(url, apiLongFetch, RUN_WAIT_MS, stop.signal);
       }
-      this.out.appendLine(`  the controller is in ${body.mode}`);
-      void notifyInfo(`nautilus: ${info.controller || "the controller"} is in ${body.mode}`);
-    } catch (e) {
-      void notifyError(`nautilus: putting the controller in Run failed — ${String(e)}`);
-    }
+    );
+    const said = runOutcomeMessage(outcome, name);
+    const text = redact(said.text, this.serve?.token);
+    this.out.appendLine("  " + text.replace(/^nautilus: /, ""));
+    void { info: notifyInfo, warn: notifyWarning, error: notifyError }[said.level](text);
   }
 
   /** A push or download is never resent by itself: what is in front may no
