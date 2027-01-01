@@ -461,11 +461,12 @@ the first, superseded one never goes out. Writing the setpoint back to
 its value from before the outage is a write like any other: for a plain
 output, that value goes out at the birth (below).
 
-- **A plain output:** the parked command always goes out at the birth.
+- **A plain output:** the parked command always goes out at the birth,
+  unless it has [expired](#commands-expire-command-max-age).
   The host compares the site's value with the tag's only for the tag's
   [quality](#per-tag-quality), not to decide whether to send.
-- **A template member output:** the command settles against the value
-  the birth reports. If the site comes back already at the commanded
+- **A template member output:** unless it has expired, the command
+  settles against the value the birth reports. If the site comes back already at the commanded
   value nothing goes on the wire; if it comes back at anything else, one
   command goes out, for the members the operator touched.
 
@@ -483,6 +484,11 @@ never be sent at all — a node no topic addresses, or a site whose queue
 is full.
 
 ### Commands expire: `command-max-age`
+
+:::note[Not in a release yet]
+`command-max-age` and the expiry it sets come after v0.25.0; an earlier
+`naut check` refuses the key.
+:::
 
 **The host sends a command within `command-max-age` of the moment your
 program's value changed, or never.** A setpoint or a Run that was right
@@ -532,8 +538,14 @@ value a moment after the host sends it.
 
 **Commanding it again.** Today an operator must write a different value
 first, then the wanted one. Don't make a program do this by handing over
-the site's own value (`Run := Run__Reported`) for a scan: for a tag that
-is not a template member, that value goes out on the wire as a command.
+the site's own value (`Run := Run__Reported`) for a scan:
+
+- for a tag that is not a template member, that value goes out on the wire
+  as a command;
+- for any tag, the report lags a command the host has just sent: a STOP
+  released at the birth is on its way while `__Reported` still shows the
+  running value, so handing that over sends the old value after the STOP.
+
 A fix that lets an operator send the same value again follows.
 
 **A limit no clock on the host can close:** a command the host sends just
@@ -550,7 +562,8 @@ If a program holds a setpoint at 11 and the site reboots and births with
 50, the site stays at 50. Writing 11 again changes nothing, because the
 program's value didn't change; the next different value goes out as
 usual. A command written *while* the site
-was down is the case above, and is delivered when it comes back. To put a
+was down is the case above: it is delivered when the site comes back
+within `command-max-age`, and never after. To put a
 value back after a restart, write it again as a change (for example
 through a different value), or drive it from the site's own birth values
 in your program.
@@ -669,7 +682,8 @@ command for a site that is down is held rather than retried, so it does
 not need a call that will never come.
 
 Host and sites can therefore be started in any order, and a site can be
-commanded while it is down.
+commanded while it is down, if it comes back within
+[`command-max-age`](#commands-expire-command-max-age).
 
 ### A host that commands edges drops a stalled link
 

@@ -238,8 +238,8 @@ claims:
   - id: SPH-023
     claim: >-
       If the site comes back already holding the commanded value, nothing
-      goes on the wire; otherwise one command goes out, only for the
-      members the operator touched.
+      goes on the wire; otherwise, within command-max-age, one command goes
+      out, only for the members the operator touched.
     source: "#writes-to-a-site-that-is-down"
     tests:
       - go ./sparkplug/host TestMqttQueuedWriteTheSiteAlreadyHoldsIsNotSent

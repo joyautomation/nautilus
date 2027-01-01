@@ -124,9 +124,12 @@ func (h *ageHost) wantCommands(t *testing.T, why string, want ...float64) {
 
 func (h *ageHost) wantExpired(t *testing.T, n uint64) {
 	t.Helper()
-	waitUntil(t, "the expiry to be counted", func() bool {
+	// The count is raised under the lock and the line logged after it, so
+	// wait for both.
+	waitUntil(t, "the expiry to be counted and logged", func() bool {
 		st := h.Status()
-		return st.WriteExpired == n && st.Nodes[0].WriteExpired == n && st.QueuedWrites == 0
+		return st.WriteExpired == n && st.Nodes[0].WriteExpired == n && st.QueuedWrites == 0 &&
+			strings.Count(h.log.String(), "commands expired") >= int(n)
 	})
 	if got := strings.Count(h.log.String(), "commands expired"); got != int(n) {
 		t.Fatalf("%d log lines about %d expired commands:\n%s", got, n, h.log.String())
