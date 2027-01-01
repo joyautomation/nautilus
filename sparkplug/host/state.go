@@ -230,6 +230,7 @@ func (d *Driver) applyNBirthLocked(ns *nodeState, p sparkplug.Payload) {
 	d.harvestTemplatesLocked(ns, p.Metrics)
 	d.registerAliasesLocked(ns, "", p.Metrics)
 	ns.metrics = d.applyMetricsLocked(ns, "", p.Metrics)
+	d.checkBirthLocked(ns, "", p.Metrics)
 	d.syncTagsLocked(ns)
 
 	d.stateLogger().Info("sparkplug host: node birth",
@@ -247,6 +248,7 @@ func (d *Driver) applyDBirthLocked(ns *nodeState, device string, p sparkplug.Pay
 	dev.birthMs = birthTimestamp(p)
 	d.registerAliasesLocked(ns, device, p.Metrics)
 	dev.metrics = d.applyMetricsLocked(ns, device, p.Metrics)
+	d.checkBirthLocked(ns, device, p.Metrics)
 	d.syncTagsLocked(ns)
 }
 
@@ -657,7 +659,14 @@ func isDefinition(m sparkplug.Metric) bool {
 // values as ir.Value, exactly as eip's ReadInputs hands them over.
 // Caller holds d.mu.
 func (d *Driver) applyBindingLocked(ns *nodeState, b Binding, m sparkplug.Metric) {
+	var check typeCheck
+	m, ok := d.fit(m, b.Type, b.ArrayLen, "", "", &check)
+	if !ok {
+		d.judgeLocked(b, check)
+		return
+	}
 	if m.IsNull {
+		delete(d.absent, b.Name)
 		// "No value": keep the last one, but it is not a reading any
 		// more, so Quality says Bad until a real value arrives (#941),
 		// or what its Quality property says (NotConnected: never read).
@@ -685,8 +694,16 @@ func (d *Driver) applyBindingLocked(ns *nodeState, b Binding, m sparkplug.Metric
 		d.warnOnceLocked("conv:"+b.Name,
 			"sparkplug host: metric does not fit its binding",
 			"tag", b.Name, "node", b.Node, "metric", b.Metric, "type", b.Type, "error", err)
+		// Nothing was applied, so nothing heals: the value held is not
+		// this metric's.
+		check.fits = nil
+		d.judgeLocked(b, check)
+		d.misfitLocked(b.Name, "")
 		return
 	}
+	// Only a value that was applied clears an earlier verdict.
+	delete(d.absent, b.Name)
+	d.judgeLocked(b, check)
 	for _, u := range unknown {
 		d.warnOnceLocked("member:"+b.Name+"."+u,
 			"sparkplug host: template member is not in the manifest type, ignored",
@@ -814,7 +831,7 @@ func (d *Driver) adoptMembersLocked(b Binding, v ir.Value) {
 			continue
 		}
 		leaf, ok := memberValue(v, mo.path)
-		if !ok {
+		if !ok || d.misfitUnder(b.Name, strings.Join(mo.path, ".")) {
 			continue // the member is not in this value's shape
 		}
 		d.adoptQ = append(d.adoptQ, adoption{name: name, value: ir.CoerceValue(leaf, mo.leaf)})
