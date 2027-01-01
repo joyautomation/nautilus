@@ -222,14 +222,6 @@ func baseName(ref string) string {
 // Its @allow also switches off the LD001 findings the rung causes.
 const VerbatimRule = "logix/verbatim-rung"
 
-// VerbatimAllowed says whether an @allow logix/verbatim-rung
-// covers the verbatim rung on line (one without a reason still does, and
-// is warned of, as every @allow is).
-func VerbatimAllowed(allows []lint.TargetAllow, line int) bool {
-	_, ok := lint.AllowedBy(allows, VerbatimRule, line)
-	return ok
-}
-
 // plainCoil: a coil that writes its tag every scan (( X ), ( P X ), ( N X )).
 func plainCoil(mode string) bool { return mode != "S" && mode != "R" }
 
