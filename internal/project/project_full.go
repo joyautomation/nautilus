@@ -117,6 +117,7 @@ func (p *Project) Sparkplug(rt *runtime.Runtime, extra ...sparkplug.Option) (*sp
 		PrimaryHostID:   c.PrimaryHost,
 		PublishInterval: time.Duration(c.PublishInterval),
 		BdSeqFile:       c.BdSeqFile,
+		Keepalive:       c.Keepalive.orZero(),
 
 		DeviceDeathDelay: time.Duration(c.DeviceDeathDelay),
 	}
@@ -786,6 +787,9 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 		if err := checkCommandMaxAge(d.CommandMaxAge); err != nil {
 			return nil, fmt.Errorf("driver sparkplug-host: %w", err)
 		}
+		if err := checkKeepalive(d.Keepalive); err != nil {
+			return nil, fmt.Errorf("driver sparkplug-host: %w", err)
+		}
 		cfg := hostConfig(d)
 		opts := []sphost.Option{sphost.WithLogger(slog.Default().With("driver", "sparkplug-host"))}
 		if d.OnUnknown != "" {
@@ -1266,7 +1270,7 @@ func hostConfig(d DriverConfig) sphost.Config {
 		ClientID:  d.ClientID,
 		Username:  d.Username,
 		Password:  os.Getenv("NAUTILUS_MQTT_PASSWORD"),
-		Keepalive: time.Duration(d.Keepalive),
+		Keepalive: d.Keepalive.orZero(),
 		// primary:, rebirth-on-start: and rebirth-requests: all DEFAULT
 		// TRUE, so they are pointers here — an absent key is "yes", and
 		// only an explicit `false` opts out.

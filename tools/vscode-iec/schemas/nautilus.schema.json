@@ -1956,7 +1956,7 @@
         },
         "keepalive": {
           "$ref": "#/definitions/duration",
-          "description": "sparkplug-host: MQTT keepalive (default 30s)."
+          "description": "sparkplug-host: MQTT keepalive (default 30s, 1s to 65535s). The broker takes the host for dead, and publishes its offline STATE, after one and a half of these without a word."
         },
         "command-max-age": {
           "$ref": "#/definitions/duration",
@@ -2332,6 +2332,10 @@
         "publish-interval": {
           "$ref": "#/definitions/duration",
           "description": "How often changed metrics are published."
+        },
+        "keepalive": {
+          "$ref": "#/definitions/duration",
+          "description": "MQTT keepalive (default 30s, 1s to 65535s). The broker publishes the node's NDEATH after one and a half of these without a word."
         },
         "bdseq-file": {
           "type": "string",
