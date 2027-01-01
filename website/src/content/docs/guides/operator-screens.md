@@ -517,8 +517,9 @@ under it, except on its own controls. `naut check` checks every tag a
 panel reads or writes and every id it names. In an app,
 `<EquipmentPanel {doc} {tags} {quality} {write} bind:selected />` beside
 `<Mimic ... onequipmentclick={(eq) => (selected = eq.id)} clickable={(eq) => !!panelFor(doc, eq.id)} {selected} />`
-does the same. With `quality={rt.frame?.quality}`, a setpoint or switch whose
-tag is not Good is badged (`STALE`, `BAD`, `SUBST`); it can still be used.
+does the same. With `quality={rt.frame?.quality}`, a reading, setpoint, switch or
+command whose tag is not Good is badged (`STALE`, `BAD`, `SUBST`); the
+controls can still be used.
 
 ## Your own components
 
