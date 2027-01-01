@@ -57,12 +57,12 @@ func entryAllows(comment string) (allowed map[string]bool, notes []lint.Finding)
 	notes = lint.ReasonFindings(comment)
 	for _, a := range lint.TargetAllows(comment) {
 		for _, t := range a.IDs {
-			if t.ID == unboundRule || t.ID == bareTimeRule {
+			if t.ID == unboundRule || t.ID == bareTimeRule || t.ID == unreadMemberRule {
 				allowed[t.ID] = true
 				continue
 			}
 			notes = append(notes, lint.Finding{Rule: lint.PragmaRule, Message: fmt.Sprintf(
-				"@allow %s: on a tag's entry only %s and %s can be switched off, so this pragma switches nothing off", t.ID, unboundRule, bareTimeRule)})
+				"@allow %s: on a tag's entry only %s, %s and %s can be switched off, so this pragma switches nothing off", t.ID, unboundRule, bareTimeRule, unreadMemberRule)})
 		}
 	}
 	return allowed, slices.Clip(notes)

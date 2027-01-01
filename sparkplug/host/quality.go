@@ -17,7 +17,8 @@
 //     (__Online IS what Stale would otherwise be telling you), so putting a
 //     quality verdict on top of them would be quality about quality. They live in
 //     d.synthInputs/d.synthOutputs, never in d.inputs, so they are excluded
-//     the same way.
+//     the same way. So is a written tag's __ReportedGood, for the same
+//     reason; its __Reported holds the node's value and has its verdict.
 //
 // OWNED BY: this file. Reads d.nodes/d.values (B2's state.go) and
 // d.inputs/d.manifest (B1's mapping.go/manifest.go) but writes neither —
@@ -116,6 +117,11 @@ func (d *Driver) Quality() map[string]nio.Quality {
 		}
 		if q := d.outputQualityLocked(name, b, wants); q != nio.Good {
 			set(name, q)
+		}
+	}
+	for _, b := range d.reported {
+		if _, q, _ := d.reportLocked(b); q != nio.Good && !mut("reported_unjudged") {
+			set(b.ReportedTagName(), q)
 		}
 	}
 	return out

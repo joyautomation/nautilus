@@ -640,6 +640,7 @@ var simOwn = map[string]any{
 	"__WatchdogTrips": int64(0),
 	"__LastPollMs":    int64(0),
 	"__LastBirthMs":   int64(0),
+	"__ReportedGood":  false,
 }
 
 // SimDriversOffline turns a loaded project's simulated drivers over, from

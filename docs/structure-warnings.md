@@ -113,7 +113,7 @@ threshold is a manifest error. `naut check` and the editor both read this
 section.
 
 `disable:` also takes a warning `naut check` says about the project as a
-whole, by its ID (no pragma reaches one, except `tags/declared-unbound` and `tags/time-bare-number`, below). It switches off every warning of
+whole, by its ID (no pragma reaches one, except `tags/declared-unbound`, `tags/time-bare-number` and `sparkplug/member-unread`, below). It switches off every warning of
 that ID, so one like `driver/warning` or `wiring/warning` silences all of its
 kind. It never switches off an error. The IDs:
 
@@ -128,7 +128,7 @@ kind. It never switches off an error. The IDs:
 `plant/warning`,
 `redundancy/lease`, `retain/global-instance-unkept`, `retain/unkept`,
 `scenes/warning`, `sim/screen-not-judged`,
-`sparkplug/writable`, `sparkplug/write-grant-missing`, `streams/warning`,
+`sparkplug/member-unread`, `sparkplug/writable`, `sparkplug/write-grant-missing`, `streams/warning`,
 `substitutes/ack-unread`, `tags/alias-undelivered`, `tags/declared-unbound`,
 `tags/output-untyped-maybe`, `tags/time-bare-number`,
 `tags/written-undeclared`,
@@ -149,6 +149,12 @@ milliseconds (`10000`). Or keep
 the number and say so on the tag's entry with
 `# (* @allow tags/time-bare-number: why *)`, as below. A number of 1000 or more
 (a recipe step of `90000`) is read as the milliseconds it says, silently.
+
+`sparkplug/member-unread` warns of a tag a [Sparkplug host](https://nautilus.joyautomation.com/guides/sparkplug-host/#what-the-site-has-__reported-and-__reportedgood)
+writes to a member of a template that no struct tag reads: the site's value
+never comes back, so `<tag>__ReportedGood` stays `FALSE`. Bind the whole
+template metric to a struct tag in the Sparkplug manifest, or say why not on
+the written tag's entry with `# (* @allow sparkplug/member-unread: why *)`, as below.
 
 `tags/declared-unbound` can also be switched off for one tag. A tag is used,
 and not warned of, when a program, a screen or an alarm names it, or

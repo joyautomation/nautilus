@@ -49,6 +49,12 @@ import "os"
 //     standby too.
 //   - array_not_compared: an array in a written struct always agrees.
 //
+// And of a written tag's companions (addReportedLocked):
+//
+//   - reported_good_while_away: __ReportedGood is TRUE for any value held,
+//     whatever its quality.
+//   - reported_unjudged: __Reported is always Good.
+//
 // And of a member write's encoding (every member binding):
 //
 //   - member_widest_datatype: it goes out as Int64/Double, not the

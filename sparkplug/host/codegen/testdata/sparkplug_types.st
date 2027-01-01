@@ -19,18 +19,25 @@ END_TYPE
    __Outages, __LastBirthMs and __Rebirth tags are synthesized by the driver:
    interlock on __Online before trusting a site's values, and pulse
    __Rebirth to force a resync. __Outages counts the times __Online went
-   false.
+   false. Beside each tag you write, __Reported is the value the site last
+   reported and __ReportedGood says whether to trust it.
 
 VAR_EXTERNAL
   W6_PLC1_Pump_Run : BOOL;
   W6_PLC1_Pump_SpeedSP : LREAL;
+  W6_PLC1_Pump_SpeedSP__Reported : LREAL;
+  W6_PLC1_Pump_SpeedSP__ReportedGood : BOOL;
   W6_PLC1__Online : BOOL;
   W6_PLC1__Outages : DINT;
   W6_Pump1 : Motor;
   W6_Pump1_Speed : LREAL;
+  W6_Pump1_Speed__Reported : LREAL;
+  W6_Pump1_Speed__ReportedGood : BOOL;
   W6_Site_Name : STRING;
   W6_Skid_A : Skid;
   W6_Skid_A_Main_Run : BOOL;
+  W6_Skid_A_Main_Run__Reported : BOOL;
+  W6_Skid_A_Main_Run__ReportedGood : BOOL;
   W6_Well_LastSample : LINT;
   W6_Well_Level : LREAL;
   W6__LastBirthMs : LINT;
@@ -39,6 +46,8 @@ VAR_EXTERNAL
   W6__Rebirth : BOOL;
   W7_Pump1 : Motor;
   W7_Pump1_Speed : LREAL;
+  W7_Pump1_Speed__Reported : LREAL;
+  W7_Pump1_Speed__ReportedGood : BOOL;
   W7_Well_Level : LREAL;
   W7__LastBirthMs : LINT;
   W7__Online : BOOL;

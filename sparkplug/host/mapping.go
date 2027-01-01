@@ -31,6 +31,9 @@ const (
 	suffixOutages   = "__Outages"
 	suffixLastBirth = "__LastBirthMs"
 	suffixRebirth   = "__Rebirth"
+
+	suffixReported     = "__Reported"
+	suffixReportedGood = "__ReportedGood"
 )
 
 // ── The sanitizer ────────────────────────────────────────────────────────
@@ -198,6 +201,26 @@ func (n Node) DeviceOutagesTagName(d Device) string {
 	return n.TagPrefix() + "_" + sanitizeRunes(d.Device) + suffixOutages
 }
 
+// HasReported says whether the driver delivers the two companions of a
+// written tag: every writable binding with a tag of its own. A struct
+// wiring's members (named "P101.Speed") have none: a both: member shows the
+// node's value itself, and the runtime refuses a driver input under an
+// instance's name that is none of its members.
+func (b Binding) HasReported() bool {
+	return b.Writable && !b.Command && identRE.MatchString(b.Name)
+}
+
+// ReportedTagName is the written tag's read-only companion with the value
+// the node last reported, "<tag>__Reported", of the written tag's type. The
+// manifest cannot rename it, so a tool that writes the import files needs
+// only the written tag's name.
+func (b Binding) ReportedTagName() string { return b.Name + suffixReported }
+
+// ReportedGoodTagName is the BOOL that is TRUE exactly while the quality of
+// "<tag>__Reported" is Good: "<tag>__ReportedGood". A program cannot read a
+// tag's quality, so this is how it sees it.
+func (b Binding) ReportedGoodTagName() string { return b.Name + suffixReportedGood }
+
 // ── Generated tag specs ──────────────────────────────────────────────────
 
 // TagSpec is one line of the generated tag file: what the manifest implies a
@@ -254,6 +277,13 @@ func (m Manifest) TagSpecs() []TagSpec {
 	}
 
 	for _, b := range m.Bindings() {
+		if b.HasReported() {
+			rep := TagSpec{Name: b.ReportedTagName(), Role: RoleInput, Unit: b.Unit}
+			if _, isStruct := types[b.Type]; isStruct && b.Member == "" {
+				rep.Type = b.Type
+			}
+			out = append(out, rep, TagSpec{Name: b.ReportedGoodTagName(), Role: RoleInput})
+		}
 		// A member binding is a SCALAR output carrying the leaf member's
 		// type, not the struct's: the whole point is that the operator writes
 		// one control, so the tag an HMI binds is a BOOL or a LREAL.
@@ -385,6 +415,13 @@ func (d *Driver) buildIndexes() error {
 
 	d.synthInputs = nil
 	d.synthOutputs = nil
+	d.reported = nil
+	for _, b := range m.Bindings() {
+		if b.HasReported() {
+			d.reported = append(d.reported, b)
+			d.synthInputs = append(d.synthInputs, b.ReportedTagName(), b.ReportedGoodTagName())
+		}
+	}
 	d.rebirthTags = make(map[string]string, len(m.Nodes))
 	for _, n := range m.Nodes {
 		for _, name := range [...]string{n.OnlineTagName(), n.OutagesTagName(), n.BirthTagName()} {
@@ -411,7 +448,7 @@ func (d *Driver) buildIndexes() error {
 
 // InputNames returns every tag the driver delivers values for: the read-only
 // bindings plus the synthesized companions (__Online, __Outages,
-// __LastBirthMs) — for runtime.Options.Inputs.
+// __LastBirthMs, and a written tag's __Reported and __ReportedGood) — for runtime.Options.Inputs.
 //
 // The companions are present from t=0 even though a data metric stays absent
 // from the snapshot until it is first seen, so alarm logic can interlock on
@@ -449,7 +486,8 @@ func (d *Driver) OnlineTags() []string {
 // Sparkplug datatype maps to the IEC type of the same width (the generated
 // ST's mapping), a Template to the TYPE generated for it, an array to
 // ARRAY[0..n-1] OF either; __Online companions are BOOL, __Outages DINT and
-// __LastBirthMs LINT (epoch milliseconds). "" for a name the driver does not
+// __LastBirthMs LINT (epoch milliseconds); a written tag's __Reported has
+// its type and __ReportedGood is BOOL. "" for a name the driver does not
 // deliver or a datatype IEC has no spelling for (DataSet, Bytes, File).
 func (d *Driver) InputType(name string) string {
 	for _, n := range d.manifest.Nodes {
@@ -471,23 +509,38 @@ func (d *Driver) InputType(name string) string {
 			}
 		}
 	}
-	for _, b := range d.inputs {
-		if b.Name != name {
-			continue
-		}
-		elem := iecDatatype(b.Type)
-		if elem == "" {
-			if _, isStruct := d.defs[b.Type]; !isStruct {
-				return ""
+	for _, b := range d.reported {
+		switch name {
+		case b.ReportedGoodTagName():
+			return "BOOL"
+		case b.ReportedTagName():
+			if b.Member != "" {
+				return iecDatatype(d.members[b.Name].datatype)
 			}
-			elem = b.Type
+			return d.deliveredType(b)
 		}
-		if b.ArrayLen > 0 {
-			return fmt.Sprintf("ARRAY[0..%d] OF %s", b.ArrayLen-1, elem)
+	}
+	for _, b := range d.inputs {
+		if b.Name == name {
+			return d.deliveredType(b)
 		}
-		return elem
 	}
 	return ""
+}
+
+// deliveredType is the IEC type of the value a whole-metric binding holds.
+func (d *Driver) deliveredType(b Binding) string {
+	elem := iecDatatype(b.Type)
+	if elem == "" {
+		if _, isStruct := d.defs[b.Type]; !isStruct {
+			return ""
+		}
+		elem = b.Type
+	}
+	if b.ArrayLen > 0 {
+		return fmt.Sprintf("ARRAY[0..%d] OF %s", b.ArrayLen-1, elem)
+	}
+	return elem
 }
 
 // iecDatatype is a Sparkplug datatype's IEC spelling — codegen's stType,

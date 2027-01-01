@@ -412,6 +412,9 @@ func TestWrittenTagAfterASwitchover(t *testing.T) {
 	if q := d.Quality(); q["N1_SP"] != nio.Stale || q["N1_Run"] != nio.Stale {
 		t.Errorf("a standby: driver says %v, want both Stale", q)
 	}
+	if v, good := reportOf(t, d, "N1_SP", nio.Values{}); v != 45.0 || !good {
+		t.Errorf("a standby: the node's report is %v, good %v; want 45, good", v, good)
+	}
 	if q := rt.Quality()["N1_SP"]; q != nio.Stale {
 		t.Errorf("a standby: runtime says %v, want Stale", q)
 	}

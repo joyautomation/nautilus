@@ -247,6 +247,82 @@ scans. A program uses them to hold its outputs after an outage until an
 operator acknowledges it; see [Holding outputs until an operator
 acknowledges](/guides/groov-epic/#holding-outputs-until-an-operator-acknowledges).
 
+## What the site has: `__Reported` and `__ReportedGood`
+
+A tag you write shows what your program or operator asked for. Beside each
+one the driver delivers two read-only inputs that say what the site has:
+
+| Tag | Type | What it holds |
+|---|---|---|
+| `<tag>__Reported` | the written tag's | the value the site last reported, in a birth or in data |
+| `<tag>__ReportedGood` | `BOOL` | `TRUE` exactly while that value is `Good` |
+
+A program can't read a tag's [quality](#per-tag-quality), so the `BOOL` is how
+it sees this one. Both change together, between scans:
+
+```iecst
+(* the site has the value asked for *)
+Confirmed := W6_SP__ReportedGood AND W6_SP = W6_SP__Reported;
+(* the site answers, and has another value *)
+Differs := W6_SP__ReportedGood AND W6_SP <> W6_SP__Reported;
+```
+
+`__ReportedGood` says the report is valid, not that it agrees with you: the
+comparison does that, and is right in the same scan that assigns a new value.
+Compare a real with a tolerance (`ABS(W6_SP - W6_SP__Reported) < 0.01`): a
+`Float` metric, or a site that keeps 32-bit reals, sends 33.3 back as
+33.299999.
+
+`<tag>__ReportedGood` is `FALSE`:
+
+- from the host's first scan until the site has reported the tag in this run.
+  `__Reported` reads zero meanwhile, and its quality is `NotConnected`;
+- when the site dies (`NDEATH`, or `DDEATH` for a tag on that device), goes
+  quiet past `stale-after`, or the host loses the broker. `__Reported` keeps
+  the last value, `Stale`, until the site births again;
+- after a birth that leaves the metric or the member out, and while the site
+  sends a null, a value the tag cannot hold, or a bad `Quality` of its own.
+
+**A tag bound to one member of a template** (`member: SpeedSP`) gets both
+companions like any other, with one condition: the manifest must bind the
+template metric itself to a struct tag too. The host reads the member from
+there. `naut sparkplug import` always writes that binding. Without it
+`__ReportedGood` stays `FALSE`, and `naut check` warns
+(`sparkplug/member-unread`).
+
+```yaml
+tags:
+  - { name: W1_Pump1, node: W1, metric: Pump1, type: Pump }
+  - { name: W1_Pump1_SpeedSP, node: W1, metric: Pump1, member: SpeedSP, type: Pump, writable: true }
+```
+
+**If you write the import files yourself**, this is the contract:
+
+- every `writable: true` binding in the Sparkplug manifest has both, plain or
+  `member:`. The manifest does not name them and cannot rename them: the name
+  is the written tag's, then `__Reported` or `__ReportedGood`. A binding may
+  not take one of these names;
+- declare them in the tag file as inputs. An `init:` is not needed. A struct
+  tag's `__Reported` takes the same `type:` as the tag:
+
+  ```yaml
+  - { name: W6_SP, role: output, init: 0.0 }
+  - { name: W6_SP__Reported, role: input }
+  - { name: W6_SP__ReportedGood, role: input }
+  ```
+
+- one you do not declare is left out, and nothing else changes. Projects made
+  before these tags existed load as they did; `naut sparkplug tags` adds them;
+- in a program, `__Reported` has the type of the metric or member in the
+  [types table](#types) and `__ReportedGood` is `BOOL`.
+
+On a standby under `redundancy:` the written tags are `Stale`, and the driver
+still has the site's own value and quality for `__Reported`. A standby runs no
+scan, so its programs see it after a takeover. With simulated
+drivers no site reports, so `__ReportedGood` stays `FALSE`. A struct wiring's
+members have no companions: a [`both:`](/guides/struct-wiring/) member shows
+the site's value itself.
+
 ## Per-tag quality
 
 Beyond `__Online`, the driver implements `io.QualityReporter`: `Quality()`
@@ -335,7 +411,8 @@ output needs its Template metric bound to a struct tag too (the import does
 that); without one the host has nothing to compare and it stays
 `NotConnected`.
 
-A program can't read a tag's quality. Screens get it with every frame: a
+A program can't read a tag's quality; it uses
+[`__ReportedGood`](#what-the-site-has-__reported-and-__reportedgood). Screens get it with every frame: a
 mimic label and a symbol's `bind:` show it, and so does `ValueText` when you
 pass it. The setpoint fields (`WriteNumber`, `WriteToggle`, `SetpointGroup`)
 don't, so put a label on the same tag beside one. If you disable a control on
@@ -343,9 +420,11 @@ quality, don't use the quality of the tag it writes, or an unconfirmed
 command locks the operator out of trying again.
 
 A struct wiring's [`both:`](/guides/struct-wiring/) member has the quality of
-what the site delivers, because the runtime puts the site's value back itself. The
-companions (`__Online`, `__Outages`, `__LastBirthMs`, `__Rebirth`) get no
-verdict: `__Online` already **is** the quality signal for the tags around it.
+what the site delivers, because the runtime puts the site's value back itself. A
+written tag's `__Reported` has the quality a read-only tag on the same metric
+would have. The other companions (`__Online`, `__Outages`, `__LastBirthMs`,
+`__Rebirth`, `__ReportedGood`) get no verdict: `__Online` already **is** the
+quality signal for the tags around it.
 
 ## Writes: DCMD/NCMD
 

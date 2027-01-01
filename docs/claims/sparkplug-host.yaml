@@ -533,3 +533,29 @@ claims:
       own quality (the worse of the link's and their own), arrives with
       the rest of #1458 slice 14; the runtime's side is tested here with
       a driver that reports per member.
+  - id: SPH-049
+    claim: >-
+      Every writable binding, plain or `member:`, has two read-only inputs:
+      `<tag>__Reported`, of the tag's type, with the value the site last
+      reported, and `<tag>__ReportedGood`, a BOOL that is TRUE exactly while
+      that value is Good. The BOOL is FALSE from the first scan until the
+      site reports in this run, and again when the site or device dies, goes
+      quiet, or the broker is lost; the value is kept. A standby delivers
+      the site's value and quality. The names cannot be taken by a binding.
+    source: "#what-the-site-has-__reported-and-__reportedgood"
+    tests:
+      - go ./sparkplug/host TestProgramSeesWhatTheNodeReports
+      - go ./sparkplug/host TestReportedGoodFallsWhenTheNodeIsOutOfReach
+      - go ./sparkplug/host TestReportedMemberFollowsItsTemplate
+      - go ./sparkplug/host TestReportedStruct
+      - go ./sparkplug/host TestReportedCompanionNames
+      - go ./sparkplug/host TestWrittenTagAfterASwitchover
+      - go ./sparkplug/host/codegen TestTagsRoundTrip
+  - id: SPH-050
+    claim: >-
+      `naut check` warns (`sparkplug/member-unread`) of a written tag bound
+      to a member of a template metric that no struct tag binds; an `@allow`
+      with a reason on the tag's entry switches it off.
+    source: "#what-the-site-has-__reported-and-__reportedgood"
+    tests:
+      - go ./cmd/naut TestCheckWarnsOfAnUnreadMember

@@ -196,6 +196,8 @@ func TestTagSpecs(t *testing.T) {
 	want := []TagSpec{
 		{Name: "W6_PLC1_Pump_Run", Role: RoleInput, Datatype: "Boolean"},
 		{Name: "W6_PLC1_Pump_SpeedSP", Role: RoleOutput, Init: 0.0, Datatype: "Double"},
+		{Name: "W6_PLC1_Pump_SpeedSP__Reported", Role: RoleInput},
+		{Name: "W6_PLC1_Pump_SpeedSP__ReportedGood", Role: RoleInput},
 		{Name: "W6_PLC1__Online", Role: RoleInput},
 		{Name: "W6_PLC1__Outages", Role: RoleInput},
 		{Name: "W6_Pump1", Role: RoleInput, Type: "Motor"},
@@ -259,6 +261,8 @@ func TestBuildIndexes(t *testing.T) {
 
 	wantInputs := []string{
 		"W6_PLC1_Pump_Run",
+		"W6_PLC1_Pump_SpeedSP__Reported",
+		"W6_PLC1_Pump_SpeedSP__ReportedGood",
 		"W6_PLC1__Online",
 		"W6_PLC1__Outages",
 		"W6_Pump1",

@@ -291,6 +291,7 @@ var ManifestWarnings = map[string]bool{
 	"sim/screen-not-judged":         true,
 	"retain/global-instance-unkept": true,
 	"retain/unkept":                 true,
+	"sparkplug/member-unread":       true,
 	"sparkplug/writable":            true,
 	"sparkplug/write-grant-missing": true,
 	"streams/warning":               true,
