@@ -59,4 +59,15 @@ const grouped = {
 };
 assert.deepEqual(badges(mimic({ doc: grouped, registry: { SetpointGroup: group.component }, tags, quality: { B: 'stale' } })), ['STALE']);
 
+// a write control placed on the drawing itself is marked once: by the mimic
+// when a binding names its tag, by the control when only `tag` does
+const marks = (html) => [...html.matchAll(/class="(?:qbadge|qb)[ "][^>]*>([^<]*)</g)].map((m) => m[1]);
+const placed = (extra) => ({
+	canvas: { width: 400, height: 200 },
+	equipment: [{ id: 'T1', component: 'WriteToggle', x: 0, y: 0, props: { tag: 'P1.Auto', label: 'Auto' }, ...extra }]
+});
+const onMimic = (d) => marks(mimic({ doc: d, registry: { WriteToggle: toggle.component }, tags: live, quality: { 'P1.Auto': 'stale' } }));
+assert.deepEqual(onMimic(placed({ bind: { value: 'P1.Auto' } })), ['STALE'], 'bound: one mark');
+assert.deepEqual(onMimic(placed({})), ['STALE'], 'tag only: still marked');
+
 console.log('write-quality: ok');

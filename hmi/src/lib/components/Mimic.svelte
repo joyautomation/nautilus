@@ -26,7 +26,7 @@
 	import { sampleTag, tagHistory } from '../taghistory.svelte.js';
 	import { optionsFor } from '../style.js';
 	import { equipmentRefs, labelRefs, BUILTIN_PORTS, autoRoutes, brokenPipes, expandUnits, labelState, orthogonalPoints, makeGetPort, partRect, pipeCrossings, pipeTees, CROSSED_MANY, type PipeCrossing, pointsToPath, resolveBindings, formatLabelValue, resolveRuntimePorts, routedPoints, unresolvedBindings, unresolvedMessage } from '../mimic.js';
-	import { STATUS_META, worstStatus, type ValueStatus } from '../quality.js';
+	import { STATUS_META, tagQuality, worstStatus, type ValueStatus } from '../quality.js';
 	import type { Quality } from '../types.js';
 	import type { EquipmentBox, MimicDoc, MimicEquipment, MimicLabel, MimicLook } from '../mimic.js';
 
@@ -207,6 +207,9 @@
 		...(eq.props?.items || eq.props?.marks ? { tags } : {}),
 		// a SetpointGroup badges its own fields: no binding names its items
 		...(eq.props?.items ? { quality } : {}),
+		// and a write control whose `tag` no binding names badges itself; one
+		// the drawing already marks is not marked twice
+		...(typeof eq.props?.tag === 'string' && !flagged(eqQ(eq)) ? { quality: tagQuality(quality, eq.props.tag) } : {}),
 		...(eq.props ?? {}),
 		...resolveBindings(eq.bind, tags),
 		write: write ?? readOnly

@@ -515,9 +515,10 @@ keeps running behind it, and × or Escape closes it.
 Equipment with no panel isn't clickable, and a click on it reaches what's
 under it, except on its own controls. `naut check` checks every tag a
 panel reads or writes and every id it names. In an app,
-`<EquipmentPanel {doc} {tags} {write} bind:selected />` beside
+`<EquipmentPanel {doc} {tags} {quality} {write} bind:selected />` beside
 `<Mimic ... onequipmentclick={(eq) => (selected = eq.id)} clickable={(eq) => !!panelFor(doc, eq.id)} {selected} />`
-does the same.
+does the same. With `quality={rt.frame?.quality}`, a setpoint or switch whose
+tag is not Good is badged (`STALE`, `BAD`, `SUBST`); it can still be used.
 
 ## Your own components
 
