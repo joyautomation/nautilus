@@ -9,6 +9,7 @@ package sparkplug
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/sparkplug/spb"
@@ -41,6 +42,61 @@ type Metric struct {
 	// longer than its bits). The metric decodes with a nil Value instead of
 	// failing the whole payload, and ValueFromMetricInto reports this.
 	decodeErr error
+
+	// wire is a received metric that stated no datatype, kept so TypedAs
+	// can read its value once one is known.
+	wire *spb.Payload_Metric
+}
+
+// TypedAs reads a received metric that carries no datatype as one of type dt:
+// Sparkplug 3.0 says NDATA, DDATA, NCMD and DCMD SHOULD NOT state it
+// [tck-id-payloads-metric-datatype-not-req], so a consumer takes it from the
+// birth. It reports false, leaving m as it is, when m was not received
+// without a datatype or its value is not one a dt metric is sent as. A null
+// metric carries no value and takes any type.
+func (m Metric) TypedAs(dt spb.DataType) (Metric, bool) {
+	if m.wire == nil || dt == spb.DataType_Unknown {
+		return m, false
+	}
+	out := m
+	out.Datatype, out.Value, out.decodeErr, out.wire = dt, nil, nil, nil
+	decodeValue(&out, m.wire)
+	if out.IsNull {
+		return out, true
+	}
+	// An Int64 is sent in long_value. An int_value with its top bit set is
+	// then a negative number or one past 2^31, and reading it as the wrong
+	// one gives a wrong value: 3000000000 would read -1294967296.
+	if v, ok := m.wire.GetValue().(*spb.Payload_Metric_IntValue); ok &&
+		dt == spb.DataType_Int64 && v.IntValue > math.MaxInt32 {
+		return m, false
+	}
+	ok := false
+	switch dt {
+	case spb.DataType_Boolean:
+		_, ok = out.Value.(bool)
+	case spb.DataType_Int8, spb.DataType_Int16, spb.DataType_Int32, spb.DataType_Int64,
+		spb.DataType_UInt8, spb.DataType_UInt16, spb.DataType_UInt32, spb.DataType_UInt64,
+		spb.DataType_DateTime:
+		_, ok = out.Value.(int64)
+	case spb.DataType_Float, spb.DataType_Double:
+		_, ok = out.Value.(float64)
+	case spb.DataType_String, spb.DataType_Text, spb.DataType_UUID:
+		_, ok = out.Value.(string)
+	case spb.DataType_Template:
+		_, ok = out.Value.(*Template)
+	default:
+		if isArrayType(dt) {
+			switch m.wire.GetValue().(type) {
+			case *spb.Payload_Metric_BytesValue, nil:
+				ok = true
+			}
+		}
+	}
+	if !ok {
+		return m, false
+	}
+	return out, true
 }
 
 // Property is one entry of a metric's PropertySet: a key and a scalar value
@@ -413,7 +469,7 @@ func decodeParameter(p *spb.Payload_Template_Parameter) Parameter {
 // into -1294967296.
 func intValue(dt spb.DataType, raw uint32) int64 {
 	switch dt {
-	case spb.DataType_UInt8, spb.DataType_UInt16, spb.DataType_UInt32:
+	case spb.DataType_UInt8, spb.DataType_UInt16, spb.DataType_UInt32, spb.DataType_UInt64:
 		return int64(raw)
 	}
 	return int64(int32(raw))
@@ -430,6 +486,15 @@ func decodeMetric(m *spb.Payload_Metric) Metric {
 		IsHistorical: m.GetIsHistorical(),
 		Properties:   decodeProperties(m.GetProperties()),
 	}
+	if out.Datatype == spb.DataType_Unknown {
+		out.wire = m
+	}
+	decodeValue(&out, m)
+	return out
+}
+
+// decodeValue reads m's value field the way out.Datatype means it.
+func decodeValue(out *Metric, m *spb.Payload_Metric) {
 	switch v := m.GetValue().(type) {
 	case *spb.Payload_Metric_BooleanValue:
 		out.Value = v.BooleanValue
@@ -456,7 +521,6 @@ func decodeMetric(m *spb.Payload_Metric) Metric {
 			out.Value, out.decodeErr = decodeArray(out.Datatype, nil)
 		}
 	}
-	return out
 }
 
 func decodeTemplate(t *spb.Payload_Template) *Template {

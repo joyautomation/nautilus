@@ -95,6 +95,7 @@ func (n *Node) applyCommand(device string, payload Payload) {
 			n.refuseCommand(j, inputWriteRefusal, m.Name)
 			continue
 		}
+		m = n.typeCommand(m)
 		if isArrayType(m.Datatype) {
 			n.refuseCommand(j, arrayWriteRefusal, m.Name, "datatype", m.Datatype.String())
 			continue
@@ -131,11 +132,9 @@ func (n *Node) applyCommand(device string, payload Payload) {
 		}
 		v, ok := commandValue(m)
 		if !ok {
-			// A value of no type the store takes (a DataSet, bytes): never
-			// written, so it is journalled as refused.
-			if j != nil {
-				j.refused(n.canonicalPath(m.Name), "the value does not fit the tag's type")
-			}
+			// A value of no type the store takes (a DataSet, bytes), or
+			// one with no datatype to read it by: never written.
+			n.refuseCommand(j, valueRefusal(m), m.Name, "datatype", m.Datatype.String())
 			continue
 		}
 		var before any
@@ -155,6 +154,14 @@ func (n *Node) applyCommand(device string, payload Payload) {
 		}
 		n.log.Debug("sparkplug: command write", "tag", m.Name, "value", m.Value)
 	}
+}
+
+// valueRefusal is the reason commandValue had nothing to write.
+func valueRefusal(m Metric) string {
+	if m.wire != nil {
+		return untypedRefusal
+	}
+	return "the value does not fit the tag's type"
 }
 
 // writeCommand writes one scalar command through the runtime's write front
@@ -346,7 +353,7 @@ func (n *Node) commandTemplate(j *cmdJournal, id Identity, idOK bool, m Metric) 
 				ok = false // a String metric only for a STRING member, as for a tag
 			}
 			if !ok {
-				n.refuseCommand(j, "the value does not fit the tag's type", p, "datatype", mm.Datatype.String())
+				n.refuseCommand(j, valueRefusal(mm), p, "datatype", mm.Datatype.String())
 				continue
 			}
 			if may, why := n.mayWrite(id, idOK, p); !may {
@@ -461,6 +468,9 @@ func (n *Node) scheduleRebirthLocked() {
 // commandValue converts a decoded command metric to a tag value the store
 // accepts (bool/int64/float64/string).
 func commandValue(m Metric) (any, bool) {
+	if m.wire != nil {
+		return nil, false // typeCommand could not type it
+	}
 	switch v := m.Value.(type) {
 	case bool, int64, float64, string:
 		return v, true
