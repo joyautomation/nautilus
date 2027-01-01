@@ -37,7 +37,7 @@ func untypedNode(t *testing.T, buf *bytes.Buffer, opts ...Option) *Node {
 		Driver:    nio.NewMemory(),
 		Scan:      50 * time.Millisecond,
 		Tags: []runtime.TagDef{
-			runtime.State("D", int64(7)), runtime.State("I", int64(7)), runtime.State("L", int64(7)), runtime.State("U", int64(7)), runtime.State("R", 1.5),
+			runtime.State("D", int64(7)), runtime.State("I", int64(7)), runtime.State("L", int64(7)), runtime.State("U", int64(7)), runtime.State("R", 1.5), runtime.State("Loose", 1.5),
 			runtime.State("B", false), runtime.State("S", "a"), runtime.Typed("M", runtime.RoleState, "Unit"),
 			runtime.Typed("E", runtime.RoleState, "Mode"), runtime.Typed("T", runtime.RoleState, "TIME"),
 		},
@@ -129,8 +129,9 @@ func TestUntypedIntegerCommandToAReal(t *testing.T) {
 	command(t, n, cmdLong("R", ^uint64(4))) // -5
 	wantRead(t, n, "R", -5.0)
 	command(t, n, cmdLong("R", 1<<53+1))
-	command(t, n, cmdInt("R", neg5)) // -5 or 4294967291
+	command(t, n, cmdInt("R", neg5), cmdInt("Loose", neg5)) // -5 or 4294967291
 	wantRead(t, n, "R", -5.0)
+	wantRead(t, n, "Loose", 1.5) // declared by no program
 }
 
 func TestUntypedCommandOutsideTheTypeIsRefused(t *testing.T) {

@@ -111,7 +111,9 @@ func typedValue(m, born Metric, declared *ir.Type) (Metric, bool) {
 		m.Datatype, m.Value, m.wire = dt, v, nil
 		return m, true
 	}
-	isReal := declared != nil && declared.Kind == ir.TypeReal
+	// A REAL by its birth or by its declaration: one holding an integer is
+	// born Int64, and one no program declares has only its birth.
+	isReal := born.Datatype == spb.DataType_Double || declared != nil && declared.Kind == ir.TypeReal
 	switch w := m.wire.GetValue().(type) {
 	case *spb.Payload_Metric_StringValue:
 		// An enumeration is born Int64 and may be commanded by its
