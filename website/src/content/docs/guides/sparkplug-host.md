@@ -452,10 +452,9 @@ metrics) or `spBv1.0/<group>/DCMD/<edge>/<device>` (device metrics), QoS
 **A command to a dark site is delivered once, when it comes back within
 `command-max-age` (10 s) of the write, or never.**
 
-:::note[Not in a release yet]
-Until this ships, a command held for a dark site had no age limit: it went
-out at the site's next birth however long the break was.
-:::
+*New in v0.26: in v0.25 and earlier releases a command held for a dark site
+has no age limit, and goes out at the site's next birth however long the
+break was.*
 
 An operator who dials a setpoint on a site showing `__Online: false` has
 still asked for something, and for a short break the ask outlives the
@@ -490,11 +489,9 @@ is full.
 
 ### Commands expire: `command-max-age`
 
-:::note[Not in a release yet]
-`command-max-age` and the expiry it sets come after v0.25.0; an earlier
-`naut check` refuses the key. Sending an operator's repeated write again
-([Commanding it again](#commanding-it-again)) also comes after v0.25.0.
-:::
+*New in v0.26: v0.25 and earlier releases have no `command-max-age`, and
+their `naut check` refuses the key. Nor do they send an operator's repeated
+write again ([Commanding it again](#commanding-it-again)).*
 
 **The host sends a command within `command-max-age` of the moment your
 program's value changed, or never.** A setpoint or a Run that was right

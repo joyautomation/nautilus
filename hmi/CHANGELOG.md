@@ -1,5 +1,24 @@
 # Changelog — @joyautomation/nautilus-hmi
 
+## 0.13.0 — 2027-01-01 (minor: additive, no breaking changes)
+
+### Added
+
+- **Readings and commands show a quality that is not Good**: the panel's and
+  the asset page's live values, `LoopFaceplate`'s bars and mode buttons, and
+  `CommandButton` (new `quality` prop) carry the same badge the setpoint
+  fields do. Nothing is disabled.
+- **Setpoint fields show a quality that is not Good**: `WriteNumber`,
+  `WriteToggle` and `SetpointGroup` badge a field the way a readout is badged
+  (an unconfirmed Sparkplug write is `STALE`, a tag never reported `BAD`). The
+  field stays editable. `EquipmentPanel`, `AssetPage`, `LoopFaceplate` and
+  `Mimic` pass the frame's quality down, and the kit exports `QualityBadge`.
+
+### Upgrading
+
+- A page of your own that uses `EquipmentPanel`, `AssetPage`, `LoopFaceplate`
+  or `SetpointGroup` passes `quality={rt.frame?.quality}` to show the badges.
+
 ## 0.12.0 — 2026-12-31 (minor: additive; a loop faceplate and a setpoint with no `scale` now refuse values outside their limits)
 
 ### Fixed

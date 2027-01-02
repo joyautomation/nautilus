@@ -3,6 +3,33 @@
 All notable changes to the **nautilus IEC 61131-3** extension are documented
 here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.21.7] - 2027-01-01
+
+Works with naut v0.23.x, v0.24.x, v0.25.0 and v0.26.0. naut v0.26.0 is needed for the entries below
+that say "needs a naut newer than 0.25.0"; with an earlier naut those do not apply and the rest works
+as in 0.21.6.
+
+### Changed
+
+- **Behaviour change**: a `sparkplug-host` keepalive under 1s was silently
+  off; it is now refused.
+
+### Added
+
+- **Manifest schema: `sparkplug-host`'s `command-max-age`**: completion and hover for how long after
+  the program's value changed a command may still go out (default 10s, 1s to 1h). Needs a naut newer
+  than 0.25.0.
+- **Manifest schema: `sparkplug`'s `keepalive`**: the edge node's MQTT
+  keepalive (default 30s, 1s to 65535s), so a broker notices a hung
+  controller sooner. Needs a naut newer than 0.25.0.
+
+### Fixed
+
+- **Put Controller in Run said "fetch failed" on a slow Run**: the extension
+  now waits for the controller (past the 5 minutes it gave up at), and says
+  whether it is in Run, why it failed, or that the outcome is unknown. The
+  wait can be cancelled.
+
 ## [0.21.6] - 2026-12-31
 
 Works with naut v0.23.x, v0.24.x and v0.25.0. naut v0.25.0 is needed for the entries below that say

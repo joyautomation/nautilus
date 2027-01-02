@@ -1,5 +1,12 @@
 # Changelog — @joyautomation/nautilus-hmi-3d
 
+## 0.4.3 — 2027-01-01
+
+**Changed.** The range on `@joyautomation/nautilus-hmi` admits `^0.13.0`.
+
+**Changed.** The notes in the chassis profiles (`profiles/`) are reworded to
+the bare facts. No geometry or behaviour changes.
+
 ## 0.4.2 — 2026-12-31
 
 **Changed.** The range on `@joyautomation/nautilus-hmi` admits `^0.12.0`.
