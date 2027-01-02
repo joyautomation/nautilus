@@ -248,6 +248,8 @@ func sparkplugDevicesLive(drivers []nio.NamedDriver, current func(name string) n
 					return nil, err
 				}
 			}
+		case *memoryRest:
+			// No connection, so no device, as a lone memory driver.
 		case interface{ InputNames() []string }:
 			health := driverHealth(nd.Driver)
 			if health != nil && current != nil {

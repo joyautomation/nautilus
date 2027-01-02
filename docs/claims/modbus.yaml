@@ -569,11 +569,13 @@ claims:
       node keeping the other devices born while one dies is not.
   - id: MB-045
     claim: >-
-      The `memory` loopback cannot join a `drivers:` list.
-    source: "#modbus-alongside-another-bus-drivers"
+      A `type: memory` entry in a `drivers:` list owns the input and output
+      tags no other entry binds; there can be only one.
+    source: "#the-memory-loopback-beside-other-drivers"
     tests:
-      - go ./internal/project TestDriversMemoryCannotShareAScan
-      - go ./io TestMultiRefusesTheUnroutable
+      - go ./internal/project TestMemoryBesideOwnsWhatNoOtherDriverBinds
+      - go ./internal/project TestMemoryBesideLeavesBoundTags
+      - go ./internal/project TestTwoMemoryEntriesBesideAreRefused
   - id: MB-046
     claim: >-
       With a `redundancy:` section the write gate is wired to leadership so

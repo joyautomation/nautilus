@@ -55,7 +55,7 @@ Exit 0 when there are no errors, 1 when there is at least one.
 |---|---|
 | `file` | Project-relative, forward slashes; `""` when there is none. |
 | `line`, `col` | 1-based; `0` when unknown. |
-| `severity` | `error`, `warning` or `info`. |
+| `severity` | `error`, `warning` or `info`. An `info` is a notice and changes no exit code; for example `driver/memory-tags` names the tags a `memory` entry in `drivers:` owns. |
 | `id` | The rule's code, for example `st/compile`; `""` while a site has none. |
 | `fix` | Present only when there is an obvious fix. |
 | `complete` (top level) | Whether the check looked at everything it was asked to, apart from the screens (`render`). With `false`, the diagnostics may not be all of them: fix what is listed and check again. See [What `complete` means](#what-complete-means). |

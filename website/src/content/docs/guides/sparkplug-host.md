@@ -35,6 +35,10 @@ keeps. `broker`, `host-id`, `group-id` (or `group-ids`), and `manifest`
 are required — a project missing one fails `naut check`, not
 `naut run`, so a bad config never reaches the field.
 
+Tags of your own that the host does not bind can live beside it: list a
+[`type: memory` driver](/guides/modbus/#the-memory-loopback-beside-other-drivers)
+with it under `drivers:`.
+
 ## Generating the manifest: `naut sparkplug import`
 
 Three files are generated and committed — never hand-edited:

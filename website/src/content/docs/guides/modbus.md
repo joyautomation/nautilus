@@ -646,9 +646,38 @@ its own row (the Modbus one still has a device row per source), quality
 merges per tag, and on a `sparkplug:` edge node each Modbus source and each
 other driver is its own Sparkplug device, born and killed by its own
 connection — one dead bus takes only its own tags offline (see
-[Sparkplug B](/guides/sparkplug/#devices-and-connection-health)). The
-`memory` loopback cannot join a list: it owns whatever is written to it,
-which is exactly what makes it unroutable next to another driver.
+[Sparkplug B](/guides/sparkplug/#devices-and-connection-health)).
+
+### The memory loopback beside other drivers
+
+A `type: memory` entry in the list owns every `role: input` and
+`role: output` tag that no other entry binds, so a project can mix
+field tags and plain ones without naming each. Its place in the list makes
+no difference, and there can be only one.
+
+```yaml
+drivers:
+  - type: sparkplug-host
+    # broker, host-id, group-id, manifest
+  - type: memory
+```
+
+- A tag is another driver's when that driver binds the tag or any member
+  of it, in any case. A case mismatch stays the `driver/binding-case` error.
+- Its tags behave as in a project with no driver: an output is held and
+  goes to no device; an input is never delivered, so it reads its `init:`,
+  and one without an `init:` faults the scan that reads it before anything
+  has written it.
+- A binding you forgot or misspelled turns into a memory tag. `naut check`
+  prints what memory owns (`driver/memory-tags`, an info, not a warning):
+  read that line.
+- It makes no Sparkplug device; its tags publish at node level. A takeover
+  hold's `safe:` value cannot name one of its outputs, and a redundant pair
+  does not sync input or output tags.
+- `role: state` and `role: setpoint` tags never need a driver, with or
+  without it.
+- With simulated drivers (the playground, `--sim-drivers`) the simulated
+  driver takes these tags with the rest.
 
 ## Redundancy
 

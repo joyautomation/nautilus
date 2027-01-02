@@ -31,6 +31,7 @@ var checkIDs = []struct{ ID, Fix string }{
 	{"diagram/empty-chart", "open it as a diagram and click \"initialize\", or delete the file"},
 	{"docs/intro-not-rendered", "write it as a list or plain sentences, or accept that the HTML document prints it as text"},
 	{"driver/binding-case", "spell the tag and its binding the same"},
+	{"driver/memory-tags", ""},
 	{"driver/peer-tls", ""},
 	{"driver/send-budget", ""},
 	{"driver/shared-host", ""},

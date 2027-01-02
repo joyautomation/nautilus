@@ -298,8 +298,7 @@ func (r *runtimeStatus) Quality() map[string]nio.Quality {
 // pairRuntimeStatus is Load's step for every `type: runtime` driver in d:
 // its tasks must exist (tasks: the resolved names, main first), and one
 // that is the project's only driver gets the memory loopback a project
-// with no driver has, since it carries no I/O of its own (io.Memory
-// cannot join a drivers: set: it owns no tag names). A drivers: set of
+// with no driver has, since it carries no I/O of its own. A drivers: set of
 // status drivers alone has no I/O at all and is refused.
 func pairRuntimeStatus(d nio.Driver, tasks []string) (nio.Driver, error) {
 	if rs, alone := d.(*runtimeStatus); alone {

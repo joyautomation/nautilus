@@ -53,6 +53,7 @@ devices/virtual-plant
 diagram/empty-chart
 docs/intro-not-rendered
 driver/binding-case
+driver/memory-tags
 driver/peer-tls
 driver/send-budget
 driver/shared-host

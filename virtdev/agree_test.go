@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -121,9 +122,13 @@ func TestWireAndInProcessAgree(t *testing.T) {
 	// the address the project names), the same write, one second on.
 	imb, iua := fixtureDrivers(t, nil, "opc.tcp://10.77.1.103:4840")
 	clk := acceptance.NewClock()
-	ip, err := NewInProcess(set, clk, []nio.NamedDriver{{Name: "modbus", Driver: imb}, {Name: "opcua-client", Driver: iua}})
+	ip, err := NewInProcess(set, clk, []nio.NamedDriver{{Name: "modbus", Driver: imb}, {Name: "opcua-client", Driver: iua},
+		{Name: "memory", Driver: memoryBesideStub{nio.NewMemory()}}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if slices.Contains(ip.Inputs(), "Spare") {
+		t.Error("a memory tag counts as a device's input: a test could not set it")
 	}
 	if err := ip.WriteOutputs(baseline); err != nil {
 		t.Fatal(err)

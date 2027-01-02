@@ -3281,6 +3281,7 @@ func normalize(v any) any {
 // construction path serves both; two or more wrap in nio.Multi, which is
 // where duplicate tag ownership across drivers is refused (a load-time
 // error naming both drivers — the same no-last-wins rule tag files keep).
+// A memory entry among them takes what the others do not bind (memrest.go).
 // It also returns every configured driver with its name — a lone one
 // included, since a Sparkplug device is named after its driver — and
 // none for the implicit memory loopback.
@@ -3327,6 +3328,9 @@ func buildDrivers(fsys fs.FS, m Manifest) (nio.Driver, []nio.NamedDriver, error)
 	// One Modbus device, one driver (#1721): checked across the set, before
 	// a simulated set collapses to one.
 	if err := oneDriverPerModbusDevice(fsys, named, configs); err != nil {
+		return nil, nil, fmt.Errorf("drivers: %w", err)
+	}
+	if err := memoryBeside(named, configs, m.Tags); err != nil {
 		return nil, nil, fmt.Errorf("drivers: %w", err)
 	}
 	if d, ok, err := oneSimulated(named, m.Tags, m.wired); ok {
