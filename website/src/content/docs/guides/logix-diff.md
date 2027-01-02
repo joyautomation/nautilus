@@ -189,8 +189,10 @@ target:
   are refused by name.
 - A timer that several routines share, run by TON alone, is one program tag
   too (`role: state, type: TON, init: { PT: … }`), named `<Program>_<Tag>`
-  in each file. Any other shared block (a TONR, a counter, a MSG, an
-  Add-On Instruction instance) is refused by name.
+  in each file. Any other shared block of the program's own (a TONR, a
+  counter, a MSG, an Add-On Instruction instance) is refused by name. A
+  controller-scoped Add-On Instruction instance that routines share is a
+  [global instance](/guides/logix-authoring/#an-instance-several-routines-share).
 
 With the record, the diff compares the task, the program's main routine
 and its other attributes, every routine and every tag. An item that no

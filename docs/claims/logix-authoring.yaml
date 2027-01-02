@@ -1035,8 +1035,9 @@ claims:
       ORef writes reads last scan's value. Over a local corpus of 198 FBD
       routines, 148 import complete; every refusal but two is an alias of a
       module I/O point the export has no module definition for, or an AOI
-      instance other routines also use, which a nautilus instance cannot
-      share across programs yet. Also measured on Echo: unwired elements
+      instance other routines also use (refused when it was measured; one a
+      single ladder or ST routine calls is now a global instance, LGA-099).
+      Also measured on Echo: unwired elements
       run by X, whatever
       their export order; OSRI does not fire on the first scan; a REAL
       stored in a DINT wraps. TestFBDImportRunsLikeLogix runs a translated
@@ -2321,3 +2322,21 @@ claims:
       serial and for a controller started in between, neither told as
       stopped. The refusal for another file after the stop ran in CI only. Not on real hardware, nor with an empty or a
       faulted controller.
+
+  - id: LGA-099
+    claim: >-
+      A controller-scoped Add-On Instruction instance that one ladder or ST
+      routine calls and others read imports as a global instance, declared
+      VAR_EXTERNAL by each and written back as the controller tag. Refused
+      with `shared-instance`: two or more callers (the reason names them), a
+      non-caller writing anything but an input or using the whole instance,
+      a caller that may be unseen, and an FBD caller.
+    source: "#an-instance-several-routines-share"
+    tests:
+      - go ./logix/importer TestSharedAOIInstanceBecomesGlobal
+      - go ./cmd/naut TestLogixSharedAOIInstanceRoundTrip
+    note: >-
+      The round trip builds its upload from the Logix writer, one program of
+      two routines: `naut logix diff` does not compare a project imported
+      from two Logix programs, so callers and readers in two programs are
+      covered by the importer test only. Not run on a controller.
