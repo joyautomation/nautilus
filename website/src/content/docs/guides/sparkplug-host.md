@@ -25,6 +25,7 @@ driver:
   on-unknown: log                    # metrics the manifest never bound: log | ignore | strict
   rebirth-requests: true             # send NCMD Rebirth requests (default)
   command-max-age: 10s               # a command not sent this long after the change never is (default; 1s to 1h)
+  keepalive: 30s                     # MQTT keepalive (default; 1s to 65535s)
 tag-files: [tags/sparkplug.yaml]
 ```
 

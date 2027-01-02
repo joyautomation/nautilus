@@ -424,6 +424,22 @@ born then, which is when the log says `sparkplug up`. The first failure is
 logged once. Store-and-forward starts buffering at the first birth, so it
 holds nothing from before it.
 
+`keepalive` is how soon the broker notices a node that has gone silent: a
+frozen process, a box that lost power, a cut link. It publishes the node's
+will, the NDEATH, after one and a half keepalives with nothing heard, about
+45 s at the default of 30 s, and a host marks the node dead then.
+
+```yaml
+sparkplug:
+  keepalive: 10s   # default 30s; 1s to 65535s, counted in whole seconds
+```
+
+A shorter one costs a few more bytes on the link, and on a slow or lossy
+link it can drop sessions that would have recovered. It does not cover a
+program that hangs while its process lives: the MQTT connection still
+answers. The host's [`keepalive`](/guides/sparkplug-host/) is the same key
+for the other direction.
+
 A dropped broker connection is a new session. The broker publishes the
 node's will, an NDEATH with the old bdSeq; the node connects again with
 the next bdSeq (retrying every 5 seconds until the broker accepts), writes

@@ -1159,6 +1159,10 @@ type SparkplugConfig struct {
 	PrimaryHost     string   `yaml:"primary-host"` // gate births on a SCADA host's STATE
 	PublishInterval Duration `yaml:"publish-interval"`
 	BdSeqFile       string   `yaml:"bdseq-file"` // persists bdSeq across restarts
+	// Keepalive is the MQTT keepalive, as the host's key of the same name
+	// (default 30s). The broker publishes the node's NDEATH will once it
+	// has heard nothing for one and a half of these.
+	Keepalive *Duration `yaml:"keepalive"`
 	// PrimaryHostOffline is what the node does when the primary host's
 	// STATE goes offline: "buffer" (the default) keeps the session and
 	// stops data, which store-forward buffers; "disconnect" ends the
@@ -1647,7 +1651,9 @@ type DriverConfig struct {
 	// longer, for any reason, is never sent. A pointer, so an absent key is
 	// the default and an explicit 0 is refused: there is no "never expire".
 	CommandMaxAge *Duration `yaml:"command-max-age"`
-	Keepalive     Duration  `yaml:"keepalive"` // MQTT keepalive (default 30s)
+	// Keepalive is the MQTT keepalive (default 30s, 1s to 65535s): see
+	// checkKeepalive.
+	Keepalive *Duration `yaml:"keepalive"`
 	// OnUnknown is the policy for metrics on the wire that the manifest does
 	// not bind: "log" (default), "ignore", or "strict".
 	OnUnknown string `yaml:"on-unknown"`
@@ -1787,6 +1793,34 @@ func (d *Duration) UnmarshalYAML(node *yaml.Node) error {
 	}
 	*d = Duration(v)
 	return nil
+}
+
+// The bounds of an MQTT keepalive, which the protocol carries as 16 bits of
+// whole seconds.
+const (
+	minKeepalive = time.Second
+	maxKeepalive = 65535 * time.Second
+)
+
+// checkKeepalive refuses a keepalive MQTT cannot carry, for the edge node
+// and the host alike. Under a second the client sends 0, which turns
+// keepalive off: a hung peer's death would never be seen.
+func checkKeepalive(v *Duration) error {
+	if v == nil {
+		return nil
+	}
+	if k := time.Duration(*v); k < minKeepalive || k > maxKeepalive {
+		return fmt.Errorf("keepalive: %v is out of range: from 1s to 65535s (default 30s); under 1s MQTT keepalive would be off", k)
+	}
+	return nil
+}
+
+// orZero is an optional duration for a config whose zero is its default.
+func (d *Duration) orZero() time.Duration {
+	if d == nil {
+		return 0
+	}
+	return time.Duration(*d)
 }
 
 // cpuList is the runtime's affinity set for a manifest's single cpu: key.
@@ -2603,6 +2637,9 @@ func Load(fsys fs.FS, name string) (*Project, error) {
 		}
 		if m.Sparkplug.StoreForwardFile != "" && m.Sparkplug.StoreForward <= 0 {
 			return nil, fmt.Errorf("sparkplug.store-forward-file needs store-forward: the file journals that buffer")
+		}
+		if err := checkKeepalive(m.Sparkplug.Keepalive); err != nil {
+			return nil, fmt.Errorf("sparkplug.%w", err)
 		}
 		if d := time.Duration(m.Sparkplug.DeviceDeathDelay); d < 0 || d > maxDeviceDeathDelay {
 			return nil, fmt.Errorf("sparkplug.device-death-delay: %s: from 0 (DDEATH at once, the default) to %s", d, maxDeviceDeathDelay)
