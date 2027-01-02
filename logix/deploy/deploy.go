@@ -1348,6 +1348,13 @@ func PutInRun(ctx context.Context, c *logixd.Client, commPath string, before fun
 	}
 	now, err := s.SetMode(ctx, logixd.ModeRun)
 	if err != nil {
+		if ctx.Err() != nil {
+			// The caller gave up (a client closed its request), but
+			// logixd runs the change through (#1409): read the mode
+			// back on a context of our own until it has moved, so the
+			// journal gets the real result.
+			return modeBefore, readBackAfterCancel(ctx, s, modeBefore), err
+		}
 		if read, rerr := s.Mode(ctx); rerr == nil {
 			return modeBefore, string(read), err
 		}
@@ -1387,4 +1394,33 @@ func langOf(t Target) string {
 		return "st"
 	}
 	return "ld"
+}
+
+// CancelReadBack is how long a Run whose caller went away waits for the
+// controller's mode to leave the one it was in; a variable for tests.
+var (
+	CancelReadBack     = 60 * time.Second
+	cancelReadBackPoll = 100 * time.Millisecond
+)
+
+// readBackAfterCancel reads the mode on a context that outlives the
+// cancelled one, until it differs from modeBefore or CancelReadBack has
+// passed. "" when it cannot be read.
+func readBackAfterCancel(ctx context.Context, s *logixd.Session, modeBefore string) string {
+	rctx, stop := context.WithTimeout(context.WithoutCancel(ctx), CancelReadBack)
+	defer stop()
+	last := ""
+	for {
+		if m, err := s.Mode(rctx); err == nil {
+			last = string(m)
+			if last != modeBefore {
+				return last
+			}
+		}
+		select {
+		case <-rctx.Done():
+			return last
+		case <-time.After(cancelReadBackPoll):
+		}
+	}
 }

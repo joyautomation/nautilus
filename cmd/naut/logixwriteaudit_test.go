@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joyautomation/nautilus/audit"
 	"github.com/joyautomation/nautilus/logix/deploy"
@@ -486,4 +488,64 @@ func TestLogixModeBindsTheManifestAgent(t *testing.T) {
 			t.Fatalf("exit %d\n%s\n%s", code, out, errOut)
 		}
 	})
+}
+
+// A client that closes the Run request after the mode was asked for:
+// logixd goes on and finishes, so the journal records the mode read
+// back, not a failure with the mode unknown.
+func TestLogixServeRunAfterCancelledRecordsTheRealOutcome(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	for _, c := range []struct {
+		name, final, result, outcome string
+	}{
+		{"finished in Run", "Run", audit.ResultOK, outcomeModeChanged},
+		{"still in Program", "Program", audit.ResultUnknown, outcomeUnknown},
+		// A mode that merely contains "run" is not Run.
+		{"a mode that contains run", "Prerun Fault", audit.ResultUnknown, outcomeUnknown},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			old := deploy.CancelReadBack
+			deploy.CancelReadBack = 600 * time.Millisecond
+			t.Cleanup(func() { deploy.CancelReadBack = old })
+			f, url, stop := newFakeLogixd(t)
+			t.Cleanup(stop)
+			f.mode = "Program"
+			if c.final != "Run" {
+				// logixd finishes, and the controller refuses the change.
+				f.modeSetFails = map[string]any{"kind": "operation_failed", "fatal": false, "message": "the keyswitch is in PROG"}
+			}
+			dir := modeProject(t, url, withDownloads(auditPathLine))
+			ctx, cancel := context.WithCancel(context.Background())
+			f.hook = func(r *http.Request) {
+				if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/mode") {
+					cancel() // the client goes away as the change starts
+					time.Sleep(100 * time.Millisecond)
+					if c.final != "Run" {
+						f.mode = c.final
+					}
+				}
+			}
+			p, err := loadLogixProject(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			captureStderr(t, func() int {
+				plane, release := logixProgramPlane(dir, p, logixd.New(url, auditToken))
+				defer release()
+				plane.Warm = nil
+				_, err = plane.RunAfter(ctx, facade.Requester{Caller: "token:editor", From: "192.0.2.7:51234"})
+				return 0
+			})
+			if err == nil {
+				t.Fatal("RunAfter answered without an error after the cancel")
+			}
+			es := journalOf(t, filepath.Join(dir, "journal"))
+			if len(es) != 2 || es[1].Result != c.result || es[1].Detail["outcome"] != c.outcome || es[1].Detail["cancelledByClient"] != true {
+				t.Fatalf("journal = %+v, want %s/%s noting the cancel", es, c.result, c.outcome)
+			}
+			if c.result == audit.ResultUnknown && !strings.Contains(fmt.Sprint(es[1].Detail["reason"]), "cancelled by the client, mode read back as "+c.final) {
+				t.Errorf("reason = %v", es[1].Detail["reason"])
+			}
+		})
+	}
 }
