@@ -52,9 +52,11 @@ END_FUNCTION_BLOCK
 		}
 		return string(raw)
 	}
-	for _, c := range []struct{ name, caller string }{
-		{"ladder caller", "VAR_EXTERNAL\n    Beat : Pulse;\n    Go : BOOL;\nEND_VAR\nLD\n    RUNG r1\n        Beat:Pulse(In := Go)\nEND_LD\n"},
-		{"ST caller", "VAR_EXTERNAL\n    Beat : Pulse;\n    Go : BOOL;\nEND_VAR\nBeat(In := Go);\n"},
+	for _, c := range []struct{ name, tag, caller string }{
+		{"ladder caller", "Beat", "VAR_EXTERNAL\n    Beat : Pulse;\n    Go : BOOL;\nEND_VAR\nLD\n    RUNG r1\n        Beat:Pulse(In := Go)\nEND_LD\n"},
+		{"ST caller", "Beat", "VAR_EXTERNAL\n    Beat : Pulse;\n    Go : BOOL;\nEND_VAR\nBeat(In := Go);\n"},
+		// A Logix tag whose name is an ST keyword is Type_ in nautilus.
+		{"keyword-named instance", "Type", "VAR_EXTERNAL\n    Beat : Pulse;\n    Go : BOOL;\nEND_VAR\nBeat(In := Go);\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			// Two Logix programs, each a main routine calling one other.
@@ -92,6 +94,12 @@ END_FUNCTION_BLOCK
 				t.Fatalf("no %s in:\n%s", limit, doc)
 			}
 			doc = strings.Replace(doc, limit, strings.Replace(limit, `"5"`, `"9"`, 1), 1)
+			// The writer refuses Type_ in source, so the upload is renamed.
+			doc = strings.ReplaceAll(doc, "Beat", c.tag)
+			name := c.tag // in nautilus
+			if c.tag == "Type" {
+				name = "Type_"
+			}
 			up := put("up.L5X", doc)
 
 			proj := importOf(t, up)
@@ -103,24 +111,24 @@ END_FUNCTION_BLOCK
 				return string(b)
 			}
 			ext := "ld"
-			if c.name == "ST caller" {
+			if c.name != "ladder caller" {
 				ext = "st"
 			}
-			external := regexp.MustCompile(`VAR_EXTERNAL\n(    [^\n]*\n)*?    Beat : Pulse;`)
+			external := regexp.MustCompile(`VAR_EXTERNAL\n(    [^\n]*\n)*?    ` + name + ` : Pulse;`)
 			for _, f := range []string{"Fill_Caller." + ext, "Show_Reader.ld"} {
 				text := read(f)
 				if !external.MatchString(text) || strings.Contains(text, "not imported") {
-					t.Errorf("%s should declare Beat VAR_EXTERNAL and carry every rung:\n%s", f, text)
+					t.Errorf("%s should declare the instance VAR_EXTERNAL and carry every rung:\n%s", f, text)
 				}
 			}
-			if tags := read("tags/logix.yaml"); !regexp.MustCompile(`name: Beat, role: state, type: Pulse, init: \{[^}]*Limit: 9`).MatchString(tags) {
-				t.Errorf("the tag file should hold Beat and its Limit:\n%s", tags)
+			if tags := read("tags/logix.yaml"); !regexp.MustCompile(`name: ` + name + `, role: state, type: Pulse, init: \{[^}]*Limit: 9`).MatchString(tags) {
+				t.Errorf("the tag file should hold the instance and its Limit:\n%s", tags)
 			}
 			if out, code := capture(t, func() int { return runCheck([]string{proj}) }); code != 0 {
 				t.Fatalf("check: exit %d\n%s", code, out)
 			}
 			out, code := diffAll(t, proj, up)
-			if code != 0 || !strings.Contains(out, "SAME            tag Beat") {
+			if code != 0 || !strings.Contains(out, "SAME            tag "+c.tag) {
 				t.Errorf("exit %d, want every item SAME:\n%s", code, out)
 			}
 		})
