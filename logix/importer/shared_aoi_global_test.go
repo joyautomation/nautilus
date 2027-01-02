@@ -51,11 +51,31 @@ func sharedGlobalExport(routines ...sharedRoutine) []byte {
 		fmt.Fprintf(&scheduled, "<ScheduledProgram Name=%q/>\n", p)
 	}
 	head, _, _ := strings.Cut(sharedAOIExport, "<Tags>\n<Tag Name=\"Lamp\"")
+	head = strings.Replace(head, "</AddOnInstructionDefinitions>", `<AddOnInstructionDefinition Name="Put" Revision="1.0" ExecutePrescan="false" ExecutePostscan="false" ExecuteEnableInFalse="false">
+<Parameters>
+<Parameter Name="EnableIn" TagType="Base" DataType="BOOL" Usage="Input" Radix="Decimal" Required="false" Visible="false" ExternalAccess="Read Only"/>
+<Parameter Name="EnableOut" TagType="Base" DataType="BOOL" Usage="Output" Radix="Decimal" Required="false" Visible="false" ExternalAccess="Read Only"/>
+<Parameter Name="O" TagType="Base" DataType="BOOL" Usage="Output" Radix="Decimal" Required="true" Visible="true" ExternalAccess="Read Only"/>
+</Parameters>
+<Routines>
+<Routine Name="Logic" Type="RLL">
+<RLLContent>
+<Rung Number="0" Type="N">
+<Text>
+<![CDATA[OTE(O);]]>
+</Text>
+</Rung>
+</RLLContent>
+</Routine>
+</Routines>
+</AddOnInstructionDefinition>
+</AddOnInstructionDefinitions>`, 1)
 	head = strings.Replace(head, `<Parameter Name="Q"`, `<Parameter Name="In" TagType="Base" DataType="BOOL" Usage="Input" Radix="Decimal" Required="false" Visible="true" ExternalAccess="Read/Write"/>`+"\n"+`<Parameter Name="Q"`, 1)
 	return []byte(head + `<Tags>
 <Tag Name="Lamp" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"/>
 <Tag Name="Beat" TagType="Base" DataType="Pulse" Constant="false" ExternalAccess="Read/Write"/>
 <Tag Name="Copy" TagType="Base" DataType="Pulse" Constant="false" ExternalAccess="Read/Write"/>
+<Tag Name="Putter" TagType="Base" DataType="Put" Constant="false" ExternalAccess="Read/Write"/>
 </Tags>
 <Programs>
 ` + programs.String() + `</Programs>
@@ -174,6 +194,13 @@ func TestSharedAOIInstanceBecomesGlobal(t *testing.T) {
 		}
 	})
 
+	t.Run("ST output operand", func(t *testing.T) {
+		p := mustImport(t, sharedGlobalExport(sharedST("Fill/Caller", "Pulse(Beat);"), sharedST("Drain/Writer", "Put(Putter, Beat.Q);")))
+		if out := sharedText(p); !strings.Contains(out, "Beat.Q writes what is not an input of Beat") {
+			t.Errorf("a call's Output operand writes it:\n%s", out)
+		}
+	})
+
 	t.Run("FBD reader", func(t *testing.T) {
 		p := mustImport(t, sharedGlobalExport(caller, sharedRoutine{"Drain/Sheet", "FBD", []string{
 			`<IRef ID="0" X="20" Y="20" Operand="Beat.Q" HideDesc="false"/>`,
@@ -202,7 +229,7 @@ func TestSharedAOIInstanceBecomesGlobal(t *testing.T) {
 		if !declared(file(p, "Fill")) || !declared(file(p, "Drain")) {
 			t.Errorf("no caller is seen, and none is hidden:\n%s", sharedText(p))
 		}
-		// A source-protected routine may be the caller.
+		// A source-protected routine may be the caller, or a second one.
 		f, err := l5x.Parse(doc)
 		if err != nil {
 			t.Fatal(err)
@@ -214,6 +241,18 @@ func TestSharedAOIInstanceBecomesGlobal(t *testing.T) {
 		}
 		if declared(file(p, "Fill")) || !strings.Contains(sharedText(p), "shared-instance") {
 			t.Errorf("a hidden caller is possible:\n%s", sharedText(p))
+		}
+		f, err = l5x.Parse(sharedGlobalExport(caller, sharedRLL("Drain/Reader", "XIC(Beat.Q)OTE(Lamp);")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Controller.Programs[1].EncodedRoutines = []*l5x.EncodedRoutine{{Name: "Secret", Type: "RLL"}}
+		p, err = Import(f, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if declared(file(p, "Fill")) || !strings.Contains(sharedText(p), "shared-instance") {
+			t.Errorf("a hidden second caller is possible:\n%s", sharedText(p))
 		}
 	})
 }

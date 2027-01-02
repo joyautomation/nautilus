@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// A controller-scoped Add-On Instruction instance that one routine
-// calls and another reads is one global instance: both
+// A controller-scoped Add-On Instruction instance that one program's
+// routine calls and another program's reads is one global instance: both
 // declare it VAR_EXTERNAL, the tag file holds it with its settings, and
 // the untouched import writes back as the upload.
 func TestLogixSharedAOIInstanceRoundTrip(t *testing.T) {
@@ -40,7 +40,7 @@ END_FUNCTION_BLOCK
 `)
 	write := func(program, routine, body string) string {
 		out := filepath.Join(src, routine+".L5X")
-		file := put(routine+".ld", "PROGRAM "+routine+"\n"+body+"END_PROGRAM\n")
+		file := put(routine+map[bool]string{true: ".ld", false: ".st"}[strings.Contains(body, "END_LD")], "PROGRAM "+routine+"\n"+body+"END_PROGRAM\n")
 		if _, code := capture(t, func() int {
 			return runLogixWrite([]string{"--controller", "Mini", "--program", program, "--routine", routine, "-o", out, file})
 		}); code != 0 {
@@ -52,58 +52,77 @@ END_FUNCTION_BLOCK
 		}
 		return string(raw)
 	}
-	doc := write("Fill", "Caller", "VAR_EXTERNAL\n    Beat : Pulse;\n    Go : BOOL;\nEND_VAR\nLD\n    RUNG r1\n        Beat:Pulse(In := Go)\nEND_LD\n")
-	other := write("Fill", "Reader", "VAR_EXTERNAL\n    Beat : Pulse;\n    Lamp : BOOL;\nEND_VAR\nLD\n    RUNG r1\n        Beat.Q ( Lamp )\nEND_LD\n")
+	for _, c := range []struct{ name, caller string }{
+		{"ladder caller", "VAR_EXTERNAL\n    Beat : Pulse;\n    Go : BOOL;\nEND_VAR\nLD\n    RUNG r1\n        Beat:Pulse(In := Go)\nEND_LD\n"},
+		{"ST caller", "VAR_EXTERNAL\n    Beat : Pulse;\n    Go : BOOL;\nEND_VAR\nBeat(In := Go);\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			// Two Logix programs, each a main routine calling one other.
+			main := func(doc, program, routine string) string {
+				m := "<Routine Name=\"Main\" Type=\"RLL\">\n<RLLContent>\n<Rung Number=\"0\" Type=\"N\">\n<Text>\n<![CDATA[JSR(" +
+					routine + ",0);]]>\n</Text>\n</Rung>\n</RLLContent>\n</Routine>\n"
+				doc = strings.Replace(doc, "</Routines>\n</Program>", m+"</Routines>\n</Program>", 1)
+				return strings.Replace(doc, `MainRoutineName="`+routine+`"`, `MainRoutineName="Main"`, 1)
+			}
+			doc := main(write("Fill", "Caller", c.caller), "Fill", "Caller")
+			other := main(write("Show", "Reader", "VAR_EXTERNAL\n    Beat : Pulse;\n    Lamp : BOOL;\nEND_VAR\nLD\n    RUNG r1\n        Beat.Q ( Lamp )\nEND_LD\n"), "Show", "Reader")
 
-	// The reader's routine and tag, and a main routine that calls both, go
-	// into the caller's document.
-	cut := func(s, re string) string {
-		m := regexp.MustCompile(re).FindString(s)
-		if m == "" {
-			t.Fatalf("no %s in:\n%s", re, s)
-		}
-		return m
-	}
-	lamp := cut(other, `(?s)<Tag Name="Lamp".*?</Tag>\n`)
-	reader := cut(other, `(?s)<Routine Name="Reader".*?</Routine>\n`)
-	main := "<Routine Name=\"Main\" Type=\"RLL\">\n<RLLContent>\n" +
-		"<Rung Number=\"0\" Type=\"N\">\n<Text>\n<![CDATA[JSR(Caller,0);]]>\n</Text>\n</Rung>\n" +
-		"<Rung Number=\"1\" Type=\"N\">\n<Text>\n<![CDATA[JSR(Reader,0);]]>\n</Text>\n</Rung>\n" +
-		"</RLLContent>\n</Routine>\n"
-	doc = strings.Replace(doc, "</Tags>\n<Programs>", lamp+"</Tags>\n<Programs>", 1)
-	doc = strings.Replace(doc, "</Routines>\n</Program>", reader+main+"</Routines>\n</Program>", 1)
-	doc = strings.Replace(doc, `MainRoutineName="Caller"`, `MainRoutineName="Main"`, 1)
-	// A setting the call passes the instance's own parameter for.
-	const limit = `Name="Limit" DataType="DINT" Radix="Decimal" Value="5"`
-	if !strings.Contains(doc, limit) {
-		t.Fatalf("no %s in:\n%s", limit, doc)
-	}
-	doc = strings.Replace(doc, limit, strings.Replace(limit, `"5"`, `"9"`, 1), 1)
-	up := put("up.L5X", doc)
+			// The second program and its own tag go into the first document.
+			cut := func(s, re string) string {
+				m := regexp.MustCompile(re).FindString(s)
+				if m == "" {
+					t.Fatalf("no %s in:\n%s", re, s)
+				}
+				return m
+			}
+			lamp := cut(other, `(?s)<Tag Name="Lamp".*?</Tag>\n`)
+			show := cut(other, `(?s)<Program Name="Show".*?</Program>\n`)
+			doc = strings.Replace(doc, "</Tags>\n<Programs>", lamp+"</Tags>\n<Programs>", 1)
+			doc = strings.Replace(doc, "</Programs>", show+"</Programs>", 1)
+			doc = strings.Replace(doc, `<ScheduledProgram Name="Fill"/>`, `<ScheduledProgram Name="Fill"/>`+"\n"+`<ScheduledProgram Name="Show"/>`, 1)
+			// The tag's own description and access come back with it.
+			const beat = `<Tag Name="Beat" TagType="Base" DataType="Pulse" Constant="false" ExternalAccess="Read/Write">`
+			if !strings.Contains(doc, beat) {
+				t.Fatalf("no %s in:\n%s", beat, doc)
+			}
+			doc = strings.Replace(doc, beat, strings.Replace(beat, "Read/Write", "Read Only", 1)+"\n<Description>\n<![CDATA[Shared beat]]>\n</Description>", 1)
+			// A setting the call passes the instance's own parameter for.
+			const limit = `Name="Limit" DataType="DINT" Radix="Decimal" Value="5"`
+			if !strings.Contains(doc, limit) {
+				t.Fatalf("no %s in:\n%s", limit, doc)
+			}
+			doc = strings.Replace(doc, limit, strings.Replace(limit, `"5"`, `"9"`, 1), 1)
+			up := put("up.L5X", doc)
 
-	proj := importOf(t, up)
-	read := func(name string) string {
-		b, err := os.ReadFile(filepath.Join(proj, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
-	external := regexp.MustCompile(`VAR_EXTERNAL\n(    [^\n]*\n)*?    Beat : Pulse;`)
-	for _, f := range []string{"Fill_Caller.ld", "Fill_Reader.ld"} {
-		text := read(f)
-		if !external.MatchString(text) || strings.Contains(text, "not imported") {
-			t.Errorf("%s should declare Beat VAR_EXTERNAL and carry every rung:\n%s", f, text)
-		}
-	}
-	if tags := read("tags/logix.yaml"); !regexp.MustCompile(`name: Beat, role: state, type: Pulse, init: \{[^}]*Limit: 9`).MatchString(tags) {
-		t.Errorf("the tag file should hold Beat and its Limit:\n%s", tags)
-	}
-	if out, code := capture(t, func() int { return runCheck([]string{proj}) }); code != 0 {
-		t.Fatalf("check: exit %d\n%s", code, out)
-	}
-	out, code := diffAll(t, proj, up)
-	if code != 0 || !strings.Contains(out, "SAME            tag Beat") {
-		t.Errorf("exit %d, want every item SAME:\n%s", code, out)
+			proj := importOf(t, up)
+			read := func(name string) string {
+				b, err := os.ReadFile(filepath.Join(proj, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(b)
+			}
+			ext := "ld"
+			if c.name == "ST caller" {
+				ext = "st"
+			}
+			external := regexp.MustCompile(`VAR_EXTERNAL\n(    [^\n]*\n)*?    Beat : Pulse;`)
+			for _, f := range []string{"Fill_Caller." + ext, "Show_Reader.ld"} {
+				text := read(f)
+				if !external.MatchString(text) || strings.Contains(text, "not imported") {
+					t.Errorf("%s should declare Beat VAR_EXTERNAL and carry every rung:\n%s", f, text)
+				}
+			}
+			if tags := read("tags/logix.yaml"); !regexp.MustCompile(`name: Beat, role: state, type: Pulse, init: \{[^}]*Limit: 9`).MatchString(tags) {
+				t.Errorf("the tag file should hold Beat and its Limit:\n%s", tags)
+			}
+			if out, code := capture(t, func() int { return runCheck([]string{proj}) }); code != 0 {
+				t.Fatalf("check: exit %d\n%s", code, out)
+			}
+			out, code := diffAll(t, proj, up)
+			if code != 0 || !strings.Contains(out, "SAME            tag Beat") {
+				t.Errorf("exit %d, want every item SAME:\n%s", code, out)
+			}
+		})
 	}
 }

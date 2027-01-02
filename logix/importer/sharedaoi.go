@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -62,8 +63,8 @@ func (im *importer) sharedAOI(sc *scope, f *found) *aoiShare {
 
 // analyzeShare counts the routines that call t, from their parsed logic.
 // Anything that leaves a caller possibly unseen keeps the instance
-// refused: a source-protected caller when no routine is seen to call it,
-// a routine this cannot read, a caller --program left out, an alias of
+// refused: any source-protected logic (it may call it), a routine this
+// cannot read, a caller --program left out, an alias of
 // the tag, and the whole instance handed to a block (which may call it).
 // An FBD caller is refused too: its call's settings are lowered into the
 // program's own declaration.
@@ -120,6 +121,9 @@ func (im *importer) analyzeShare(t *l5x.Tag, a *l5x.AddOnInstruction) *aoiShare 
 					})
 				}
 			case "ST":
+				rw := &stRewrite{im: im, sc: &scope{}}
+				rw.noteHeld(r.Text)
+				maps.Copy(s.held, rw.sc.held[name])
 				toks, _ := tokens(r.Text)
 				for i, tk := range toks {
 					if !strings.EqualFold(tk.Literal, t.Name) || (i > 0 && toks[i-1].Type == st.TokenDot) {
@@ -156,7 +160,7 @@ func (im *importer) analyzeShare(t *l5x.Tag, a *l5x.AddOnInstruction) *aoiShare 
 			}
 		}
 	}
-	s.global = !unknown && (len(s.callers) == 1 || len(s.callers) == 0 && !protected)
+	s.global = !unknown && !protected && len(s.callers) <= 1
 	return s
 }
 
@@ -203,9 +207,25 @@ func (rt *routine) sharedRung(terms []l5x.Term) (err *refusal) {
 	return err
 }
 
-// stSharedWrite is sharedWrite over an ST routine's assignments to name.
+// stSharedWrite is sharedWrite over what an ST routine stores into name: its
+// assignments, and a call's Output and InOut operands.
 func (im *importer) stSharedWrite(sc *scope, text, name string) *refusal {
 	toks, offs := tokens(text)
+	for i := 0; i+1 < len(toks); i++ {
+		a := im.aois[strings.ToLower(toks[i].Literal)]
+		end := closing(toks, i+1)
+		if a == nil || toks[i+1].Type != st.TokenLParen || end < 0 {
+			continue
+		}
+		args, params := splitArgs(text, toks, offs, i+1, end), a.CallParams()
+		for j := 1; j < len(args) && j <= len(params); j++ {
+			if params[j-1].Usage != "Input" && strings.EqualFold(baseOf(args[j]), name) {
+				if err := im.sharedWrite(sc, args[j]); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	for i, tk := range toks {
 		if !strings.EqualFold(tk.Literal, name) || (i > 0 && toks[i-1].Type == st.TokenDot) {
 			continue

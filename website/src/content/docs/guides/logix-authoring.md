@@ -903,9 +903,9 @@ What cannot be one instance with one caller is refused, with the reason
   caller (call it from one routine and read it in the others)".
 - A routine that does not call it writes anything but an input, or uses the
   whole instance: that rung is left out.
-- A caller may be unseen: the instance is handed to another block, a tag is
-  an alias of it, a routine cannot be read, or no routine calls it while
-  some logic is source-protected.
+- A caller may be unseen: any logic is source-protected, the instance is
+  handed to another block, a tag is an alias of it, or a routine cannot be
+  read.
 - Its caller is an FBD routine, or a program `--program` left out.
 
 A program's own instance that its routines share, and a `FBD_TIMER`,

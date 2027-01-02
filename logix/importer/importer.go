@@ -481,7 +481,7 @@ func (im *importer) finish() (*Project, error) {
 				// parameters' defaults, as the writer's init: reads it.
 				// A tag holds a block instance only as role: state.
 				t.Role = "state"
-				if s := im.shares[k]; s != nil && s.global {
+				if s := im.shares[ck]; s != nil && s.global {
 					held = s.held
 				}
 				_, _, vals := aoiCarried(a, src.Value, im, held)
