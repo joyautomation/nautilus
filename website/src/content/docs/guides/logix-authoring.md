@@ -884,6 +884,34 @@ refuses by name.
 On the public yardstick, `examples/batch-skid/line/Line.L5X`, the
 comparison finds no differences.
 
+### An instance several routines share
+
+In Logix one routine calls a controller-scoped Add-On Instruction instance
+and others read its members. Each routine is its own program in nautilus,
+so the import makes such an instance a
+[global instance](/guides/tag-model/#a-global-block-instance): the tag file
+holds it (`role: state`, its type and `init:`), and the calling routine and
+every reader declare it `VAR_EXTERNAL`. It is written back as the
+controller tag it was. A reading program may see the caller's previous
+scan, as with any tag two of them share.
+
+What cannot be one instance with one caller is refused, with the reason
+`shared-instance`:
+
+- Two or more routines call it. Every routine naming it leaves those rungs
+  out, and the reason names the callers: "a nautilus instance has one
+  caller (call it from one routine and read it in the others)".
+- A routine that does not call it writes anything but an input, or uses the
+  whole instance: that rung is left out.
+- A caller may be unseen: any logic is source-protected, the instance is
+  handed to another block, a tag is an alias of it, or a routine cannot be
+  read.
+- Its caller is an FBD routine, or a program `--program` left out.
+
+A program's own instance that its routines share, and a `FBD_TIMER`,
+`FBD_COUNTER`, `COUNTER`, `MESSAGE`, `PID` or a timer other than a plain
+`TON`, are refused as before.
+
 On a private corpus of 52 real production exports (a measurement we cannot
 publish the inputs of), 98.3% of rungs import, 83% of ladder routines import
 whole, and most complete routines write back

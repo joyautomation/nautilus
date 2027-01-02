@@ -189,6 +189,9 @@ func (im *importer) lowerRoutine(sc *scope, r *l5x.Routine, p *pou) {
 		if pr.refused = rt.sharedONS(pr.terms); pr.refused == nil {
 			pr.refused = im.refused[rungAt{r, i}]
 		}
+		if pr.refused == nil {
+			pr.refused = rt.sharedRung(pr.terms)
+		}
 	}
 	rt.counts = rt.countInstances()
 	rt.prepass()
@@ -407,7 +410,11 @@ func (rt *routine) verbatimOperands(pr *parsed) (l5x.RungRefs, []*found, string)
 			// carried only by the rung that runs it, as a block call.
 			return refs, nil, base + " is a " + f.dtype + " instance"
 		case rt.im.sharedInstance(rt.sc, f):
-			return refs, nil, sharedRefusal(f).Error()
+			return refs, nil, rt.im.sharedRefusal(rt.sc, f).Error()
+		case rt.im.globalAOI(rt.sc, f) != nil:
+			// A kept rung reads its operands as values, which a tag
+			// holding a block is not: `naut check` would refuse it.
+			return refs, nil, base + " is a block held in a tag, which a rung kept as Logix text cannot name"
 		}
 		found[k] = f
 	}
@@ -3083,7 +3090,7 @@ func (rt *routine) ref(a string, blockType string) (string, *refusal) {
 			}
 		}
 		if rt.im.sharedInstance(rt.sc, f) {
-			return "", sharedRefusal(f)
+			return "", rt.im.sharedRefusal(rt.sc, f)
 		}
 		if owner, ok := rt.sc.blockOwner[strings.ToLower(f.name)]; ok && blockType == "" && rt.sc.ctrl != nil {
 			if !strings.EqualFold(rt.sc.owner, rt.ownerProgram()+"/"+owner) {
@@ -3121,7 +3128,7 @@ func (rt *routine) ref(a string, blockType string) (string, *refusal) {
 		return "", refuse("block-type", "%s is a %s, not a timer or counter", f.name, f.dtype)
 	}
 	if rt.im.sharedInstance(rt.sc, f) {
-		return "", sharedRefusal(f)
+		return "", rt.im.sharedRefusal(rt.sc, f)
 	}
 	if !rt.im.declareFound(rt.sc, rt.p, f, "") {
 		return "", refuse("type", "%s: %s", f.name, typeMissing(f.dtype))
@@ -3401,7 +3408,7 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound boo
 		return "", "", false, f.refused
 	}
 	if rt.im.sharedInstance(rt.sc, f) {
-		return "", "", false, sharedRefusal(f)
+		return "", "", false, rt.im.sharedRefusal(rt.sc, f)
 	}
 	if !strings.EqualFold(f.dtype, a.Name) {
 		return "", "", false, refuse("AOI", "%s is a %s, not a %s", inst, f.dtype, a.Name)
@@ -3410,12 +3417,13 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound boo
 	if own {
 		f.name = l5x.Ident(f.tag.Name) // the file's own instance, as declareFound has it
 	}
+	global := rt.im.globalAOI(rt.sc, f) != nil
 	d := decl{Name: f.name, Type: l5x.Ident(a.Name), Section: "VAR"}
 	rt.im.describe(rt.sc.owner, &d, descOf(f))
-	if f.ext && f.tag != nil && !own {
+	if f.ext && f.tag != nil && !own && !global {
 		rt.im.aoiDeclared[strings.ToLower(f.tag.Name)] = true
 	}
-	if f.ext && rt.sc.ctrl != nil && !own {
+	if f.ext && rt.sc.ctrl != nil && !own && !global {
 		// A controller-scoped instance a call declares is the program's
 		// in nautilus and written back at controller scope, as
 		// declareFound does (#371): one declaration, no tag-file entry.
@@ -3428,7 +3436,11 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound boo
 		// own parameter).
 		d.Init = aoiInstanceInit(a, f.tag.Value, rt.im, rt.sc.held[strings.ToLower(inst)])
 	}
-	rt.p.declare(d)
+	if global {
+		rt.im.declareGlobal(rt.p, f, d.Type)
+	} else {
+		rt.p.declare(d)
+	}
 	params := a.CallParams()
 	for _, p := range params {
 		if _, ok := rt.im.typeText(p.DataType, dimText(p.Dimension)); !ok && moduleDefined(p.DataType) {

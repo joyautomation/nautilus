@@ -370,6 +370,9 @@ func (fl *fbdLowering) sheet(si int, sh l5x.FBDSheet) (net fbdNet, why string) {
 			v := fl.source(el, "", into[el.ID], byID, vals)
 			fl.fedBack(v)
 			target, typ, _ := fl.operand(el.Operand)
+			if err := fl.rt.im.sharedWrite(fl.rt.sc, el.Operand); err != nil {
+				panic(fbdRefusal{reason: err.Error(), kind: "operand: " + err.reason})
+			}
 			c := convert(v, typ)
 			fl.use(v, c.expr)
 			net.stmts = append(net.stmts, fbdStmt{text: target + " := " + c.expr, reads: v.reads,
