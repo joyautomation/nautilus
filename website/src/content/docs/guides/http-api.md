@@ -733,7 +733,7 @@ to the device again on Sparkplug host outputs and elementary EtherNet/IP
 outputs, so pressing STOP twice sends STOP twice; other drivers are
 unchanged
 ([Commanding it again](/guides/sparkplug-host/#commanding-it-again);
-Not in a release yet: after v0.25.0). The full rules for members, arrays, enumerations and
+v0.26 and later). The full rules for members, arrays, enumerations and
 integer widths are in
 [Writing a member](/guides/tag-model/#writing-a-member-post-apitags-with-tagmember).
 
