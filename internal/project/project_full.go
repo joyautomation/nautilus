@@ -681,6 +681,9 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 		if err := checkKeepalive(d.Keepalive); err != nil {
 			return nil, fmt.Errorf("driver sparkplug-host: %w", err)
 		}
+		if err := checkCommandMaxAge(d.CommandMaxAge); err != nil {
+			return nil, fmt.Errorf("driver sparkplug-host: %w", err)
+		}
 	}
 	if drv, handled, err := simBuildDriver(d); handled {
 		return drv, err
@@ -791,9 +794,6 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 				}
 			}
 			hm.Tags = append(hm.Tags, add...)
-		}
-		if err := checkCommandMaxAge(d.CommandMaxAge); err != nil {
-			return nil, fmt.Errorf("driver sparkplug-host: %w", err)
 		}
 		cfg := hostConfig(d)
 		opts := []sphost.Option{sphost.WithLogger(slog.Default().With("driver", "sparkplug-host"))}

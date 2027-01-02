@@ -120,3 +120,51 @@ func TestFailedPublishAfterATermMoveIsNotRequeued(t *testing.T) {
 		t.Fatalf("commands = %v; want only the term-5 11 (the failed 22 was put back and published under term 9)", c)
 	}
 }
+
+// A __Rebirth requested while the host cannot send it, and still unsent when
+// the term moves, goes out when the push answering the takeover hands it over
+// again: once. One already sent stays one. term_loses_rebirth turns the
+// unsent row red.
+func TestARebirthUnsentAtATermMoveIsStillRequested(t *testing.T) {
+	for _, sent := range []bool{false, true} {
+		name := "unsent"
+		if sent {
+			name = "sent"
+		}
+		t.Run(name, func(t *testing.T) {
+			var term atomic.Uint64
+			term.Store(5)
+			d, w, leader := startWithGate(t, "h-rb-"+name, func(d *Driver, g func() bool) {
+				d.SetWriteGate(g)
+				d.SetSendGate(func() (bool, time.Duration, uint64) { return g(), time.Second, term.Load() })
+			})
+			requests := 0
+			count := func() { requests = int(d.Status().Rebirths) }
+			push := func() {
+				t.Helper()
+				if err := d.WriteOutputs(outputSnapshot(d, map[string]any{"W6__Rebirth": true})); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeSpeed(t, d, 11) // the term is seen
+			waitUntil(t, "the term-5 command", func() bool { return len(w.commands(t)) == 1 })
+			if !sent {
+				leader.Store(false) // not the leader: the request stays queued
+			}
+			push()
+			if sent {
+				waitUntil(t, "the rebirth request", func() bool { count(); return requests == 1 })
+			}
+			leader.Store(false)
+			term.Store(9)
+			leader.Store(true)
+			push() // the takeover hands every output over
+			barrier(t, d, w)
+			waitUntil(t, "the rebirth request", func() bool { count(); return requests >= 1 })
+			time.Sleep(300 * time.Millisecond)
+			if count(); requests != 1 {
+				t.Fatalf("rebirth requests = %d, want 1", requests)
+			}
+		})
+	}
+}
