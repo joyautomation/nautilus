@@ -500,6 +500,8 @@ func TestLogixServeRunAfterCancelledRecordsTheRealOutcome(t *testing.T) {
 	}{
 		{"finished in Run", "Run", audit.ResultOK, outcomeModeChanged},
 		{"still in Program", "Program", audit.ResultUnknown, outcomeUnknown},
+		// A mode that merely contains "run" is not Run.
+		{"a mode that contains run", "Prerun Fault", audit.ResultUnknown, outcomeUnknown},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			old := deploy.CancelReadBack
@@ -508,7 +510,7 @@ func TestLogixServeRunAfterCancelledRecordsTheRealOutcome(t *testing.T) {
 			f, url, stop := newFakeLogixd(t)
 			t.Cleanup(stop)
 			f.mode = "Program"
-			if c.final == "Program" {
+			if c.final != "Run" {
 				// logixd finishes, and the controller refuses the change.
 				f.modeSetFails = map[string]any{"kind": "operation_failed", "fatal": false, "message": "the keyswitch is in PROG"}
 			}
@@ -518,6 +520,9 @@ func TestLogixServeRunAfterCancelledRecordsTheRealOutcome(t *testing.T) {
 				if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/mode") {
 					cancel() // the client goes away as the change starts
 					time.Sleep(100 * time.Millisecond)
+					if c.final != "Run" {
+						f.mode = c.final
+					}
 				}
 			}
 			p, err := loadLogixProject(dir)
@@ -538,7 +543,7 @@ func TestLogixServeRunAfterCancelledRecordsTheRealOutcome(t *testing.T) {
 			if len(es) != 2 || es[1].Result != c.result || es[1].Detail["outcome"] != c.outcome || es[1].Detail["cancelledByClient"] != true {
 				t.Fatalf("journal = %+v, want %s/%s noting the cancel", es, c.result, c.outcome)
 			}
-			if c.result == audit.ResultUnknown && !strings.Contains(fmt.Sprint(es[1].Detail["reason"]), "cancelled by the client, mode read back as Program") {
+			if c.result == audit.ResultUnknown && !strings.Contains(fmt.Sprint(es[1].Detail["reason"]), "cancelled by the client, mode read back as "+c.final) {
 				t.Errorf("reason = %v", es[1].Detail["reason"])
 			}
 		})

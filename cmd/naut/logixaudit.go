@@ -449,7 +449,7 @@ func (a *downloadAudit) modeCancelled(modeBefore, modeNow string, err error) {
 		a.Refused(err.Error())
 		return
 	}
-	if modeNow != "" && strings.Contains(strings.ToLower(modeNow), "run") {
+	if inRunMode(modeNow) {
 		a.Outcome(audit.ResultOK, outcomeModeChanged, map[string]any{"modeAfter": modeNow, "cancelledByClient": true})
 		return
 	}
