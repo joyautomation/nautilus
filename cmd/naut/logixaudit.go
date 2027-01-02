@@ -437,6 +437,30 @@ func (a *downloadAudit) modeOutcome(modeBefore, modeNow string, err error) {
 	}
 }
 
+// modeCancelled records a mode change whose client went away after the
+// intent: logixd finishes the change anyway, so the controller's mode
+// read back afterwards is the result. In Run: changed, with the cancel
+// noted. Otherwise unknown, saying what was read back.
+func (a *downloadAudit) modeCancelled(modeBefore, modeNow string, err error) {
+	if a == nil {
+		return
+	}
+	if a.intent == "" {
+		a.Refused(err.Error())
+		return
+	}
+	if modeNow != "" && strings.Contains(strings.ToLower(modeNow), "run") {
+		a.Outcome(audit.ResultOK, outcomeModeChanged, map[string]any{"modeAfter": modeNow, "cancelledByClient": true})
+		return
+	}
+	read := "unreadable"
+	if modeNow != "" {
+		read = modeNow
+	}
+	a.Outcome(audit.ResultUnknown, outcomeUnknown, map[string]any{
+		"reason": "cancelled by the client, mode read back as " + read, "modeNow": modeNow, "cancelledByClient": true})
+}
+
 // deployOutcome records how `naut logix deploy --download` ended, from
 // deploy.Run's answer.
 func (a *downloadAudit) deployOutcome(rep *deploy.Report, err error) {

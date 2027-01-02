@@ -634,7 +634,11 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			}
 			logf("putting the controller at %s back in Run", dopts.Target.CommPath)
 			modeBefore, mode, err := deploy.PutInRun(rec.withRef(ctx), client, dopts.Target.CommPath, before)
-			rec.modeOutcome(modeBefore, mode, err)
+			if err != nil && ctx.Err() != nil {
+				rec.modeCancelled(modeBefore, mode, err)
+			} else {
+				rec.modeOutcome(modeBefore, mode, err)
+			}
 			if err == nil {
 				code = 0
 				logf("the controller at %s is in %s", dopts.Target.CommPath, mode)
