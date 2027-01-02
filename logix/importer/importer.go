@@ -481,6 +481,9 @@ func (im *importer) finish() (*Project, error) {
 				// parameters' defaults, as the writer's init: reads it.
 				// A tag holds a block instance only as role: state.
 				t.Role = "state"
+				if s := im.shares[k]; s != nil && s.global {
+					held = s.held
+				}
 				_, _, vals := aoiCarried(a, src.Value, im, held)
 				if len(vals) > 0 {
 					init := map[string]any{}
@@ -1110,6 +1113,8 @@ type importer struct {
 	// some program declares (a rung calls it, or reads its members): the
 	// program owns the instance, so the tag file does not type it too.
 	aoiDeclared map[string]bool
+	// shares are the global-instance analyses, by tag (sharedaoi.go).
+	shares map[string]*aoiShare
 	// pidTwin is the export's NT_PID where it is the writer's own
 	// (writer.IsPIDTwin): not in aois, and typed PID wherever it is named.
 	pidTwin *l5x.AddOnInstruction

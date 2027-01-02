@@ -923,7 +923,7 @@ func (im *importer) sharedInstance(sc *scope, f *found) bool {
 	if sc == nil || sc.routine == nil || f == nil || f.tag == nil || (im.aois[strings.ToLower(f.dtype)] == nil && !strings.EqualFold(f.dtype, "FBD_TIMER") && !strings.EqualFold(f.dtype, "FBD_COUNTER")) {
 		return false
 	}
-	return im.namedElsewhere(sc, f)
+	return im.namedElsewhere(sc, f) && im.globalAOI(sc, f) == nil
 }
 
 // sharedBlock reports a split program's own TIMER, COUNTER or MESSAGE that
@@ -1132,13 +1132,17 @@ func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 			continue
 		}
 		if f.refused == nil && im.sharedInstance(sc, f) {
-			f.refused = sharedRefusal(f)
+			f.refused = im.sharedRefusal(sc, f)
 		}
-		if f.refused != nil {
+		refusal := f.refused
+		if refusal == nil && im.globalAOI(sc, f) != nil {
+			refusal = im.stSharedWrite(sc, rewritten, name)
+		}
+		if refusal != nil {
 			// Verbatim text cannot leave the name out: the routine is
 			// incomplete, and says why.
 			refused = true
-			im.proj.note(sc.owner, -1, f.refused.reason, f.refused.text)
+			im.proj.note(sc.owner, -1, refusal.reason, refusal.text)
 			continue
 		}
 		im.declareFound(sc, p, f, "")
@@ -1395,6 +1399,10 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 		// An Add-On Instruction instance is a block instance: program-local.
 		if f.dims != "" {
 			return false
+		}
+		if im.globalAOI(sc, f) != nil {
+			im.declareGlobal(p, f, d.Type)
+			return true
 		}
 		if im.promotedLocal(f) {
 			d.Name = l5x.Ident(f.tag.Name)
