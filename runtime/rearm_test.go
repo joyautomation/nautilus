@@ -325,3 +325,52 @@ func TestAToMemberWrittenAgainIsRearmed(t *testing.T) {
 		t.Fatalf("a Go host's write: the driver saw %q", got)
 	}
 }
+
+// A write to struct wiring to: members re-arms only the leaves it names by
+// path: a list names every element under it, and a partial one only some,
+// so a list re-arms no element, as an array output is not re-armed
+// (rearmPaths). rearm_whole_list turns the list rows red.
+func TestAToWriteRearmsOnlyWhatItNames(t *testing.T) {
+	for _, c := range []struct {
+		name, path string
+		value      any
+		want       string
+	}{
+		{"a whole list", "D1.Arr", []any{1, 2, 3}, ""},
+		{"a partial list", "D1.Arr", []any{nil, 2}, ""},
+		{"a list nested in an object", "D1", map[string]any{"Arr": []any{nil, 2}}, ""},
+		{"a list beside a member in one object", "D1", map[string]any{"Arr": []any{nil, 2}, "Cmd": true}, "forget D1.Cmd, push"},
+		{"one element by its path", "D1.Arr[1]", 2, "forget D1.Arr[1], push"},
+		{"a partial object", "D1.P1", map[string]any{"A": 1}, "forget D1.P1.A, push"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fd := &forgetDriver{traceDriver: &traceDriver{}}
+			to := MemberDef{Kind: MemberTo}
+			r, err := New(Options{
+				Program:   "PROGRAM Main\nVAR_EXTERNAL D1 : Dev; END_VAR\nEND_PROGRAM",
+				Libraries: []string{devLib}, Driver: fd,
+				Tags: []TagDef{InstanceTag("D1", "Dev", InstanceDef{Members: map[string]MemberDef{"Cmd": to, "Arr": to, "P1": to}})},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Scan()
+			write := func(path string, v any) {
+				t.Helper()
+				if err := r.Tags().Write([]WriteOp{{Path: path, Value: v}})[0]; err != nil {
+					t.Fatalf("write %s: %v", path, err)
+				}
+				r.Scan()
+				r.Scan()
+			}
+			write("D1", map[string]any{"Cmd": true, "Arr": []any{1, 2, 3}, "P1": map[string]any{"A": 1, "B": 2}})
+			if got := fd.forgets(); got != "" {
+				t.Fatalf("setup: the first write gave %q, want no forget", got)
+			}
+			write(c.path, c.value)
+			if got := fd.forgets(); got != c.want {
+				t.Errorf("written again: the driver saw %q, want %q", got, c.want)
+			}
+		})
+	}
+}

@@ -32,6 +32,7 @@ package runtime
 import (
 	"reflect"
 	"slices"
+	"strings"
 
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/lang/ir"
@@ -51,7 +52,9 @@ type rearms struct {
 // whole, or the struct wiring to: members the write reached. A write to a
 // member of a struct output, or to an array output, re-arms nothing: the
 // driver would send the whole value again, over parts the device may have
-// moved since (and a partial list names only some of them). A both: member
+// moved since (and a partial list names only some of them). For the same
+// reason a list written to a to: array member re-arms none of its elements
+// (rearmPaths). A both: member
 // has its own rule (markWrittenLocked), and an event: member commands on a
 // change only. Caller holds t.mu.
 func (t *Tags) rearmLocked(key, path string, v any) {
@@ -66,7 +69,7 @@ func (t *Tags) rearmLocked(key, path string, v any) {
 		}
 		return
 	}
-	in, under := t.writtenLeavesLocked(path, v)
+	in, under := t.leavesUnderLocked(path, rearmPaths(v))
 	if in == nil {
 		return
 	}
@@ -81,6 +84,39 @@ func (t *Tags) rearmLocked(key, path string, v any) {
 			}
 		}
 	}
+}
+
+// rearmPaths is writtenPaths without the paths a list is written at: a
+// list stands for every element under it, and a partial one ([null, 2])
+// names only some, so a list re-arms no element (as an array output is not
+// re-armed). An element written by its own path ("D1.Arr[1]") re-arms.
+func rearmPaths(v any) []string {
+	all := writtenPaths(v)
+	if mutRuntime("rearm_whole_list") {
+		return all
+	}
+	keep := all[:0:0]
+	for _, p := range all {
+		if _, list := valueAtPath(v, p).([]any); !list {
+			keep = append(keep, p)
+		}
+	}
+	return keep
+}
+
+// valueAtPath is what v, a written value, holds at p, a writtenPaths path.
+func valueAtPath(v any, p string) any {
+	if p == "" {
+		return v
+	}
+	for _, k := range strings.Split(p, ".") {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return nil
+		}
+		v = m[k]
+	}
+	return v
 }
 
 // compound reports whether a value of kind k crosses the driver seam whole,

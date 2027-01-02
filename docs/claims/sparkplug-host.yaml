@@ -660,3 +660,4 @@ claims:
       - go ./runtime TestAToMemberWrittenAgainIsRearmed
       - go ./runtime TestARearmGoesOnlyWithTheValueWritten
       - go ./runtime TestARearmInATakeoverHoldGoesAtTheRelease
+      - go ./runtime TestAToWriteRearmsOnlyWhatItNames

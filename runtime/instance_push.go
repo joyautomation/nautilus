@@ -443,13 +443,19 @@ func (t *Tags) markPathWrittenLocked(path string, value any, outside bool) {
 // members the driver is handed, and which of its push leaves the write sets.
 // Caller holds t.mu.
 func (t *Tags) writtenLeavesLocked(path string, value any) (*instInfo, func(*pushLeaf) bool) {
+	return t.leavesUnderLocked(path, writtenPaths(value))
+}
+
+// leavesUnderLocked is writtenLeavesLocked for the member paths rel, relative
+// to path, that a write sets. Caller holds t.mu.
+func (t *Tags) leavesUnderLocked(path string, rel []string) (*instInfo, func(*pushLeaf) bool) {
 	root, segs := ir.SplitAddress(path)
 	in := t.instanceOf(root)
 	if in == nil || len(in.push) == 0 {
 		return nil, nil
 	}
 	var targets []string
-	for _, p := range writtenPaths(value) {
+	for _, p := range rel {
 		chain, ok := in.walk(append(append([]string(nil), segs...), ir.PathSegments(p)...))
 		if ok {
 			targets = append(targets, chain[len(chain)-1].canon)
