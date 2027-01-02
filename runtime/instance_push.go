@@ -432,26 +432,43 @@ func (m *writeMask) covers(idx []int) bool {
 // outside: it came through the front door (Tags.Write and WriteSet: the API,
 // OPC UA, Sparkplug). Caller holds t.mu.
 func (t *Tags) markPathWrittenLocked(path string, value any, outside bool) {
+	in, under := t.writtenLeavesLocked(path, value)
+	if in == nil {
+		return
+	}
+	t.markWrittenLocked(in, under, outside, nil)
+}
+
+// writtenLeavesLocked is the instance a write to path reaches, if it has
+// members the driver is handed, and which of its push leaves the write sets.
+// Caller holds t.mu.
+func (t *Tags) writtenLeavesLocked(path string, value any) (*instInfo, func(*pushLeaf) bool) {
+	return t.leavesUnderLocked(path, writtenPaths(value))
+}
+
+// leavesUnderLocked is writtenLeavesLocked for the member paths rel, relative
+// to path, that a write sets. Caller holds t.mu.
+func (t *Tags) leavesUnderLocked(path string, rel []string) (*instInfo, func(*pushLeaf) bool) {
 	root, segs := ir.SplitAddress(path)
 	in := t.instanceOf(root)
 	if in == nil || len(in.push) == 0 {
-		return
+		return nil, nil
 	}
 	var targets []string
-	for _, p := range writtenPaths(value) {
+	for _, p := range rel {
 		chain, ok := in.walk(append(append([]string(nil), segs...), ir.PathSegments(p)...))
 		if ok {
 			targets = append(targets, chain[len(chain)-1].canon)
 		}
 	}
-	t.markWrittenLocked(in, func(l *pushLeaf) bool {
+	return in, func(l *pushLeaf) bool {
 		for _, c := range targets {
 			if c == "" || pathUnder(l.node.canon, c) {
 				return true
 			}
 		}
 		return false
-	}, outside, nil)
+	}
 }
 
 // writtenPaths lists the member paths a write sets, relative to where it is
@@ -1092,15 +1109,4 @@ func (t *Tags) keepRefusedLocked(in *instInfo) {
 	if moved {
 		t.writeLocked(name, root)
 	}
-}
-
-// takeNewCommands returns, and clears, the both: leaves the last
-// instancePush handed as new commands, for the driver to forget what it
-// last sent of each (io.OutputForgetter).
-func (t *Tags) takeNewCommands() []string {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	out := t.newCmds
-	t.newCmds = nil
-	return out
 }

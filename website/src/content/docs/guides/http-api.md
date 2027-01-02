@@ -728,7 +728,12 @@ curl -s 'localhost:8080/api/state?tags=StartLevel,P101,Recipe' | jq -c .tags
 ```
 
 A write never creates a tag, never changes a tag's type, and lands exactly
-as sent or not at all. The full rules for members, arrays, enumerations and
+as sent or not at all. A write of the value an output already holds is sent
+to the device again on Sparkplug host outputs and elementary EtherNet/IP
+outputs, so pressing STOP twice sends STOP twice; other drivers are
+unchanged
+([Commanding it again](/guides/sparkplug-host/#commanding-it-again);
+Not in a release yet: after v0.25.0). The full rules for members, arrays, enumerations and
 integer widths are in
 [Writing a member](/guides/tag-model/#writing-a-member-post-apitags-with-tagmember).
 

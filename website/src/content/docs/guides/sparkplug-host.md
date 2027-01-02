@@ -492,7 +492,8 @@ is full.
 
 :::note[Not in a release yet]
 `command-max-age` and the expiry it sets come after v0.25.0; an earlier
-`naut check` refuses the key.
+`naut check` refuses the key. Sending an operator's repeated write again
+([Commanding it again](#commanding-it-again)) also comes after v0.25.0.
 :::
 
 **The host sends a command within `command-max-age` of the moment your
@@ -519,10 +520,10 @@ driver:
   what the wall clock and the host's own running clock say, so a paused VM
   does not wake with old commands, and a wall clock set forward only makes
   one expire early.
-- **Repeating the value sends nothing.** An expired value stays the
-  program's last one, so a program that assigns it on every scan does not
-  command it again, and neither does an operator who writes it again. A
-  different value goes out as usual.
+- **A program repeating the value sends nothing.** An expired value stays
+  the program's last one, so a program that assigns it on every scan does
+  not command it again. A different value goes out as usual, and so does an
+  operator's write of the same value ([below](#commanding-it-again)).
 - **An expiry shows at once**, not at the next birth: one warning in the
   log per site (the tags, their age and the limit), `Status.WriteExpired`
   (in total and per site in `Status.Nodes[].WriteExpired`), and an
@@ -545,9 +546,39 @@ RunNotDelivered := NotDeliveredTimer.Q;
 The delay covers a command that is on its way: the site reports the new
 value a moment after the host sends it.
 
-**Commanding it again.** Today an operator must write a different value
-first, then the wanted one. Don't make a program do this by handing over
-the site's own value (`Run := Run__Reported`) for a scan:
+**A limit no clock on the host can close:** a command the host sends just
+before it learns that the site has died can sit in the network and land
+when the site comes back, later than `command-max-age`. Stopping that
+needs synchronised clocks on the host and the site.
+
+#### Commanding it again
+
+**An operator who writes a tag again at the value it holds sends it
+again.** Pressing STOP a second time, from a screen or with
+`POST /api/tags`, puts a STOP on the wire, even if the first one expired
+or the site has moved off it since. It is a new command with its own
+`command-max-age`. Writes through OPC UA and a Sparkplug edge's NCMD count
+the same way. A program's assignment never does.
+
+- **The program still has the last word.** A press of the value the
+  program assigns goes out. A press of another value is replaced by the
+  program's at its next scan, as any write to a tag the program assigns.
+- **Repeated presses don't flood the site.** A held button or a client
+  that repeats its write sends at most one command per tag per scan, and
+  the host merges those within its 100 ms command interval.
+- **A client that repeats its write keeps its command alive.** Each repeat
+  is a new ask with a new `command-max-age`, so a STOP that a cyclic OPC UA
+  writer or an upstream host re-sending its NCMD writes while the site is
+  dark is delivered when the site comes back, however long the outage.
+- **`__Rebirth` keeps its rule:** only a change from `FALSE` to `TRUE`
+  asks for a rebirth, so writing `TRUE` again asks for nothing.
+  [`both:` members](/guides/struct-wiring/) keep their own rule too.
+- **Logix (EtherNet/IP) outputs** are written again the same way, when
+  they are elementary (not a structure or an array). Other drivers (Modbus, OPC UA
+  client, Siemens and the rest) are unchanged.
+
+Don't make a program command a value again by handing over the site's own
+value (`Run := Run__Reported`) for a scan:
 
 - for a tag that is not a template member, that value goes out on the wire
   as a command;
@@ -555,27 +586,20 @@ the site's own value (`Run := Run__Reported`) for a scan:
   released at the birth is on its way while `__Reported` still shows the
   running value, so handing that over sends the old value after the STOP.
 
-A fix that lets an operator send the same value again follows.
-
-**A limit no clock on the host can close:** a command the host sends just
-before it learns that the site has died can sit in the network and land
-when the site comes back, later than `command-max-age`. Stopping that
-needs synchronised clocks on the host and the site.
-
 ### After a site restarts
 
 **After an edge node or device restarts, the host adopts the value it
 reports; the program's held command is not re-sent until it changes.**
 
 If a program holds a setpoint at 11 and the site reboots and births with
-50, the site stays at 50. Writing 11 again changes nothing, because the
-program's value didn't change; the next different value goes out as
+50, the site stays at 50. The program assigning 11 again changes nothing,
+because its value didn't change; the next different value goes out as
 usual. A command written *while* the site
 was down is the case above: it is delivered when the site comes back
 within `command-max-age`, and never after. To put a
-value back after a restart, write it again as a change (for example
-through a different value), or drive it from the site's own birth values
-in your program.
+value back after a restart, an operator can write it again
+([Commanding it again](#commanding-it-again)), or drive it from the
+site's own birth values in your program.
 
 The same goes for a command lost when the host loses its broker.
 Commands go out at QoS 0, as Sparkplug specifies, so the host can't tell

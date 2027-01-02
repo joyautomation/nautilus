@@ -942,6 +942,15 @@ var Mutations = []string{
 	"carry_clears_own_saved_late",   // runtime: a carry whose save fails leaves the own-save flag set (#1801, Fable N3)
 	"self_load_ignores_mark",        // runtime: a self-load does not check the own save's stream mark (#1801, Fable N4)
 	"self_load_no_kick",             // runtime: a self-load does not nudge the saver (#1801)
+	"rearm_nothing",                 // runtime: a front-door write of the value an output holds asks the driver for nothing, so pressing STOP again sends nothing (operator-rewrite-rearms)
+	"rearm_program_writes",          // runtime: a program's (or any writer's) same-value write re-arms its output too
+	"rearm_nonstrict",               // runtime: a Go host's SetPath of the value an output holds re-arms it
+	"rearm_per_write",               // runtime: each same-value write is its own forget, not one per tag per push
+	"rearm_kept_on_standby",         // runtime: a press asked for before a step-down is replayed at the promotion
+	"rearm_unpushed",                // runtime: a re-arm alone does not make the scan push, so the driver forgets and is handed nothing
+	"rearm_whole_struct",            // runtime: a same-value write to a member of a struct output re-arms the whole struct, which the driver then sends whole
+	"rearm_whole_list",              // runtime: a list written to a to: array member re-arms every element under it, the ones a partial list leaves out included
+	"rearm_any_value",               // runtime: a re-armed output is forgotten whatever value the push hands, so a value held back or the program's goes out again
 }
 
 var mutOn = os.Getenv("QUORUM_MUT")

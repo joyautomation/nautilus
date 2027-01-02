@@ -29,6 +29,13 @@ import (
 //     a write taken between the lease and the takeover would be answered
 //     "done" and then undone (#1788). Checked first, before the lookup, so
 //     a refusal is never an ErrUndefined a caller falls back from.
+//   - A write of the value an output already holds asks for it again
+//     (rearm.go): the next push that hands that value has a driver that is
+//     an io.OutputForgetter forget what it last sent, so the value goes out
+//     again (pressing STOP twice sends STOP twice). An elementary output
+//     written whole and a struct wiring's to: member re-arm; a member of a
+//     struct output and an array output do not. A program's assignment,
+//     Set and SetPath never re-arm.
 //
 // A request's items apply in order under one store lock, so a scan's
 // snapshot sees all of a request's accepted items or none: a Hi/Lo limit

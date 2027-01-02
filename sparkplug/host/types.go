@@ -428,9 +428,10 @@ type Driver struct {
 	// an output MOVED, not every scan) that re-raise never comes, and the
 	// operator's command would be lost until the tag changed again.
 	queued map[string]map[string]any
-	// fresh are the Command bindings the runtime named as a new command
-	// (ForgetOutput) since the last WriteOutputs: only those go out, once
-	// each. cmdAt is when each Command binding in pending was handed over,
+	// fresh are the outputs the runtime named as a new command
+	// (ForgetOutput) since the last WriteOutputs. Of the Command bindings
+	// only those go out, once each; any other goes out even if it repeats
+	// the value last sent. cmdAt is when each Command binding in pending was handed over,
 	// for CommandGiveUp.
 	fresh map[string]bool
 	cmdAt map[string]time.Time

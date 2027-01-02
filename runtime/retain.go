@@ -155,6 +155,7 @@ func (r *Runtime) gateEdge() (bool, uint64) {
 	if !lead {
 		r.edge = edgeTimes{} // a later edge times itself afresh
 		r.endWait()
+		r.tags.dropRearms() // a press asked for before the step-down is not replayed at a promotion
 		r.ioReset()
 		r.resetIntentSync()
 		r.flushReset()
@@ -239,6 +240,7 @@ func (r *Runtime) gateEdge() (bool, uint64) {
 			r.switchEnded()
 		}
 		r.takeover()
+		r.tags.dropRearms() // nor one from an earlier term, whether or not a step-down was seen
 		r.edge = edgeTimes{}
 		r.ioReset()
 		r.flushReset()

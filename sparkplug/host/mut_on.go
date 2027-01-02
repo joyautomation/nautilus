@@ -78,6 +78,14 @@ import "os"
 //     baseline), so the push answering it sends them.
 //   - wall_ignored: only the monotonic clock ages a command, so time the
 //     machine spent suspended does not count.
+//   - forget_keeps_age: an output an operator wrote again (ForgetOutput)
+//     keeps the old command's age, so a re-press after an expiry expires
+//     at once.
+//   - forget_at_once: ForgetOutput forgets the old command's age at once,
+//     not at the hand-over, so a value still held for the tag in between
+//     is dropped as an orphan.
+//   - rebirth_rearmed: an operator's write of TRUE to a __Rebirth that
+//     holds TRUE requests another rebirth.
 //
 // And of a member write's encoding (every member binding):
 //
