@@ -349,13 +349,21 @@ func (d *Driver) termMoved() bool {
 // (commandage.go): handed over again, it is the old command. A value never
 // commanded at all (the baseline, or a both: leaf's) stays as it was, so
 // handing it over again is no change: a Run TRUE a start rightly did not
-// send is not sent after a lease blip either. Logged once. Takes wmu.
+// send is not sent after a lease blip either. A __Rebirth still unsent (no
+// session, not the leader) is forgotten too: it has no age, and handed over
+// again it would otherwise be no change, so it would never be requested.
+// Logged once. Takes wmu.
 func (d *Driver) dropEarlierTerm() {
 	d.wmu.Lock()
 	d.termGen.Add(1)
 	n := len(d.pending)
 	for _, q := range d.queued {
 		n += len(q)
+	}
+	for name := range d.pending {
+		if _, rebirth := d.rebirthTags[name]; rebirth && !mut("term_loses_rebirth") {
+			delete(d.lastOut, name)
+		}
 	}
 	clear(d.pending)
 	clear(d.cmdAt)

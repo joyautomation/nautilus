@@ -135,3 +135,15 @@ func TestSparkplugHostKeepaliveRefusedInSimOnly(t *testing.T) {
 		t.Errorf("Load = %v, want the keepalive refused", err)
 	}
 }
+
+// So it does a command-max-age out of range.
+func TestSparkplugHostCommandMaxAgeRefusedInSimOnly(t *testing.T) {
+	files := map[string]string{}
+	for name, f := range hostDriverFiles("tcp://192.0.2.1:1883", "  command-max-age: 999ms\n") {
+		files[name] = string(f.Data)
+	}
+	_, err := simLoad(t, files)
+	if err == nil || !strings.Contains(err.Error(), "sparkplug-host: command-max-age") {
+		t.Errorf("Load = %v, want command-max-age refused", err)
+	}
+}

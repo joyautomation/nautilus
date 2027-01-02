@@ -86,6 +86,8 @@ import "os"
 //     is dropped as an orphan.
 //   - rebirth_rearmed: an operator's write of TRUE to a __Rebirth that
 //     holds TRUE requests another rebirth.
+//   - term_loses_rebirth: a __Rebirth still unsent when the term moves is
+//     dropped and kept as handed over, so no later push requests it.
 //
 // And of a member write's encoding (every member binding):
 //
